@@ -6,7 +6,7 @@
 
 import type { MachineSummary } from '@/api/types';
 import { plain } from '@/lib/sharing';
-import { STANDING_TEXT, type LockView, type Standing } from '@/lock/keeper';
+import { STANDING_TEXT, type LockView, type MachineView, type Standing } from '@/lock/keeper';
 
 export interface LockRow {
   id: string;
@@ -17,6 +17,10 @@ export interface LockRow {
   on: boolean;
   behind: boolean;
   stuck: boolean;
+  split: boolean;
+  unread: boolean;
+  unwritable: boolean;
+  branch: MachineView['branch'];
 }
 
 export const rowName = (m: Pick<MachineSummary, 'alias'>): string => plain(m.alias, 64) || 'Unnamed machine';
@@ -25,7 +29,8 @@ export function lockRows(view: Pick<LockView, 'machines'>, machines: readonly Ma
   const row = (id: string, name: string): LockRow => {
     const m = view.machines.get(id);
     const { stands = 'offline', on = false, behind = false, stuck = false } = m ?? {};
-    return { id, name, stands, on, behind, stuck };
+    const { split = false, unread = false, unwritable = false, branch = null } = m ?? {};
+    return { id, name, stands, on, behind, stuck, split, unread, unwritable, branch };
   };
   const listed = machines.filter((m) => m.status === 'active' || view.machines.has(m.machine_id));
   const ids = new Set(listed.map((m) => m.machine_id));
@@ -67,6 +72,20 @@ export const offTitle = (rows: readonly LockRow[]): string =>
 
 export function standingText(r: LockRow): string {
   if (!isOn(r)) return STANDING_TEXT[r.stands];
+  if (r.split) return 'Has different passkeys';
+  if (r.unread) return 'Could not be checked';
+  if (r.unwritable) return 'Cannot save changes';
   if (r.stuck) return 'Cannot use your lock';
   return r.behind ? 'Waiting for a change' : STANDING_TEXT.locked;
+}
+
+// The same, with what to do about it where this browser can tell.
+export function rowText(r: LockRow, lockOff: boolean): string {
+  if (lockOff && r.on) {
+    if (r.unread) return 'Still locked';
+    if (r.stuck && !r.unwritable) return 'Still locked. Remove it, then add it again.';
+    if (!isOn(r)) return 'Locked until it is back online';
+  }
+  if (!isOn(r) || r.split || r.unread || !r.stuck) return standingText(r);
+  return `${standingText(r)}. ${r.unwritable ? 'Check its disk.' : 'Remove it, then add it again.'}`;
 }

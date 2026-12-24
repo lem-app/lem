@@ -7,7 +7,9 @@ import { HomePage } from '@/components/pages/HomePage';
 import { ARM_MS } from '@/lib/arming';
 import type { LockView, Outcome, Passkeys } from '@/lock/keeper';
 import { fakeLock } from '@/test-lock';
+import { at as at_, split } from '@/test-lock-screens';
 import { list, machine, renderSignedIn } from '@/test-utils';
+import { SPLIT_TEXT } from './SplitNotice';
 import { DAY, REMIND, Reminder, reminderText, UnlockHere } from './Reminder';
 
 const NOW = new Date(2026, 5, 10, 9, 0, 0).getTime();
@@ -158,6 +160,21 @@ describe('on Home', () => {
     await show({ account: true }, {}, undefined, <HomePage />);
     expect(screen.getByTestId('account-card')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
+  it('tells of a split', async () => {
+    await show(
+      pass(20 * DAY, {
+        machines: new Map([
+          ['m_1', split([])],
+          ['m_2', at_('locked')],
+        ]),
+      }),
+      {},
+      undefined,
+      <HomePage />,
+    );
+    expect(screen.getByText(SPLIT_TEXT.title)).toBeTruthy();
   });
 
   it('is there with an end that is near, alone, and never beside the card', async () => {

@@ -6,7 +6,7 @@
 
 import type { Page } from '@playwright/test';
 import { expect } from './fixtures.ts';
-import { D, allOnline, ask, handLine, hostnameOf, log, shownLink, type MachineName } from './lem.ts';
+import { D, allOnline, ask, handLine, hostnameOf, log, shownLink, type MachineName, type Person } from './lem.ts';
 
 export interface Said {
   code: number;
@@ -45,14 +45,23 @@ export async function addMachines(page: Page): Promise<void> {
   await page.goto(shownLink('a') ?? '');
   await page.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(page.getByRole('heading', { name: `Added ${hostnameOf('a')}` })).toBeVisible({ timeout: 60_000 });
-  for (const m of ['b', 'c'] as const) {
-    await page.goto(`${D}/machines`);
-    await page.getByRole('button', { name: 'Add machine' }).first().click();
-    const dialog = page.getByRole('dialog', { name: 'Add machine' });
-    const line = dialog.locator('code', { hasText: 'lem1_' });
-    await expect(line).toBeVisible();
-    await handLine(m, /lem1_[A-Za-z0-9_-]{43}/.exec((await line.textContent()) ?? '')?.[0] ?? '');
-    await expect(dialog.getByText('Added to your machines')).toBeVisible({ timeout: 60_000 });
-  }
+  for (const m of ['b', 'c'] as const) await addMachine(page, m);
   await allOnline(page);
+}
+
+/** who: to confirm with, where the sign-in is no longer recent. */
+export async function addMachine(page: Page, m: 'b' | 'c', who?: Person): Promise<void> {
+  await page.goto(`${D}/machines`);
+  await page.getByRole('button', { name: 'Add machine' }).first().click();
+  const dialog = page.getByRole('dialog', { name: 'Add machine' });
+  const line = dialog.locator('code', { hasText: 'lem1_' });
+  const confirm = dialog.getByRole('link', { name: "Confirm it's you" });
+  await expect(line.or(confirm)).toBeVisible();
+  if (who !== undefined && (await confirm.isVisible())) {
+    await confirm.click();
+    await page.locator(`button[data-sub="${who}"]`).click();
+  }
+  await expect(line).toBeVisible();
+  await handLine(m, /lem1_[A-Za-z0-9_-]{43}/.exec((await line.textContent()) ?? '')?.[0] ?? '');
+  await expect(dialog.getByText('Added to your machines')).toBeVisible({ timeout: 60_000 });
 }

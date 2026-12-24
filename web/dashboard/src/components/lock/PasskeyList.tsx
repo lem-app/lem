@@ -14,8 +14,8 @@ import { Alert, Card } from '@/components/ui/card';
 import type { PasskeyView } from '@/lock/keeper';
 import { addedOn, called, keeperName, UNKNOWN } from '@/lock/passkey-kind';
 import { AddPasskeyDialog } from './AddPasskey';
+import { MachineNames, useNotTaken, useStranded } from './MachineNames';
 import { PasskeyOffer } from './PasskeyOffer';
-import { MachineNames, useNotTaken } from './MachineNames';
 import { RemovePasskeyDialog } from './RemovePasskey';
 import { RenamePasskeyDialog } from './RenamePasskey';
 
@@ -26,7 +26,8 @@ export function PasskeyList() {
   );
   // The one passkey left has no Remove: without it nobody could sign anything any more.
   const several = view.passkeys.filter((p) => p.state === 'in').length > 1;
-  const open = view.state === 'open';
+  const stranded = useStranded();
+  const open = view.state === 'open' && !stranded;
   const close = () => setDialog(null);
   const isNew = (p: PasskeyView) => p.state === 'in' && view.fresh.includes(encodeBase64Url(p.credentialId));
   const news = view.passkeys.filter(isNew).length;
@@ -56,7 +57,7 @@ export function PasskeyList() {
           <ul className="divide-y divide-border" aria-label="Passkeys">
             {view.passkeys.map((p) => (
               <Row
-                key={encodeBase64Url(p.credentialId)}
+                key={`${encodeBase64Url(p.credentialId)} ${encodeBase64Url(p.publicKey)}`}
                 passkey={p}
                 isNew={isNew(p)}
                 onRename={open && p.state === 'in' ? () => setDialog({ what: 'rename', passkey: p }) : null}
@@ -69,6 +70,11 @@ export function PasskeyList() {
           {!view.checked && (
             <p role="status" className="border-t border-border px-5 py-3 text-xs text-muted-foreground">
               None of your machines has answered yet, so this list may be out of date.
+            </p>
+          )}
+          {[...view.machines.values()].some((m) => m.unread) && (
+            <p role="status" className="border-t border-border px-5 py-3 text-xs text-muted-foreground">
+              Passkeys of a machine could not be read, so this list may not be complete.
             </p>
           )}
         </Card>
@@ -162,6 +168,13 @@ function Meta({ passkey: p }: { passkey: PasskeyView }) {
         <>
           <span>{NOT_YET[p.state]}</span>
           <MachineNames label="Waiting for" ids={notTaken} />
+        </>
+      );
+    case 'apart':
+      return (
+        <>
+          <span>Not on every machine</span>
+          <MachineNames label="Opens" ids={p.acceptedBy} />
         </>
       );
     case 'removed':

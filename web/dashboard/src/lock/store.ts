@@ -11,6 +11,7 @@
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { same } from './codec';
 import type { History } from './chain';
+import type { Passkey } from './statements';
 
 // This browser's own key, which nothing can export, and the pass that names it.
 export interface Me {
@@ -41,6 +42,9 @@ export interface KnownMachine {
   lockId: Uint8Array | null;
   // The head it signed for, and so what it accepts. Null: it has no lock.
   head: Uint8Array | null;
+  // Where that is on a branch of its own: the passkeys of the state it signed for, and the first head of the
+  // branch, that of state number at.
+  branch?: { passkeys: readonly Passkey[]; at: number; head: Uint8Array };
   // When that report came, in Unix seconds.
   at: number;
   // The newest version of Lock's statements it reads, by the same report. None: it is from before names.

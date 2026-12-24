@@ -10,10 +10,11 @@ import { lockShown } from '@/lib/settings-pages';
 import { STOP_TEXT } from '@/lock/keeper';
 import { useAskAgain } from './ask-again';
 import { LockMachines } from './LockMachines';
-import { useLockRows } from './MachineNames';
+import { useLockRows, useStranded } from './MachineNames';
 import { PasskeyList } from './PasskeyList';
 import { UnlockHere } from './Reminder';
 import { lockTitle } from './standing';
+import { SplitNotice } from './SplitNotice';
 import { TurnOff } from './TurnOff';
 import { TurnOn } from './TurnOn';
 import { AccountCard } from './UnlockCard';
@@ -27,6 +28,7 @@ export function LockSection() {
   const { lock } = useLem();
   const view = useLock();
   const rows = useLockRows();
+  const stranded = useStranded();
   const read = useInventory().machines.state === 'ok';
   const knows = view.kept !== 'none';
 
@@ -68,9 +70,10 @@ export function LockSection() {
       title={open ? lockTitle(rows) : 'Lock'}
       underPageTitle={!open}
       description={off && view.offered ? WHAT : undefined}
-      action={open && <TurnOff />}
+      action={open && !stranded && <TurnOff />}
     >
       <UnlockHere className="self-center" />
+      <SplitNotice />
       {view.offered && (off || (!open && view.mayRetire)) && (
         <div>
           <TurnOn />

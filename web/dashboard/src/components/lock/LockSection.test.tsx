@@ -1,12 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { act, cleanup, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { STOP_TEXT, type LockView, type PasskeyView } from '@/lock/keeper';
 import { fakeLock } from '@/test-lock';
-import { ALPHA, armedPage, at, BETA, count, flush, known, press, showLocked } from '@/test-lock-screens';
+import {
+  ALPHA,
+  armedPage,
+  at,
+  BETA,
+  count,
+  flush,
+  known,
+  press,
+  showLocked,
+  split,
+  unread,
+} from '@/test-lock-screens';
 import { LockSection } from './LockSection';
+import { SPLIT_TEXT } from './SplitNotice';
 
 beforeEach(armedPage);
 afterEach(() => {
@@ -97,6 +110,67 @@ describe('Lock in Settings', () => {
       expect(count(lock, 'look')).toBe(n);
       cleanup();
     }
+  });
+
+  it('shows both sides of a split, which passkeys are on one alone, and still offers to turn Lock off', async () => {
+    const lock = await show({
+      ...KNOWN,
+      ...known({ m_a: at('locked'), m_b: split([{ ...PASSKEY, publicKey: new Uint8Array([9]) }]) }),
+      state: 'open',
+    });
+    const notice = within(screen.getByTestId('split-machines'));
+    expect(notice.getByText(SPLIT_TEXT.title)).toBeTruthy();
+    const sides = within(notice.getByRole('list', { name: 'Lists of passkeys' }));
+    expect(sides.getAllByRole('list', { name: 'Machines' }).map((l) => l.textContent)).toEqual([
+      'alpha',
+      'beta',
+    ]);
+    for (const l of sides.getAllByRole('list', { name: 'Passkeys' }))
+      expect(l.textContent).toMatch(/^Passkey · added .* · only here$/);
+    expect(notice.getByText(SPLIT_TEXT.next)).toBeTruthy();
+    expect(notice.queryByText(SPLIT_TEXT.alone)).toBeNull();
+    expect(has('Turn off')).toBe(true);
+    act(() => lock.show(known({ m_a: at('locked'), m_b: at('locked', { behind: true }) })));
+    expect(screen.queryByTestId('split-machines'), 'one that is only behind').toBeNull();
+    act(() => lock.show(known({ m_a: at('locked'), m_b: unread })));
+    expect(screen.queryByTestId('split-machines'), 'one that could not be checked').toBeNull();
+  });
+
+  it('shows a split also of a machine that is left off the list', async () => {
+    await show({ ...KNOWN, ...known({ m_a: at('locked'), m_hidden: split([]) }), state: 'open' });
+    expect(screen.getByTestId('split-machines').textContent).toContain('Not in your list (hidden)');
+  });
+
+  it('with every machine on another side it offers no Change, for none would take it', async () => {
+    await show({ ...KNOWN, ...known({ m_a: split([]), m_b: split([]) }), state: 'open' });
+    expect(screen.getByText(SPLIT_TEXT.alone)).toBeTruthy();
+    expect(has('Turn off')).toBe(false);
+    expect(has('Add passkey')).toBe(false);
+    expect(screen.queryByRole('button', { name: /^Remove Passkey/ })).toBeNull();
+  });
+
+  it.each([
+    ['could not be checked', unread],
+    ['cannot write', at('locked', { stuck: true, unwritable: true })],
+    ['is not locked', at('unlocked')],
+    ['was not locked when last heard', at('offline', { off: true })],
+    ['was never heard', undefined],
+  ])('sends nobody to clear this browser while a machine %s', async (_, m_b) => {
+    const m = { m_a: split([]), ...(m_b && { m_b }) };
+    await show({ ...KNOWN, ...known(m), state: 'open' });
+    expect(screen.getByText(SPLIT_TEXT.next)).toBeTruthy();
+    expect(screen.queryByText(SPLIT_TEXT.alone)).toBeNull();
+  });
+
+  it('one that was removed from the account is said to be, and can be forgotten', async () => {
+    const m = { m_a: split([]), m_b: split([]), m_gone: at('offline', { on: true }) };
+    const lock = await show({ ...KNOWN, ...known(m), state: 'open' });
+    expect(screen.queryByText(SPLIT_TEXT.alone)).toBeNull();
+    expect(has('Turn off')).toBe(false);
+    const notice = within(screen.getByTestId('split-machines'));
+    expect(notice.getByText(SPLIT_TEXT.gone)).toBeTruthy();
+    fireEvent.click(notice.getByRole('button', { name: /^Forget / }));
+    expect(lock.calls.find((c) => c.what === 'forget')?.args[0]).toBe('m_gone');
   });
 
   it('with Lock off tells of a machine that is still locked, also where Lock is no longer offered', async () => {

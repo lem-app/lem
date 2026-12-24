@@ -44,6 +44,7 @@ describe('The heading', () => {
     expect(says(at('locked'))).toBe('Locked');
     expect(says(at('locked', { behind: true }))).toBe('Waiting for a change');
     expect(says(at('locked', { behind: true, stuck: true }))).toBe('Cannot use your lock');
+    expect(says(at('locked', { behind: true, stuck: true, split: true }))).toBe('Has different passkeys');
     expect(says(at('offline', { on: true, behind: true, stuck: true }))).toBe('Offline');
   });
 

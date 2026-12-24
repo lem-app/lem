@@ -20,11 +20,10 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { MenuButton } from '@/components/ui/menu';
-import { stopText, type LockView } from '@/lock/keeper';
 import { failure } from './attempt';
 import { useActive, useLockRows } from './MachineNames';
 import { Names } from './Names';
-import { isOn, standingText, type LockRow } from './standing';
+import { rowText, type LockRow } from './standing';
 
 export function LockMachines() {
   const view = useLock();
@@ -45,7 +44,7 @@ export function LockMachines() {
           <Row
             key={r.id}
             row={r}
-            text={rowText(r, view)}
+            text={rowText(r, off)}
             lockable={view.state === 'open' && r.stands === 'unlocked'}
             listed={listed.has(r.id)}
             verify={() => setVerify(r)}
@@ -55,12 +54,6 @@ export function LockMachines() {
       {verify !== null && <VerifyDialog row={verify} close={() => setVerify(null)} />}
     </Card>
   );
-}
-
-// In the words of its pane where the machine is stuck: what to do is the same from here.
-function rowText(r: LockRow, view: LockView): string {
-  if (isOn(r) && r.stuck) return stopText('stuck', view, r.id);
-  return view.state === 'off' && r.stands === 'offline' ? 'Locked until it is back online' : standingText(r);
 }
 
 function Row({

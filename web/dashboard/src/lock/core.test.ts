@@ -19,17 +19,25 @@ import {
   MemoryNamesStore,
   WebLocks,
 } from '@/test-lock';
-import { newLock } from './chain';
+import { extend, loadChain, newLock } from './chain';
 import { hasPass } from './changes';
 import { concat, same } from './codec';
 import type { LockKeeper } from './core';
-import { forMachine, LockStop, type KeeperDeps, type LockView, type Standing, type Stop } from './keeper';
+import {
+  forMachine,
+  LockStop,
+  stopText,
+  type KeeperDeps,
+  type LockView,
+  type Standing,
+  type Stop,
+} from './keeper';
 import { createdPasskey, decodeSigned, getOptions, signedStatement } from './passkey';
 import { MAX_LIFE } from './state';
-import { challenge, encodeFirst } from './statements';
+import { challenge, encodeFirst, type Passkey } from './statements';
 import { flagOf, setFlag, forgetPasses } from './store';
 import { readHandover, tabLock, newTabKey, writeHandover, type ConnectionAsk } from './tab';
-import { begin } from './touch';
+import { begin, newChange } from './touch';
 import { keepTransports } from './transports';
 
 let now = 0;
@@ -112,6 +120,26 @@ async function locked(...ids: string[]) {
   expect(await b.lock.turnOn(phone, 'Lem', all, (again) => again())).toHaveProperty('locked');
   b.lock.leaveNew();
   return { ...w, b, phone, all };
+}
+
+const there = <T>(x: T | null | undefined): T => {
+  if (x == null) throw new Error('missing');
+  return x;
+};
+
+// Changes made at machine m, past every browser here.
+async function signed(m: LockedMachine, passkeys: readonly Passkey[], phone: FakeAuthenticator, n = 1) {
+  const { state, ...chain } = there(m.chain);
+  const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, [
+    'sign',
+    'verify',
+  ]);
+  const browserKey = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
+  const who = { accountId: 'u_1', browserKey };
+  let own = await loadChain(state.lockId, chain);
+  for (let i = 0; i < n; i++)
+    own = await extend(own, [await newChange(own, { passkeys }, who, now - 60, phone.touch)]);
+  await m.lock(state.lockId, own);
 }
 
 const go = (again: () => void) => again();
@@ -938,6 +966,267 @@ describe('a Change', () => {
     const gone = b.lock.view.passkeys.find((p) => same(p.credentialId, passkey.credentialId));
     expect(gone).toMatchObject({ state: 'removed', acceptedBy: ['mch_2'] });
     expect(await stop(b.lock.heed('mch_2', 'machine_behind'))).toBe('stuck');
+  });
+
+  it('made while another browser made one elsewhere splits the machines, and every passkey that opens one is named', async () => {
+    const { b, cp, machines, phone } = await locked('mch_1', 'mch_2');
+    const [one, two] = machines;
+    if (one === undefined || two === undefined) throw new Error('no machines');
+    const all = listed('mch_1', 'mch_2');
+    const c = new Browser(cp);
+    await stop(c.lock.heed('mch_2', 'pass_required'));
+    expect(await c.lock.unlock(phone)).toBe('done');
+    // As a thief would: one more passkey, on the machine the owner's browser cannot reach.
+    cp.machines.delete('mch_1');
+    const theirs = await anotherPasskey(c);
+    expect(await c.lock.change({ add: theirs.passkey, name: '' }, phone, listed('mch_2'))).toBe('done');
+    b.here();
+    cp.machines.set('mch_1', one).delete('mch_2');
+    const ours = await anotherPasskey(b);
+    expect(await b.lock.change({ add: ours.passkey, name: '' }, phone, listed('mch_1'))).toBe('done');
+    cp.machines.set('mch_2', two);
+    await b.lock.look(all);
+    const apart = (l: LockKeeper) =>
+      l.view.passkeys.find((p) => same(p.credentialId, theirs.passkey.credentialId));
+    await vi.waitFor(() => expect(apart(b.lock)).toMatchObject({ state: 'apart', acceptedBy: ['mch_2'] }));
+    expect(b.lock.view.machines.get('mch_2')).toMatchObject({ stuck: true, split: true, unread: false });
+    expect(b.lock.view.machines.get('mch_1')).toMatchObject({ stuck: false, split: false });
+
+    // The sides are never mixed: a removal goes to the machine that agrees and not to the other.
+    const [had] = two.chain?.heads.slice(-1) ?? [];
+    expect(await b.lock.change({ remove: ours.passkey.credentialId }, phone, all)).toBe('done');
+    expect(one.chain?.state.passkeys).toHaveLength(1);
+    expect(two.chain?.heads.at(-1)).toEqual(had);
+    expect(b.lock.view.passkeys.filter((p) => p.state === 'in')).toHaveLength(1);
+    // Still so in the next page, with that machine away.
+    cp.machines.delete('mch_2');
+    const next = b.page();
+    await next.look(listed('mch_1'));
+    expect(apart(next)).toMatchObject({ state: 'apart', acceptedBy: ['mch_2'] });
+  });
+
+  it('a machine on another state whose history cannot be read is not said to be split', async () => {
+    const { b, cp, machines, phone } = await locked('mch_1', 'mch_2');
+    const [one, two] = machines;
+    if (one === undefined || two === undefined) throw new Error('no machines');
+    const c = new Browser(cp);
+    await stop(c.lock.heed('mch_2', 'pass_required'));
+    expect(await c.lock.unlock(phone)).toBe('done');
+    cp.machines.delete('mch_1');
+    expect(await c.lock.change({ signOut: true }, phone, listed('mch_2'))).toBe('done');
+    b.here();
+    cp.machines.set('mch_1', one).delete('mch_2');
+    expect(await b.lock.change({ signOut: true }, phone, listed('mch_1'))).toBe('done');
+    const whole = two.report.bind(two);
+    two.report = (from) => {
+      const r: Partial<LockReport> = { ...whole(from) };
+      delete r.genesis;
+      return r as LockReport;
+    };
+    cp.machines.set('mch_2', two);
+    await b.lock.look(listed('mch_1', 'mch_2'));
+    await vi.waitFor(() =>
+      expect(b.lock.view.machines.get('mch_2')).toMatchObject({ split: false, unread: true }),
+    );
+  });
+
+  it('is not told apart by a machine that the control plane made up, whatever head it signs for', async () => {
+    const { b, cp, m } = await locked('mch_1');
+    const fake = await LockedMachine.make('mch_fake');
+    const report = {
+      state: 'on',
+      key: encodeBase64Url(fake.lockKey),
+      lock_id: encodeBase64Url(there(m.chain).state.lockId),
+      head: encodeBase64Url(new Uint8Array(32).fill(9)),
+      seq: 2,
+      changes: [],
+    };
+    fake.report = () => report as unknown as LockReport;
+    cp.machines.set('mch_fake', fake);
+    b.lock.online(listed('mch_fake'));
+    await vi.waitFor(() =>
+      expect(b.lock.view.machines.get('mch_fake')).toMatchObject({
+        stuck: true,
+        split: false,
+        unread: true,
+        branch: null,
+      }),
+    );
+    expect(stopText('stuck', b.lock.view, 'mch_fake')).toBe("This machine's passkeys could not be checked.");
+  });
+
+  it('tells both sides of a split, and of the good machine only that it differs', async () => {
+    const { b, cp, machines, phone } = await locked('mch_good', 'mch_bad');
+    const [good, bad] = [there(machines[0]), there(machines[1])];
+    const stolen = await anotherPasskey(b);
+    expect(await b.lock.change({ add: stolen.passkey, name: '' }, phone, listed('mch_good', 'mch_bad'))).toBe(
+      'done',
+    );
+    const c = new Browser(cp);
+    await stop(c.lock.heed('mch_bad', 'pass_required'));
+    expect(await c.lock.unlock(phone)).toBe('done');
+    b.here();
+    cp.machines.delete('mch_bad');
+    const gone = { remove: stolen.passkey.credentialId };
+    expect(await b.lock.change(gone, phone, listed('mch_good'))).toBe('done');
+    const theirs = await anotherPasskey(b);
+    await signed(bad, [...there(bad.chain).state.passkeys, theirs.passkey], stolen.phone);
+    cp.machines.set('mch_bad', bad);
+    c.here();
+    await c.lock.look(listed('mch_bad'));
+    expect(await stop(c.lock.heed('mch_good', 'machine_behind'))).toBe('stuck');
+    const { machines: seen } = c.lock.view;
+    expect(seen.get('mch_bad')).toMatchObject({ split: false, branch: null });
+    expect(seen.get('mch_good')?.branch?.passkeys).toEqual(there(good.chain).state.passkeys);
+    expect(stopText('stuck', c.lock.view, 'mch_good')).toBe(
+      'This machine has different passkeys than this browser. Compare them in Settings.',
+    );
+  });
+
+  it('that gives the ID of a passkey another key is another passkey, and is listed', async () => {
+    const { b, cp, machines, phone } = await locked('mch_1', 'mch_2');
+    const two = there(machines[1]);
+    const stolen = await anotherPasskey(b);
+    expect(await b.lock.change({ add: stolen.passkey, name: '' }, phone, listed('mch_1', 'mch_2'))).toBe(
+      'done',
+    );
+    cp.machines.delete('mch_2');
+    expect(await b.lock.change({ remove: stolen.passkey.credentialId }, phone, listed('mch_1'))).toBe('done');
+    const evil = new FakeAuthenticator();
+    evil.credentialId.set(phone.credentialId);
+    const key = createdPasskey(await evil.create(b.lock.newPasskey('Lem')), now);
+    await signed(two, [stolen.passkey, key], stolen.phone);
+    cp.machines.set('mch_2', two);
+    await b.lock.look(listed('mch_1', 'mch_2'));
+    await vi.waitFor(() => expect(b.lock.view.machines.get('mch_2')?.split).toBe(true));
+    const listedAs = b.lock.view.passkeys.find((p) => same(p.publicKey, key.publicKey));
+    expect(listedAs).toMatchObject({ state: 'apart', acceptedBy: ['mch_2'] });
+  });
+
+  it('that this browser forgot leaves the machine that has it ahead, not split', async () => {
+    const { b, cp, machines, phone } = await locked('mch_1', 'mch_2');
+    cp.machines.delete('mch_1');
+    const { passkey } = await anotherPasskey(b);
+    expect(await b.lock.change({ add: passkey, name: '' }, phone, listed('mch_2'))).toBe('done');
+    b.store.loseChain('u_1');
+    await stop(b.page().heed('mch_2', 'pass_required'));
+    cp.machines.set('mch_1', there(machines[0])).delete('mch_2');
+    const page = b.page();
+    await stop(page.heed('mch_1', 'pass_required'));
+    expect(await page.unlock(phone)).toBe('done');
+    expect(page.view.machines.get('mch_2')).toMatchObject({ split: false, unread: true });
+  });
+
+  it.each([
+    ['cut short', { changes: [] }],
+    ['another than it signed for', { head: encodeBase64Url(new Uint8Array(32).fill(7)) }],
+  ])('of a history that is %s: no split, and nothing of it is shown', async (_, lie) => {
+    const { b, cp, machines, phone } = await locked('mch_1', 'mch_2');
+    const two = there(machines[1]);
+    const { passkey } = await anotherPasskey(b);
+    await signed(two, [...there(two.chain).state.passkeys, passkey], phone);
+    cp.machines.delete('mch_2');
+    expect(await b.lock.change({ signOut: true }, phone, listed('mch_1'))).toBe('done');
+    const whole = two.report.bind(two);
+    two.report = (from) => ({ ...whole(from), ...lie }) as LockReport;
+    cp.machines.set('mch_2', two);
+    expect(await stop(b.lock.heed('mch_2', 'machine_behind'))).toBe('stuck');
+    expect(b.lock.view.machines.get('mch_2')).toMatchObject({ split: false, unread: true, branch: null });
+    expect(b.lock.view.passkeys.some((p) => same(p.credentialId, passkey.credentialId))).toBe(false);
+  });
+
+  it('that only the other side has never goes to a machine that is added again on this one', async () => {
+    const { b, cp, machines, phone } = await locked('mch_1', 'mch_2');
+    const [one, two] = [there(machines[0]), there(machines[1])];
+    const c = new Browser(cp);
+    await stop(c.lock.heed('mch_2', 'pass_required'));
+    expect(await c.lock.unlock(phone)).toBe('done');
+    cp.machines.delete('mch_1');
+    expect(await c.lock.change({ signOut: true }, phone, listed('mch_2'))).toBe('done');
+    b.here();
+    cp.machines.set('mch_1', one).delete('mch_2');
+    expect(await b.lock.change({ signOut: true }, phone, listed('mch_1'))).toBe('done');
+    const again = await LockedMachine.make('mch_3');
+    const { id, head } = there(b.lock.forNew());
+    again.waits = { lockId: id, head };
+    again.state = 'joining';
+    cp.machines.set('mch_2', two).set('mch_3', again);
+    c.here();
+    const take = vi.spyOn(again, 'take');
+    await c.lock.look(listed('mch_3'));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(take).not.toHaveBeenCalled();
+    b.here();
+    await b.lock.look(listed('mch_3'));
+    await vi.waitFor(() => expect(again.state).toBe('on'));
+    expect(again.chain?.heads.at(-1)).toEqual(head);
+  });
+
+  it('of more than one part reaches a machine that is added, which keeps none before it has them all', async () => {
+    const { b, cp, m, phone } = await locked('mch_1');
+    // A few Changes of this size fill a part.
+    const more = await Promise.all(Array.from({ length: 7 }, () => anotherPasskey(b)));
+    const long = more.map(({ passkey }) => ({
+      ...passkey,
+      credentialId: crypto.getRandomValues(new Uint8Array(1000)),
+    }));
+    await signed(m, [...there(m.chain).state.passkeys, ...long], phone, 6);
+    await b.lock.look(listed('mch_1'));
+    const added = await LockedMachine.make('mch_2');
+    const { id, head } = there(b.lock.forNew());
+    added.waits = { lockId: id, head };
+    added.state = 'joining';
+    cp.machines.set('mch_2', added);
+    const answers: unknown[] = [];
+    const take = added.take.bind(added);
+    added.take = async (t) => {
+      const refused = await take(t);
+      answers.push([t.first !== undefined, added.chain === null, refused]);
+      return refused;
+    };
+    await b.lock.look(listed('mch_2'));
+    await vi.waitFor(() => expect(added.state).toBe('on'));
+    expect(added.chain?.heads.at(-1)).toEqual(head);
+    expect(answers[0]).toEqual([true, true, 'gap']);
+    expect(answers.at(-1)).toEqual([false, false, undefined]);
+  });
+
+  it('that a machine is behind by, in many parts, never looks like a split on the way', async () => {
+    const { b, cp, machines, phone, all } = await locked('mch_1', 'mch_2');
+    const two = there(machines[1]);
+    for (const m of machines) m.part = 1;
+    const c = new Browser(cp);
+    await stop(c.lock.heed('mch_1', 'pass_required'));
+    expect(await c.lock.unlock(phone)).toBe('done');
+    b.here();
+    cp.machines.delete('mch_2');
+    for (let i = 0; i < 4; i++)
+      expect(await b.lock.change({ signOut: true }, phone, listed('mch_1'))).toBe('done');
+    cp.machines.set('mch_2', two);
+    const split: string[] = [];
+    for (const { lock } of [b, c])
+      lock.subscribe(() =>
+        split.push(...[...lock.view.machines].filter(([, m]) => m.split).map(([id]) => id)),
+      );
+    c.here();
+    await Promise.all([c.lock.look(all), c.lock.look([...all].reverse())]);
+    b.here();
+    await b.lock.look(all);
+    await vi.waitFor(() => expect(two.chain?.changes).toHaveLength(4));
+    expect(split).toEqual([]);
+  });
+
+  it('that a machine was off for leaves it behind, not split', async () => {
+    const { b, cp, machines, phone } = await locked('mch_1', 'mch_2');
+    const two = machines[1];
+    if (two === undefined) throw new Error('no machine');
+    cp.machines.delete('mch_2');
+    const { passkey } = await anotherPasskey(b);
+    expect(await b.lock.change({ add: passkey, name: '' }, phone, listed('mch_1'))).toBe('done');
+    expect(b.lock.view.machines.get('mch_2')).toMatchObject({ behind: true, stuck: false, split: false });
+    cp.machines.set('mch_2', two);
+    await b.lock.look(listed('mch_1', 'mch_2'));
+    await vi.waitFor(() => expect(two.chain?.state.passkeys).toHaveLength(2));
   });
 
   it('that removes a passkey names a listed machine that was never heard here, for it may still take it', async () => {
@@ -2044,6 +2333,10 @@ describe('a pane', () => {
                 on: !off,
                 behind: true,
                 stuck: false,
+                split: false,
+                unread: false,
+                unwritable: false,
+                branch: null,
                 other: false,
                 shares: null,
                 sharesCut: false,

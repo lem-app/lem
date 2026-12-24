@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest';
 import { LockStop, STOP_TEXT, type LockView, type MachineView } from '@/lock/keeper';
 import { fakeLock } from '@/test-lock';
-import { at, button, count, flush, known, showLocked } from '@/test-lock-screens';
+import { at, button, count, flush, known, showLocked, split, unread } from '@/test-lock-screens';
 import { machine } from '@/test-utils';
 import { LockMachines, WRONG_CODE } from './LockMachines';
 
@@ -33,19 +33,23 @@ const more = async (name: string) => {
 };
 
 describe('machines and Lock', () => {
-  it('says in the words of the pane what to do with a machine that cannot use the lock', async () => {
+  it('says what to do with a machine that cannot use the lock', async () => {
     await draw({ m_a: at('locked', { behind: true, stuck: true }), m_b: at('locked', { behind: true }) });
-    expect(row('alpha').textContent).toBe(
-      'alphaThis machine cannot use your lock. Run lem lock off in a terminal on it, then remove it and add it again.',
-    );
+    expect(row('alpha').textContent).toBe('alphaCannot use your lock. Remove it, then add it again.');
     expect(row('beta').textContent).toBe('betaWaiting for a change');
   });
 
-  it('sends a stuck machine back under the lock only where another machine has it', async () => {
-    await draw({ m_a: at('locked', { stuck: true }), m_b: at('unlocked') }, { kept: 'known' });
-    expect(row('alpha').textContent).toBe(
-      'alphaThis machine cannot use your lock. Run lem lock off in a terminal on it, then turn on Lock again.',
-    );
+  it('gives no advice where it cannot tell what is wrong, and none that would not help', async () => {
+    await draw({ m_a: unread, m_b: at('locked', { stuck: true, unwritable: true }) });
+    expect(row('alpha').textContent).toBe('alphaCould not be checked');
+    expect(row('beta').textContent).toBe('betaCannot save changes. Check its disk.');
+  });
+
+  it('with Lock off, one that will never take that is not said to when it is back', async () => {
+    const m_a = split([], { stands: 'offline', on: true });
+    await draw({ m_a, m_b: { ...unread, stands: 'offline' } }, { state: 'off' });
+    expect(row('alpha').textContent).toBe('alphaStill locked. Remove it, then add it again.');
+    expect(row('beta').textContent).toBe('betaStill locked');
   });
 
   it('with Lock off it keeps the machines that were away and are locked still', async () => {

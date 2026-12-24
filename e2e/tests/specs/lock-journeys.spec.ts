@@ -46,7 +46,7 @@ import {
   type Person,
   type Res,
 } from '../lib/lem.ts';
-import { addMachines, damageLock, lockOf, lockStatus, lockOffAt } from '../lib/lock.ts';
+import { addMachine, addMachines, damageLock, lockOf, lockStatus, lockOffAt } from '../lib/lock.ts';
 import { Device, holdTouch, ignoreNames, keepSilent, presses, type Credential } from '../lib/passkeys.ts';
 import { picture } from '../lib/pictures.ts';
 import { hookContext } from '../lib/term-hook.ts';
@@ -67,6 +67,11 @@ interface Seat {
 // How many accounts are taken. In a file: after a test that failed, Playwright goes on in a new process.
 const TAKEN = join(tmpdir(), 'lem-lock-owners');
 
+// The control plane lets one address add ten machines an hour, counts them in memory, and a machine is added
+// once for each account, or twice where a journey removes it.
+const ACCOUNTS_BETWEEN_RESTARTS = 6;
+
+const test = base.extend<{ owner: Person; seat: (who?: Person) => Promise<Seat>; asked: Asked }>({
 const test = base.extend<{ owner: Person; seat: (who?: Person, device?: { synced: boolean }) => Promise<Seat>; asked: Asked }>({
   asked: async ({}, use) => {
     const asked: Asked = { browsers: 0, at: [], refused: [] };
@@ -81,9 +86,19 @@ const test = base.extend<{ owner: Person; seat: (who?: Person, device?: { synced
   // The account each journey has to itself, with the three machines added to it anew.
   owner: async ({ browser }: { browser: Browser }, use) => {
     appendFileSync(TAKEN, '.');
-    const who: Person = `owner-${readFileSync(TAKEN, 'utf8').length}`;
-    await ask('reenrol all', 180_000);
+    const taken = readFileSync(TAKEN, 'utf8').length;
+    const who: Person = `owner-${taken}`;
     const context = await browser.newContext();
+    if (taken % ACCOUNTS_BETWEEN_RESTARTS === 0) {
+      await ask('restart control');
+      await expect
+        .poll(async () => (await context.request.get(`${D}/v1/me`).catch(() => null))?.status(), {
+          timeout: 60_000,
+          message: 'the control plane listens again',
+        })
+        .toBe(401);
+    }
+    await ask('reenrol all', 180_000);
     const page = await context.newPage();
     await signIn(page, who);
     await addMachines(page);
@@ -315,6 +330,21 @@ async function beforeNames(page: Page, body: () => Promise<void>): Promise<void>
   }
 }
 
+/** Removes machine m, and adds it anew from the same page. */
+async function addAgain(page: Page, m: 'b', who: Person): Promise<void> {
+  await go(page, `/machines/${await machineId(page, m)}`);
+  await page.getByRole('button', { name: 'Remove machine' }).click();
+  await page
+    .getByRole('alertdialog', { name: `Remove ${MACHINES[m]}` })
+    .getByRole('button', { name: `Remove ${MACHINES[m]}` })
+    .click();
+  await expect(page).toHaveURL(`${D}/machines`);
+  await ask(`reenrol ${m}-engine`);
+  await addMachine(page, m, who);
+  await allOnline(page);
+  await locks(m, 'on');
+}
+
 const marked = async (page: Page, r: Res): Promise<string> => {
   const word = uniq('w');
   await typeIn(page, await resourceFrame(page, r), `echo ${word}\r`, word);
@@ -323,6 +353,7 @@ const marked = async (page: Page, r: Res): Promise<string> => {
 
 test.describe('the screens', () => {
   test('turned on with a machine off: the others lock at once, that one with one press once it is back, and the browser works on', async ({
+    owner,
     seat,
   }) => {
     test.setTimeout(300_000);
@@ -371,9 +402,9 @@ test.describe('the screens', () => {
 
     await damageLock('b');
     await openSettings(me.page, 'Lock');
-    await expect(lockRow(me.page, 'b')).toContainText('cannot use your lock. Run lem lock off', { timeout: 90_000 });
+    await expect(lockRow(me.page, 'b')).toContainText('Cannot use your lock.', { timeout: 90_000 });
     await picture(me.page, 'settings-stuck', { tall: true });
-    expect((await lockOffAt('b')).code).toBe(0);
+    await addAgain(me.page, 'b', owner);
 
     // The last day of the pass, by this browser's clock alone.
     const later = Date.now() + 29.5 * 24 * 60 * 60 * 1000;
@@ -1101,6 +1132,80 @@ test.describe('the passkeys', () => {
     await expect(bar(me.page), 'the browser that added it').toContainText('Passkey removed', { timeout: 60_000 });
     await two.page.reload();
     await expect(bar(two.page)).toContainText('Passkey removed', { timeout: 60_000 });
+  });
+
+  test('changed in two browsers while different machines are off: the machine is named, and put right by hand', async ({
+    owner,
+    seat,
+  }) => {
+    test.setTimeout(400_000);
+    const me = await seat();
+    await turnOn(me);
+    const [first] = await me.device.passkeys();
+    if (first === undefined) throw new Error('no passkey');
+    const t = await createTerminal(me.page, await machineId(me.page, 'b'));
+    const other = await seat();
+    await me.device.syncTo(other.device);
+    await unlockAnew(other, t);
+    // Else it hears of the first change while it is made.
+    await other.page.goto('about:blank');
+
+    await ask('stop b-engine');
+    await addPasskey(me, first);
+    await me.page.goto('about:blank');
+    for (const m of ['a', 'c'] as const) await ask(`stop ${m}-engine`);
+    await ask('start b-engine');
+    await other.page.goto(`${D}/`);
+    await openSettings(other.page, 'Lock');
+    await expect(lockRow(other.page, 'b')).toContainText('Locked', { timeout: 90_000 });
+    await addPasskey(other, first);
+    for (const m of ['a', 'c'] as const) await ask(`start ${m}-engine`);
+
+    await me.page.goto(`${D}/`);
+    await openSettings(me.page, 'Lock');
+    await expect(lockRow(me.page, 'b')).toContainText('Has different passkeys', { timeout: 90_000 });
+    const theirs = me.page
+      .getByRole('list', { name: 'Passkeys', exact: true })
+      .getByRole('listitem')
+      .filter({ hasText: 'Not on every machine' });
+    await expect(theirs).toContainText(MACHINES.b);
+    await picture(me.page, 'settings-split', { tall: true });
+    await go(me.page, '/');
+    const notice = me.page.getByTestId('split-machines');
+    const sides = notice.getByRole('list', { name: 'Machines' });
+    await expect(sides).toHaveCount(2);
+    for (const m of ['a', 'c'] as const) await expect(sides.first()).toContainText(MACHINES[m]);
+    await expect(sides.last()).toHaveText(MACHINES.b);
+    for (const list of await notice.getByRole('list', { name: 'Passkeys', exact: true }).all()) {
+      await expect(list.getByRole('listitem')).toHaveCount(2);
+      await expect(list.getByRole('listitem').filter({ hasText: 'only here' })).toHaveCount(1);
+    }
+    await picture(me.page, 'home-split');
+
+    await addAgain(me.page, 'b', owner);
+    await expect.poll(() => head('b'), { timeout: 60_000, message: 'one history' }).toBe(await head('a'));
+    expect(await head('c')).toBe(await head('a'));
+    await me.page.goto(`${D}/`);
+    await expect(notice).toHaveCount(0);
+
+    // The browser that made the other change still has the machine that was removed, and can forget it.
+    await other.page.goto(`${D}/settings/lock`);
+    const there = other.page.getByTestId('split-machines');
+    await expect(there.getByRole('list', { name: 'Machines' }).last()).toContainText(MACHINES.b, { timeout: 90_000 });
+    await expect(lockSection(other.page).getByRole('button', { name: 'Turn off' })).toHaveCount(0);
+    await there.getByRole('button', { name: /^Forget / }).click();
+    await expect(there.getByText("If this browser's list is the wrong one")).toBeVisible();
+    await picture(other.page, 'settings-split-browser', { tall: true });
+    const cdp = await other.context.newCDPSession(other.page);
+    await other.page.goto('about:blank');
+    await cdp.send('Storage.clearDataForOrigin', { origin: D, storageTypes: 'all' });
+    await other.context.clearCookies();
+    await other.device.drop();
+    await other.device.add([first]);
+    const again = await createTerminal(me.page, await machineId(me.page, 'b'));
+    await signIn(other.page, owner);
+    await unlockAnew(other, again);
+    await open(other.page, again);
   });
 
   test('a terminal is cut off while the person types: nothing they type presses anything, and one press asks for the passkey', async ({
