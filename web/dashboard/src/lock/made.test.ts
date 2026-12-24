@@ -762,9 +762,8 @@ describe('made to turn Lock on', () => {
 
   it('is left alone where an earlier lock was taken off at the machines only: no Change says that it is off', async () => {
     await lockOn();
-    for (const m of cp.machines.values()) m.unlock();
+    for (const m of cp.machines.values()) await m.unlock();
     await visit();
-    for (const m of cp.machines.values()) m.unlocked = false;
     await onAndOff();
     phone = new FakeAuthenticator();
     (await begun()).leaveNew();

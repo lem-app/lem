@@ -78,7 +78,7 @@ const turnOn = (...ids: string[]) => page.turnOn(phone, 'Lem', listed('m_1', ...
 async function without(): Promise<LockedMachine> {
   const m = await LockedMachine.make('m_2');
   cp.machines.set('m_2', m);
-  m.unlocked = true;
+  m.start = async () => false;
   await turnOn('m_2');
   return m;
 }

@@ -53,6 +53,7 @@ run_check() {
         { [ "$RACE" != cp ] || LEM_GO_TEST_RACE=cp scripts/go-test.sh; }
       ;;
     harness) scripts/harness-test.sh ;;
+    lock_net) scripts/faults.sh && LEM_LOCK_SAME_SEEDED=4000 LEM_LOCK_SAME_JOURNEYS=300 scripts/lock-same.sh ;;
     # Split by test, as CI does: with many runners the largest spec files
     # would otherwise set the wall time.
     # runtime and burn_in build the same images, e2e and e2e_cp too: each
@@ -235,7 +236,7 @@ else
   need() { grep -qx "$1=true" <<<"$plan" && { [ -z "${GATE_ONLY:-}" ] || grep -qw -- "$1" <<<"$GATE_ONLY"; }; }
 
   checks=()
-  for c in dashboard go harness runtime e2e e2e_cp burn_in; do need "$c" && checks+=("$c"); done
+  for c in dashboard lock_net go harness runtime e2e e2e_cp burn_in; do need "$c" && checks+=("$c"); done
   if [[ " ${checks[*]} " == *" burn_in "* ]]; then
     bp="$(scripts/burn-in.sh --plan "${paths[@]}")" || { echo "gate: scripts/burn-in.sh --plan gave no specs" >&2; exit 1; }
     GATE_BURN_IN_SPECS="$(sed -n 's/^specs=//p' <<<"$bp")" GATE_BURN_IN_REPEAT="$(sed -n 's/^repeat=//p' <<<"$bp")"

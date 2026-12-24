@@ -15,7 +15,7 @@ PT_ONE="cmd/lem/main.go internal/engine/x.go internal/engine/x_darwin.go interna
 cmd/lem-control/main.go internal/control/web/term.js internal/protocol/wire/schema.json internal/units/lem-engine.service internal/install/x.go
 internal/release/x.go go.mod protocol/x.json install.sh lem-release.pub README.md THIRD_PARTY_NOTICES.md LICENSE docs/protocol/messages.md docs/x.md
 web/dashboard/src/components/MachineView.tsx web/dashboard/src/runtime/x.ts web/dashboard/src/admin/App.tsx web/dashboard/src/test-utils.tsx
-web/dashboard/package.json web/tests-runtime/tests/specs/small.spec.ts web/tests-runtime/tests/lib/rt.ts web/tests-runtime/compose.yaml
+web/dashboard/src/lock/core.ts web/dashboard/faults/lock.json web/dashboard/package.json web/tests-runtime/tests/specs/small.spec.ts web/tests-runtime/tests/lib/rt.ts web/tests-runtime/compose.yaml
 e2e/tests/specs/x.spec.ts e2e/compose.yaml e2e/installer/cases.sh e2e/macos/x.sh deploy/bin/lem-green deploy/coturn/x deploy/pins.env
 docker/go.Dockerfile docker/release-test.Dockerfile scripts/release-build.sh scripts/check-docs.sh scripts/gate.sh .github/workflows/e2e.yml newdir/x"
 PT_TWO="internal/cp/adminweb/page.go web/dashboard/src/components/MachineView.tsx web/dashboard/src/components/sharing/ShareDialog.tsx
@@ -55,7 +55,7 @@ pt_jobs() { # a plan, tier, event, gate.yml, e2e.yml: what it runs, one a line
       e2e_cp) e2e_lanes "$5" "$2" "$3" "$full" | tr ' ' '\n' | sed 's/^/e2e /' ;;
       # The smoke lane's specs, or the six Chromium shards that deal out every spec.
       e2e) if [ "$2" = fast ]; then printf 'e2e chromium:%s/6 or smoke\n' 1 2 3 4 5 6; else echo smoke; fi ;;
-      go | harness | dashboard) echo "$k" ;;
+      go | harness | dashboard | lock_net) echo "$k" ;;
       go_full) printf 'go\nharness\n' ;;
     esac
   done <"$1"

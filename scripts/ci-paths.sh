@@ -30,7 +30,7 @@ export LC_ALL=C
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 
-KEYS="go go_race_cp harness dashboard runtime e2e e2e_cp risky runtime_full e2e_full go_full bundle installer macos macos_installer full"
+KEYS="go go_race_cp harness dashboard lock_net runtime e2e e2e_cp risky runtime_full e2e_full go_full bundle installer macos macos_installer full"
 
 TIER="${CI_TIER:-queue}"
 case "$TIER" in fast | queue) ;; *) echo "ci-paths: CI_TIER is '$TIER', not fast or queue" >&2; exit 2 ;; esac
@@ -117,6 +117,9 @@ QUARANTINE='^quarantine\.json$'
 # import of one from any other file. Keep in step with its TEST_ONLY.
 DASH_TEST_ONLY='^web/dashboard/src/(([^/]+/)*[^/]+\.test\.tsx?|test-[^/]+\.tsx?)$'
 
+# What Lock does in the page, and what holds it there: scripts/faults.sh and scripts/lock-same.sh.
+LOCK_NET='^(web/dashboard/(src/(lock|components/lock)/|src/test-(lock[^/]*|still)\.tsx?$|src/machine/link(\.test)?\.ts$|faults/|scripts/faults\.mjs$)|web/tests-runtime/tests/specs/lock-store\.spec\.ts$|protocol/vectors/lock-|internal/control/web/lem-protocol\.js$)'
+
 GO='^(e2e|web/tests-runtime)/.*\.go$|^(go\.(mod|sum)$|cmd/|internal/|protocol/|install\.sh$|lem-release\.pub$|scripts/|deploy/bin/|docker/go\.Dockerfile)'
 # The runtime and e2e suites' code too: only the dashboard check runs
 # check-rules, which refuses their import of a dashboard test.
@@ -160,7 +163,7 @@ SUITES="GO DASH RUNTIME E2E BUNDLE INSTALLER MACOS MACOS_INSTALLER"
 QUEUE_FULL_EXCEPT='^internal/cp/(adminweb|cptest|oidctest)/'
 CLASSES="ENGINE BROWSER CP CP_GO OWN_RUNTIME OWN_E2E OWN_GO OWN_BUNDLE OWN_INSTALLER OWN_MACOS OWN_MACOS_INSTALLER"
 
-for v in CI_SELF SCRIPTS_CLAIMED HARNESS_ONLY RETRY_SWITCH INERT QUARANTINE DASH_TEST_ONLY QUEUE_FULL QUEUE_FULL_EXCEPT $SUITES $CLASSES; do
+for v in CI_SELF SCRIPTS_CLAIMED HARNESS_ONLY RETRY_SWITCH INERT QUARANTINE DASH_TEST_ONLY LOCK_NET QUEUE_FULL QUEUE_FULL_EXCEPT $SUITES $CLASSES; do
   rc=0
   [[ "" =~ ${!v} ]] || rc=$?
   [ "$rc" -le 1 ] || { echo "ci-paths: $v is not a valid regex" >&2; exit 2; }
@@ -207,6 +210,7 @@ while IFS= read -r f; do
     continue
   fi
   if [[ $f =~ $INERT || $f =~ $QUARANTINE ]]; then continue; fi
+  if [[ $f =~ $LOCK_NET ]]; then hit[LOCK_NET]=1; fi
   if [[ $f =~ $DASH_TEST_ONLY ]]; then
     hit[DASH]=1
     continue
@@ -267,6 +271,7 @@ echo "go=$gate_go"
 echo "go_race_cp=$race_cp"
 echo "harness=$harness"
 echo "dashboard=$(tf h DASH)"
+echo "lock_net=$(tf h LOCK_NET)"
 echo "runtime=$(tf h RUNTIME)"
 echo "e2e=$smoke"
 echo "e2e_cp=$e2e_cp"

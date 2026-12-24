@@ -285,9 +285,9 @@ describe('other Changes', () => {
     const { b, machines } = await two('mch_1', 'mch_2');
     await b.hear();
     const [one, other] = machines;
-    one?.unlock();
+    await one?.unlock();
     expect(await b.hear()).toBeNull();
-    other?.unlock();
+    await other?.unlock();
     expect(await b.hear()).toBe('Lock turned off.');
     await b.press();
     expect(await b.hear()).toBeNull();

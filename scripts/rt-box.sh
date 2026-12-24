@@ -10,6 +10,9 @@
 #   scripts/rt-box.sh                                  # every spec a box can run
 #   scripts/rt-box.sh own-tab-shell -- --repeat-each 3 # after --, to Playwright
 #
+# RT_BOX_CONTEXT=<dir> builds the image from the copy of this checkout in there
+# (scripts/faults.sh puts a fault in one).
+#
 # A box is one container holding the resolver, fakes and runner that
 # compose.yaml spreads over four, on an --internal network. The boxes of a run
 # share one network: each is an interface of the machine's. Not the merge gate; CI runs runtime-e2e.sh.
@@ -120,7 +123,7 @@ started=$SECONDS
 lem_builder
 mapfile -t DEPS < <(lem_deps_contexts web/tests-runtime/images/Dockerfile)
 docker buildx build --builder "$LEM_BUILDER" --load --progress "${LEM_BAKE_PROGRESS:-quiet}" "${LABELS[@]}" "${DEPS[@]}" \
-  --iidfile "$IIDFILE" --target box --file web/tests-runtime/images/Dockerfile --tag "$IMAGE" . >/dev/null
+  --iidfile "$IIDFILE" --target box --file web/tests-runtime/images/Dockerfile --tag "$IMAGE" "${RT_BOX_CONTEXT:-.}" >/dev/null
 IMAGE_ID="$(cat "$IIDFILE")"
 rm -f "$IIDFILE"
 lem_after_build
