@@ -518,6 +518,7 @@ type Session struct {
 	Short bool
 	// Until when they can say that they do. Only a step-up sets it, and an answer clears it.
 	TrustUntil *time.Time
+	Untrusts   int64
 }
 
 func (d *DB) CreateSession(ctx context.Context, tokenHash []byte, s Session, e audit.Event) error {
@@ -535,14 +536,14 @@ func (d *DB) CreateSession(ctx context.Context, tokenHash []byte, s Session, e a
 }
 
 const sessionCols = `sid, user_id, auth_time, last_auth_at, created_at, last_seen_at, idle_expires_at,
-	absolute_expires_at, created_network, created_agent, issuer, short, trust_until`
+	absolute_expires_at, created_network, created_agent, issuer, short, trust_until, untrusts`
 
 func scanSession(row rowScanner) (Session, error) {
 	var s Session
 	var authTime, trust sql.NullInt64
 	var lastAuth, created, seen, idle, abs int64
 	err := row.Scan(&s.SID, &s.UserID, &authTime, &lastAuth, &created, &seen, &idle, &abs,
-		&s.CreatedNetwork, &s.CreatedAgent, &s.Issuer, &s.Short, &trust)
+		&s.CreatedNetwork, &s.CreatedAgent, &s.Issuer, &s.Short, &trust, &s.Untrusts)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, ErrNotFound
 	}
@@ -597,9 +598,8 @@ func (d *DB) TrustSession(ctx context.Context, tokenHash, newTokenHash []byte, n
 	return s, err
 }
 
-// UntrustSession makes the session short and ends its tabs, whose own addresses would open again
-// after the browser closed. One that changes nothing of the session is not recorded: nothing limits
-// how often it is asked.
+// UntrustSession makes the session short and ends its tabs, those still being opened included. One that
+// answers nothing is not recorded: nothing limits how often it is asked.
 func (d *DB) UntrustSession(ctx context.Context, tokenHash []byte, now time.Time, absolute time.Duration, e audit.Event) (Session, []TabSession, error) {
 	var s Session
 	var tabs []TabSession
@@ -615,13 +615,11 @@ func (d *DB) UntrustSession(ctx context.Context, tokenHash []byte, now time.Time
 		if err := endTabsOfSessions(ctx, tx, now, map[string]string{s.SID: TabSignedOut}); err != nil {
 			return err
 		}
-		if s.Short && s.TrustUntil == nil {
-			return nil
-		}
-		s, err = scanSession(tx.QueryRowContext(ctx, `UPDATE sessions SET short = 1, trust_until = NULL,
+		answers := !s.Short || s.TrustUntil != nil
+		s, err = scanSession(tx.QueryRowContext(ctx, `UPDATE sessions SET short = 1, trust_until = NULL, untrusts = untrusts + 1,
 			idle_expires_at = min(idle_expires_at, ?1), absolute_expires_at = min(absolute_expires_at, ?1)
 			WHERE sid = ?2 RETURNING `+sessionCols, unix(now.Add(absolute)), s.SID))
-		if err != nil {
+		if err != nil || !answers {
 			return err
 		}
 		e.SessionSID, e.ActorID = s.SID, s.UserID
