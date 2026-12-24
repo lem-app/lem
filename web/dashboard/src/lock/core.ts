@@ -21,8 +21,10 @@ import {
   holdsChange,
   kindOf,
   madeOn,
+  making,
   passkeysAt,
   passkeyViews,
+  saved,
 } from './changes';
 import { concat, LockError, same } from './codec';
 import { namesKeyId, newNamesKey, openNamesKey, sealLabel } from './label';
@@ -599,15 +601,24 @@ export class LockKeeper implements Lock {
     const s = this.seen.get(machineId);
     const where = this.where(machineId);
     const heard = this.trusted(machineId) ? s?.report.state : undefined;
-    const off = (m === undefined || m.at === 0 ? heard : m.state) === 'off';
+    const last = m === undefined || m.at === 0 ? heard : m.state;
+    const off = last === 'off';
     const placed = m === undefined ? 'unknown' : this.placed(m);
     return {
       stands: this.word(machineId, where, off),
       off,
+      on: last !== undefined && !off,
       behind: ['behind', 'joining', 'fork', 'unreadable', 'unwritable'].includes(placed),
+      stuck: ['fork', 'unreadable', 'unwritable'].includes(placed) || this.balks(machineId, placed),
       other: where === 'other',
       ...(s !== undefined && this.believed(machineId) ? s.told : sharesIn(undefined)),
     };
+  }
+
+  // It was handed what it lacks and did not take it. A gap is only asked for again.
+  private balks(machineId: string, placed: Where): boolean {
+    const no = this.believed(machineId) ? this.seen.get(machineId)?.report.refused : undefined;
+    return ['behind', 'joining'].includes(placed) && no !== undefined && no !== 'gap';
   }
 
   private word(machineId: string, where: Where, off: boolean): Standing {
@@ -1158,10 +1169,10 @@ export class LockKeeper implements Lock {
     const outcome = await attempt(async () => {
       if (target !== undefined) {
         const joined = await join(target, who, from, k.touch, this.unsaid);
-        await this.turn(() => this.adopt(joined.chain, { ...mine, pass: joined.pass }, over));
+        await saved(() => this.turn(() => this.adopt(joined.chain, { ...mine, pass: joined.pass }, over)));
       } else if (chain !== null) {
         const pass = await newPass(chain, who, from, k.touch);
-        await this.turn(() => this.keepLive({ ...mine, pass }));
+        await saved(() => this.turn(() => this.keepLive({ ...mine, pass })));
       }
     });
     if (outcome === 'done') {
@@ -1295,7 +1306,7 @@ export class LockKeeper implements Lock {
     if (this.begun === null) {
       const lock = await newLock();
       const { lockId } = lock;
-      const outcome = await attempt(async () => {
+      const outcome = await making(async () => {
         const made = await k.create(createOptions({ rpId, lockId, name, existing: [] }));
         this.begun = { lock, passkey: createdPasskey(made, this.now()), namesKey: newNamesKey() };
       });
@@ -1337,12 +1348,14 @@ export class LockKeeper implements Lock {
       const genesis = await lock.genesis(encodeFirst(state));
       const chain = await loadChain(lockId, { first: signed, genesis, changes: [] });
       await verifyPass(chain.state, signed, this.now());
-      await this.names.keep(id, namesKey);
-      await this.turn(async () => {
-        await this.renote((n) => withOwn(n, b64(headOf(chain))));
-        first = await this.adopt(chain, { ...mine, pass: signed }, over);
-        if (!first) return;
-        await this.judgeAll();
+      await saved(async () => {
+        await this.names.keep(id, namesKey);
+        await this.turn(async () => {
+          await this.renote((n) => withOwn(n, b64(headOf(chain))));
+          first = await this.adopt(chain, { ...mine, pass: signed }, over);
+          if (!first) return;
+          await this.judgeAll();
+        });
       });
     });
     if (outcome !== 'done') return outcome;
@@ -1456,20 +1469,22 @@ export class LockKeeper implements Lock {
       const edit = await editOf(chain.state, c, namesKey);
       made = await newChange(chain, edit, who, this.now() - BACK_S, k.touch);
       const next = headOf(await extend<Chain>(chain, [made]));
-      await this.turn(async () => {
-        this.stillIn();
-        await this.renote((n) => withOwn(n, b64(next)));
-        // Before it goes anywhere: after a reload the same bytes have to be sent again.
-        if (begins && edit.namesKeyId !== undefined && namesKey !== null)
-          await this.names.keep(edit.namesKeyId, namesKey);
-        const on = { lockId: chain.state.lockId, changes: chain.changes };
-        kept = await this.d.store.keepPending(this.d.accountId, made, on);
-        if (kept !== 'kept') return this.load();
-        this.pending = made;
-        if (begins && edit.namesKeyId !== undefined) await this.beginNames(edit.namesKeyId, listed);
-        if (this.me === null && hasPass(made)) await this.keepMe({ ...mine, pass: made });
-        await this.refresh();
-      });
+      await saved(() =>
+        this.turn(async () => {
+          this.stillIn();
+          await this.renote((n) => withOwn(n, b64(next)));
+          // Before it goes anywhere: after a reload the same bytes have to be sent again.
+          if (begins && edit.namesKeyId !== undefined && namesKey !== null)
+            await this.names.keep(edit.namesKeyId, namesKey);
+          const on = { lockId: chain.state.lockId, changes: chain.changes };
+          kept = await this.d.store.keepPending(this.d.accountId, made, on);
+          if (kept !== 'kept') return this.load();
+          this.pending = made;
+          if (begins && edit.namesKeyId !== undefined) await this.beginNames(edit.namesKeyId, listed);
+          if (this.me === null && hasPass(made)) await this.keepMe({ ...mine, pass: made });
+          await this.refresh();
+        }),
+      );
     });
     if (outcome !== 'done') return outcome;
     if (kept === 'other') return 'pending';

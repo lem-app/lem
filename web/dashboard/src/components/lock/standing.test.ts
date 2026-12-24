@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { LockView, MachineView } from '@/lock/keeper';
 import { ALPHA, at, BETA, known } from '@/test-lock-screens';
 import { passkeyName } from './passkey-name';
-import { lockRows, lockTitle, offTitle } from './standing';
+import { lockRows, lockTitle, offTitle, standingText } from './standing';
 
 describe('The heading', () => {
   const rows = (v: Pick<LockView, 'machines'>, m = [ALPHA, BETA]) => lockRows(v, m);
@@ -15,6 +15,11 @@ describe('The heading', () => {
     expect(lockTitle(both(at('locked')))).toBe('Lock is on');
     expect(lockTitle(both(at('unlocked')))).toBe('Locked on 1 of 2 machines');
     expect(lockTitle(both(at('offline')))).toBe('Locked on 1 of 2 machines');
+    expect(lockTitle(both(at('offline', { on: true }))), 'only silent').toBe('Lock is on');
+    expect(lockTitle(both(at('locked', { stuck: true })))).toBe('Locked on 1 of 2 machines');
+    expect(
+      lockTitle(rows(known({ m_a: at('offline', { on: true }), m_b: at('offline', { on: true }) }))),
+    ).toBe('Lock is on');
     expect(lockTitle([])).toBe('Locked on 0 of 0 machines');
     const off = (m_b: MachineView) => offTitle(rows(known({ m_a: at('unlocked'), m_b })));
     expect(off(at('unlocked', { off: false })), 'too old for Lock').toBe('Lock is off');
@@ -32,6 +37,14 @@ describe('The heading', () => {
     expect(lockTitle(rows(known({ m_a: at('locked') }), [ALPHA, { ...BETA, status: 'revoked' }]))).toBe(
       'Lock is on',
     );
+  });
+
+  it('calls a machine Locked only where it goes by the lock this browser has', () => {
+    const says = (m_a: MachineView) => rows(known({ m_a })).map(standingText)[0];
+    expect(says(at('locked'))).toBe('Locked');
+    expect(says(at('locked', { behind: true }))).toBe('Waiting for a change');
+    expect(says(at('locked', { behind: true, stuck: true }))).toBe('Cannot use your lock');
+    expect(says(at('offline', { on: true, behind: true, stuck: true }))).toBe('Offline');
   });
 
   it('cleans and caps a name', () => {

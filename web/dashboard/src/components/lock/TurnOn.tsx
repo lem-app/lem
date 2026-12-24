@@ -27,7 +27,17 @@ import { KeepShares, useKeepShares } from './KeepShares';
 import { Names } from './Names';
 import { passkeyName } from './passkey-name';
 import { canBeCalled, PasskeyNameField } from './PasskeyName';
-import { isOn, lockRows, lockTitle, rowName, untold, UNTOLD, type LockRow } from './standing';
+import {
+  isLocked,
+  isOn,
+  lockRows,
+  lockTitle,
+  rowName,
+  standingText,
+  untold,
+  UNTOLD,
+  type LockRow,
+} from './standing';
 import { UnlockCard } from './UnlockCard';
 
 export function TurnOn() {
@@ -160,7 +170,7 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
         if (untold(view)) return [UNTOLD, STOP_TEXT[view.unread]];
         return [
           lockTitle(rows),
-          rows.every(isOn)
+          rows.every(isLocked)
             ? "Your machines open only with your passkey. People you share with don't need one."
             : 'A machine that is not locked still opens for any browser signed in to your account, and what is open there stays open.',
         ];
@@ -353,7 +363,7 @@ function Row({ row, asked }: { row: LockRow; asked: boolean }) {
       <span className="flex items-center gap-2 text-xs text-muted-foreground">
         {isOn(row) && <LockIcon className="size-3.5" aria-hidden="true" />}
         {/* While it is being handed the lock, its last word is about to change. */}
-        {(!asked || isOn(row)) && STANDING_TEXT[row.stands]}
+        {(!asked || isOn(row)) && standingText(row)}
         {!asked && row.stands === 'unlocked' && (
           <Button size="xs" variant="outline" disabled={busy} onClick={again} aria-label={`Lock ${row.name}`}>
             Lock

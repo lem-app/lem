@@ -67,10 +67,10 @@ export function LockSection() {
     <SettingsSection
       title={open ? lockTitle(rows) : 'Lock'}
       underPageTitle={!open}
-      description={off ? WHAT : undefined}
+      description={off && view.offered ? WHAT : undefined}
       action={open && <TurnOff />}
     >
-      {!off && <UnlockHere className="self-center" />}
+      <UnlockHere className="self-center" />
       {view.offered && (off || (!open && view.mayRetire)) && (
         <div>
           <TurnOn />

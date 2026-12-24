@@ -46,7 +46,7 @@ import {
   type Person,
   type Res,
 } from '../lib/lem.ts';
-import { addMachines, lockOf, lockStatus, lockOffAt } from '../lib/lock.ts';
+import { addMachines, damageLock, lockOf, lockStatus, lockOffAt } from '../lib/lock.ts';
 import { Device, holdTouch, ignoreNames, keepSilent, presses, type Credential } from '../lib/passkeys.ts';
 import { picture } from '../lib/pictures.ts';
 import { hookContext } from '../lib/term-hook.ts';
@@ -368,6 +368,33 @@ test.describe('the screens', () => {
     await openFromMachine(other.page, unnamed(late));
     await atB.refused();
     atB.letNobodyIn();
+
+    await damageLock('b');
+    await openSettings(me.page, 'Lock');
+    await expect(lockRow(me.page, 'b')).toContainText('Cannot use your lock.', { timeout: 90_000 });
+    await picture(me.page, 'settings-stuck', { tall: true });
+    expect((await lockOffAt('b')).code).toBe(0);
+
+    // The last day of the pass, by this browser's clock alone.
+    const later = Date.now() + 29.5 * 24 * 60 * 60 * 1000;
+    await me.page.clock.install({ time: later });
+    await me.page.reload();
+    await me.device.refuse();
+    const row = me.page.getByTestId('pass-ending');
+    for (const page of ['/', '/workspace'] as const) {
+      await go(me.page, page);
+      await expect(row).toBeVisible({ timeout: 30_000 });
+      await picture(me.page, page === '/' ? 'ending-home' : 'ending-workspace');
+    }
+    await workspace(me.page).getByTestId('pane-name').click();
+    await me.page.getByRole('menuitem', { name: 'Full screen' }).click();
+    await expect(row).toBeVisible();
+    // Chromium resizes no window that is full screen, and the pictures below are of several widths.
+    await me.page.evaluate(() => document.exitFullscreen());
+    await row.getByRole('button', { name: 'Use passkey' }).click();
+    const failed = me.page.getByRole('dialog', { name: 'Unlock your machines' });
+    await expect(failed.getByRole('alert')).toHaveText('No passkey was used.', { timeout: 30_000 });
+    await picture(me.page, 'ending-failed');
   });
 
   test('turned on, off and on again within the limit of requests: a terminal created at once opens', async ({
@@ -514,8 +541,16 @@ test.describe('the screens', () => {
     const dialog = me.page.getByRole('dialog', { name: 'Turn off Lock?' });
     await expect(dialog).toBeVisible();
     await picture(me.page, 'turn-off');
+    await ask('stop b-engine');
     await dialog.getByRole('button', { name: 'Turn off Lock' }).click();
-    for (const m of ['a', 'b', 'c'] as const) await locks(m, 'off');
+    for (const m of ['a', 'c'] as const) await locks(m, 'off');
+    await me.page.getByRole('dialog').getByRole('button', { name: 'Done' }).click({ timeout: 60_000 });
+    await expect(lockRow(me.page, 'b')).toContainText('Locked until it is back online', { timeout: 60_000 });
+    await expect(lockRow(me.page, 'a')).toHaveCount(0);
+    await picture(me.page, 'settings-off-one-away', { tall: true });
+    await ask('start b-engine');
+    await locks('b', 'off');
+    await expect(lockRow(me.page, 'b')).toHaveCount(0, { timeout: 90_000 });
     const other = await seat();
     await open(other.page, t);
     await expect((await resourceFrame(other.page, t)).locator('.lem-test-rows')).toContainText(word, {
@@ -1301,7 +1336,13 @@ test.describe('every passkey lost', () => {
     });
     expect(await lockOf('b')).toBe('on');
     expect(await lockOf('c')).toBe('on');
+    await go(next.page, '/');
+    await unlockFails(next.page);
+    await wayBack.click();
     for (const m of ['b', 'c'] as const) expect((await lockOffAt(m)).code).toBe(0);
+    await expect(next.page.getByTestId('may-turn-on')).toHaveText('You can turn on Lock again now.', { timeout: 60_000 });
+    await picture(next.page, 'all-lost-over');
+    await next.page.getByRole('button', { name: 'Back', exact: true }).click();
 
     await turnOn(next);
     for (const m of ['a', 'b', 'c'] as const) await locks(m, 'on');

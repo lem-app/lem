@@ -37,6 +37,24 @@ describe('The unlock card', () => {
     expect(done).toHaveBeenCalledTimes(1);
   });
 
+  it('tells a screen reader that it came, and takes no focus', async () => {
+    const lock = fakeLock({ state: 'locked' });
+    showLocked(<UnlockCard />, lock);
+    expect(screen.getAllByRole('status').map((r) => r.textContent)).toContain('Unlock your machines');
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('takes the focus back from the way back for lost passkeys', async () => {
+    const lock = fakeLock({ state: 'locked' });
+    lock.answer('unlock', async () => 'declined');
+    showLocked(<UnlockCard />, lock);
+    await press('Use passkey');
+    act(() => button('I lost my passkeys').click());
+    expect(document.activeElement?.textContent).toBe('Every passkey lost');
+    act(() => button('Back').click());
+    expect(document.activeElement).toBe(button('Use passkey'));
+  });
+
   it('takes no press begun before it was on screen', async () => {
     const lock = fakeLock({ state: 'locked' });
     showLocked(<UnlockCard />, lock);
@@ -70,6 +88,7 @@ describe('The unlock card', () => {
     ['other-passkey', 'That passkey is for a different lock. Try again.'],
     ['removed', 'That passkey was removed from Lock. Choose a different one.'],
     ['unsupported', 'This browser cannot use passkeys. Open Lem in another browser.'],
+    ['no-screen-lock', 'This device needs a screen lock or PIN first. Set one, then try again.'],
     ['no-machine', 'Your machines are offline. One of them has to be online.'],
   ] as const)('%s: says so, opens nothing, and takes another press', async (out, words) => {
     const lock = fakeLock({ state: 'locked' });

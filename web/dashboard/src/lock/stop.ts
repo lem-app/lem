@@ -25,10 +25,14 @@ export type Stop =
   // The control plane takes no more requests for now. It says nothing of the machine.
   | 'busy'
   | 'refused'
+  // A tab of its own whose pass has ended, by what it was given itself.
+  | 'over'
   // This browser knows a lock and cannot read what it kept of it. That is never "no lock".
   | 'storage'
   // It cannot, as a later release wrote it. The page that is open may be the older one.
-  | 'newer';
+  | 'newer'
+  // The passkey did its part, and what came of it could not be written here.
+  | 'unsaved';
 
 // The stops that a press in a card of the dashboard's own can end.
 export type CardStop = Extract<Stop, 'unlock' | 'account'>;
@@ -39,7 +43,8 @@ export const cardStop = ({ lock }: { lock?: Stop }): CardStop | null =>
 export const STOP_TEXT: Record<Stop, string> = {
   unlock: 'Use your passkey first.',
   identity: "This machine's identity doesn't match.",
-  stuck: 'This machine cannot use your lock. Run lem lock off in a terminal on it.',
+  stuck:
+    'This machine cannot use your lock. Run lem lock off in a terminal on it, then remove it and add it again.',
   account: 'This browser is set up for a different Lem account.',
   clock: "This machine's clock and this browser's disagree. Set the right time on both, then try again.",
   ended: 'Lock was turned off at this machine. To lock it again, remove it and add it again.',
@@ -47,8 +52,10 @@ export const STOP_TEXT: Record<Stop, string> = {
   silent: 'No answer from the machine.',
   busy: 'Too many requests at once. Try again in a moment.',
   refused: 'The machine refused.',
+  over: "This tab's access has ended.",
   storage: 'This browser cannot read its Lock data. Reload the page, then try again.',
   newer: "This browser's Lock data is from a newer Lem. Reload the page.",
+  unsaved: 'Your passkey worked, but this browser could not save that. Reload the page, then try again.',
 };
 
 export class LockStop extends Error {

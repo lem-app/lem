@@ -33,6 +33,31 @@ const more = async (name: string) => {
 };
 
 describe('machines and Lock', () => {
+  it('says in the words of the pane what to do with a machine that cannot use the lock', async () => {
+    await draw({ m_a: at('locked', { behind: true, stuck: true }), m_b: at('locked', { behind: true }) });
+    expect(row('alpha').textContent).toBe(
+      'alphaThis machine cannot use your lock. Run lem lock off in a terminal on it, then remove it and add it again.',
+    );
+    expect(row('beta').textContent).toBe('betaWaiting for a change');
+  });
+
+  it('sends a stuck machine back under the lock only where another machine has it', async () => {
+    await draw({ m_a: at('locked', { stuck: true }), m_b: at('unlocked') }, { kept: 'known' });
+    expect(row('alpha').textContent).toBe(
+      'alphaThis machine cannot use your lock. Run lem lock off in a terminal on it, then turn on Lock again.',
+    );
+  });
+
+  it('with Lock off it keeps the machines that were away and are locked still', async () => {
+    const m = { m_a: at('unlocked'), m_b: at('offline', { on: true, behind: true }) };
+    const lock = await draw(m, { state: 'off' });
+    expect(screen.getAllByRole('listitem').map((l) => l.textContent)).toEqual([
+      'betaLocked until it is back online',
+    ]);
+    act(() => lock.show(known({ m_a: at('unlocked'), m_b: at('unlocked') })));
+    expect(screen.queryByRole('list')).toBeNull();
+  });
+
   it('with Lock off there is nothing', async () => {
     await draw({ m_a: at('unlocked', { off: true }) }, { state: 'off' });
     expect(screen.queryByRole('list')).toBeNull();

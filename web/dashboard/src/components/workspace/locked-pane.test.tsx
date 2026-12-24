@@ -57,6 +57,15 @@ const stop = (tab: Tab | undefined, lock: Stop) =>
   act(() => fake(tab).set({ status: 'failed', path: null, detail: 'raw', lock }));
 const frameBox = (id: string) => screen.getByTestId(`slot-${id}`).querySelector('iframe')?.parentElement;
 
+it('a pane in full screen warns too of a pass about to end', async () => {
+  const { ws, lock, tabs } = await setup('open');
+  act(() => lock.show({ checked: true, until: Math.floor(Date.now() / 1000) + 3600 }));
+  // Else the shell around it does.
+  expect(screen.queryByTestId('pass-ending')).toBeNull();
+  act(() => ws.maximize(tabs[0]?.id ?? ''));
+  expect(screen.getByTestId('pass-ending').textContent).toContain('Passkey due by');
+});
+
 describe('A pane that Lock kept from connecting', () => {
   it('has the card, with its frame put away and nothing of it to press', async () => {
     const { tabs, lock } = await setup('locked');

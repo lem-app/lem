@@ -27,13 +27,15 @@ export interface SettingsPageEntry {
 }
 
 // A browser that knows a lock keeps the way to unlock it, or to turn it off, where Lock is not offered.
+// One machine that is still locked is told of there too.
 export function lockShown(view: LockView): boolean {
   return (
     view.offered ||
     view.account ||
     view.state !== 'off' ||
     view.kept === 'loading' ||
-    view.kept === 'unreadable'
+    view.kept === 'unreadable' ||
+    [...view.machines.values()].some((m) => m.on)
   );
 }
 
