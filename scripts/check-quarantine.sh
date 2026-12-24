@@ -17,7 +17,8 @@
 #
 # A test that comes untagged from a file off the may list is refused by its
 # title. One renamed as it moves is a new test to this check: the review of its
-# entry is what stands there.
+# entry is what stands there. So does it for a hostile host (evil.test,
+# evil.example) that is split over strings or built by a regular expression.
 
 set -euo pipefail
 shopt -s inherit_errexit
@@ -92,7 +93,8 @@ git show "$base:$LIST" >"$SCRATCH/base.json" 2>/dev/null || echo '[]' >"$SCRATCH
 
 # The tests and describes of a spec, a line each: test or describe, 1 where it
 # or one around it is tagged @security, and the titles from the outermost in. A
-# title built by code has no text to be found by.
+# title built by code has no text to be found by. Then what stands in its code:
+# host, 1 where a tag covers it, and the line; import, and the helper's path.
 read -r -d '' SPEC_AWK <<'AWK' || true
 /^[ \t]*$/ { next }
 {
@@ -117,12 +119,19 @@ read -r -d '' SPEC_AWK <<'AWK' || true
       print ($0 ~ /test\.describe/ ? "describe" : "test") "\t" sec[sp] "\t" path[sp]
     }
   }
-  code = $0; gsub(/\/[*]([^*]|[*]+[^*\/])*[*]+\//, "", code); sub(/^[ \t]*[*]([ \t].*)?$/, "", code); sub(/(^|[ \t])\/(\/|[*]+)([ \t].*)?$/, "", code)
+  code = $0
+  if (within && code !~ /^[ \t]*[*]/) { if (index(code, "*/")) within = 0 }
+  else while (within || sub(/^[ \t]*\/[*]/, "", code)) {
+    end = index(code, "*/"); within = !end; code = end ? substr(code, end + 2) : ""
+    if (within) break
+  }
+  if (code ~ /^[ \t]*\/\//) code = ""
   if (code ~ /['"`]@security['"`]/ && !tag) print "error\t0\t" NR ": @security counts only as test('title', { tag: '@security' }, ... or test.describe('title', { tag: '@security' }, ... on one line. Write it so"
-  if (code ~ /evil\.test/ && !(sp > 0 && sec[sp])) print "error\t0\t" NR ": it names evil.test outside any test or describe tagged { tag: '@security' }. Tag it, or take the file off " MAY
+  if (code ~ /evil\.(test|example)/) print "host\t" (sp > 0 && sec[sp]) + 0 "\t" NR
+  while (match(code, /['"`][.][^'"`]*\/lib\/[^'"`]+['"`]/)) { print "import\t0\t" substr(code, RSTART + 1, RLENGTH - 2); code = substr(code, RSTART + RLENGTH) }
 }
 AWK
-spec_tests() { awk -v MAY="$MAY" "$SPEC_AWK"; }
+spec_tests() { awk "$SPEC_AWK"; }
 
 # The tests under @security of a spec, and those the may list has under a file.
 guards() { spec_tests | awk -F'\t' '$1 == "test" && $2 == 1 { gsub("\001", "<built by code>", $3); print $3 }' | sort; }
@@ -164,7 +173,17 @@ while IFS= read -r m; do
       done < <(comm -23 "$SCRATCH/pinned" "$SCRATCH/guards")
       while IFS= read -r t; do
         no "$m › $t: it is tagged @security and $MAY does not say so. Add the line \"  › $t\" under $m"
-      done < <(comm -13 "$SCRATCH/pinned" "$SCRATCH/guards") ;;
+      done < <(comm -13 "$SCRATCH/pinned" "$SCRATCH/guards")
+      while IFS=$'\t' read -r _ _ n; do
+        no "$m:$n: it names a hostile host (evil.test, evil.example) outside any test or describe tagged { tag: '@security' }. Tag it, or take the file off $MAY"
+      done < <(spec_tests <"$SPECS/$m" | grep "^host"$'\t'0 || true)
+      while IFS= read -r lib; do
+        if [ ! -f "$SPECS/$lib" ]; then
+          no "$m: it imports $lib, which is not there to be read for a hostile host. Name the file, its ending too"
+        elif spec_tests <"$SPECS/$lib" | grep '^host' >/dev/null; then
+          no "$m: it imports $lib, which names a hostile host (evil.test, evil.example), and a test that goes there guards security. Take $m off $MAY, or keep what it needs in a helper that names none"
+        fi
+      done < <(spec_tests <"$SPECS/$m" | awk -F'\t' '$1 == "import" { print $3 }' | sort -u) ;;
     '  › '*) ;;
     *) [ -f "$SECTIONS/$m.sh" ] || no "$MAY names $m, which is no section in $SECTIONS: take the line out" ;;
   esac

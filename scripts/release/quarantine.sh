@@ -55,12 +55,12 @@ release_quarantine_check() {
   if ! grep -xF "$sha" <<<"$chain" >/dev/null; then here="$(jq -c 'map(.cause = "unknown")' <<<"${here:-[]}")" || return 1; fi
   since="$(git log --first-parent --reverse --format=%H "$sha..$RELEASE_MAIN" -- :/quarantine.json)" || { echo "quarantine: cannot read main's history: refusing" >&2; return 1; }
   for c in $since; do
-    list="$(release_quarantine_list "$c")" || { echo "quarantine: cannot read main's quarantine.json at $c: refusing" >&2; return 1; }
+    list="$(release_quarantine_list "$c")" || { echo "quarantine: cannot read main's quarantine.json at $c: refusing. It stays in main's history: a candidate cut from a later commit of main clears this" >&2; return 1; }
     here+=$'\n'"${list:-[]}"
   done
-  left="$(jq -rs --arg sha "$sha" 'reduce .[] as $list ({on: {}, left: []};
+  left="$(jq -rs --arg sha "$sha" --arg tag "$tag" 'reduce .[] as $list ({on: {}, left: []};
       INDEX($list[]; .id) as $now | .left += [.on[] | select($now[.id] == null)] | .on = $now)
-    | [.left[] | select(.cause != "test") | "\(.id) (#\(.issue)): it left main'"'"'s list with the cause \(.cause // "unknown"), and what was mended on main is not in \($sha): cut a new candidate from a later commit of main"]
+    | [.left[] | select(.cause != "test") | "\(.id) (#\(.issue)): it left main'"'"'s list with the cause \(.cause // "unknown"), and what was mended on main is not in \($sha): cut a new candidate from a later commit of main, and as \($tag) cannot move once it is pushed, a tag that is out already needs the next version"]
     | unique[]' <<<"$here"$'\n'"$main")" || { echo "quarantine: cannot read main's quarantine.json: refusing" >&2; return 1; }
   [ -z "$left" ] || bad+="${bad:+$'\n'}$left"
 

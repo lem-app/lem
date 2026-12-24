@@ -64,6 +64,8 @@ for (const n of [1, 2]) {
 }
 TS
   echo "test('$QT', async () => {});" >"$Q/work/web/tests-runtime/tests/specs/own-tab-shell-lock.spec.ts"
+  mkdir "$Q/work/web/tests-runtime/tests/lib"
+  echo "export { test } from '@playwright/test';" >"$Q/work/web/tests-runtime/tests/lib/fixtures.ts"
   qg remote add origin "$Q/origin.git"
   qg add -A && qg commit -qm base && qg push -q origin main && qg switch -qc change
   SHA_M="$(/usr/bin/git -C "$Q/work" rev-parse main)"
@@ -131,18 +133,39 @@ qlist "$(qe "runtime › chromium › pane-pacing.spec.ts › the cover › take
 q_no "a test in a describe tagged @security" "it is tagged @security: security tests keep blocking" "s/^    1) no .*@security.*/    1) ;;/"
 qlist
 Q_SPEC="$Q/work/web/tests-runtime/tests/specs/pane-pacing.spec.ts" Q_MAY="$Q/work/scripts/quarantine-may.txt"
+Q_HOST='s/^ *no "$m:$n: it names a hostile host.*/        :/' Q_LIB="$Q/work/web/tests-runtime/tests/lib"
 echo "test('a link to evil.test', async () => {});" >>"$Q_SPEC"
-q_no "a test on the may list with evil.test in its title and no tag" "it names evil.test outside any test" '/it names evil.test outside/d'
-qg checkout -- web
-sed -i "s/goto('\/')/goto('https:\/\/evil.test\/')/" "$Q_SPEC"
-q_no "a test on the may list that goes to evil.test in its body and has no tag" "pane-pacing.spec.ts:4: it names evil.test outside any test" '/it names evil.test outside/d'
-sed -i "s/  await page.goto('https:/  \/* first *\/ await page.goto('https:/" "$Q_SPEC"
-check "quarantine refuses: the same, behind a comment on its line" eval '! qc && grep -qF "pane-pacing.spec.ts:4: it names evil.test" "$Q/out"'
+q_no "a test on the may list with evil.test in its title and no tag" "it names a hostile host (evil.test, evil.example) outside any test" "$Q_HOST"
+q_body() { # LINE: the untagged test's one line, on line 4 of its file
+  qg checkout -- web && Q_LINE="$1" perl -pi -e '$_ = "$ENV{Q_LINE}\n" if $. == 4' "$Q_SPEC"
+}
+while IFS= read -r l; do
+  q_body "$l"
+  q_no "no tag, and in its body: $l" "pane-pacing.spec.ts:4: it names a hostile host" "$Q_HOST"
+done <<'LINES'
+  await page.goto('https://evil.test/');
+  await page.goto('https://evil.example/');
+  /* first */ await page.goto('https://evil.test/');
+  await page.route('**/*.evil.test/*/x', go);
+  await page.goto( 'a // evil.test');
+    * f('evil.test');
+LINES
+q_body "  await visitHostile(page);"
+printf '%s\n' "/* A page that" " * goes there. */" "export const EVIL = 'https://evil.example/';" >"$Q_LIB/hostile.ts"
+for l in "import { visitHostile } from '../lib/hostile.ts';" "import { EVIL } from \"../lib/hostile.ts\";" "const { EVIL } = await import('../lib/hostile.ts');"; do
+  q_body "  await page.goto(EVIL);" && sed -i "1i $l" "$Q_SPEC"
+  q_no "a file on the may list with: $l" "pane-pacing.spec.ts: it imports ../lib/hostile.ts, which names a hostile host" 's/^ *no "$m: it imports $lib, which names.*/        :/'
+done
+printf '%s\n' "// Not evil.test." "/* evil.example" " * evil.test" " */" "export const EVIL = '/';" >"$Q_LIB/hostile.ts"
+q_ok "a helper that names such a host in a comment alone"
+rm "$Q_LIB/hostile.ts"
+check "quarantine refuses: a helper that is not there to be read" eval '! qc && grep -qF "it imports ../lib/hostile.ts, which is not there" "$Q/out"'
 qg checkout -- web
 sed -i "1i // The page is not hostile here, nor evil.test, and no '@security' is read in a comment." "$Q_SPEC"
-sed -i "s/goto('\/');/goto('\/'); \/\/ hostile, as evil.test is/; 5i \  \/* evil.test *\/\n  \/** evil.test\n   * evil.test\n   *\/" "$Q_SPEC"
+sed -i "s/goto('\/');/goto('\/'); \/\/ hostile/; 5i \  \/* evil.test *\/\n  \/** evil.test\n   * evil.test\n   *\/" "$Q_SPEC"
 q_ok "no word in a comment stops a change"
-qg checkout -- web && sed -i "s/, { tag: '@security' }, async/, { tag: ['@security'] }, async/; s/evil/good/" "$Q_SPEC"
+qg checkout -- web
+sed -i "s/, { tag: '@security' }, async/, { tag: ['@security'] }, async/; s/evil/good/" "$Q_SPEC"
 sed -i '/a share is gone/d' "$Q_MAY"
 q_no "the tag written so that it is not read" "@security counts only as" '/@security counts only as/d'
 qg checkout -- web scripts

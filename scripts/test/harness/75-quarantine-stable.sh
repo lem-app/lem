@@ -79,7 +79,7 @@ qs_no "quarantined after the candidate, the product at fault" "$QS_ID (#900): it
 for c in product unknown; do
   qs_main '[]' "$(qs_e "$c")" '[]'
   qs_no "quarantined after the candidate with the cause $c, and off again" "it left main's list with the cause $c" "$QS_SINCE"
-  check "stable tag refused: and it says to $QS_CUT, cause $c" eval '! qs && grep -qF "$QS_CUT" "$QS/out"'
+  check "stable tag refused: and it says to $QS_CUT, cause $c" eval '! qs && grep -qF "$QS_CUT, and as v0.3.0 cannot move once it is pushed, a tag that is out already needs the next version" "$QS/out"'
 done
 qs_main "$(qs_e product)" '[]'
 qs_no "on the candidate's list, and mended on main" "it left main's list with the cause product" "$QS_LAST"
@@ -113,7 +113,9 @@ check "stable tag refused: a commit this clone does not have" eval '! qs && grep
 qs_main '[]' '{'
 check "stable tag refused: main's list is not one" eval '! qs && grep -qF "cannot read main'"'"'s quarantine.json" "$QS/out"'
 qs_main "$(qs_e test)" '{' '[]'
-check "stable tag refused: a list in main's history is not one" eval '! qs && grep -qF "cannot read main'"'"'s quarantine.json at " "$QS/out"'
+check "stable tag refused: a list in main's history is not one" eval '! qs && grep -qF "a candidate cut from a later commit of main clears this" "$QS/out"'
+qs_put '[]' && QS_SHA="$(qs_g rev-parse HEAD)"
+check "stable tag: and a candidate from after it goes" qs
 qs_main '[]' -
 check "stable tag refused: main has no list" eval '! qs && grep -qF "cannot read main'"'"'s quarantine.json" "$QS/out"'
 qs_main - '[]'
