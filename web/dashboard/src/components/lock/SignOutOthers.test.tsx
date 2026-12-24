@@ -35,6 +35,7 @@ async function open(
   after: Partial<LockView> = {},
   logout = async () => {},
   me: () => Promise<MeResponse | null> = async () => recent(true),
+  close = () => {},
 ) {
   const lock = fakeLock({ state: 'open', ...known({ m_a: at('locked'), m_b: at('locked') }) });
   const order: string[] = [];
@@ -47,7 +48,7 @@ async function open(
     order.push('logout');
     await logout();
   });
-  renderSignedIn(<SignOutOthersDialog close={() => {}} onEnded={() => {}} />, {
+  renderSignedIn(<SignOutOthersDialog close={close} onEnded={() => {}} />, {
     api: {
       machines: async () => ({ machines: [ALPHA, BETA] }),
       resources: async (id: string) => list(id, []),
@@ -189,4 +190,24 @@ it('the control plane fails its part: said, and tried again without another touc
   await flush();
   expect(order).toEqual(['{"signOut":true}', 'logout', 'logout']);
   expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('not left while the sign-ins are still ending, so a failure is always seen', async () => {
+  let fail = () => {};
+  const close = vi.fn();
+  const running = () => new Promise<void>((_, no) => (fail = () => no(new Error('500'))));
+  await open('done', {}, running, undefined, close);
+  await press('Sign out others');
+  await flush();
+  expect(document.body.textContent).toContain('Ending their sign-ins…');
+  await act(async () => button('Done').click());
+  fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+  expect(close).not.toHaveBeenCalled();
+  await act(async () => fail());
+  await flush();
+  expect(screen.getByRole('alert').textContent).toMatch(/still signed in/);
+  fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+  expect(close).toHaveBeenCalledTimes(1);
+  await act(async () => button('Done').click());
+  expect(close).toHaveBeenCalledTimes(2);
 });

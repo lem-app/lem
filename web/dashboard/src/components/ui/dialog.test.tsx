@@ -60,6 +60,20 @@ describe('Dialog', () => {
     expect(dialogEl().open).toBe(false);
   });
 
+  it('closed by the browser itself: shown again if the caller keeps it open, gone if not', () => {
+    const shut = () => {
+      dialogEl().removeAttribute('open');
+      fireEvent(dialogEl(), new Event('close'));
+    };
+    const { rerender } = render(<Dialog open onOpenChange={() => {}} />);
+    shut();
+    expect(dialogEl().open).toBe(true);
+    rerender(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open it' }));
+    shut();
+    expect(dialogEl().open).toBe(false);
+  });
+
   it('the close button and a click on the backdrop close it; a click inside does not', () => {
     const onOpenChange = vi.fn();
     render(<Harness onOpenChange={onOpenChange} />);

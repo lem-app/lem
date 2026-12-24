@@ -42,6 +42,7 @@ export function SignOutOthersDialog({ close, onEnded }: { close: () => void; onE
   // Null until the Change is signed.
   const [accounts, setAccounts] = useState<Accounts | null>(null);
   const signed = accounts !== null;
+  const ending = accounts === 'ending';
   // Null until the control plane has answered, or has failed to: the Change on the machines is what counts,
   // and goes on without its word.
   const [fresh, setFresh] = useState<boolean | null>(null);
@@ -114,7 +115,7 @@ export function SignOutOthersDialog({ close, onEnded }: { close: () => void; onE
                     : 'They cannot open your machines without it.',
                 ];
   return (
-    <Dialog open role={signed ? 'dialog' : 'alertdialog'} onOpenChange={(o) => !o && close()}>
+    <Dialog open role={signed ? 'dialog' : 'alertdialog'} onOpenChange={(o) => !o && !ending && close()}>
       <DialogHeader>
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription role="status">{text}</DialogDescription>
@@ -123,7 +124,7 @@ export function SignOutOthersDialog({ close, onEnded }: { close: () => void; onE
         {signed && view.lost !== 'signOut' && <MachineNames label="May still open" ids={open} />}
         {!signIn && <KeepShares machineIds={ids} {...keep.props} />}
         {busy && <Busy>Waiting for your passkey…</Busy>}
-        {accounts === 'ending' && <Busy>Ending their sign-ins…</Busy>}
+        {ending && <Busy>Ending their sign-ins…</Busy>}
         {(failed !== null || accounts === 'failed' || accounts === 'stale') && (
           <p role="alert" className="text-sm text-red-700">
             {failed ?? 'The other browsers are still signed in to your account.'}
@@ -166,7 +167,11 @@ export function SignOutOthersDialog({ close, onEnded }: { close: () => void; onE
             Try again
           </Button>
         )}
-        {signed && <Button onClick={close}>Done</Button>}
+        {signed && (
+          <Button disabled={ending} onClick={close}>
+            Done
+          </Button>
+        )}
       </DialogFooter>
     </Dialog>
   );
