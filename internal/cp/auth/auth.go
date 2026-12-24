@@ -300,10 +300,10 @@ func (s *Service) StepUpFresh(sess store.Session) bool {
 }
 
 // VouchedFor is StepUpFresh without the time limit. A browser its person does not trust may be in
-// other hands a minute after the sign-in: there only a step-up counts, and only until the next
-// answer, which clears TrustUntil.
+// other hands a minute after the sign-in: there only a step-up counts, which sets TrustUntil, and
+// only until the next answer, which clears it.
 func VouchedFor(sess store.Session) bool {
-	return !sess.Short || sess.TrustUntil != nil && sess.LastAuthAt.After(sess.CreatedAt)
+	return !sess.Short || sess.TrustUntil != nil
 }
 
 func StepUpURL(returnTo string) string {
@@ -641,7 +641,6 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.Lo
 	if s.cfg.SignInShort {
 		absolute = s.shortAbsolute()
 	}
-	trustUntil := s.trustUntil(now)
 	value := token.Secret()
 	sess := store.Session{
 		SID: token.RandomID16(), UserID: u.ID, AuthTime: c.AuthTime, LastAuthAt: now, CreatedAt: now, LastSeenAt: now,
@@ -651,7 +650,6 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.Lo
 		CreatedAgent:     AgentSummary(r.UserAgent()),
 		Issuer:           c.Issuer,
 		Short:            s.cfg.SignInShort,
-		TrustUntil:       &trustUntil,
 	}
 	if sess.IdleExpiresAt.After(sess.AbsoluteExpireAt) {
 		sess.IdleExpiresAt = sess.AbsoluteExpireAt

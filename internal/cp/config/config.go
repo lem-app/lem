@@ -31,7 +31,7 @@ const (
 	DefaultShortSessionAbsolute = 12 * time.Hour
 	// Whether a new sign-in is short until the person trusts the browser.
 	DefaultSignInShort = false
-	// How long after a sign-in or a step-up the person can still say so.
+	// How long after a step-up the person can say so.
 	TrustWindow     = 10 * time.Minute
 	MinReauthWindow = time.Minute
 	// Must match the dashboard's limit (lib/config.ts).

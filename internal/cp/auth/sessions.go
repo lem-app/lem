@@ -79,12 +79,12 @@ func (s *Service) shortAbsolute() time.Duration {
 	return min(s.cfg.SessionAbsolute, s.cfg.ShortSessionAbsolute)
 }
 
-func (s *Service) trustUntil(signedIn time.Time) time.Time {
-	return signedIn.Add(min(s.cfg.ReauthWindow, config.TrustWindow))
+func (s *Service) trustUntil(steppedUp time.Time) time.Time {
+	return steppedUp.Add(min(s.cfg.ReauthWindow, config.TrustWindow))
 }
 
-// Trust makes the session that asks a long one: once after each sign-in or step-up, and only soon
-// after it, so that whoever finds the browser open later cannot.
+// Trust makes the session that asks a long one: once after each step-up, and only soon after it. The
+// sign-in does not count, however recent: its person may have left the question open and gone.
 func (s *Service) Trust(w http.ResponseWriter, r *http.Request, _ Principal) {
 	value := token.Secret()
 	s.answerTrust(w, r, "reauth_required", value, func(old []byte, now time.Time, ip string) (store.Session, error) {

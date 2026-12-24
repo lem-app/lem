@@ -1073,6 +1073,12 @@ func TestUntrustEndsTheSignInsTabs(t *testing.T) {
 		t.Fatalf("a tab of her other sign-in: %q", st)
 	}
 
+	later := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
+	untrust()
+	if st := later.state(); st != wire.TabSignedOut {
+		t.Fatalf("a tab opened since, after another Untrust: %q", st)
+	}
+
 	w.h.Clock.Advance(time.Second)
 	w.alice.StepUp(cptest.Alice.Subject)
 	again := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
