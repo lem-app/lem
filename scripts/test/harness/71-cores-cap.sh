@@ -57,7 +57,7 @@ for p in box topology lane; do
 done
 for f in web/tests-runtime/images/Dockerfile e2e/images/Dockerfile; do
   check "cores cap: the browsers' image of $f draws with four threads" \
-    eval 'sed -n "/^FROM playwright-deps AS playwright\$/,/^FROM /p" "/work/deps/$f" | grep -qx "ENV LP_NUM_THREADS=4"'
+    eval 'sed -n "/^FROM playwright-deps AS playwright\$/,/^FROM /p" "/work/deps/$f" | grep -x "ENV LP_NUM_THREADS=4" >/dev/null'
 done
 
 # Every spec on every engine is the merge queue's to run.

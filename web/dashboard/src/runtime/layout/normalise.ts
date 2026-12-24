@@ -212,12 +212,7 @@ export function pass(input: Layout, stored: Layout | null): Normalised {
   workspaces = out;
   const finalPanes = outPanes.filter((p) => kept.has(p.id));
 
-  const withLeaf = workspaces.filter((w) => leaves(w.root).length > 0);
-  if (withLeaf.length > 0) workspaces = withLeaf;
-  else {
-    const first = workspaces[0] ?? input.workspaces[0];
-    workspaces = [{ ...(first ?? { id: freshId('', taken) }), root: leaf(null) }];
-  }
+  workspaces = workspaces.filter((w) => leaves(w.root).length > 0);
 
   workspaces = workspaces.map((w) => {
     let emptySeen = false;

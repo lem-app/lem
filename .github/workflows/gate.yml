@@ -229,6 +229,8 @@ jobs:
         run: ./scripts/check-test-waits.sh
       - name: Every test network is the picker's (scripts/check-networks.sh)
         run: ./scripts/check-networks.sh
+      - name: No check's status is lost (scripts/check-lost-status.sh)
+        run: ./scripts/check-lost-status.sh
       - name: The runbooks name what the tree has (scripts/check-doc-refs.sh)
         run: ./scripts/check-doc-refs.sh
       - name: What the documents name is there (scripts/check-docs.sh)

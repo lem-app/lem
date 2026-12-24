@@ -126,7 +126,7 @@ check "worktrees: --mine --yes in a worktree removes its own, nothing of the oth
 wgit -C "$M" worktree remove --force "$B"
 wt_fixture
 out="$(clean_in "$A" --stale --dry-run)"
-if [ ! -e "$B" ] && grep -A3 '^stale checkouts' <<<"$out" | grep -qxF "  $B" &&
+if [ ! -e "$B" ] && grep -A3 '^stale checkouts' <<<"$out" | grep -xF "  $B" >/dev/null &&
   has "$out" B && lacks "$out" A && lacks "$out" M; then
   ok "worktrees: a removed worktree's leftovers are stale; the live checkouts' are not"
 else

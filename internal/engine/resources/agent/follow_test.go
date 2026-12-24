@@ -90,7 +90,7 @@ func TestPaneSessionShownWhileFollowed(t *testing.T) {
 	if id, _ := p.shows(); id != nil {
 		t.Fatalf("shown before any pane was followed: %v", id)
 	}
-	r.hub.Follow(termA, paneOne)
+	r.hub.Follow(paneOne, termA)
 	if id, _ := p.shows(); id != "s1" {
 		t.Fatalf("following pane one shows %v", id)
 	}
@@ -98,7 +98,7 @@ func TestPaneSessionShownWhileFollowed(t *testing.T) {
 	if m := p.next(); m["text"] != "from one" {
 		t.Fatalf("got %v", m)
 	}
-	r.hub.Follow(termA, paneTwo)
+	r.hub.Follow(paneTwo, termA)
 	if id, _ := p.shows(); id != "s2" {
 		t.Fatalf("following pane two shows %v", id)
 	}
@@ -112,11 +112,11 @@ func TestPaneSessionShownWhileFollowed(t *testing.T) {
 	if id, _ := p.shows(); id != nil {
 		t.Fatalf("an ended agent still shown: %v", id)
 	}
-	r.hub.Follow(termA, paneOne)
+	r.hub.Follow(paneOne, termA)
 	if id, _ := p.shows(); id != "s1" {
 		t.Fatalf("back to pane one shows %v", id)
 	}
-	r.hub.Follow(termA, "")
+	r.hub.Follow("", termA)
 	if id, _ := p.shows(); id != nil {
 		t.Fatalf("followed nothing, shows %v", id)
 	}
@@ -198,10 +198,10 @@ func TestDecisionAsTheFocusMoves(t *testing.T) {
 	r, cs := paneLinks(t, []string{paneOne, paneTwo}, bash)
 	p := r.page(termA, "", 0)
 	p.shows()
-	r.hub.Follow(termA, paneOne)
+	r.hub.Follow(paneOne, termA)
 	_, epochOne := p.shows()
 	// The focus moves, and the Allow pressed for pane one comes after.
-	r.hub.Follow(termA, paneTwo)
+	r.hub.Follow(paneTwo, termA)
 	p.do(decideAs("d1", epochOne, `"approval":"ap1","allow":true`))
 	id, epochTwo := p.shows()
 	if id != "s2" {
@@ -232,13 +232,13 @@ func TestOutcomeAfterTheFocusMoved(t *testing.T) {
 	r, cs := paneLinks(t, []string{paneOne, paneTwo})
 	p := r.page(termA, "", 0)
 	p.shows()
-	r.hub.Follow(termA, paneOne)
+	r.hub.Follow(paneOne, termA)
 	_, epoch := p.shows()
 	p.do(sendAs("w1", epoch, "words"))
 	if got := cs[0].hears(); !strings.Contains(got, `"w1"`) {
 		t.Fatalf("pane one was told %q", got)
 	}
-	r.hub.Follow(termA, paneTwo)
+	r.hub.Follow(paneTwo, termA)
 	p.shows()
 	cs[0].say(`{"t":"outcome","re":"w1","ok":true}`)
 	cs[1].say(msg("m", "two", true))
@@ -254,8 +254,8 @@ func TestTwoTerminalsFollowOnePane(t *testing.T) {
 	pa, pb := r.page(termA, "", 0), r.page(termB, "", 0)
 	pa.shows()
 	pb.shows()
-	r.hub.Follow(termA, paneOne)
-	r.hub.Follow(termB, paneOne)
+	r.hub.Follow(paneOne, termA)
+	r.hub.Follow(paneOne, termB)
 	_, ea := pa.shows()
 	_, eb := pb.shows()
 	if ea == "" || ea != eb {
@@ -285,10 +285,10 @@ func TestNoDecisionJustAfterTheFocusMoved(t *testing.T) {
 	r, cs := paneLinks(t, []string{paneOne, paneTwo}, bash)
 	p := r.page(termA, "", 0)
 	p.shows()
-	r.hub.Follow(termA, paneOne)
+	r.hub.Follow(paneOne, termA)
 	p.shows()
 	later(time.Minute)
-	r.hub.Follow(termA, paneTwo)
+	r.hub.Follow(paneTwo, termA)
 	_, epoch := p.shows()
 	later(settle / 2)
 	p.do(decideAs("d1", epoch, `"approval":"ap1","allow":true`))
@@ -335,7 +335,7 @@ func TestFollowedSessionOffersWhatTheTerminalWould(t *testing.T) {
 	if ownOwner != "[send queue interrupt decide attach]" || ownGuest != "[send queue interrupt]" {
 		t.Fatalf("of the terminal's own session: owner %s, guest %s", ownOwner, ownGuest)
 	}
-	r.hub.Follow(termA, paneOne)
+	r.hub.Follow(paneOne, termA)
 	start := owner.until("ready")[0]
 	if got := fmt.Sprint(start["can"]); got != ownOwner {
 		t.Fatalf("the owner's page is offered %s of the pane", got)

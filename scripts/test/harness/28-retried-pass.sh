@@ -102,10 +102,10 @@ wiring_ok() { # the workflows directory
       grep -qxF '          GIVEN: ${{ inputs.retried_pass }}' "$RQ/step" || { echo "$f: the step does not take the gate's word" >&2; return 1; }
       # The input: under workflow_call alone, strict unless given.
       [ "$(grep -cE '^ +retried_pass:' "$f")" = 1 ] &&
-        sed -n '/^  workflow_call:$/,/^[a-z]/p' "$f" | grep -A3 -E '^      retried_pass:$' | grep -qxF '        default: strict' || { echo "$f: the input is not workflow_call's with default strict" >&2; return 1; }
+        sed -n '/^  workflow_call:$/,/^[a-z]/p' "$f" | grep -A3 -E '^      retried_pass:$' | grep -xF '        default: strict' >/dev/null || { echo "$f: the input is not workflow_call's with default strict" >&2; return 1; }
     fi
     # Only the decided value counts as on: the steps' tests are exact.
-    ! grep -E "retried_pass (==|!=) " "$f" | grep -vqE "retried_pass == 'report'" || { echo "$f: a test of the switch other than == 'report'" >&2; return 1; }
+    ! grep -E "retried_pass (==|!=) " "$f" | grep -vE "retried_pass == 'report'" >/dev/null || { echo "$f: a test of the switch other than == 'report'" >&2; return 1; }
   done
 }
 check "workflows: the switch decided by retried-pass.sh alone, in gate.yml, e2e.yml and runtime-e2e.yml, passed down with a strict default" wiring_ok .github/workflows
@@ -232,7 +232,7 @@ lanes_wired() {
     sed -n '/^collect() {/,/^}$/p' scripts/runtime-e2e.sh >"$RQ/collect" &&
     grep -qF 'lem_ended 120 cp "$(runner_of "$i"):/rt/tests/results" "$(results_of "$i")" >/dev/null 2>&1 || copied=$?' "$RQ/collect" &&
     grep -qF 'if [ "$2" = 0 ]; then lem_retried_record_ok "$copied" "$(results_of "$i")" "$STATE/$i.log" || : >"$STATE/failed"; fi' "$RQ/collect" &&
-    sed -n '/^topology() {/,/^}$/p' scripts/runtime-e2e.sh | tail -n 2 | grep -qxF '  collect "$i" "$(cat "$STATE/$i.code")"' &&
+    sed -n '/^topology() {/,/^}$/p' scripts/runtime-e2e.sh | tail -n 2 | grep -xF '  collect "$i" "$(cat "$STATE/$i.code")"' >/dev/null &&
     grep -qxF '  [ "$rc" != 0 ] || [ ! -e "$STATE/failed" ] || rc=1' scripts/runtime-e2e.sh &&
     [ "$(grep -c '/rt/tests/results' scripts/runtime-e2e.sh)" = 1 ]
 }

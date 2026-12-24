@@ -74,7 +74,7 @@ check "watch red: a red watch opens its own issue" w_wrote '^POST repos/lem-app/
 check "... with the tests that turned it red" grep -qF '| signout.spec.ts › one tab | firefox | 1 | 509000001 |' "$FR/w/body"
 check "... a link to the watch and to each run named" bash -c 'grep -qx "https://github.test/run/600000000" "$1" && grep -qx -- "- https://github.com/lem-app/lem/actions/runs/509000001" "$1"' _ "$FR/w/body"
 check "... and the jobs that failed" grep -qx '### report: failure' "$FR/w/body"
-w_contained() { [ "$(w_fences)" = 4 ] && grep -q '@someone' "$FR/w/body" && ! w_outside | grep -q '@'; }
+w_contained() { [ "$(w_fences)" = 4 ] && grep -q '@someone' "$FR/w/body" && ! w_outside | grep '@' >/dev/null; }
 check "... the report's own fences gone: it can neither leave its code block nor mention anyone" w_contained
 w_issue && : >"$FR/w/writes"
 w_run 600000000

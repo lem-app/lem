@@ -59,8 +59,8 @@ func (s *sealedNames) replace(km protocol.MachineSecret, epoch uint32) error {
 }
 
 // seal puts in each item its label's sealed form. One that cannot be sealed gets none: the browser
-// shows what the item is, and the rest of the report goes out.
-func (s *sealedNames) seal(items []wire.InventoryItem) {
+// shows what the item is, and the rest of the report goes out. It returns what it sealed with.
+func (s *sealedNames) seal(items []wire.InventoryItem) *protocol.Names {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	kept := make(map[wire.Ref]sealedName, len(items))
@@ -77,4 +77,11 @@ func (s *sealedNames) seal(items []wire.InventoryItem) {
 		it.Name = n.sealed
 	}
 	s.kept = kept
+	return s.names
+}
+
+func (s *sealedNames) current() *protocol.Names {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.names
 }
