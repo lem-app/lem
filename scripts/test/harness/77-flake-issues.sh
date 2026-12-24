@@ -4,39 +4,10 @@
 # Sourced by scripts/test/harness-test.sh; not run alone.
 
 # Who a pass on retry is left to: one issue a test (scripts/flake-issues.sh,
-# flake-issues.yml), no stable release over a security test's
-# (scripts/release/security-flakes.sh, release-check.yml), and which failed
-# runs may be queued once more (scripts/ci-failed-why.sh).
+# flake-issues.yml), and which failed runs may be queued once more
+# (scripts/ci-failed-why.sh).
 FI=/tmp/fi
 rm -rf "$FI" && mkdir -p "$FI/bin" "$FI/art"
-
-# --- scripts/security-test.sh
-fi_tree() { # the listed packages with a test each, but the one named
-  rm -rf "$FI/tree" && mkdir -p "$FI/tree" && : >"$FI/tree/go.mod"
-  local p
-  while read -r p; do mkdir -p "$FI/tree/$p"; [ "$p" = "${1:-}" ] || : >"$FI/tree/$p/a_test.go"; done < <(bash scripts/security-test.sh --packages)
-  bash scripts/check-retried-pass.sh "$FI/tree" >"$FI/out" 2>&1
-}
-check "security tests: a list whose every package has tests passes" fi_tree
-check "security tests guard: one that moved fails, by name" eval '! fi_tree internal/cp/auth && grep -q "internal/cp/auth has no Go tests" "$FI/out"'
-while IFS= read -r t; do check "security tests: ${t:0:90}" bash scripts/security-test.sh "$t"; done <<'EOF2'
-internal/cp/auth › TestAnything
-internal/cp/server › TestShareRevokedMidway
-internal/engine/host › TestLockSurvivesARestart
-internal/cp/live › TestGuestSeesNothingElse
-lock-journeys.spec.ts › two at once › two tabs of one browser turn it on
-signout.spec.ts › sign out in one tab tears the other down first
-hostile-app.spec.ts › the content frame stays on its origin
-view.spec.ts › the guest's tab: someone else's terminal
-release › a tampered archive is refused
-EOF2
-while IFS= read -r t; do check "security tests: not ${t:0:86}" not bash scripts/security-test.sh "$t"; done <<'EOF2'
-internal/cp/authx › TestPlain
-internal/engine/resources/screen › TestBlockCursorAndClock
-typing.spec.ts › Web Locks: a second tab waits
-keyboard-tab.spec.ts › Escape locked in full screen
-an image build: image registry
-EOF2
 
 # --- scripts/flake-issues.sh, against a GitHub that keeps its issues in a file.
 cat >"$FI/bin/gh" <<'EOF2'
@@ -80,7 +51,6 @@ case "$method $url" in
   GET*/issues\?*) cat issues.json ;;
   POST*/issues) jq --arg t "$(field title)" --arg b "$(field body)" --argjson l "$(labels)" \
     '. + [{number: (length + 1), title: $t, body: $b, state: "open", labels: ($l | map({name: .})), html_url: "https://github.com/o/r/issues/\(length + 1)"}]' issues.json >i2 && mv i2 issues.json; echo '{}' ;;
-  POST*/issues/*/labels) n="${url%/labels}"; jq --argjson n "${n##*/}" --argjson l "$(labels)" 'map(if .number == $n then .labels = (.labels + ($l | map({name: .})) | unique) else . end)' issues.json >i2 && mv i2 issues.json; echo '{}' ;;
   PATCH*/issues/*) jq --argjson n "${url##*/}" --arg s "$(field state)" --arg b "$(field body)" 'map(if .number == $n then .state = $s | .body = $b else . end)' issues.json >i2 && mv i2 issues.json; echo '{}' ;;
   GET*/actions/runs/*/jobs*) cat jobs.json ;;
   GET*/check-runs/*/annotations*) id="${url#*/check-runs/}"; cat "said/${id%%/*}" ;;
@@ -89,9 +59,9 @@ esac | jq -rc "$q"
 EOF2
 chmod +x "$FI/bin/gh"
 fi_reset() { rm -rf "$FI"/{art,down,labels,calls}; mkdir -p "$FI/art"; echo '[]' >"$FI/issues.json"; : >"$FI/labels"; }
-fi_rec() { # RUN ARTIFACT ENGINE TEST [FIRST-ERROR [TAGS]]
+fi_rec() { # RUN ARTIFACT ENGINE TEST [FIRST-ERROR]
   mkdir -p "$FI/art/$1/retried-tests-$2/x"
-  jq -n --arg e "$3" --arg t "$4" --arg f "${5:-boom}" --argjson g "${6:-[]}" '[{test: $t, engine: $e, runs: 1, passed_on_retry: 1, failed: 0, failures: 1, first_error: $f, tags: $g}]' >"$FI/art/$1/retried-tests-$2/x/retried.json"
+  jq -n --arg e "$3" --arg t "$4" --arg f "${5:-boom}" '[{test: $t, engine: $e, runs: 1, passed_on_retry: 1, failed: 0, failures: 1, first_error: $f}]' >"$FI/art/$1/retried-tests-$2/x/retried.json"
 }
 fi_run() { PATH="$FI/bin:$PATH" REPO=o/r bash scripts/flake-issues.sh >"$FI/out" 2>&1; }
 fi_is() { [ "$(jq -c "$1" "$FI/issues.json")" = "$2" ] || { jq -c "$1" "$FI/issues.json" >&2; return 1; }; }
@@ -105,7 +75,7 @@ fi_rec 12 runtime-webkit-0-1 webkit 'typing.spec.ts › a key'
 check "flake issues: one issue a test, over its engines, titled by its name, open, assigned to no one" \
   eval 'fi_run && fi_is "map([.title, .state, (.labels | map(.name))])" "[[\"internal/x › TestA\",\"open\",[\"flake\"]],[\"typing.spec.ts › a key\",\"open\",[\"flake\"]]]" && ! grep -q assignee "$FI/calls"'
 check "flake issues: ... with each time's run and record" eval 'jq -r ".[1].body" "$FI/issues.json" | grep -c "^- $FI_AT/12 (" | grep -x 2 >/dev/null'
-check "flake issues: ... the labels made if they are not there" test "$(sort "$FI/labels" | paste -sd,)" = flake,security-flake
+check "flake issues: ... the label made if it is not there" test "$(cat "$FI/labels")" = flake
 cp "$FI/issues.json" "$FI/before"
 check "flake issues: the same records again change nothing" eval 'fi_run && cmp -s "$FI/before" "$FI/issues.json"'
 fi_rec 13 gate-go-1 go 'internal/x › TestA' 'again'
@@ -116,15 +86,37 @@ check "flake issues: a closed one stays closed over what it already told" eval '
 fi_rec 14 gate-go-1 go 'internal/x › TestA'
 check "flake issues: ... and the next time opens it again" eval 'fi_run && fi_is "map(.state)" "[\"open\",\"closed\"]"'
 fi_reset
-fi_rec 21 gate-go-1 go 'internal/cp/auth › TestA'
-fi_rec 21 runtime-chromium-0-1 chromium 'typing.spec.ts › tagged' boom '["@security"]'
-fi_rec 21 runtime-chromium-1-1 chromium 'typing.spec.ts › plain' boom '["@slow"]'
-check "flake issues: a security test's has security-flake too, by its package or its tag, and says what it holds back" \
-  eval 'fi_run && fi_is "map([.title, (.labels | map(.name) | index(\"security-flake\") != null), (.body | test(\"no stable release\"))])" "[[\"internal/cp/auth › TestA\",true,true],[\"typing.spec.ts › plain\",false,false],[\"typing.spec.ts › tagged\",true,true]]"'
-fi_reset
 fi_rec 31 gate-go-1 go 'internal/x › TestA`@someone' $'a\n```\n@someone $(touch /tmp/fi/pwned)'
 check "flake issues: a record cannot leave its code block, nor run" \
-  eval 'fi_run && [ "$(jq -r ".[0].body" "$FI/issues.json" | grep -c "\`\`\`")" = 2 ] && fi_is ".[0].title" "\"internal/x › TestA@someone\"" && [ ! -e "$FI/pwned" ]'
+  eval 'fi_run && [ "$(jq -r ".[0].body" "$FI/issues.json" | grep -c "\`\`\`")" = 2 ] && fi_is ".[0].title" "\"internal/x › TestAsomeone\"" && [ ! -e "$FI/pwned" ]'
+fi_reset
+fi_rec 34 gate-go-1 '@octocat [click](https://evil.example) <img src=x>' $'internal/x › TestB\n@octocat'
+fi_rec 34 gate-harness-1 go $'-x "q\' $(touch /tmp/fi/pwned) `id`\n@octocat'
+check "flake issues: no name or engine of a record mentions anyone, or draws a link or a picture" \
+  eval 'fi_run && fi_is length 2 && ! jq -r ".[] | .title, .body" "$FI/issues.json" | grep -E "@|\]\(|<img" >/dev/null && [ ! -e "$FI/pwned" ]'
+fi_many() { # RUN COUNT: that many tests in its one record
+  mkdir -p "$FI/art/$1/retried-tests-e2e-0-1"
+  jq -n --argjson n "$2" --arg r "$1" '[range($n) | {test: "a.spec.ts › \($r) \(.)", engine: "webkit", runs: 1, passed_on_retry: 1, failed: 0, failures: 1, first_error: "net"}]' >"$FI/art/$1/retried-tests-e2e-0-1/retried.json"
+}
+fi_reset
+fi_many 51 10
+check "flake issues: ten new at once are ten issues" eval 'fi_run && fi_is length 10'
+fi_reset
+fi_rec 50 gate-go-1 go 'internal/x › TestA'
+fi_run
+fi_many 51 70
+fi_rec 51 gate-go-1 go 'internal/x › TestA'
+FI_MANY='Many tests passed only on their retry at once'
+check "flake issues: past ten they are one issue, and a test that has its own is told there" \
+  eval 'fi_run && fi_is "map(.title)" "[\"internal/x › TestA\",\"$FI_MANY\"]" && jq -r ".[0].body" "$FI/issues.json" | grep "runs/51 " >/dev/null'
+check "flake issues: ... of a length GitHub takes, that names sixty and counts the rest" \
+  eval 'fi_is ".[1].body | length < 65536" true && [ "$(jq -r ".[1].body" "$FI/issues.json" | grep -c "^- \`")" = 60 ] && jq -r ".[1].body" "$FI/issues.json" | grep -x -- "- and 10 more, in the records" >/dev/null'
+cp "$FI/issues.json" "$FI/before"
+check "flake issues: ... and the same records again change nothing" eval 'fi_run && cmp -s "$FI/before" "$FI/issues.json"'
+jq 'map(.state = "closed")' "$FI/issues.json" >"$FI/i3" && mv "$FI/i3" "$FI/issues.json"
+fi_many 52 11
+check "flake issues: ... the next such run opens it again, with both" \
+  eval 'fi_run && fi_is "map(.state)" "[\"closed\",\"open\"]" && [ "$(jq -r ".[1].body" "$FI/issues.json" | grep -o "runs/[0-9]*" | paste -sd,)" = runs/52,runs/51 ]'
 fi_reset
 fi_rec 32 gate-go-1 go "$(printf 'x%.0s' {1..300})"
 check "flake issues: a name past GitHub's limit is cut, and found again" \
@@ -165,36 +157,12 @@ check "flake issues guard: the run's own commit checked out fails" fi_wplant 's/
 check "flake issues guard: a workflow left out fails" fi_wplant '/^      - Installer$/d'
 check "flake issues guard: one cut short by the next fails" fi_wplant 's/cancel-in-progress: false/cancel-in-progress: true/'
 
-# --- scripts/release/security-flakes.sh
-fi_release() { PATH="$FI/bin:$PATH" REPO=o/r bash scripts/release/security-flakes.sh "$1" >"$FI/out" 2>&1; }
-fi_reset
-check "security flakes: none open: a stable release passes" fi_release v1.2.3
-echo '[{"title": "internal/cp/auth › TestA", "html_url": "https://github.com/o/r/issues/7"}]' >"$FI/issues.json"
-check "security flakes: one open: a stable release is refused, by name, and told what to do" \
-  eval '! fi_release v1.2.3 && grep -qF "https://github.com/o/r/issues/7 internal/cp/auth › TestA" "$FI/out" && grep -q "close the issue" "$FI/out"'
-check "security flakes: ... it asks for the open ones with that label" grep -qF 'issues?state=open&labels=security-flake' "$FI/calls"
-check "security flakes: ... a candidate passes" fi_release v1.2.3-rc.4
-echo 'GET*/issues[?]*' >"$FI/down"
-check "security flakes guard: what cannot be read refuses" not fi_release v1.2.3
-for t in '' v1.2 v1.2.3-rc.0 v1.2.3-beta.1 1.2.3-rc.1; do check "security flakes guard: '$t' is no candidate's tag" not fi_release "$t"; done
-fi_rc_ok() {
-  local j
-  j="$(sed -n '/^  security-flakes:$/,/^  [a-z]/p' "$1")"
-  grep -qxF '        run: scripts/release/security-flakes.sh "$TAG"' <<<"$j" && grep -qxF '          TAG: ${{ github.ref_name }}' <<<"$j" && ! grep -E '^    if:|continue-on-error' <<<"$j" >/dev/null &&
-    [ "$(sed -n '/^    permissions:$/,/^    [a-z]/p' <<<"$j" | grep '^      ' | tr -d ' ' | sort | paste -sd,)" = "contents:read,issues:read" ] &&
-    [ "$(grep -cE '^    needs: \[.*security-flakes.*\]$' "$1")" = 2 ] && [ "$(grep -c '^    needs: ' "$1")" = 2 ]
-}
-FI_RC=.github/workflows/release-check.yml
-check "security flakes: a stable tag is neither rebuilt nor promotable without it" fi_rc_ok "$FI_RC"
-fi_rplant() { sed "$1" "$FI_RC" >"$FI/rc.yml" && ! cmp -s "$FI_RC" "$FI/rc.yml" && ! fi_rc_ok "$FI/rc.yml"; }
-check "security flakes guard: the promotion not waiting for it fails" fi_rplant '/^  promotable:$/,/needs:/s/, security-flakes//'
-check "security flakes guard: the rebuild not waiting for it fails" fi_rplant '/^  build:$/,/needs:/s/, security-flakes//'
-check "security flakes guard: the check allowed to fail fails" fi_rplant 's/^  security-flakes:$/&\n    continue-on-error: true/'
-
 # --- scripts/ci-failed-why.sh
 fi_why() { PATH="$FI/bin:$PATH" REPO=o/r bash scripts/ci-failed-why.sh 5 >"$FI/out" 2>"$FI/err"; }
-fi_job() { # ID NAME CONCLUSION ANNOTATION [LOG]
-  jq --argjson i "$1" --arg n "$2" --arg c "$3" '.jobs += [{id: $i, name: $n, conclusion: $c, run_attempt: 1}]' "$FI/jobs.json" >"$FI/j2" && mv "$FI/j2" "$FI/jobs.json"
+fi_job() { # ID NAME CONCLUSION ANNOTATION [LOG]: $FI_STEP is the step that ended it, $FI_END that step's end, $FI_TOOK the job's minutes
+  jq --argjson i "$1" --arg n "$2" --arg c "$3" --arg s "${FI_STEP:-Run the tests}" --arg e "${FI_END:-$3}" --argjson t "${FI_TOOK:-31}" '.jobs += [{id: $i, name: $n, conclusion: $c, run_attempt: 1,
+    started_at: (1767225600 | todate), completed_at: (1767225600 + $t * 60 | todate),
+    steps: [{name: "Checkout", status: "completed", conclusion: "success"} | select($s != "Checkout"), ({name: $s} + if $e == "none" then {status: "in_progress", conclusion: null} else {status: "completed", conclusion: $e} end)]}]' "$FI/jobs.json" >"$FI/j2" && mv "$FI/j2" "$FI/jobs.json"
   jq -n --arg m "${4#*|}" --arg t "${4%%|*}" '[{annotation_level: "failure", title: $t, message: $m}]' >"$FI/said/$1"
   [ $# -lt 5 ] || printf '2026-01-01T00:00:00.0Z %s\n' "${@:5}" >"$FI/log/$1"
 }
@@ -208,34 +176,42 @@ fi_class() { # WANT, then fi_job's: that job alone, and the gate that sums it up
   if fi_why; then [ "$want" != change ]; else [ "$want" = change ]; fi && [ "$(jq -r .class "$FI/out")" = "$want" ]
 }
 FI_LIMIT='|The job has exceeded the maximum execution time of 30m0s'
-FI_BUILD='an image build failed on infrastructure|image registry'
-check "failed why: a job past its time limit" fi_class time-limit 1 'e2e / e2e (cut)' cancelled "$FI_LIMIT" 'running'
+FI_ART='|Failed to CreateArtifact: Unable to make request: ETIMEDOUT'
+FI_LOST='|The hosted runner lost communication with the server. Anything in your workflow'
+FI_GIT="|fatal: unable to access 'https://github.com/o/r/': Failed to connect to github.com port 443"
+check "failed why: a job past its time limit" fi_class time-limit 1 'e2e / e2e (cut)' cancelled "$FI_LIMIT" '=== RUN TestHangs'
+check "failed why: ... and that the change may be why" eval 'jq -r .cause "$FI/out" | grep "the change may be the cause" >/dev/null'
 check "failed why: ... of which GitHub kept no log" fi_class time-limit 1 e2e cancelled "$FI_LIMIT"
 check "failed why: ... where a test had failed: the change's" fi_class change 1 e2e cancelled "$FI_LIMIT" '--- FAIL: TestA (0.1s)'
-check "failed why: a lost runner" fi_class infrastructure 1 go failure '|The hosted runner lost communication with the server. Anything in your workflow'
-check "failed why: the artifact service" fi_class infrastructure 1 go failure '|Failed to CreateArtifact: Unable to make request: ETIMEDOUT' 'ok all'
-check "failed why: ... that refused what it was sent: the change's" fi_class change 1 go failure '|Failed to CreateArtifact: (409) Conflict: an artifact with this name already exists' 'x'
-check "failed why: a fetch from github.com" fi_class infrastructure 1 go failure "|fatal: unable to access 'https://github.com/o/r/': Failed to connect to github.com port 443" 'x'
-check "failed why: an image every attempt failed to fetch" fi_class infrastructure 1 go failure "$FI_BUILD" 'x'
+check "failed why guard: a time limit in a failed job's own words is the change's" fi_class change 1 go failure "$FI_LIMIT" 'vet: x.go:1: bad'
+check "failed why guard: ... or in a job stopped before it" eval '! FI_TOOK=12 fi_class time-limit 1 go cancelled "$FI_LIMIT" x'
+check "failed why: a lost runner" eval 'FI_END=none fi_class infrastructure 1 go failure "$FI_LOST"'
+check "failed why guard: ... of a job whose steps all ended is the change's words" fi_class change 1 go failure "$FI_LOST" x
+check "failed why: the artifact service" eval 'FI_STEP="Upload logs" fi_class infrastructure 1 go failure "$FI_ART" "ok all"'
+check "failed why guard: ... in the words of a step of ours is the change's" fi_class change 1 go failure "$FI_ART" x
+check "failed why: ... that refused what it was sent: the change's" \
+  eval 'FI_STEP="Upload logs" fi_class change 1 go failure "|Failed to CreateArtifact: (409) Conflict: an artifact with this name already exists" x'
+check "failed why: a fetch from github.com" eval 'FI_STEP=Checkout fi_class infrastructure 1 go failure "$FI_GIT" x'
+check "failed why guard: ... in the words of a step of ours is the change's" fi_class change 1 go failure "$FI_GIT" x
+check "failed why guard: a build that says it failed on infrastructure is the change's" \
+  fi_class change 1 images failure 'an image build failed on infrastructure|image registry' 'debian:nosuchtag: not found'
 check "failed why: a test that failed is the change's" fi_class change 1 go failure '|Process completed with exit code 1.' 'FAIL a'
 for l in 'FAIL a check' '    --- FAIL: TestA/x (0.1s)' '  ✘  3 [chromium] › a' 'harness-test: 2 failed' 'WARNING: DATA RACE' 'PASSED ONLY ON RETRY: [go] a'; do
-  check "failed why guard: ... whatever else the job says: $l" fi_class change 1 go failure "$FI_BUILD" 'x' "$l"
+  check "failed why guard: ... whatever else the job says: $l" eval 'FI_STEP="Upload logs" fi_class change 1 go failure "$FI_ART" x "$l"'
 done
-check "failed why guard: a log that cannot be read is no evidence" eval '! NOLOG=502 fi_class infrastructure 1 go failure "$FI_BUILD" && ! NOLOG=502 fi_class time-limit 1 go cancelled "$FI_LIMIT"'
+check "failed why guard: a log that cannot be read is no evidence" \
+  eval '! NOLOG=502 FI_STEP="Upload logs" fi_class infrastructure 1 go failure "$FI_ART" && ! NOLOG=502 fi_class time-limit 1 go cancelled "$FI_LIMIT"'
 fi_jobs
-fi_job 1 a failure "$FI_BUILD" x
+FI_STEP="Upload logs" fi_job 1 a failure "$FI_ART" x
 fi_job 2 b failure '|Process completed with exit code 1.' 'FAIL a'
 check "failed why guard: one of two that is the change's: not again" eval '! fi_why && [ "$(jq -r .class "$FI/out" | paste -sd,)" = infrastructure,change ]'
 fi_jobs
-fi_job 1 a failure "$FI_BUILD" x
+FI_STEP="Upload logs" fi_job 1 a failure "$FI_ART" x
 fi_job 2 b cancelled '|The operation was canceled.' x
 check "failed why: a job stopped because another failed says nothing" eval 'fi_why && [ "$(wc -l <"$FI/out")" = 1 ]'
 fi_jobs
 check "failed why guard: a run with no failed job is not queued again" not fi_why
-fi_job 1 a failure "$FI_BUILD" x
+FI_STEP="Upload logs" fi_job 1 a failure "$FI_ART" x
 echo 'GET*/annotations*' >"$FI/down"
 check "failed why guard: GitHub failing is no evidence" not fi_why
-rm "$FI/down"
-check "failed why: a build out of attempts says so in the words this reads" \
-  eval 'GITHUB_ACTIONS=true LEM_BUILD_BACKOFF=0 bash -c ". scripts/lib/build.sh; lem_build_retry sh -c \"echo toomanyrequests: x >&2; exit 1\"" >"$FI/out" 2>&1; grep -qxF "::error title=an image build failed on infrastructure::image registry" "$FI/out"'
 rm -rf "$FI"

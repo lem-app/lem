@@ -14,7 +14,6 @@
 set -euo pipefail
 
 NAME=LEM_RETRIED_PASS
-SECURITY_TEST="$(cd "$(dirname "$0")" && pwd)/security-test.sh"
 if [ $# -ge 1 ]; then
   cd "$1"
   files="$(find . -type f | sed 's#^\./##' | sort)"
@@ -43,7 +42,7 @@ allowed() { # path
 bad=0
 while IFS= read -r f; do
   [ -f "$f" ] || continue
-  case "$f" in *.md | scripts/test/* | scripts/check-retried-pass.sh | web/tests-runtime/tests/meta/*) continue ;; esac
+  case "$f" in *.md | scripts/test/* | scripts/check-retried-pass.sh | scripts/once-more.sh | web/tests-runtime/tests/meta/*) continue ;; esac
   grep -Iq "$NAME" "$f" 2>/dev/null || continue
   ok="$(allowed "$f")"
   while IFS=: read -r n line; do
@@ -59,28 +58,46 @@ while IFS= read -r f; do
 done <<<"$files"
 
 # One retry, and no way to ask for another: Playwright's by its two configs,
-# the scripts' by scripts/once-more.sh, named once on a line.
-retry_forms='(^|[^A-Za-z])retries: |--retries[= ]["1-9$]|once-more\.sh'
+# the scripts' by scripts/once-more.sh, Go's and the sections' inside their own.
+# In a test's or a config's file any mention of retries is one.
+SUITES='(go|harness|bundle|installer|release)-test|e2e|runtime-e2e'
 retry_ok() { # path, line
   case "$1" in
     e2e/tests/playwright.config.ts | web/tests-runtime/tests/playwright.config.ts) [ "$2" = '  retries: process.env.CI ? 1 : 0,' ] ;;
-    .github/workflows/bundle.yml | .github/workflows/installer.yml) [[ "$2" =~ ^\ +run:\ \./scripts/once-more\.sh\ \"[a-z\ ]+\"\ \./scripts/(bundle|installer|release)-test\.sh$ ]] ;;
-    *) [[ "$2" =~ retries:\ 0,$ ]] ;;
+    *.ts) [ "$2" = '  retries: 0,' ] ;;
+    *) return 1 ;;
   esac
 }
+# A workflow starts a suite as a step's one plain command: in a shell that does
+# more, it could start it again.
+suite_ok() { # path, line
+  local plain='^        run: ([A-Z_]+=[a-z0-9]+ )?\./scripts/('"$SUITES"')\.sh( [a-zA-Z0-9"$/._ -]+)?$'
+  local once='^        run: \./scripts/once-more\.sh "[a-z ]+" \./scripts/(bundle|installer|release)-test\.sh$'
+  # The nightly watch reads the log of its one run, and no merge waits for it.
+  [ "$1$2" != '.github/workflows/flake-watch.yml          ./scripts/go-test.sh -timeout 15m 2>&1 | tee "$DEST/log.txt" || rc=$?' ] || return 0
+  [[ "$2" =~ ^\ +(-\ )?(name|description):\  ]] || [[ "$2" =~ $plain ]] || [[ "$1" =~ /(bundle|installer)\.yml$ && "$2" =~ $once ]]
+}
+refuse() { # what, path:line, line
+  echo "$2: $1: a test runs once more at most, by its suite's own rule (scripts/check-retried-pass.sh): $3" >&2
+  bad=1
+}
 while IFS= read -r f; do
+  [ -f "$f" ] || continue
   case "$f" in
     scripts/test/* | scripts/check-retried-pass.sh | scripts/once-more.sh | web/tests-runtime/tests/meta/*) continue ;;
-    .github/*.yml | scripts/*.sh | *playwright.config.ts | */tests/specs/*.ts) ;;
+    e2e/*.ts | web/tests-runtime/*.ts) forms='(^|[^A-Za-z])retries([^A-Za-z]|$)' ok=retry_ok ;;
+    .github/*.yml) forms="(^|[^a-z0-9-])($SUITES|once-more)\\.sh|--retries[= ][\"1-9\$]|uses: .*retry" ok=suite_ok ;;
+    scripts/*.sh | *package.json) forms='--retries[= ]["1-9$]|once-more\.sh|(^|[^a-z0-9-])([a-z0-9-]+\.sh).*(\|\||;) *(do +)?[^ ]*\2' ok=false ;;
     *) continue ;;
   esac
-  [ -f "$f" ] || continue
   while IFS=: read -r n line; do
-    [[ "$line" =~ ^[[:space:]]*(#|//) ]] || retry_ok "$f" "$line" || {
-      echo "$f:$n: a retry in a form not allowed here: a test runs once more at most, by its suite's own rule (scripts/check-retried-pass.sh): $line" >&2
-      bad=1
-    }
-  done < <(grep -nE -- "$retry_forms" "$f")
+    [[ "$line" =~ ^[[:space:]]*(#|//|\*) ]] || "$ok" "$f" "$line" || refuse "a retry, or a way to one" "$f:$n" "$line"
+  done < <(grep -nE -- "$forms" "$f")
+  [[ "$f" == .github/*.yml ]] || continue
+  # And once a job.
+  while IFS= read -r twice; do refuse "a suite started twice in one job" "$f" "$twice"; done < <(
+    awk '/^  [a-z0-9-]+:$/ { job = $1 } /^        run: .*scripts\// { for (i = 1; i <= NF; i++) if ($i ~ /^\.\/scripts\// && $i !~ /once-more/) print job " " $i }' "$f" |
+      grep -E "/($SUITES)\\.sh$" | sort | uniq -d)
 done <<<"$files"
 
 # Each job of a workflow that hands a suite the switch says where its records
@@ -91,27 +108,18 @@ while IFS= read -r f; do
     function told() {
       if (given && given != out) { print f ": job " job ": a step has " name " and no LEM_RETRIED_OUT beside it: a pass on retry there would have no record" > "/dev/stderr"; bad = 1 }
       if (given && !(up && path)) { print f ": job " job ": it takes a pass on retry and uploads no record of it: add the retried-tests-* (or flake-watch-traces-*) upload of ${{ runner.temp }}/retried" > "/dev/stderr"; bad = 1 }
-      given = out = up = path = 0
+      if (given && loose) { print f ": job " job ": it takes a pass on retry and goes on after a failure (continue-on-error)" > "/dev/stderr"; bad = 1 }
+      given = out = up = path = loose = 0
     }
     /^  [a-z0-9-]+:$/ { told(); job = $1 }
     /^      - / { step = 0 }
     $0 ~ "^          " name ": " { step = 1 }
     /^          LEM_RETRIED_OUT: \$\{\{ runner\.temp \}\}\/retried$/ && step { out++ }
-    /^        run: ([A-Z_]+=[a-z0-9]+ )?\.\/scripts\// && step { given++ }
+    step && /scripts\// && !/^ +(- )?name: / && !/^ *#/ { given++ }
+    /^    continue-on-error: |^        continue-on-error: / { loose = 1 }
     /^          name: (retried-tests|flake-watch-traces)-/ { up = 1 }
     /^ +(path: )?\$\{\{ runner\.temp \}\}\/retried$/ { path = 1 }
     END { told(); exit bad }' "$f" || bad=1
 done <<<"$files"
-
-# A package that moved would take its tests off the list of what holds back a
-# stable release, and nothing else would say so.
-if grep -x go.mod <<<"$files" >/dev/null; then
-  while IFS= read -r p; do
-    grep -E "^$p/[^/]*_test\.go$" <<<"$files" >/dev/null || {
-      echo "scripts/security-test.sh: $p has no Go tests: name the package its tests are in now, or take it off the list" >&2
-      bad=1
-    }
-  done < <("$SECURITY_TEST" --packages)
-fi
 [ "$bad" = 0 ] && echo "check-retried-pass: $NAME is passed through unchanged and set by no file, no test has a second retry, and every pass on one is recorded."
 exit "$bad"

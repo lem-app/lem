@@ -55,7 +55,6 @@ jobs:
             scripts/flake-issues.sh
             scripts/retried-collect.sh
             scripts/retried-report.sh
-            scripts/security-test.sh
           sparse-checkout-cone-mode: false
 
       - name: Open or update each test's issue (scripts/flake-issues.sh)

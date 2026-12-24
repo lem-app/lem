@@ -112,7 +112,7 @@ spec_list() {
     fi
     if [[ $line =~ $re ]]; then
       seen[${BASH_REMATCH[1]}]=1
-      if [[ " ${2:-} " == *" ${BASH_REMATCH[1]} "* ]]; then items[${BASH_REMATCH[1]}:${BASH_REMATCH[2]}]=1; else items[${BASH_REMATCH[1]}]=1; fi
+      if [[ " ${2:-} " == *" ${BASH_REMATCH[1]} "* ]]; then items["${BASH_REMATCH[1]}:${BASH_REMATCH[2]}"]=1; else items[${BASH_REMATCH[1]}]=1; fi
       n=$((n + 1))
       continue
     fi
@@ -541,19 +541,17 @@ phase() {
   if [ "$1" = playwright ] && ! lem_retried_record_ok "$copied" "$OUT/playwright-$name" "$OUT/$name.log"; then rc=1; fi
 }
 
-# probe_again: the tests of the probe that failed run once more, alone, on the
-# same topology. The probe is one package, whose last line go test would give.
+# probe_again ARG...: the probe once more, whole, with the same arguments and on
+# the same topology, judged as go-test.sh judges a package.
 probe_again() {
-  local package names name
-  { cat "$OUT/probe.log"; printf 'FAIL\te2e/probe\t0s\n'; } >"$OUT/probe-first.log"
-  go_failed "$OUT/probe-first.log" >"$OUT/probe-failed" || return 1
-  read -r package names <"$OUT/probe-failed"
+  local name
+  perl scripts/lib/go-events.pl "$OUT/probe-first" -p e2e/probe <"$OUT/probe.log" >"$OUT/probe-first.log" &&
+    go_failed "$OUT/probe-first" >/dev/null || return 1
   rc=0
-  # shellcheck disable=SC2086
-  phase probe-again probe -test.v -test.timeout 45m -test.run "^($(tr ' ' '|' <<<"$names"))\$"
-  # shellcheck disable=SC2086
-  if [ "$rc" != 0 ] || ! go_passed "$OUT/probe-again.log" $names; then rc=1; return 1; fi
-  for name in $names; do printf '%s › %s\t--- FAIL: %s \n' "$package" "$name" "$name"; done |
+  phase probe-again probe "$@"
+  perl scripts/lib/go-events.pl "$OUT/probe-again" -p e2e/probe <"$OUT/probe-again.log" >/dev/null || rc=1
+  if [ "$rc" != 0 ] || ! go_passed "$OUT/probe-first" "$OUT/probe-again"; then rc=1; return 1; fi
+  for name in $(go_named "$OUT/probe-first" e2e/probe); do printf 'e2e/probe › %s\t==> e2e/probe %s failed:\n' "$name" "$name"; done |
     lem_retried "go, end to end" "$OUT/probe-first.log"
 }
 
@@ -623,9 +621,10 @@ for ph in $PHASES; do
       ;;
     probe)
       before="$rc"
-      phase probe probe -test.v -test.timeout 45m -test.skip '^TestZZEgress$' ${probe_run:+-test.run "$probe_run"} "$@"
+      probe_args=(-test.v=test2json -test.timeout 45m -test.skip '^TestZZEgress$' ${probe_run:+-test.run "$probe_run"} "$@")
+      phase probe probe "${probe_args[@]}"
       # A person's own choice of tests is told what it did, once.
-      if [ "$rc" != "$before" ] && [ $# = 0 ] && probe_again; then rc="$before"; fi
+      if [ "$rc" != "$before" ] && [ $# = 0 ] && probe_again "${probe_args[@]}"; then rc="$before"; fi
       ;;
     revoke) phase revoke playwright pnpm exec playwright test --project=revoke ;;
     # scripts/term-bench.sh's measurements, with its TERM_BENCH_* settings. No

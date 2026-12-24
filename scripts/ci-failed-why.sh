@@ -4,8 +4,7 @@
 #
 # Why a run failed, one line of JSON a failed job: {run, attempt, job, class, cause}.
 # For what cannot be tried again inside its own job: a runner that was lost, an
-# action of GitHub's own that failed, a job past its time limit, an image that
-# every attempt failed to fetch.
+# action of GitHub's own that failed, a job past its time limit.
 #
 #   REPO=<owner/name> scripts/ci-failed-why.sh <run id>
 #
@@ -14,9 +13,10 @@
 # not done so for it before. Exits 1 when any is `change`, or none failed; 2
 # when GitHub cannot be read.
 #
-# `infrastructure` and `time-limit` are only ever what GitHub or our own build
-# said in so many words, in a job whose log has no failed test. The rest is the
-# change's.
+# A job's annotations can be written by what it runs, so their words count only
+# beside GitHub's own record of the job: how it and its steps ended, and when.
+# And only where its log has no failed test. The rest is the change's, and so
+# may a time limit be: a test that hangs ends in one.
 
 set -euo pipefail
 shopt -s inherit_errexit
@@ -28,7 +28,10 @@ api() { gh api "$@" || { echo "ci-failed-why: cannot read $2" >&2; exit 2; }; }
 # The jobs that only sum up others fail with them and say nothing of their own.
 jobs="$(api --paginate "repos/$REPO/actions/runs/$run/jobs?filter=latest&per_page=100" --jq '.jobs[]
   | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled" or .conclusion == "startup_failure")
-  | select(.name | test("^gate$| verdict$") | not) | {id, name, conclusion, attempt: .run_attempt}')"
+  | select(.name | test("^gate$| verdict$") | not) | {id, name, conclusion, attempt: .run_attempt,
+      took: (((.completed_at // "") | fromdateiso8601? // 0) - ((.started_at // "") | fromdateiso8601? // 0)),
+      unfinished: any(.steps[]?; .status == "in_progress"),
+      failed: [.steps[]? | select(.conclusion == "failure") | .name]}')"
 
 log="$(mktemp)"
 trap 'rm -f "$log" "$log.err"' EXIT
@@ -38,19 +41,21 @@ while IFS= read -r job; do
   id="$(jq .id <<<"$job")"
   said="$(api --paginate "repos/$REPO/check-runs/$id/annotations?per_page=100" --jq '.[] | select(.annotation_level == "failure") | "\(.title // ""): \(.message)"')"
   class=change cause=""
-  if grep -q 'has exceeded the maximum execution time of' <<<"$said"; then
-    class=time-limit cause="the job's time limit"
-  elif grep -qE 'runner lost communication with the server|runner has received a shutdown signal' <<<"$said"; then
+  ended="$(jq -r .conclusion <<<"$job")"
+  limit="$(sed -nE 's/^: The job has exceeded the maximum execution time of ([0-9]+)m0s$/\1/p' <<<"$said" | sed -n 1p)"
+  # The steps that failed are GitHub's own, and no command of ours.
+  theirs() { jq -e --arg re "$1" '(.failed | length) > 0 and all(.failed[]; test($re))' <<<"$job" >/dev/null; }
+  if [ "$ended" = cancelled ] && [ -n "$limit" ] && [ "$(jq .took <<<"$job")" -ge $((limit * 60)) ]; then
+    class=time-limit cause="the job's time limit: the change may be the cause, as a test that hangs is"
+  elif [ "$(jq .unfinished <<<"$job")" = true ] && grep -E '(runner lost communication with the server|runner has received a shutdown signal)' <<<"$said" >/dev/null; then
     class=infrastructure cause="the runner was lost"
-  elif [ "$(jq -r .conclusion <<<"$job")" = cancelled ]; then
+  elif [ "$ended" = cancelled ]; then
     # Stopped because another failed: that one says why.
     continue
-  elif grep -qE '^: Failed to (CreateArtifact|FinalizeArtifact|ListArtifacts|GetSignedArtifactURL): .*(ETIMEDOUT|ECONNRESET|ENOTFOUND|EAI_AGAIN|\(5[0-9][0-9]\))' <<<"$said"; then
+  elif theirs '^(Upload|Download) ' && grep -E '^: Failed to (CreateArtifact|FinalizeArtifact|ListArtifacts|GetSignedArtifactURL): .*(ETIMEDOUT|ECONNRESET|EAI_AGAIN|\(5[0-9][0-9]\))' <<<"$said" >/dev/null; then
     class=infrastructure cause="the artifact service"
-  elif grep -qE "Failed to connect to github\.com|unable to access 'https://github\.com/.*(5[0-9][0-9]|timed out|Could not resolve)" <<<"$said"; then
+  elif theirs '^Checkout( |$)' && grep -E "Failed to connect to github\.com|unable to access 'https://github\.com/.*(error: 5[0-9][0-9]|timed out)" <<<"$said" >/dev/null; then
     class=infrastructure cause="a fetch from github.com"
-  elif cause="$(sed -n 's/^an image build failed on infrastructure: //p' <<<"$said" | sed -n 1p)" && [ -n "$cause" ]; then
-    class=infrastructure
   fi
   if [ "$class" != change ]; then
     if gh api "repos/$REPO/actions/jobs/$id/logs" >"$log" 2>"$log.err"; then

@@ -32,7 +32,7 @@ const TITLES: Record<Route['name'], string> = {
   home: 'Home',
   apps: 'Apps',
   terminals: 'Terminals',
-  workspace: 'Workspace',
+  workspace: 'Workspaces',
   machines: 'Machines',
   machine: 'Machines',
   add: 'Add machine',
@@ -95,7 +95,9 @@ function revealCurrent(strip: HTMLElement): void {
   if (!current) return;
   const a = current.getBoundingClientRect();
   const b = strip.getBoundingClientRect();
-  if (a.right > b.right) strip.scrollLeft += a.right - b.right;
+  // The end padding is as wide as the fade over it.
+  const end = b.right - parseFloat(getComputedStyle(strip).paddingRight);
+  if (a.right > end) strip.scrollLeft += a.right - end;
   else if (a.left < b.left) strip.scrollLeft -= b.left - a.left;
 }
 
@@ -131,7 +133,7 @@ function MobileNav({ route, workspaces }: { route: Route; workspaces: number }) 
         route.name === 'workspace',
         LayoutIcon,
         <>
-          Workspace
+          Workspaces
           <WorkspaceCount n={workspaces} />
         </>,
       )}

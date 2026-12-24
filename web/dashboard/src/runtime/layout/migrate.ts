@@ -51,6 +51,7 @@ export function migrate(v1: WorkspaceStateV1): Migrated {
     if (t.kind === 'terminal') terminals.add(key);
     panes.push({ ...t });
   }
+  if (panes.length === 0) return { layout: { workspaces: [], panes }, dropped, selected: null };
   const has = new Set(panes.map((p) => p.id));
   const slot = (id: string): string | null => (id !== '' && has.has(id) ? id : null);
   const [a, b] = [slot(d.panes[0]), slot(d.panes[1])];

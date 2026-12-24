@@ -381,11 +381,11 @@ func TestWorkspaceVersion2RoundTrip(t *testing.T) {
 	if got := getWorkspace(t, a); got.Revision != 2 || !reflect.DeepEqual(got.State, split()) {
 		t.Fatalf("version 1 over version 2: %+v", got)
 	}
-	if r := a.Do(http.MethodPut, "/v1/workspace", putRaw(a, 2, cases["new-user"].JSON)); r.Status != http.StatusOK {
-		t.Fatalf("version 2 over version 1: %d %s", r.Status, r.Body)
+	if r := a.Do(http.MethodPut, "/v1/workspace", putRaw(a, 2, cases["no-workspaces"].JSON)); r.Status != http.StatusOK {
+		t.Fatalf("no workspaces, over version 1: %d %s", r.Status, r.Body)
 	}
-	if got := getWorkspace(t, a); got.Revision != 3 || got.State.V != 2 {
-		t.Fatalf("version 2 over version 1: %+v", got)
+	if got := getWorkspace(t, a); got.Revision != 3 || got.State.V != 2 || len(got.State.V2.Workspaces) != 0 {
+		t.Fatalf("no workspaces, over version 1: %+v", got)
 	}
 }
 

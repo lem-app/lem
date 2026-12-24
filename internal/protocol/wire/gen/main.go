@@ -1167,7 +1167,8 @@ func workspaceVectors() ([]byte, error) {
 	eight, eightIDs := wsPanes(7)
 	cases := []c{
 		{"base", 0, "two workspaces; a terminal, the user's own app twice, a shared terminal and a shared app", wsBase()},
-		{"new-user", 0, "one workspace holding the empty pane, no panes", &wire.WorkspaceStateV2{
+		{"no-workspaces", 0, "the last workspace closed: nothing left", &wire.WorkspaceStateV2{}},
+		{"one-empty", 0, "one workspace holding the empty pane, no panes", &wire.WorkspaceStateV2{
 			Workspaces: []wire.WorkspaceItem{{ID: "ws_main_01"}}, Cells: []wire.WorkspaceCell{wc(0, -1, 10000, "", "")}}},
 		{"one-pane", 0, "a workspace of one leaf: the root is the leaf", &wire.WorkspaceStateV2{
 			Workspaces: []wire.WorkspaceItem{{ID: "ws_main_01"}},
@@ -1217,6 +1218,8 @@ func workspaceVectors() ([]byte, error) {
 			d.Panes = append(d.Panes, wire.WorkspacePane{ID: "pn_more_03", MachineID: machineID, Kind: "app", Ref: appID})
 			d.Cells = append(append(append(d.Cells[:5:5], wc(2, -1, 10000, "", "")), d.Cells[5:]...), wc(2, -1, 10000, "", "pn_more_03"))
 		})},
+		{"cells-of-no-workspace", 2, "no workspaces, one tree", &wire.WorkspaceStateV2{
+			Cells: []wire.WorkspaceCell{wc(0, -1, 10000, "", "")}}},
 		{"cells-on-workspace-count", 2, "2 workspaces, a third tree on workspace 2", wsEdit(func(d *wire.WorkspaceStateV2) {
 			d.Cells = append(d.Cells, wc(2, -1, 10000, "", ""))
 		})},
@@ -1355,9 +1358,7 @@ func workspaceRejects() ([]Case, error) {
 		r("v1-members", put(`{"v":2,"workspaces":[`+one+`],"panes":[],"cells":[`+root+`],"layout":"single"}`), "version 2 with a version-1 member"),
 		r("v3", put(`{"v":3,"workspaces":[`+one+`],"panes":[],"cells":[`+root+`]}`), "no version 3"),
 		r("v1-with-cells", put(`{"v":1,"tabs":[],"layout":"single","panes":["",""],"focus":0,"cells":[`+root+`]}`), "version 1 with a version-2 member"),
-		r("no-workspaces", state(``, ``, root), "at least one workspace"),
 		r("21-workspaces", state(many(one, 21), ``, root), "at most 20 workspaces"),
-		r("no-cells", state(one, ``, ``), "at least one cell"),
 		r("121-cells", state(one, ``, many(root, 121)), "at most 120 cells"),
 		r("51-panes", state(one, many(pane, 51), leaf("")), "at most 50 panes"),
 		r("no-panes-member", put(`{"v":2,"workspaces":[`+one+`],"cells":[`+root+`]}`), "panes is always sent, [] for none"),

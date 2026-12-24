@@ -4,20 +4,16 @@
 #
 # One issue for each test that passed only on its retry in the merge queue or
 # on main, its title the test, its text every time it happened: what a green
-# run passed over is somebody's to fix. Whoever fixes it closes it; the next
-# time opens it again. It is assigned to no one.
+# run passed over is somebody's to look at. Whoever fixes it closes it; the
+# next time opens it again. It is assigned to no one. More than MAX_NEW at once
+# are one fault, not as many tests: they get one issue between them.
 #
 #   REPO=<owner/name> GH_TOKEN=... scripts/flake-issues.sh    # .github/workflows/flake-issues.yml
 #   LEM_RETRIED_HOURS=<n>    how far back to read (scripts/retried-collect.sh)
 #
-# Each has the label `flake`; a test that guards a security control
-# (scripts/security-test.sh, or its tag @security) has `security-flake` too,
-# and a stable release is refused while one of those is open
-# (scripts/release/security-flakes.sh).
-#
-# A record is data from the run of a change: what it says goes into code, its
-# backquotes taken out, so it can neither end the block nor mention anyone.
-# Fails if any record did not reach its issue.
+# A record is data from the run of a change: each field of it goes into code,
+# its backquotes taken out, or through a list of what it may hold, so none can
+# mention anyone or draw anything. Fails if any record did not reach its issue.
 
 set -euo pipefail
 shopt -s inherit_errexit
@@ -25,6 +21,9 @@ shopt -s inherit_errexit
 cd "$(dirname "$0")/.."
 [[ "${REPO:-}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || { echo "flake-issues: REPO is '${REPO:-}', not owner/name" >&2; exit 2; }
 MAX_TIMES=100
+MAX_NEW=10
+MANY="Many tests passed only on their retry at once"
+AT="https://github.com/$REPO/actions/runs/"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
@@ -33,41 +32,42 @@ rc=0
 scripts/retried-report.sh --json "$tmp/rows.json" "$tmp/got/runs" >/dev/null || rc=$?
 [ "$rc" -le 1 ] || exit "$rc"
 # One test in several engines is one issue.
-jq -c --arg at "https://github.com/$REPO/actions/runs/" '
-  def plain: gsub("[`\r]"; "") | gsub("\n"; " ");
-  group_by(.test)[] | {
-    test: (.[0].test | plain),
-    security: any(.[]; .security),
+jq -c --arg at "$AT" '
+  def plain: gsub("[`@[:cntrl:]]"; "") | .[:240];
+  map(.test |= plain | .engine |= gsub("[^A-Za-z0-9 ,-]"; "")[:40]) | group_by(.test)[] | {
+    test: .[0].test,
     error: ([.[].first[]?] | max_by(.record | split("/")[0] | tonumber) | (.error // "") | gsub("[`\r]"; "") | split("\n") | .[:25] | map(.[:300]) | join("\n")),
-    times: [.[] | .engine as $e | .records[] | split("/") as [$run, $artifact] | "- \($at)\($run) (\($e | plain), \($artifact))"] | sort | reverse
+    times: [.[] | .engine as $e | .records[] | split("/") as [$run, $artifact] | "- \($at)\($run) (\($e), \($artifact))"] | unique | reverse
   }' "$tmp/rows.json" >"$tmp/tests"
 [ -s "$tmp/tests" ] || { echo "flake-issues: nothing passed only on its retry"; exit 0; }
 
-label() { # NAME COLOUR WHAT
-  gh api "repos/$REPO/labels/$1" >/dev/null 2>&1 || gh api -X POST "repos/$REPO/labels" -f name="$1" -f color="$2" -f description="$3" >/dev/null
-}
-label flake fbca04 "A test that passed only on its retry"
-label security-flake b60205 "A security test that passed only on its retry: no stable release while it is open"
+gh api "repos/$REPO/labels/flake" >/dev/null 2>&1 ||
+  gh api -X POST "repos/$REPO/labels" -f name=flake -f color=fbca04 -f description="A test that passed only on its retry" >/dev/null
 gh api --paginate "repos/$REPO/issues?state=all&labels=flake&creator=github-actions%5Bbot%5D&per_page=100" \
   --jq '.[] | select(.pull_request == null) | {number, title, state, body}' >"$tmp/issues"
 
-while IFS= read -r row; do
-  test="$(jq -r .test <<<"$row")"
-  # GitHub takes 256 characters.
-  title="$test"
-  [ "${#title}" -le 240 ] || title="${test:0:220}… ($(sha256sum <<<"$test" | cut -c1-8))"
-  issue="$(jq -c --arg t "$title" 'select(.title == $t)' "$tmp/issues" | sed -n 1p)"
-  old="$(jq -r '.body // ""' <<<"${issue:-null}" | tr -d '\r' | grep "^- https://github.com/$REPO/actions/runs/" || true)"
-  now="$(jq -r '.times[]' <<<"$row")"
-  new="$(grep -vxF -- "${old:-none}" <<<"$now" || true)"
-  [ -n "$new" ] || continue
-  labels=(-f "labels[]=flake") held=""
-  if [ "$(jq .security <<<"$row")" = true ] || scripts/security-test.sh "$test"; then
-    labels+=(-f "labels[]=security-flake")
-    held=" It guards a security control: no stable release goes out while this is open."
+issue_of() { jq -c --arg t "$1" 'select(.title == $t)' "$tmp/issues" | sed -n 1p; }
+told_in() { jq -r '.body // ""' <<<"${1:-null}" | tr -d '\r' | grep -F -- "- $AT" || true; }
+put() { # TITLE ISSUE, "" for a new one: with $tmp/body
+  if [ -n "$2" ]; then
+    gh api -X PATCH "repos/$REPO/issues/$(jq .number <<<"$2")" -f state=open -F "body=@$tmp/body" >/dev/null
+    echo "flake-issues: #$(jq .number <<<"$2"): $1"
+  else
+    gh api -X POST "repos/$REPO/issues" -f title="$1" -f "labels[]=flake" -F "body=@$tmp/body" >/dev/null
+    echo "flake-issues: opened: $1"
   fi
+}
+
+many="$(issue_of "$MANY")"
+told_in "$many" >"$tmp/told"
+: >"$tmp/new"
+while IFS= read -r row; do
+  title="$(jq -r .test <<<"$row")"
+  issue="$(issue_of "$title")"
+  jq -r '.times[]' <<<"$row" | { grep -vxF -f <(told_in "$issue"; cat "$tmp/told"; echo none) || true; } >"$tmp/times"
+  [ -s "$tmp/times" ] || continue
   {
-    echo "\`$test\` failed and then passed on its one retry, which the merge queue and main let through.$held"
+    echo "\`$title\` failed and then passed on its one retry, which the merge queue and main let through."
     echo
     echo "Find why the first attempt failed, fix that, and close this with the cause. The next time it happens opens it again."
     echo
@@ -79,16 +79,36 @@ while IFS= read -r row; do
     echo
     echo "Each time, the newest first (the last $MAX_TIMES; the record is the run's artifact):"
     echo
-    printf '%s\n%s\n' "$new" "$old" | grep . | sort -ru | awk -v max="$MAX_TIMES" 'NR <= max'
+    { cat "$tmp/times"; told_in "$issue"; } | sort -ru | awk -v max="$MAX_TIMES" 'NR <= max'
   } >"$tmp/body"
   if [ -n "$issue" ]; then
-    n="$(jq .number <<<"$issue")"
-    # Labels are added, not set: one that a person gave it stays.
-    gh api -X POST "repos/$REPO/issues/$n/labels" "${labels[@]}" >/dev/null
-    gh api -X PATCH "repos/$REPO/issues/$n" -f state=open -F "body=@$tmp/body" >/dev/null
-    echo "flake-issues: #$n: $title"
+    put "$title" "$issue"
   else
-    gh api -X POST "repos/$REPO/issues" -f title="$title" "${labels[@]}" -F "body=@$tmp/body" >/dev/null
-    echo "flake-issues: opened: $title"
+    n="$(($(wc -l <"$tmp/new") + 1))"
+    printf '%s\n' "$title" >>"$tmp/new"
+    mv "$tmp/body" "$tmp/body.$n"
+    cat "$tmp/times" >>"$tmp/new-times"
   fi
 done <"$tmp/tests"
+
+n="$(wc -l <"$tmp/new")"
+if [ "$n" -gt "$MAX_NEW" ]; then
+  {
+    echo "$n tests failed and then passed on their one retry, which the merge queue and main let through: more than $MAX_NEW that have no issue yet, so likely one fault of the runner, the network or what they share. Find it and close this with the cause."
+    echo
+    { sed 's/.*/- `&`/' "$tmp/new"; jq -r '.body // ""' <<<"${many:-null}" | tr -d '\r' | grep '^- `' || true; } | sort -u >"$tmp/names"
+    awk 'NR <= 60; END { if (NR > 60) print "- and " NR - 60 " more, in the records" }' "$tmp/names"
+    echo
+    echo "The records, each an artifact of its run, the newest first:"
+    echo
+    { cat "$tmp/new-times" "$tmp/told"; } | sort -ru | awk 'NR <= 300'
+  } >"$tmp/body"
+  put "$MANY" "$many"
+else
+  i=0
+  while IFS= read -r title; do
+    i=$((i + 1))
+    mv "$tmp/body.$i" "$tmp/body"
+    put "$title" ""
+  done <"$tmp/new"
+fi

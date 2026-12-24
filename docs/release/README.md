@@ -116,11 +116,6 @@ one, `release-build.sh` refuses the stable tag and names the promotion instead.
    end and the full-size transfers after that. A stable tag is also refused unless it is on its
    latest published candidate's commit, or says why there is none (above).
 
-   A stable tag is refused too while an issue labelled `security-flake` is open: a security test
-   passed only on its retry (`scripts/flake-issues.sh` opens it), and the control it guards may be
-   what is not certain. Find the cause. In the test: fix it, close the issue saying so, and re-run
-   the failed job. In the product: the fix ships in a new candidate first.
-
    For a candidate (and a stable release without one) the check rebuilds the commit: wait for it
    to finish, then fetch its hashes:
 

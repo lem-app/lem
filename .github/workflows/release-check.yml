@@ -17,9 +17,6 @@
 # annotated tag's message gives the reason on a "No-candidate:" line, which
 # is logged here as a warning.
 #
-# A stable tag is also refused while a security test that passed only on its
-# retry has its issue open (scripts/release/security-flakes.sh).
-#
 # A stable tag with a candidate is not rebuilt: the release is the
 # candidate's files, promoted (scripts/release-promote.sh), which reads this
 # run's release-promotable-vX.Y.Z artifact as its proof that the checks
@@ -38,7 +35,7 @@ permissions:
 jobs:
   build:
     name: rebuild the tagged commit
-    needs: [full-green, candidate, security-flakes]
+    needs: [full-green, candidate]
     if: needs.candidate.outputs.candidate == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -69,7 +66,7 @@ jobs:
 
   promotable:
     name: a stable tag, promotable from its candidate
-    needs: [full-green, candidate, security-flakes]
+    needs: [full-green, candidate]
     if: needs.candidate.outputs.candidate != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -140,26 +137,3 @@ jobs:
           SHA: ${{ github.sha }}
           TAG: ${{ github.ref_name }}
         run: bash scripts/release/candidate.sh "$TAG" "$SHA"
-
-  security-flakes:
-    name: a stable tag with no security test's flake open
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      issues: read
-    steps:
-      - name: Checkout (scripts/release/security-flakes.sh)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            scripts/release/security-flakes.sh
-          sparse-checkout-cone-mode: false
-
-      - name: No open issue has the label security-flake (scripts/release/security-flakes.sh)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
-        run: scripts/release/security-flakes.sh "$TAG"

@@ -157,7 +157,7 @@ func (m *Manager) openAgent(l lease, ref protocol.Ref, epoch string, seq uint64)
 		leave()
 		return nil, resource.NotFound()
 	}
-	unfollow := m.followFocus(ref.ID)
+	_, unfollow := m.followFocus(ref.ID)
 	go func() {
 		select {
 		case <-l.Done():

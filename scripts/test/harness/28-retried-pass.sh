@@ -186,6 +186,24 @@ check "check-retried-pass guard: a workflow that names no step of its own fails"
 PWC=e2e/tests/playwright.config.ts
 check "check-retried-pass guard: two retries in a Playwright config fail" crp_plant "$PWC" 's/CI ? 1 : 0/CI ? 2 : 0/'
 check "check-retried-pass guard: a spec with retries of its own fails" crp_plant e2e/tests/specs/x.spec.ts x "test.describe.configure({ retries: 2 });"
+check "check-retried-pass guard: ... with no space either" crp_plant e2e/tests/specs/x.spec.ts x "test.describe.configure({ retries:2 });"
+check "check-retried-pass guard: ... nor quoted" crp_plant e2e/tests/specs/x.spec.ts x "test.describe.configure({ 'retries': 2 });"
+check "check-retried-pass guard: ... nor in a helper" crp_plant e2e/tests/lib/x.ts x "test.describe.configure({ retries: 2 });"
+check "check-retried-pass guard: a suite started again when it fails is refused" crp_plant .github/workflows/go.yml 's#^        run: LEM_GO_TEST_RACE=0 ./scripts/go-test.sh$#& || ./scripts/go-test.sh#'
+check "check-retried-pass guard: ... in a loop" crp_plant .github/workflows/go.yml 's#^        run: LEM_GO_TEST_RACE=0 ./scripts/go-test.sh$#        run: until ./scripts/go-test.sh; do sleep 1; done#'
+check "check-retried-pass guard: ... in a script" crp_plant scripts/gate.sh x 'scripts/go-test.sh || scripts/go-test.sh'
+check "check-retried-pass guard: ... by a second step of its job" crp_plant .github/workflows/go.yml '0,/^        run: LEM_GO_TEST_RACE=0 .*/s//&\n      - if: failure()\n        run: .\/scripts\/go-test.sh/'
+check "check-retried-pass guard: ... by an action" crp_plant .github/workflows/go.yml 's#uses: actions/checkout@.*#uses: someone/retry@v3#'
+check "check-retried-pass guard: a suite in a run: block is refused" crp_plant .github/workflows/go.yml 's#^        run: LEM_GO_TEST_RACE=0 ./scripts/go-test.sh$#        run: |\n          ./scripts/go-test.sh#'
+check "check-retried-pass guard: a job that goes on after a failure is refused" crp_plant .github/workflows/go.yml '0,/^    timeout-minutes: .*/s//&\n    continue-on-error: true/'
+rp_job() { # a job's one step, given the switch and no upload: its run
+  rm -rf "$CT" && mkdir -p "$CT/.github/workflows"
+  printf '%b\n' "jobs:\n  go:\n    steps:\n      - name: x\n        env:\n          LEM_RETRIED_PASS: \${{ steps.retried.outputs.retried_pass }}\n          LEM_RETRIED_OUT: \${{ runner.temp }}/retried\n        run: $1" >"$CT/.github/workflows/go.yml"
+  ! bash scripts/check-retried-pass.sh "$CT" >/tmp/rp-job 2>&1 && grep "uploads no record of it" /tmp/rp-job >/dev/null
+}
+check "check-retried-pass guard: a step with the switch and no upload is refused" rp_job ./scripts/go-test.sh
+check "check-retried-pass guard: ... in a run: block too" rp_job '|\n          ./scripts/go-test.sh'
+check "check-retried-pass guard: ... round another script too" rp_job '|\n          ./scripts/of-ours.sh'
 check "check-retried-pass guard: --retries in a script fails" crp_plant scripts/e2e.sh x 'pnpm exec playwright test --retries=3'
 check "check-retried-pass guard: once-more.sh inside once-more.sh fails" \
   crp_plant .github/workflows/bundle.yml 's#once-more.sh "bundle" #once-more.sh "bundle" ./scripts/once-more.sh "bundle" #'
@@ -342,7 +360,7 @@ echo "[$(row 'specs/a.spec.ts › a' webkit)]" >"$RD/runs/202/retried-tests-e2e-
 bash scripts/retried-report.sh --title T --json "$RD/rows.json" "$RD/runs" >"$RD/md"
 check "retried-report: a retried test listed exits 1" test "$?" = 1
 check "retried-report: the rows, summed by test and engine, with their runs" \
-  test "$(jq -c '.' "$RD/rows.json")" = '[{"test":"specs/a.spec.ts › a","engine":"webkit","runs":2,"passed_on_retry":2,"failed":0,"failures":2,"security":false,"run_ids":["101","202"],"records":["101/retried-tests-runtime-webkit-1-1","202/retried-tests-e2e-smoke-1"],"first":[]},{"test":"specs/x.spec.ts › x","engine":"chromium","runs":1,"passed_on_retry":1,"failed":0,"failures":1,"security":false,"run_ids":["101"],"records":["101/retried-tests-e2e-3-1"],"first":[]},{"test":"specs/b.spec.ts › g › b | c","engine":"webkit","runs":1,"passed_on_retry":1,"failed":0,"failures":1,"security":false,"run_ids":["101"],"records":["101/retried-tests-runtime-webkit-1-1"],"first":[]}]'
+  test "$(jq -c '.' "$RD/rows.json")" = '[{"test":"specs/a.spec.ts › a","engine":"webkit","runs":2,"passed_on_retry":2,"failed":0,"failures":2,"run_ids":["101","202"],"records":["101/retried-tests-runtime-webkit-1-1","202/retried-tests-e2e-smoke-1"],"first":[]},{"test":"specs/x.spec.ts › x","engine":"chromium","runs":1,"passed_on_retry":1,"failed":0,"failures":1,"run_ids":["101"],"records":["101/retried-tests-e2e-3-1"],"first":[]},{"test":"specs/b.spec.ts › g › b | c","engine":"webkit","runs":1,"passed_on_retry":1,"failed":0,"failures":1,"run_ids":["101"],"records":["101/retried-tests-runtime-webkit-1-1"],"first":[]}]'
 check "retried-report: the table names each, with its runs" \
   bash -c 'grep -qxF "| specs/a.spec.ts › a | webkit | 2 | 101 202 |" "$1" && grep -qxF "| specs/b.spec.ts › g › b \\| c | webkit | 1 | 101 |" "$1"' _ "$RD/md"
 check "retried-report: no record exits 0" bash scripts/retried-report.sh "$RD/empty"

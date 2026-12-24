@@ -32,7 +32,7 @@
 # Only RACE_CP and RACE_ENGINE run under -race: the rest of the module,
 # imported upstream code, is not race-clean.
 #
-# A test that fails in the full run or a race pass runs once more, alone, under
+# A package that fails in the full run or a race pass runs once more, whole, under
 # the same flags. A pass then is a record in LEM_RETRIED_OUT where
 # LEM_RETRIED_PASS is report, and fails the run anywhere else. Never tried
 # again: a data race, a build, vet or gofmt failure, and a package that ended
@@ -278,7 +278,8 @@ sweep_networks() {
 # only on a network this run made, which is there for as long as it is.
 NETWORK_MADE=0
 FORMATTED=
-GO_TESTS="$(cat scripts/lib/go-tests.sh)"
+GO_TESTS="$(cat scripts/lib/go-tests.sh)" GO_EVENTS="$(cat scripts/lib/go-events.pl)"
+export GO_EVENTS
 GO_LOG="$(mktemp)"
 cleanup() {
   trap '' INT TERM HUP
@@ -298,7 +299,7 @@ tests_end() {
   local package name
   [ "$1" = 90 ] || exit "$1"
   while read -r _ package name; do
-    printf '%s › %s\t--- FAIL: %s \n' "${package#github.com/lem-app/lem/}" "$name" "$name"
+    printf '%s › %s\t==> %s %s failed:\n' "${package#github.com/lem-app/lem/}" "$name" "$package" "$name"
   done < <(grep '^lem-retried: ' "$GO_LOG") | lem_retried "$([ "$RACE" = 0 ] || [ "$RACE" = 1 ] && echo go || echo "go -race")" "$GO_LOG"
   exit
 }
@@ -366,6 +367,7 @@ if [ "$RACE" = cp ] || [ "$RACE" = engine ] || [ "$RACE" = holder ]; then
     --env RACE_PKGS="$RACE_PKGS" \
     --env RACE_EXCLUDE="$RACE_EXCLUDE" \
     --env RACE_TIMEOUT="$RACE_TIMEOUT" \
+    --env GO_EVENTS \
     "$IMAGE_ID" \
     sh -c "$GO_TESTS"'
       set -e; go_tests_begin
@@ -453,6 +455,7 @@ docker run --rm --init --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
   --env RACE_TIMEOUT="$RACE_TIMEOUT" \
   --env TEST_TIMEOUT="$TEST_TIMEOUT" \
   --env SLOW_PKGS="$RACE_HOLDER" \
+  --env GO_EVENTS \
   "$IMAGE_ID" \
   sh -c "$GO_TESTS"'
     set -e; go_tests_begin

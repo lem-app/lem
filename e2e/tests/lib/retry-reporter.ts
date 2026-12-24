@@ -34,7 +34,6 @@ interface Row {
   failed: number;
   failures: number;
   first_error: string;
-  tags: string[];
   kept: string[];
 }
 
@@ -102,7 +101,6 @@ export default class RetryReporter implements Reporter {
           failed: 0,
           failures: 1,
           first_error: first.error,
-          tags: test.tags,
           kept: keep(first.files, this.rows.length + 1),
         });
       }

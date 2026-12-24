@@ -49,6 +49,7 @@ test('panes, state by state', async ({ page }) => {
   await signIn(page, 'u1', '/workspaces');
   await view(page, 'Comfortable');
 
+  await workspace(page).getByRole('button', { name: 'New workspace' }).click();
   await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
   await shot(page, '1280-empty');
   await page.setViewportSize(PHONE);
