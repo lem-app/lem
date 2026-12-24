@@ -160,7 +160,7 @@ const given = {
 // A request with Changes in it.
 const handed = (q: { request: string }) => q.request.length > 92;
 
-async function anotherPasskey(b: Browser, phone = new FakeAuthenticator()) {
+async function anotherPasskey(b: Pick<Browser, 'lock'>, phone = new FakeAuthenticator()) {
   phone.credentialId.set(crypto.getRandomValues(new Uint8Array(16)));
   return { phone, passkey: createdPasskey(await phone.create(b.lock.newPasskey('Lem')), now) };
 }
@@ -2475,6 +2475,22 @@ describe('two tabs', () => {
     const next = b.page();
     await next.look(all);
     expect(next.view.state).toBe('open');
+  });
+
+  it('of which one adds a passkey during a touch in the other both list it after that, with no word between them', async () => {
+    const { b, phone, all } = await locked();
+    const other = b.page();
+    await other.look(all);
+    const touch: FakeAuthenticator['touch'] = async (o) => {
+      const signed = await phone.touch(o);
+      const { passkey } = await anotherPasskey({ lock: other });
+      expect(await other.change({ add: passkey, name: '' }, phone, all)).toBe('done');
+      return signed;
+    };
+    await b.lock.unlock({ touch });
+    expect(b.lock.view.state).toBe('open');
+    expect(b.lock.view.passkeys).toHaveLength(2);
+    expect(other.view.passkeys).toHaveLength(2);
   });
 
   it('never put a shorter history in the place of a longer one, nor a pass that is over', async () => {

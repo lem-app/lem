@@ -34,10 +34,10 @@ type seededCase struct {
 const seededCases = 700
 
 type seededLock struct {
-	name   string
-	at     []locktest.Lock
-	takes  []string
-	key    [32]byte
+	name  string
+	at    []locktest.Lock
+	takes []string
+	key   [32]byte
 }
 
 func (r *rig) seededLock(name, letters string, key byte) *seededLock {

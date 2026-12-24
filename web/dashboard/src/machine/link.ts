@@ -448,7 +448,8 @@ export class EnrolFlow {
   // A browser that knows no lock asks the machines, as before turning one on. True: what they said leaves it
   // open whether there is one.
   private async unsure(): Promise<boolean> {
-    if (!this.lock.view.offered) return false;
+    const { offered, kept } = this.lock.view;
+    if (!offered && kept === 'none') return false;
     const until = Date.now() + STARTING_MS;
     try {
       for (;;) {

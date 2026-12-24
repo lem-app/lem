@@ -55,6 +55,7 @@ jobs:
           # A pass on retry is listed by the report job, which is red on any:
           # the run job stays for tests that failed every attempt.
           LEM_RETRIED_PASS: report
+          LEM_RETRIED_OUT: ${{ runner.temp }}/retried
         run: ./scripts/runtime-e2e.sh
       - name: Collect the reports
         if: always()
@@ -82,7 +83,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: flake-watch-traces-${{ matrix.engine }}-${{ matrix.shard }}-${{ matrix.round }}
-          path: ${{ runner.temp }}/rt-out/playwright*/retried/
+          path: |
+            ${{ runner.temp }}/rt-out/playwright*/retried/
+            ${{ runner.temp }}/retried
           retention-days: 14
           if-no-files-found: ignore
       - name: Upload logs and Playwright traces

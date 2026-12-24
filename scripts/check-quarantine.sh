@@ -14,6 +14,11 @@
 # What an entry says of its test is checked on every run. Its proof, its issue,
 # the cap and the dates are read from GitHub and the clock only when a change
 # adds or edits an entry, so that time passing turns no other change red.
+#
+# A test that comes untagged from a file off the may list is refused by its
+# title. One renamed as it moves is a new test to this check: the review of its
+# entry is what stands there. So does it for a hostile host (evil.test,
+# evil.example) that is split over strings or built by a regular expression.
 
 set -euo pipefail
 shopt -s inherit_errexit
@@ -32,6 +37,7 @@ SECTIONS=scripts/test/harness
 CAP=10
 DAYS=14
 AGAIN_DAYS=7
+PROOF_DAYS=14
 REPO="${GITHUB_REPOSITORY:-lem-app/lem}"
 
 issue_too=1 until_of=""
@@ -44,14 +50,21 @@ base_ref="${1:-origin/${GITHUB_BASE_REF:-main}}"
 base="$(git merge-base HEAD "$base_ref" 2>/dev/null)" ||
   { echo "check-quarantine: no merge base with $base_ref (fetch it, with history: fetch-depth 0 in CI)" >&2; exit 2; }
 today="$(date -u +%F)"
+listed_at() { git show "$1:$LIST" 2>/dev/null | jq -e --arg id "$2" 'any(.[]; .id == $id)' >/dev/null 2>&1; } # COMMIT ID
 lately() { # ID: on main's list in the last 30 days
   local c at
   while IFS= read -r c; do
     for at in "$c" "$c^"; do
-      ! git show "$at:$LIST" 2>/dev/null | jq -e --arg id "$1" 'any(.[]; .id == $id)' >/dev/null 2>&1 || return 0
+      if listed_at "$at" "$1"; then return 0; fi
     done
   done < <(git log --full-history --since="$(date -u -d "$today - 30 days" +%F)T00:00:00Z" --format=%H "$base" -- "$LIST")
   return 1
+}
+left_at() { # ID: when it last left main's list, in seconds, or nothing
+  local c
+  while IFS= read -r c; do
+    if listed_at "$c^" "$1" && ! listed_at "$c" "$1"; then git show -s --format=%ct "$c"; return; fi
+  done < <(git log --first-parent --format=%H "$base" -- "$LIST")
 }
 if [ -n "$until_of" ]; then
   if lately "$until_of"; then DAYS="$AGAIN_DAYS"; fi
@@ -80,7 +93,8 @@ git show "$base:$LIST" >"$SCRATCH/base.json" 2>/dev/null || echo '[]' >"$SCRATCH
 
 # The tests and describes of a spec, a line each: test or describe, 1 where it
 # or one around it is tagged @security, and the titles from the outermost in. A
-# title built by code has no text to be found by.
+# title built by code has no text to be found by. Then what stands in its code:
+# host, 1 where a tag covers it, and the line; import, and the helper's path.
 read -r -d '' SPEC_AWK <<'AWK' || true
 /^[ \t]*$/ { next }
 {
@@ -105,23 +119,53 @@ read -r -d '' SPEC_AWK <<'AWK' || true
       print ($0 ~ /test\.describe/ ? "describe" : "test") "\t" sec[sp] "\t" path[sp]
     }
   }
-  if ($0 ~ /@security/ && !tag) print "error\t0\t" NR ": @security counts only as test('title', { tag: '@security' }, ... or test.describe('title', { tag: '@security' }, ... on one line. Write it so"
-  if ($0 ~ /evil\.test|[Hh]ostile/ && !(sp > 0 && sec[sp])) print "error\t0\t" NR ": it names evil.test or something hostile, outside any test or describe tagged { tag: '@security' }. Tag it, or take the file off " MAY
+  code = $0
+  if (within && code !~ /^[ \t]*[*]/) { if (index(code, "*/")) within = 0 }
+  else while (within || sub(/^[ \t]*\/[*]/, "", code)) {
+    end = index(code, "*/"); within = !end; code = end ? substr(code, end + 2) : ""
+    if (within) break
+  }
+  if (code ~ /^[ \t]*\/\//) code = ""
+  if (code ~ /['"`]@security['"`]/ && !tag) print "error\t0\t" NR ": @security counts only as test('title', { tag: '@security' }, ... or test.describe('title', { tag: '@security' }, ... on one line. Write it so"
+  if (code ~ /evil\.(test|example)/) print "host\t" (sp > 0 && sec[sp]) + 0 "\t" NR
+  while (match(code, /['"`][.][^'"`]*\/lib\/[^'"`]+['"`]/)) { print "import\t0\t" substr(code, RSTART + 1, RLENGTH - 2); code = substr(code, RSTART + RLENGTH) }
 }
 AWK
-spec_tests() { awk -v MAY="$MAY" "$SPEC_AWK"; }
+spec_tests() { awk "$SPEC_AWK"; }
 
 # The tests under @security of a spec, and those the may list has under a file.
 guards() { spec_tests | awk -F'\t' '$1 == "test" && $2 == 1 { gsub("\001", "<built by code>", $3); print $3 }' | sort; }
 pinned() { awk -v file="$1" '/^  › / { if (on) print substr($0, length("  › ") + 1); next } { on = $0 == file }' | sort; }
 may() { grep -qxF -- "$1" "$MAY"; }
 may_on_main() { git show "$base:$MAY" 2>/dev/null | grep -xF -- "$1" >/dev/null; }
+last_titles() { spec_tests | awk -F'\t' '$1 == "test" && $3 !~ /\001/ { n = split($3, t, " › "); print $2 "\t" t[n] }'; } # tagged, title
+# The titles main has in the files off its may list, a line each, the file behind.
+off_list() {
+  local f
+  git ls-tree --name-only "$base:$SPECS" | grep '[.]spec[.]ts$' | while IFS= read -r f; do
+    may_on_main "$f" || git show "$base:$SPECS/$f" | last_titles | awk -F'\t' -v f="$f" '{ print $2 "\t" f }'
+  done
+}
+moved_in() { # SPEC: its untagged titles that main does not have there, and has in a file off the may list
+  git show "$base:$SPECS/$1" 2>/dev/null | last_titles >"$SCRATCH/before" || :
+  [ -e "$SCRATCH/off" ] || off_list >"$SCRATCH/off"
+  last_titles <"$SPECS/$1" | awk -F'\t' '
+    FILENAME == ARGV[1] { off[$1] = $2; next }
+    FILENAME == ARGV[2] { had[$2]; next }
+    $1 == 0 && ($2 in off) && !($2 in had) { print $2 "\t" off[$2] }' "$SCRATCH/off" "$SCRATCH/before" -
+}
 while IFS= read -r m; do
   case "$m" in
     '' | '#'*) ;;
     *.spec.ts)
       [ -f "$SPECS/$m" ] || { no "$MAY names $m, which is not in $SPECS: take the line out"; continue; }
       while IFS=$'\t' read -r _ _ why; do no "$m:$why"; done < <(spec_tests <"$SPECS/$m" | grep '^error' || true)
+      if ! git show "$base:$SPECS/$m" 2>/dev/null | cmp -s - "$SPECS/$m"; then
+        moved_in "$m" >"$SCRATCH/moved"
+        while IFS=$'\t' read -r t from; do
+          no "$m › $t: main has a test of that title in $from, which is not on $MAY: it may guard security, and here it is not tagged @security. Tag it { tag: '@security' } and add the line \"  › $t\" under $m, or leave it in $from"
+        done <"$SCRATCH/moved"
+      fi
       pinned "$m" <"$MAY" >"$SCRATCH/pinned"
       guards <"$SPECS/$m" >"$SCRATCH/guards"
       while IFS= read -r t; do
@@ -129,7 +173,17 @@ while IFS= read -r m; do
       done < <(comm -23 "$SCRATCH/pinned" "$SCRATCH/guards")
       while IFS= read -r t; do
         no "$m › $t: it is tagged @security and $MAY does not say so. Add the line \"  › $t\" under $m"
-      done < <(comm -13 "$SCRATCH/pinned" "$SCRATCH/guards") ;;
+      done < <(comm -13 "$SCRATCH/pinned" "$SCRATCH/guards")
+      while IFS=$'\t' read -r _ _ n; do
+        no "$m:$n: it names a hostile host (evil.test, evil.example) outside any test or describe tagged { tag: '@security' }. Tag it, or take the file off $MAY"
+      done < <(spec_tests <"$SPECS/$m" | grep "^host"$'\t'0 || true)
+      while IFS= read -r lib; do
+        if [ ! -f "$SPECS/$lib" ]; then
+          no "$m: it imports $lib, which is not there to be read for a hostile host. Name the file, its ending too"
+        elif spec_tests <"$SPECS/$lib" | grep '^host' >/dev/null; then
+          no "$m: it imports $lib, which names a hostile host (evil.test, evil.example), and a test that goes there guards security. Take $m off $MAY, or keep what it needs in a helper that names none"
+        fi
+      done < <(spec_tests <"$SPECS/$m" | awk -F'\t' '$1 == "import" { print $3 }' | sort -u) ;;
     '  › '*) ;;
     *) [ -f "$SECTIONS/$m.sh" ] || no "$MAY names $m, which is no section in $SECTIONS: take the line out" ;;
   esac
@@ -208,17 +262,17 @@ done < <(jq -r '.[].id' "$LIST")
 [ "$bad" = 0 ] && [ "$((${#added[@]} + ${#edited[@]}))" -gt 0 ] || end
 
 read_gh() { gh_retry gh api "$@"; }
-unread() { no "$1: $2 could not be read from GitHub, so nothing is shown. Run the check again"; }
+unread() { echo "$1: $2 could not be read from GitHub, so nothing is shown. Run the check again"; }
 
 # The issues endpoint answers for a pull request too, with one permission.
 issue_ok() { # ID NUMBER
   local out
-  out="$(read_gh "repos/$REPO/issues/$2" --jq '"\(.state) \(has("pull_request"))"')" || { unread "$1" "issue #$2"; return; }
+  out="$(read_gh "repos/$REPO/issues/$2" --jq '"\(.state) \(has("pull_request"))"')" || { no "$(unread "$1" "issue #$2")"; return; }
   [ "$out" = "open false" ] || no "$1: #$2 is not an open issue, and one owns an entry until the test is out. Open one, or reopen it"
 }
 fix_ok() { # ID URL
   local out n="${2##*/}"
-  out="$(read_gh "repos/$REPO/issues/$n" --jq 'if has("pull_request") then "\(.state) \(.pull_request.merged_at != null)" else "issue" end')" || { unread "$1" "pull request #$n"; return; }
+  out="$(read_gh "repos/$REPO/issues/$n" --jq 'if has("pull_request") then "\(.state) \(.pull_request.merged_at != null)" else "issue" end')" || { no "$(unread "$1" "pull request #$n")"; return; }
   case "$out" in
     "open false" | "closed true") ;;
     *) no "$1: #$n is no open or merged pull request, so it does not show that the test is at fault. Leave the cause product or unknown" ;;
@@ -260,53 +314,60 @@ def kind:
   else "own" end;'
 
 ON_MAIN="show it on main: gh workflow run runtime-e2e.yml --ref main, and name that run if the test fails and passes there"
+WHY_NOT=()
+nay() { WHY_NOT+=("$1"); }
 BROKEN="broken, not flaky. Find the change that broke it, or fix the test. If it turned a pull request red that has nothing to do with it, $ON_MAIN"
 watch_proof() { # ID RUN
   local row
   rm -rf "$SCRATCH/watch"
   gh_retry gh run download "$2" --repo "$REPO" --name flake-watch-report --dir "$SCRATCH/watch" >/dev/null &&
     row="$(jq -r --arg e "$E_ENGINE" --arg t "$E_FILE › $E_TITLE" '.[] | select(.engine == $e and .test == $t) | "\(.failures) \(.runs - .failed)"' "$SCRATCH/watch/report.json")" ||
-    { unread "$1" "the report of the flake watch's run $2"; return; }
+    { nay "$(unread "$1" "the report of the flake watch's run $2")"; return; }
   case "$row" in
-    "") no "$1: it did not fail in the flake watch's run $2. Name a run where it did" ;;
-    *" 0") no "$1: it failed every time in run $2: $BROKEN" ;;
+    "") nay "$1: it did not fail in the flake watch's run $2. Name a run where it did" ;;
+    *" 0") nay "$1: it failed every time in run $2: $BROKEN" ;;
     *) PROOF=flaky ;;
   esac
 }
-# Sets PROOF where the run shows a flake. Else it has said why not.
+# Sets PROOF where the run shows a flake. Else WHY_NOT has the reason.
 proof_of() { # ID RUN-URL
-  local id="$1" named="${2##*/runs/}" run attempt sha kind row runs seen latest n
+  local id="$1" named="${2##*/runs/}" run attempt sha kind at left row runs seen latest n
   run="${named%%/*}" attempt="${named##*/}" PROOF=""
-  row="$(read_gh "repos/$REPO/actions/runs/$run/attempts/$attempt" | jq -r --arg repo "$REPO" "$RUN_KIND"' "\(.head_sha) \(kind)"')" || { unread "$id" "run $run"; return; }
-  read -r sha kind <<<"$row"
+  row="$(read_gh "repos/$REPO/actions/runs/$run/attempts/$attempt" | jq -r --arg repo "$REPO" "$RUN_KIND"' "\(.head_sha) \(kind) \(.created_at | fromdate | todate)"')" || { nay "$(unread "$id" "run $run")"; return; }
+  read -r sha kind at <<<"$row"
   case "$kind" in
     main | watch) ;;
-    running) no "$id: run $run has not ended. Add it when it has"; return ;;
-    *) no "$id: run $run is one pull request's own, and the failure may be that change's doing. If it is flaky, $ON_MAIN. A queue run that merged and the flake watch count too"; return ;;
+    running) nay "$id: run $run has not ended. Add it when it has"; return ;;
+    *) nay "$id: run $run is one pull request's own, and the failure may be that change's doing. If it is flaky, $ON_MAIN. A queue run that merged and the flake watch count too"; return ;;
   esac
   git merge-base --is-ancestor "$sha" "$base_ref" 2>/dev/null ||
-    { no "$id: run $run ran on ${sha:0:12}, which $base_ref does not have, and the failure may be the doing of what never merged. If it is flaky, $ON_MAIN"; return; }
+    { nay "$id: run $run ran on ${sha:0:12}, which $base_ref does not have, and the failure may be the doing of what never merged. If it is flaky, $ON_MAIN"; return; }
+  [[ ! "${at%T*}" < "$(date -u -d "$today - $PROOF_DAYS days" +%F)" ]] || { nay "$id: run $run is from ${at%T*}, and a proof is at most $PROOF_DAYS days old. If it is still flaky, $ON_MAIN"; return; }
+  left="$(left_at "$id")"
+  [ -z "$left" ] || [ "$(date -u -d "$at" +%s)" -gt "$left" ] || { nay "$id: run $run is from before it last left the list, and says nothing of the test since. If it is still flaky, $ON_MAIN"; return; }
   if [ "$kind" = watch ]; then watch_proof "$id" "$run"; return; fi
-  seen="$(seen_in "$run" "$attempt")" || { unread "$id" "run $run"; return; }
+  seen="$(seen_in "$run" "$attempt")" || { nay "$(unread "$id" "run $run")"; return; }
   if grep -qx retried <<<"$seen"; then PROOF=flaky; return; fi
-  grep -qx failed <<<"$seen" || { no "$id: it did not fail in run $run, attempt $attempt. Name the run and attempt where it did"; return; }
+  grep -qx failed <<<"$seen" || { nay "$id: it did not fail in run $run, attempt $attempt. Name the run and attempt where it did"; return; }
   runs="$(read_gh --paginate "repos/$REPO/actions/runs?head_sha=$sha&per_page=100" |
-    jq -r --arg repo "$REPO" "$RUN_KIND"' .workflow_runs[] | select(kind == "main") | "\(.id) \(.run_attempt)"')" || { unread "$id" "the runs of $sha"; return; }
+    jq -r --arg repo "$REPO" "$RUN_KIND"' .workflow_runs[] | select(kind == "main") | "\(.id) \(.run_attempt)"')" || { nay "$(unread "$id" "the runs of $sha")"; return; }
   while read -r run latest; do
     for ((n = ${latest:-0}; n >= 1; n--)); do
       [ "$run/attempts/$n" != "$named" ] || continue
-      seen="$(seen_in "$run" "$n")" || { unread "$id" "run $run"; return; }
+      seen="$(seen_in "$run" "$n")" || { nay "$(unread "$id" "run $run")"; return; }
       if grep -qE '^(passed|retried)$' <<<"$seen"; then PROOF=flaky; return; fi
     done
   done <<<"$runs"
-  no "$id: it failed every time on ${sha:0:12}: $BROKEN"
+  nay "$id: it failed every time on ${sha:0:12}: $BROKEN"
 }
-proven() { # ENTRY
-  local url
+proven() { # ENTRY: one of its runs counts, or each is refused by name
+  local url why
+  WHY_NOT=()
   while IFS= read -r url; do
     proof_of "$(field "$1" id)" "$url"
     [ -z "$PROOF" ] || return 0
   done < <(jq -r '.evidence[]' <<<"$1")
+  for why in "${WHY_NOT[@]}"; do no "$why"; done
 }
 
 # FILE TITLE: nothing where main has no such test, else 1 where it is tagged there, else 0.
