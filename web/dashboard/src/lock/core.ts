@@ -31,6 +31,18 @@ import {
   type Kept,
   type TurnedOn,
 } from './keeper';
+import {
+  withOwn,
+  newsOf,
+  noted,
+  parseNote,
+  readNote,
+  saw,
+  watchNote,
+  writeNote,
+  type News,
+  type Note,
+} from './news';
 import { createdPasskey, createOptions, decodeSigned } from './passkey';
 import { staysPut } from './passkey-kind';
 import {
@@ -72,6 +84,8 @@ const MAX_PART_CHANGES = 64;
 const MAX_PARTS = 1300;
 // A machine that is there and still lacks a Change is asked again no sooner, in seconds.
 const AGAIN_S = 30;
+// A machine that was not heard for this long is asked what other browsers did.
+const NEWS_S = 60 * 60;
 
 // Where a machine stands beside the lock kept here, which decides what it is handed and what stops a pane.
 // A person sees three words of it.
@@ -185,15 +199,19 @@ export class LockKeeper implements Lock {
   private timer: unknown;
   private over = false;
   private readonly outs = signOuts();
-  private readonly unwatch: () => void;
+  private readonly unwatch: (() => void)[];
+  // The note, and the text in the store it goes with: another text there is another tab's.
+  private note: Note | null = null;
+  private noteText: string | null = null;
+  private marked: readonly string[] = [];
+  private reviewing: News | null = null;
 
   constructor(private readonly d: KeeperDeps) {
     this.hasRead = !knewLock(d.accountId);
     this.snap = { ...OFF, offered: d.offered, kept: this.kept, account: this.stranger };
     this.loaded = this.load();
-    this.unwatch = d.store.watch(() => {
-      if (!this.over) this.loaded = this.turn(() => this.load());
-    });
+    const reload = () => this.reload();
+    this.unwatch = [d.store.watch(reload), watchNote(d.accountId, reload)];
   }
 
   get view(): LockView {
@@ -205,9 +223,13 @@ export class LockKeeper implements Lock {
     return () => this.listeners.delete(fn);
   };
 
+  private reload(): void {
+    if (!this.over) this.loaded = this.turn(() => this.load());
+  }
+
   close(): void {
     this.over = true;
-    this.unwatch();
+    for (const fn of this.unwatch) fn();
     (this.d.timers ?? TIMERS).clear(this.timer);
     this.chain = this.me = this.pending = this.begun = this.spare = null;
     this.until = null;
@@ -215,6 +237,7 @@ export class LockKeeper implements Lock {
     this.showed.clear();
     this.known.clear();
     this.seen.clear();
+    this.note = this.reviewing = null;
     this.snap = { ...OFF, offered: this.d.offered, kept: 'loading' };
     for (const fn of [...this.listeners]) fn();
   }
@@ -231,6 +254,8 @@ export class LockKeeper implements Lock {
   private async load(): Promise<void> {
     const { store, accountId } = this.d;
     if (!knewLock(accountId)) return;
+    // Before the history, which then has all that the note goes by.
+    const text = readNote(accountId);
     try {
       // The pending Change before the history: what a history read later has gone past is over for sure,
       // and never one that another tab made a moment ago.
@@ -256,12 +281,14 @@ export class LockKeeper implements Lock {
       this.me = me?.outs === this.outs ? me : null;
       this.pending = pending;
       this.ended = old;
+      if (this.note === null || text !== this.noteText) this.note = parseNote(text);
       this.known.clear();
       for (const m of machines) this.known.set(m.machineId, m);
       this.unread = null;
     } catch (e) {
       this.unread = e instanceof LockError && e.code === 'newer' ? 'newer' : 'storage';
     }
+    this.noteText = text;
     this.hasRead = true;
     await this.refresh();
   }
@@ -329,6 +356,8 @@ export class LockKeeper implements Lock {
       }
     if (this.over) return;
     this.until = until;
+    if (this.isBehind) this.reload();
+    else if (chain !== null) this.put(noted(this.note, chain, this.isFreed, this.now()));
     if (me === null && (this.on || this.shown.length > 0)) void this.holder().catch(() => {});
     this.draw();
     const timers = this.d.timers ?? TIMERS;
@@ -339,8 +368,61 @@ export class LockKeeper implements Lock {
     }
   }
 
+  // Another tab wrote the note since this one read it.
+  private get isBehind(): boolean {
+    return readNote(this.d.accountId) !== this.noteText;
+  }
+
+  private get isFreed(): boolean {
+    return this.chain?.state.locked === true && this.freed;
+  }
+
+  // A note that cannot be written holds in this page alone, and the news comes again in the next.
+  private put(next: Note): void {
+    if (next === this.note) return;
+    this.note = next;
+    const text = JSON.stringify(next);
+    if (writeNote(this.d.accountId, text)) this.noteText = text;
+  }
+
+  // On what the tabs of this browser noted last. Within a turn.
+  private async renote(fn: (note: Note) => Note): Promise<void> {
+    if (this.isBehind) await this.load();
+    if (this.note !== null) this.put(fn(this.note));
+  }
+
+  private get news(): News | null {
+    const { chain, note } = this;
+    if (chain === null || note === null) return null;
+    return this.isBehind ? this.snap.news : newsOf(chain, note, this.isFreed, this.now());
+  }
+
+  async saw(news: News, marked = false): Promise<void> {
+    await this.ready();
+    await this.turn(async () => {
+      this.reviewing = null;
+      if (marked) this.marked = [...this.marked, ...this.freshIn(this.snap.passkeys)];
+      const { chain } = this;
+      if (chain !== null) await this.renote((n) => saw(n, this.chain ?? chain, news, this.now()));
+      this.draw();
+    });
+  }
+
+  review(news: News): void {
+    this.reviewing = news;
+    this.draw();
+  }
+
+  // Of a lock that took another's place, all but the passkey that was used here.
+  private freshIn(passkeys: LockView['passkeys']): string[] {
+    const { news } = this;
+    const fresh =
+      news?.what === 'again' ? passkeys.filter((p) => p.state === 'in' && !p.usedHere) : (news?.added ?? []);
+    return fresh.map((p) => b64(p.credentialId));
+  }
+
   private draw(): void {
-    const { chain, me } = this;
+    const { chain, me, news } = this;
     const machines = new Map<string, MachineView>();
     for (const id of new Set([...this.known.keys(), ...this.answers.keys()])) machines.set(id, this.row(id));
     const holding = [...machines.keys()].filter((id) => this.where(id) === 'locked');
@@ -383,6 +465,9 @@ export class LockKeeper implements Lock {
       awaits: this.wanted(this.listed).length > 0,
       offered: this.d.offered,
       machines,
+      news,
+      fresh: [...this.freshIn(passkeys), ...this.marked],
+      reviewing: this.reviewing,
     };
     for (const fn of [...this.listeners]) fn();
   }
@@ -1110,6 +1195,7 @@ export class LockKeeper implements Lock {
       const chain = await loadChain(lockId, { first: signed, genesis, changes: [] });
       await verifyPass(chain.state, signed, this.now());
       await this.turn(async () => {
+        await this.renote((n) => withOwn(n, b64(headOf(chain))));
         first = await this.adopt(chain, { ...mine, pass: signed }, over);
         if (!first) return;
         await this.judgeAll();
@@ -1204,8 +1290,10 @@ export class LockKeeper implements Lock {
     let kept = 'over' as 'kept' | 'other' | 'over';
     const outcome = await attempt(async () => {
       made = await newChange(chain, editOf(chain.state, c), who, this.now() - BACK_S, k.touch);
+      const next = headOf(await extend<Chain>(chain, [made]));
       await this.turn(async () => {
         this.stillIn();
+        await this.renote((n) => withOwn(n, b64(next)));
         // Before it goes anywhere: after a reload the same bytes have to be sent again.
         const on = { lockId: chain.state.lockId, changes: chain.changes };
         kept = await this.d.store.keepPending(this.d.accountId, made, on);
@@ -1382,8 +1470,20 @@ export class LockKeeper implements Lock {
       this.away(up);
       const due = (id: string) => were?.has(id) !== true || this.now() - (this.asked.get(id) ?? 0) >= AGAIN_S;
       await this.send(this.wanted(up).filter(due));
+      await this.hark(up);
     };
     run().catch(() => {});
+  }
+
+  private async hark(up: ReadonlySet<string>): Promise<void> {
+    const since = (at: number | undefined) => this.now() - (at ?? 0);
+    const due = [...up].filter((id) => {
+      const m = this.known.get(id);
+      if (!this.on || m === undefined || !['locked', 'behind'].includes(this.placed(m))) return false;
+      const heard = this.trusted(id) && since(this.seen.get(id)?.at) < NEWS_S;
+      return !heard && since(this.asked.get(id)) >= AGAIN_S;
+    });
+    await Promise.all(due.map((id) => this.consult(id).catch(() => null)));
   }
 
   // Of the machines that are there: those that have not signed for everything this browser holds signed,

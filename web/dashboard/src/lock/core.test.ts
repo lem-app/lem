@@ -623,9 +623,9 @@ describe('a Change', () => {
     await vi.waitFor(() => expect(next.view).toMatchObject({ state: 'open', pending: null }));
     expect(m.chain?.changes).toHaveLength(1);
     expect(phone.touches).toBe(touches);
-    // And then nobody is asked anything.
+    // And then nobody is asked anything for a while.
     const asked = cp.requests.length;
-    now += 3600;
+    now += 3000;
     next.online(all.map((x) => ({ ...x, online: false })));
     next.online(all);
     await new Promise((r) => setTimeout(r, 20));
@@ -2126,11 +2126,12 @@ describe('a machine nobody has asked on this visit', () => {
     now += 3600;
     const page = b.page();
     await vi.waitFor(() => expect(page.view.kept).toBe('known'));
-    // Nobody asks at load.
+    // At load each that has the lock is asked.
     const before = cp.requests.length;
     page.online(all);
-    await new Promise((r) => setTimeout(r, 20));
-    expect(cp.requests).toHaveLength(before);
+    const asked = () => new Set(cp.requests.slice(before).map((q) => q.machine_id));
+    await vi.waitFor(() => expect(asked()).toEqual(new Set(['mch_1', 'mch_2'])));
+    await vi.waitFor(() => expect(page.view.asking).toBe(false));
     expect(where(page, 'mch_2')).toBe('locked');
     cp.machines.delete('mch_2');
     const meanwhile: unknown[] = [];

@@ -28,10 +28,12 @@ const KEEPERS: Readonly<Record<string, string>> = {
 // These keep it in one browser's profile or one computer, where no phone or other browser reaches it.
 const STAY: readonly string[] = ['Chrome on a Mac', 'Browser on a Mac', 'Edge on a Mac', 'Windows Hello'];
 
-export function keeperName(p: Pick<Passkey, 'aaguid'>): string {
+export function knownKeeper(p: Pick<Passkey, 'aaguid'>): string | undefined {
   const hex = Array.from(p.aaguid, (b) => b.toString(16).padStart(2, '0')).join('');
-  return KEEPERS[hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5')] ?? 'Passkey';
+  return KEEPERS[hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5')];
 }
+
+export const keeperName = (p: Pick<Passkey, 'aaguid'>): string => knownKeeper(p) ?? 'Passkey';
 
 export const staysPut = (p: Pick<Passkey, 'aaguid' | 'syncable'>): boolean =>
   !p.syncable && STAY.includes(keeperName(p));
