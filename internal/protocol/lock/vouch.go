@@ -9,9 +9,9 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// What a browser with a pass signs for others: that a machine is the owner's, and that a tab may
-// open one resource. Both stand under the pass and end with it. The signer writes its own dates,
-// so a pass that is over can vouch for nothing: its key may since be anybody's.
+// What a browser with a pass signs so that a tab may open one resource. It stands under the pass and
+// ends with it. The signer writes its own dates, so a pass that is over can vouch for nothing: its key
+// may since be anybody's.
 
 // MachineIdentity is a machine and the key it proves itself with.
 type MachineIdentity struct {
@@ -34,14 +34,11 @@ type TabProof struct {
 
 const browserKeyLen = 65
 
-// The longest encodings there can be.
-const (
-	MaxEndorsement = len(DomainEndorsed) + 1 + 2 + MaxSigned + 2 + proofLen
-	MaxDelegation  = len(DomainDelegated) + 1 + 2 + MaxSigned + 2 + browserKeyLen + 2 + proofLen
-)
+// The longest encoding there can be.
+const MaxDelegation = len(DomainDelegated) + 1 + 2 + MaxSigned + 2 + browserKeyLen + 2 + proofLen
 
-func (m MachineIdentity) message(domain, account string, pass [32]byte) (writer, error) {
-	w, err := machineMessage(domain, m.Machine, account)
+func (m MachineIdentity) message(account string, pass [32]byte) (writer, error) {
+	w, err := machineMessage(DomainDelegation, m.Machine, account)
 	if err != nil {
 		return w, err
 	}
@@ -51,37 +48,6 @@ func (m MachineIdentity) message(domain, account string, pass [32]byte) (writer,
 	w.fixed(m.Key)
 	w.fixed(pass)
 	return w, nil
-}
-
-// VerifyEndorsement checks that a browser with a pass good now says this machine has this key. Every
-// other outcome is one refusal, for the way out is the same: a browser that knows the machine
-// endorses it again. It returns the pass it stands under, signed: the endorsement ends with it.
-func VerifyEndorsement(s State, endorsement []byte, m MachineIdentity, now time.Time) (Signed, error) {
-	if len(endorsement) > MaxEndorsement {
-		return Signed{}, ErrSize
-	}
-	r := reader{b: endorsement}
-	r.tag(DomainEndorsed)
-	encoded, sig := r.bytes(), r.bytes()
-	if err := r.done(); err != nil {
-		return Signed{}, err
-	}
-	signed, err := DecodeSigned(encoded)
-	if err != nil {
-		return Signed{}, err
-	}
-	pass, err := s.VerifyPass(signed, now)
-	if err != nil {
-		return Signed{}, ErrNotEndorsed
-	}
-	w, err := m.message(DomainEndorsement, pass.AccountID, Challenge(signed.Statement))
-	if err != nil {
-		return Signed{}, err
-	}
-	if verifyBrowser(pass.BrowserKey, w.b, sig) != nil {
-		return Signed{}, ErrNotEndorsed
-	}
-	return signed, nil
 }
 
 // VerifyTabProof checks a delegation and the tab's signature over one connection, and the pass above
@@ -111,7 +77,7 @@ func VerifyTabProof(s State, delegation []byte, p TabProof, sig []byte, now time
 	if !isID(p.ConnectionID) || !isID(p.Resource) || !isID(p.Action) {
 		return Signed{}, ErrBinding
 	}
-	d, err := p.Machine.message(DomainDelegation, pass.AccountID, Challenge(signed.Statement))
+	d, err := p.Machine.message(pass.AccountID, Challenge(signed.Statement))
 	if err != nil {
 		return Signed{}, err
 	}

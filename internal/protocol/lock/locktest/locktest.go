@@ -232,22 +232,12 @@ type Tab struct {
 	delegation []byte
 }
 
-// The machine's key stands where a proof has the head.
-func (l *Lock) vouch(domain string, b *Browser, m lock.MachineIdentity) []byte {
-	return l.message(domain, b, m.Machine, m.Key)
-}
-
-// Endorse is b's word that the machine has this key.
-func (l *Lock) Endorse(b *Browser, m lock.MachineIdentity) []byte {
-	sig := b.sign(l.vouch(lock.DomainEndorsement, b, m))
-	return lp(lp(append([]byte(lock.DomainEndorsed), 0), string(must(b.Pass.Encode()))), string(sig))
-}
-
 // Delegate lets a tab open one resource under b's pass.
 func (l *Lock) Delegate(b *Browser, m lock.MachineIdentity, resource, action string) *Tab {
 	t := &Tab{b: NewBrowser()}
 	pub := string(must(t.b.key.PublicKey.Bytes()))
-	t.delegated = lp(lp(lp(l.vouch(lock.DomainDelegation, b, m), resource), action), pub)
+	// The machine's key stands where a proof has the head.
+	t.delegated = lp(lp(lp(l.message(lock.DomainDelegation, b, m.Machine, m.Key), resource), action), pub)
 	t.delegation = lp(append([]byte(lock.DomainDelegated), 0), string(must(b.Pass.Encode())))
 	t.delegation = lp(lp(t.delegation, pub), string(b.sign(t.delegated)))
 	return t

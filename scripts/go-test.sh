@@ -76,7 +76,7 @@ lem_retried_ready || exit
 RACE="${LEM_GO_TEST_RACE:-1}"
 case "$RACE" in 0 | 1 | cp | engine | holder) ;; *) echo "LEM_GO_TEST_RACE is 0, 1, cp, engine or holder, not $RACE" >&2; exit 2 ;; esac
 RACE_CP="./internal/protocol/... ./internal/cp/..."
-RACE_ENGINE="./internal/engine/resources/... ./internal/engine/devstate/... ./internal/engine/display/... ./internal/engine/enroll/... ./internal/engine/host/... ./internal/engine/session/... ./cmd/lem/... ./internal/release/... ./internal/install/..."
+RACE_ENGINE="./internal/agentsetup/... ./internal/engine/resources/... ./internal/engine/devstate/... ./internal/engine/display/... ./internal/engine/enroll/... ./internal/engine/host/... ./internal/engine/session/... ./cmd/lem/... ./internal/release/... ./internal/install/..."
 # The two packages whose tests run one after another for minutes, longest
 # under -race, mostly waiting. The pass over ./... starts them first, and
 # LEM_GO_TEST_RACE=holder runs each in two processes at once, half of its

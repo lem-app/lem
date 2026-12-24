@@ -53,7 +53,7 @@ test('screens: the setting on the settings page, on a phone and a desktop', asyn
   await signIn(page);
   for (const [name, width] of [['phone', 360], ['desktop', 1280]] as const) {
     await page.setViewportSize({ width, height: 900 });
-    await page.goto(new URL('/settings', page.url()).toString());
+    await page.goto(new URL('/settings/appearance', page.url()).toString());
     const sw = page.getByRole('switch', { name: 'New terminal renderer' });
     await sw.scrollIntoViewIfNeeded();
     await page.screenshot({ path: `./results/screens/renderer-setting-${name}.png` });

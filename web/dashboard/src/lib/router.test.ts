@@ -3,12 +3,15 @@
 
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SETTINGS_PAGES, settingsPath } from './settings-pages';
 import {
+  backToSettings,
   canonicalWorkspace,
   machinePath,
   navigate,
   parseRoute,
   setAddress,
+  settleSettings,
   useRoute,
   workspacePath,
 } from './router';
@@ -30,6 +33,17 @@ describe('parseRoute', () => {
     expect(parseRoute('/enroll')).toEqual({ name: 'not-found' });
     expect(parseRoute('/settings')).toEqual({ name: 'settings' });
   });
+
+  it.each(SETTINGS_PAGES.map((p) => [settingsPath(p.id), p.id]))('%s is a page of Settings', (path, page) => {
+    expect(parseRoute(path)).toEqual({ name: 'settings', page });
+  });
+
+  it.each(['/settings/', '/settings/nothing', '/settings/lock/', '/settings/Lock', '/settings/lock/x'])(
+    '%s is none, so it is the list',
+    (path) => {
+      expect(parseRoute(path)).toEqual({ name: 'settings' });
+    },
+  );
 
   it('anything else is not found', () => {
     expect(parseRoute('/nope')).toEqual({ name: 'not-found' });
@@ -113,5 +127,37 @@ describe('canonicalWorkspace', () => {
     history.replaceState(null, '', '/machines');
     expect(canonicalWorkspace()).toBe(false);
     expect(location.pathname).toBe('/machines');
+  });
+});
+
+describe('the address of Settings', () => {
+  it.each([
+    ['/settings', undefined, '/settings'],
+    ['/settings?section=sharing', undefined, '/settings/sharing'],
+    ['/settings/sharing?confirm=x', 'sharing', '/settings/sharing?confirm=x'],
+    ['/settings/nothing?section=sharing', undefined, '/settings'],
+  ] as const)('%s with the page %s is %s, in place', (address, page, want) => {
+    history.replaceState(null, '', address);
+    const before = history.length;
+    settleSettings(page);
+    expect(location.pathname + location.search).toBe(want);
+    expect(history.length).toBe(before);
+  });
+
+  it('the way to the list goes back where the list was before, and forward to it otherwise', async () => {
+    history.replaceState(null, '', '/settings');
+    navigate('/settings/lock');
+    const back = vi.spyOn(history, 'back');
+    backToSettings();
+    expect(back).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(location.pathname).toBe('/settings'));
+    navigate('/machines');
+    navigate('/settings/lock');
+    const before = history.length;
+    backToSettings();
+    expect(back).toHaveBeenCalledTimes(1);
+    expect(location.pathname).toBe('/settings');
+    expect(history.length).toBe(before + 1);
+    back.mockRestore();
   });
 });
