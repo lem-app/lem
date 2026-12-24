@@ -4,6 +4,20 @@
 # The tests plant dangerous values (HOME, /, a symlink to HOME) on purpose:
 # they never run on the host.
 
+# scripts/check-lost-status.sh builds and runs this stage alone.
+FROM golang:1.27-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS lost-status-build
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=readonly
+WORKDIR /src
+COPY scripts/lost-status/go.mod scripts/lost-status/go.sum ./
+RUN go mod download && go mod verify
+COPY scripts/lost-status ./
+RUN go vet . && go build -trimpath -o /lost-status .
+
+FROM scratch AS lost-status
+COPY --from=lost-status-build /lost-status /lost-status
+USER 10001:10001
+ENTRYPOINT ["/lost-status"]
+
 # The digest e2e/images/Dockerfile pins.
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 RUN apt-get update \
@@ -41,6 +55,7 @@ COPY --chown=10001:10001 web/dashboard/package.json web/dashboard/pnpm-lock.yaml
 COPY --chown=10001:10001 web/tests-runtime/tests/package.json web/tests-runtime/tests/pnpm-lock.yaml /work/deps/web/tests-runtime/tests/
 COPY --chown=10001:10001 e2e/tests/package.json e2e/tests/pnpm-lock.yaml /work/deps/e2e/tests/
 COPY --chown=10001:10001 deploy/pins.env /work/deps/deploy/pins.env
+COPY --from=lost-status /lost-status /usr/local/bin/lost-status
 USER 10001:10001
 ENV HOME=/home/t LEM_HARNESS_TEST_CONTAINER=1
 WORKDIR /work/repo

@@ -163,7 +163,7 @@ qe merge -q --no-ff -m "$(printf 'Merge pull request #1 from o/b1\n\nengine: one
 qe merge -q --no-ff -m "$(printf 'Merge pull request #2 from o/b2\n\nengine: two')" b2
 cat >"$QEBIN/gh" <<'EOF2'
 #!/usr/bin/env bash
-S=/tmp/qe; shift
+S=/tmp/qe; shift; asked="$*"
 [ -f "$S/down" ] && exit 1
 p="$1"; shift
 case "$p" in graphql) k=graphql ;; */runs*) k=runs ;; *) k=pulls ;; esac
@@ -171,6 +171,8 @@ f="$(cat "$S/fail.$k" 2>/dev/null || echo 0)"; [ "$f" = 0 ] || { echo $((f - 1))
 if [ "$p" = graphql ]; then
   n=""; jqx=.; while [ $# -gt 0 ]; do case "$1" in -F) [[ "$2" == n=* ]] && n="${2#n=}"; shift 2 ;; --jq) jqx="$2"; shift 2 ;; *) shift 2 ;; esac; done
   c="$(cat "$S/changed.$n" 2>/dev/null || true)"
+  # "itself TIME": GitHub's own move, given to a query that asks for that event.
+  [[ "$c" != "itself "* ]] || { c="${c#itself }"; [[ "$asked" == *AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT* ]] || c=""; }
   j="$(jq -n --arg c "$c" '{data: {repository: {pullRequest: {timelineItems: {nodes: (if $c == "" then [] else [{createdAt: $c}] end)}}}}}')"
 else
   jqx="$2"
@@ -197,6 +199,8 @@ echo 2026-12-20T09:00:00Z >"$QE/changed.2"
 check "queue-entries: a retarget before the run: passes (the run tested the new base)" qe_run
 echo 2026-12-20T11:30:00Z >"$QE/changed.2"
 check "queue-entries: the second entry retargeted after its run: refused" not qe_run
+echo "itself 2026-12-20T11:30:00Z" >"$QE/changed.2"
+check "queue-entries: ... by GitHub itself, when the branch below it merged: refused" not qe_run
 qe_reset; echo 2026-12-20T10:00:00Z >"$QE/changed.1"
 check "queue-entries: retargeted the same second as its run: refused" not qe_run
 qe_reset; rm "$QE/created.1"

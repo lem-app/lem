@@ -197,7 +197,7 @@ func (h *Hub) terminal(id string) *terminal {
 }
 
 func (h *Hub) tidy(id string) {
-	if t := h.terms[id]; t != nil && len(t.sessions) == 0 && len(t.subs) == 0 {
+	if t := h.terms[id]; t != nil && len(t.sessions) == 0 && len(t.subs) == 0 && t.follow == "" {
 		delete(h.terms, id)
 	}
 }
@@ -246,23 +246,24 @@ func (h *Hub) reshow(was map[*terminal]*session) {
 	}
 }
 
-// Follow has terminal term show the session of pane key before its own, "" for none: its
-// multiplexer has that pane in focus. Its pages start again when what they read changes, so an
-// action asked for the session shown before goes nowhere: it names that session's epoch. Nothing
-// is kept for a terminal no page reads.
-func (h *Hub) Follow(term, key string) {
+// Follow has each terminal of terms show the session of pane key before its own, "" for none: its
+// multiplexer has that pane in focus. Their pages start again when what they read changes, so an
+// action asked for the session shown before goes nowhere: it names that session's epoch.
+func (h *Hub) Follow(key string, terms ...string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	t := h.terms[term]
-	if t == nil || t.follow == key {
-		return
-	}
-	was := h.shownIn(t)
-	t.follow = key
-	if now := h.shownIn(t); now != was {
-		h.changed()
-		t.moved = clock()
-		t.restart(now)
+	for _, term := range terms {
+		t := h.terminal(term)
+		if t.follow != key {
+			was := h.shownIn(t)
+			t.follow = key
+			if now := h.shownIn(t); now != was {
+				h.changed()
+				t.moved = clock()
+				t.restart(now)
+			}
+		}
+		h.tidy(term)
 	}
 }
 

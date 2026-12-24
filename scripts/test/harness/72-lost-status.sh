@@ -4,9 +4,20 @@
 # and the step of release-verify.yml that a bare `!` let a test build through.
 LS=/tmp/lost-status
 rm -rf "$LS" && mkdir -p "$LS"
+mkdir -p "$LS/docker"
+cat >"$LS/docker/docker" <<'EOS'
+#!/bin/sh
+case "$1 $2" in
+  "image inspect") ;;
+  "run "*) exec /usr/local/bin/lost-status ;;
+  *) echo "docker $*: not faked" >&2; exit 1 ;;
+esac
+EOS
+chmod +x "$LS/docker/docker"
 ls_check() { # FILE, which is what stdin has, the only one of its repository
-  rm -rf "$LS/repo" && mkdir -p "$LS/repo/$(dirname "$1")" && cat >"$LS/repo/$1"
-  (cd "$LS/repo" && export PATH=/usr/bin:/bin && git init -q && git add -A && bash /work/repo/scripts/check-lost-status.sh) >"$LS/said" 2>&1
+  rm -rf "$LS/repo" && mkdir -p "$LS/repo/$(dirname "$1")" "$LS/repo/docker" "$LS/repo/scripts" && cat >"$LS/repo/$1"
+  (cd "$LS/repo" && export PATH="$LS/docker:/usr/bin:/bin" && git init -q && git add -A && touch docker/harness-test.Dockerfile &&
+    cp -r /work/repo/scripts/lib /work/repo/scripts/lost-status scripts/ && bash /work/repo/scripts/check-lost-status.sh) >"$LS/said" 2>&1
 }
 ls_refused() { # FILE LINE SAYING: that alone is said
   ! ls_check "$1" && [ "$(wc -l <"$LS/said")" = 1 ] && grep -qF "check-lost-status: $1:$2: " "$LS/said" && grep -qF -- "$3" "$LS/said"
@@ -37,6 +48,9 @@ ls_pair "a shell given pipefail" scripts/a.sh "$LS_GREP" "$LS_NO" "bash -eo pipe
 ls_pair "a string that sets pipefail" scripts/a.sh "$LS_GREP" "$LS_NO" "bash -c 'set -o pipefail; a | grep -q x'" "a | grep -q x"
 ls_pair "a file others source" scripts/lib/a.sh "$LS_HEAD" '' 'f() { x="$(a | head -1)"; b; }' 'f() { b <(a | head -1); }'
 ls_pair "a program of deploy/bin" deploy/bin/lem-a "$LS_GREP" "$LS_E" 'a | grep -q x && b' 'grep -q x <<<"$a" && b'
+for file in install.sh docker/a/install.sh web/a/entry.sh web/a/entry; do
+  ls_pair "one of $file" "$file" "$LS_GREP" "$LS_E" 'a | grep -q x' 'a | grep x'
+done
 ls_pair "a bare ! under set -e" scripts/a.sh "$LS_BANG" "$LS_NO" '! a x' '! a x || b'
 ls_pair "a bare ! behind &&" scripts/a.sh "$LS_BANG" "$LS_NO" 'a && ! b' 'a && ! b || c'
 ls_pair "a bare ! amid a function" scripts/a.sh "$LS_BANG" "$LS_NO" 'f() { ! a; b; }' 'f() { b; ! a; }'
@@ -46,8 +60,95 @@ LS_Y='jobs:\n  a:\n    steps:\n      - name: b\n        run: |\n'
 ls_pair "a bare ! in a workflow's step" .github/workflows/a.yml "$LS_BANG" "$LS_Y" '          ! a x; b' '          ! a x || exit 1; b'
 ls_pair "a step whose shell is bash, which sets pipefail" .github/workflows/a.yml "$LS_GREP" \
   "${LS_Y/        run/        shell: bash\\n        run}" '          a | grep -q x || exit 1' '          a | grep x >/dev/null || exit 1'
+LS_RUN='jobs:\n  a:\n    steps:\n      - name: b\n        shell: bash\n'
+ls_pair "a run: in single quotes" .github/workflows/a.yml "$LS_GREP" "$LS_RUN" "        run: 'a ''b'' | grep -q x && c' # d" "        run: 'a ''b'' | grep x >/dev/null && c' # d"
+ls_pair "a run: in double quotes" .github/workflows/a.yml "$LS_GREP" "$LS_RUN" '        run: "a \"b\" | grep -q x && c"' '        run: "a \"b\" | grep x >/dev/null && c"'
+check "check-lost-status refuses a quoted run: of several lines" ls_refused .github/workflows/a.yml 6 'write it as a block' < <(printf '%b        run: "a |\n          grep -q x"\n' "$LS_RUN")
 check "check-lost-status: a step with no shell named has no pipefail" ls_check .github/workflows/a.yml < <(printf '%b          a | grep -q x || exit 1\n' "$LS_Y")
-check "check-lost-status: a script it cannot read is refused, not passed" ls_refused scripts/a.sh 3 'no `fi` where one is due' < <(printf '%bif a; then b' "$LS_U")
+LS_READ='`x="$(... | sed -n 1p)"`' LS_PASS="only the loop's last pass"
+ls_pair "q before an e in a cluster" scripts/a.sh "$LS_GREP" "$LS_U" 'a | grep -qFe x && b' 'a | grep -Fe -q >/dev/null && b'
+ls_pair "q before an f in a cluster" scripts/a.sh "$LS_GREP" "$LS_U" 'a | grep -qf x && b' 'a | grep -fq x >/dev/null && b'
+ls_pair "grep -q in a group" scripts/a.sh "$LS_GREP" "$LS_U" 'if a | { grep -q x; }; then b; fi' 'if a | { grep -q x; cat >/dev/null; }; then b; fi'
+ls_pair "grep -q in a subshell, then an echo" scripts/a.sh "$LS_GREP" "$LS_U" 'a | (grep -q x && echo y) && b' 'a | (grep x >/dev/null && echo y) && b'
+ls_pair "grep -q in an if that reads" scripts/a.sh "$LS_GREP" "$LS_U" 'a | if true; then grep -q x; fi && b' 'a | while read -r x; do grep -q x y; done && b'
+ls_pair "grep -q under timeout" scripts/a.sh "$LS_GREP" "$LS_U" 'a | timeout -k 1 5 grep -q x && b' 'a | timeout -k 1 5 grep x >/dev/null && b'
+ls_pair "grep -q under sudo" scripts/a.sh "$LS_GREP" "$LS_U" 'a | sudo -u c X=1 grep -q x && b' 'a | sudo -u c X=1 grep x >/dev/null && b'
+ls_pair "a read, which takes one line" scripts/a.sh "$LS_READ" "$LS_U" 'a | read -r x && b' "a | read -rd '' x && b"
+ls_pair "an eval in double quotes" scripts/a.sh "$LS_GREP" "$LS_E" 'eval "a \$x | grep -q $y"' 'eval "a \$x | grep $y >/dev/null"'
+ls_pair "an eval of several words" scripts/a.sh "$LS_GREP" "$LS_E" "eval a '|' grep -q x" "eval a '|' grep x"
+ls_pair "a trap" scripts/a.sh "$LS_GREP" "$LS_U" "trap 'a | grep -q x && b' EXIT" "trap 'a | grep -q x' EXIT"
+ls_pair "a trap under set -e" scripts/a.sh "$LS_BANG" "$LS_NO" "trap '! a; b' EXIT" "trap '! a || b' EXIT"
+ls_pair "what ssh is given" scripts/a.sh "$LS_GREP" "$LS_E" "ssh -i k h 'set -o pipefail; a | grep -q x'" "ssh -i k h 'a | grep -q x'"
+ls_pair "a loop that ends a function" scripts/a.sh "$LS_PASS" "$LS_NO" 'f() { for i in 1 2; do ! a "$i"; done; }' 'f() { for i in 1 2; do ! a "$i" || return 1; done; }'
+ls_pair "an if that ends such a loop" scripts/a.sh "$LS_PASS" "$LS_NO" 'f() { while c; do if d; then ! a; fi; done; }' 'f() { while ! c; do a; done; }'
+ls_input() { # COMMAND, whose input is a script that sets no pipefail and loses a `!`
+  printf '%b%s\na | grep -q x\n! a\nb\nE\n' "$LS_NO" "$1"
+}
+check "check-lost-status: a script on a shell's input" ls_refused scripts/a.sh 5 "$LS_BANG" < <(ls_input "bash <<'E'")
+check "check-lost-status: ... on that of one behind ssh" ls_refused scripts/a.sh 5 "$LS_BANG" < <(ls_input 'ssh h bash -s -- "$x" <<E')
+check "check-lost-status: ... and not what a script of its own reads" ls_check scripts/a.sh < <(ls_input "bash a.sh <<'E'")
+ls_reads() { # TEXT: what stands behind it is read all the same
+  ls_refused scripts/a.sh "$(($(printf '%s' "$1" | wc -l) + 4))" "$LS_BANG" < <(printf '%b%s\n! a\nb\n' "$LS_NO" "$1")
+}
+while IFS= read -r text; do
+  check "check-lost-status reads on behind: $text" ls_reads "${text//@/$'\n'}"
+done <<'EOS'
+((x = 1 << 2))
+if ((x << y)); then :; fi
+for ((i = 1 << 2; i; i--)); do :; done
+x=$((1 << 2)) y="$((1 << 2))"
+x=$[1 << y]
+x=$( ((y = 1 << 2)); a)
+x=$(grep -r case b)
+coproc { a; }
+time -p { a; }
+x[1<<2]=3
+[[ -n $a ]]>x
+f() [[ -n $1 ]]
+c trap "it's" d
+bash -c "f() $a; f"
+a | { read -r x; y="$(cat)"; }
+b <<'E O F'@it's@E O F
+b <<"E O F"@it's@E O F
+b <<E"O"F@it's@EOF
+b <<\EOF@it's@EOF
+b <<A <<B@it's@A@"@B
+x=$(b <<EOF@it's )@EOF@)
+x="$(case a in (b) c ;; esac)"
+x=${a:-{}
+x="${a:-{}"
+x="${a#'}'}"
+x=${a//[\"\']/x}
+x=${a[$((1 << 2))]}
+x=`echo "it's"`
+x="`echo 'a"b'`"
+x=$'it\'s'
+[[ $a == ']]' && $b =~ [[:space:]]] ]]
+for i in a; { :; }
+EOS
+while IFS='|' read -r text line; do
+  check "check-lost-status refuses what does not parse: $text" ls_refused scripts/a.sh "$line" "cannot be read: " < <(printf '%b%s\n! a\nb\n' "$LS_NO" "$text")
+done <<'EOS'
+a 'b|3
+a $'b|3
+a "b|3
+a "$(b"|3
+a $(b|3
+a <(b|3
+a ${b|3
+a $[b|4
+a `b|3
+[[ a|4
+a <<z|3
+let x=1<<y|3
+if a; then b; fi c|3
+for i in a; b; do c; done|3
+f() a|3
+{ a; }; }|3
+while a; do done|3
+case a in b c) d ;; esac e|3
+EOS
+check "check-lost-status: a script it cannot read is refused, not passed" ls_refused scripts/a.sh 3 "cannot be read: " < <(printf '%bif a; then b' "$LS_U")
 ls_wired() {
   grep -qF '  scripts/check-lost-status.sh >>"$LOGS/always.log" 2>&1 &&' scripts/gate.sh &&
     sed -n '/^  license-headers:$/,/^  [a-z]/p' .github/workflows/gate.yml | grep -xF '        run: ./scripts/check-lost-status.sh' >/dev/null
