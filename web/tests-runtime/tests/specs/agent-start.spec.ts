@@ -135,7 +135,7 @@ test('a machine that has not said which agents it has: the message waits, and th
   expect(await typed(res)).toBe('');
   await sessionsWith(['opencode']);
   await expect(strip(f)).toContainText('Waiting for OpenCode');
-  expect(await typed(res)).toBe('opencode\r');
+  await expect.poll(() => typed(res)).toBe('opencode\r');
 });
 
 test('what the user types before the machine has said is not run', async ({ page }) => {
@@ -195,14 +195,14 @@ test('an answer that comes after the user started Claude changes nothing', async
   await sessionsWith(['opencode']);
   await expect(page.getByRole('complementary')).toContainText('Fix it');
   await expect(strip(f)).toContainText('Waiting for Claude');
-  expect(await typed(res)).toBe('claude\r');
+  await expect.poll(() => typed(res)).toBe('claude\r');
 });
 
 // The two cross on their way, so the frame has to know too: told here past the dashboard's own check.
 test('nor does one that crosses the frame\'s word that it has typed', async ({ page }) => {
   const { res, f } = await sendUnsaid(page);
   await expect(strip(f)).toContainText('Waiting for Claude', { timeout: 45_000 });
-  expect(await typed(res)).toBe('claude\r');
+  await expect.poll(() => typed(res)).toBe('claude\r');
   await f.evaluate(() => addEventListener('message', (e) => {
     if (e.data.t === 'agent_start') requestAnimationFrame(() => requestAnimationFrame(() => { document.documentElement.dataset['taken'] = ''; }));
   }));
@@ -268,7 +268,7 @@ test('of several agents the one picked starts, has the first message, and is pic
   const { args, res, f } = await made(page, t0);
   expect(args).toEqual({ label: expect.stringMatching(/^shell \d+$/), cols: 80, rows: 24, cwd: FOLDER });
   await expect(strip(f)).toContainText('Waiting for OpenCode');
-  expect(await typed(res)).toBe('opencode\r');
+  await expect.poll(() => typed(res)).toBe('opencode\r');
   await host('can', '["send"]', '', res.id);
   await host('session', JSON.stringify({ ...SESSION, agent: 'opencode', id: 'home' }), '', res.id);
   await host('say', '{"kind":"state","status":"idle"}', '', res.id);
