@@ -724,12 +724,14 @@ type TabSessionRequest struct {
 	O    string  `json:"o,omitempty"`
 	JWK  *TabJWK `json:"jwk,omitempty"`
 	Sig  string  `json:"sig,omitempty"`
+	Run  string  `json:"run,omitempty"`
 }
 
 type TabTokenRequest struct {
 	Nonce string `json:"nonce"`
 	JKT   string `json:"jkt"`
 	Sig   string `json:"sig"`
+	Run   string `json:"run,omitempty"`
 }
 
 const (
@@ -773,12 +775,14 @@ type TabConnectionCreateRequest struct {
 	Nonce     string `json:"nonce"`
 	JKT       string `json:"jkt"`
 	Sig       string `json:"sig"`
+	Run       string `json:"run,omitempty"`
 }
 
 type TabRevokeRequest struct {
 	Nonce string `json:"nonce"`
 	JKT   string `json:"jkt"`
 	Sig   string `json:"sig"`
+	Run   string `json:"run,omitempty"`
 }
 
 type TabChallenge struct {
@@ -790,6 +794,7 @@ type TabAuth struct {
 	Envelope
 	JKT string `json:"jkt"`
 	Sig string `json:"sig"`
+	Run string `json:"run,omitempty"`
 }
 
 type TabCopy struct {

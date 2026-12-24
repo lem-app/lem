@@ -51,7 +51,7 @@ func (w *tabWorld) open(t *testing.T, id, sid, host, jkt string) (store.TabSessi
 	return w.db.OpenTab(context.Background(), store.TabSession{
 		ID: id, ParentSID: sid, UserID: w.user, MachineID: "m_1", ResourceID: "term_1", Host: host,
 		JKT: jkt, PublicKey: []byte("pub-" + jkt), Copy: "allow",
-	}, w.now, audit.Event{Type: audit.TabOpened, ActorID: w.user, SessionSID: sid})
+	}, 0, w.now, audit.Event{Type: audit.TabOpened, ActorID: w.user, SessionSID: sid})
 }
 
 // The earlier key stays known, as not current; a key any row at the host held is
@@ -300,13 +300,13 @@ func TestTabCopyAndEndings(t *testing.T) {
 	}
 	_, _, _, err := w.db.OpenTab(ctx, store.TabSession{ID: "tab_g", ParentSID: "sid_1", UserID: w.user, MachineID: "m_1",
 		ResourceID: "term_1", ShareID: "sh_1", Host: "tg.h", JKT: "kg", PublicKey: []byte("p"), Copy: "ask"},
-		w.now, audit.Event{Type: audit.TabOpened, ActorID: w.user})
+		0, w.now, audit.Event{Type: audit.TabOpened, ActorID: w.user})
 	if err == nil {
 		t.Fatal("a guest's tab stored with copy on")
 	}
 	if _, _, _, err := w.db.OpenTab(ctx, store.TabSession{ID: "tab_g", ParentSID: "sid_1", UserID: w.user, MachineID: "m_1",
 		ResourceID: "term_1", ShareID: "sh_1", Host: "tg.h", JKT: "kg", PublicKey: []byte("p"), Copy: "off"},
-		w.now, audit.Event{Type: audit.TabOpened, ActorID: w.user}); err != nil {
+		0, w.now, audit.Event{Type: audit.TabOpened, ActorID: w.user}); err != nil {
 		t.Fatal(err)
 	}
 	ended, err := w.db.EndTabsOfShares(ctx, []string{"sh_1"}, w.now)
