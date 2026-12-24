@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+// @vitest-environment node
+
+/** What a press waits for before its passkey dialog. Safari opens none that comes late. */
+
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { promiseHooks } from 'node:v8';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MachineSummary } from '@/api/types';
+import {
+  FakeAuthenticator,
+  FakeControlPlane,
+  LockedMachine,
+  lockPage,
+  memoryStorage,
+  MemoryLockStore,
+  MemoryNamesStore,
+  WebLocks,
+} from '@/test-lock';
+import { holdStill, quiet } from '@/test-still';
+import type { Passkeys } from './keeper';
+import { createdPasskey } from './passkey';
+
+const ALL = ['mch_1', 'mch_2'].map(
+  (machine_id) => ({ machine_id, online: true, status: 'active' }) as unknown as MachineSummary,
+);
+const clock = () => 1_800_000_000;
+
+// What runs on from a press. Vitest has work of its own under way.
+const press = new AsyncLocalStorage<true>();
+let waits = 0;
+let turns = 0;
+promiseHooks.onBefore(() => void (press.getStore() && turns++));
+
+const told = <T extends object>(what: T): T =>
+  new Proxy(what, {
+    get(t, name) {
+      const f: unknown = Reflect.get(t, name);
+      if (typeof f !== 'function') return f;
+      return (...args: unknown[]) => {
+        waits++;
+        return Reflect.apply(f, t, args) as unknown;
+      };
+    },
+  });
+
+holdStill();
+Object.defineProperty(crypto, 'subtle', { configurable: true, value: told(crypto.subtle) });
+
+const start = () => {
+  waits = turns = 0;
+};
+const pressed = <T>(fn: () => Promise<T>): Promise<T> => {
+  start();
+  return press.run(true, fn);
+};
+
+let phone: FakeAuthenticator;
+// Of each dialog: how often the page went on after a wait since the press, and what it had called to wait for:
+// crypto, the store or the control plane.
+let dialogs: { turns: number; waits: number }[];
+const shown = () => void dialogs.push({ turns, waits });
+const keys: Passkeys = {
+  create: (o) => {
+    shown();
+    return phone.create(o);
+  },
+  touch: (o) => {
+    shown();
+    return phone.touch(o);
+  },
+};
+
+async function world() {
+  const cp = new FakeControlPlane(await Promise.all(ALL.map((m) => LockedMachine.make(m.machine_id))), clock);
+  const store = new MemoryLockStore();
+  const names = new MemoryNamesStore();
+  const page = (o: { store?: MemoryLockStore } = {}) => {
+    const d = { store, names, ...o };
+    return lockPage({ ...cp, api: told(cp.api) } as FakeControlPlane, {
+      clock,
+      store: told(d.store),
+      names: told(d.names),
+    });
+  };
+  return { store, page };
+}
+
+/** Lock turned on in one browser, and nothing left to do. */
+async function locked() {
+  const w = await world();
+  const lock = w.page();
+  expect(await lock.turnOn(phone, 'Lem', ALL, (again) => again())).toMatchObject({ notLocked: [] });
+  lock.leaveNew();
+  await quiet();
+  return { ...w, lock };
+}
+
+beforeEach(() => {
+  vi.stubGlobal('localStorage', memoryStorage());
+  vi.stubGlobal('navigator', { locks: new WebLocks() });
+  phone = new FakeAuthenticator();
+  dialogs = [];
+});
+
+describe('between a press and its passkey dialog', () => {
+  it('turning Lock on makes the ID of the lock, and at the second press seals the name of its passkey', async () => {
+    const { page } = await world();
+    const lock = page();
+    await lock.look(ALL);
+    await quiet();
+    const on = pressed(() =>
+      lock.turnOn(keys, 'Lem', ALL, (again) => {
+        void press.exit(quiet).then(() => {
+          start();
+          again('Phone');
+        });
+      }),
+    );
+    expect(await on).toMatchObject({ notLocked: [] });
+    expect(dialogs).toEqual([
+      { turns: 32, waits: 3 },
+      { turns: 40, waits: 4 },
+    ]);
+  });
+
+  it('turning Lock on again looks at the machines, with the passkey there is', async () => {
+    const { page } = await world();
+    const lock = page();
+    const refuse = (again: () => void) => {
+      phone.refuse = true;
+      again();
+    };
+    expect(await lock.turnOn(phone, 'Lem', ALL, refuse)).toBe('declined');
+    await quiet();
+    const on = pressed(() => lock.turnOn(keys, 'Lem', ALL, (again) => again()));
+    expect(await on).toMatchObject({ notLocked: [] });
+    expect(dialogs).toEqual([{ turns: 538, waits: 46 }]);
+  });
+
+  it('unlocking the lock kept here asks nobody', async () => {
+    const { store, page } = await locked();
+    await store.forgetMe();
+    const lock = page();
+    await quiet();
+    lock.online(ALL);
+    await quiet();
+    expect(await pressed(() => lock.unlock(keys))).toBe('done');
+    expect(dialogs).toEqual([{ turns: 14, waits: 1 }]);
+  });
+
+  it('unlocking a lock that a machine showed checks its history, and asks nobody', async () => {
+    const { page } = await locked();
+    vi.stubGlobal('localStorage', memoryStorage());
+    const lock = page({ store: new MemoryLockStore() });
+    await lock.look(ALL);
+    await quiet();
+    expect(await pressed(() => lock.unlock(keys))).toBe('done');
+    expect(dialogs).toEqual([{ turns: 148, waits: 13 }]);
+  });
+
+  it('unlocking where nobody was heard yet asks the machines first', async () => {
+    const { store, page } = await locked();
+    await store.forgetMe();
+    const lock = page();
+    await quiet();
+    expect(await pressed(() => lock.unlock(keys))).toBe('done');
+    expect(dialogs).toEqual([{ turns: 701, waits: 66 }]);
+  });
+
+  it('a Change asks each machine for its newest state', async () => {
+    const { lock } = await locked();
+    expect(await pressed(() => lock.change({ signOut: true }, keys, ALL))).toBe('done');
+    expect(dialogs).toEqual([{ turns: 990, waits: 90 }]);
+  });
+
+  it('a Change that adds a passkey seals its name too', async () => {
+    const { lock } = await locked();
+    const other = new FakeAuthenticator();
+    const add = createdPasskey(await other.create(lock.newPasskey('Lem')), clock());
+    await lock.made(add.credentialId, false);
+    await quiet();
+    expect(await pressed(() => lock.change({ add, name: 'Key' }, keys, ALL))).toBe('done');
+    expect(dialogs).toEqual([{ turns: 1020, waits: 92 }]);
+  });
+});
