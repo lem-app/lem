@@ -416,6 +416,29 @@ describe('HttpApi: the cookie changed as another tab trusted this browser', () =
 });
 
 describe('HttpApi: Not now', () => {
+  const refusing = () => {
+    const seen: string[] = [];
+    const f: Fetch = async (url) => {
+      seen.push(url);
+      return new Response(problem(401, 'unauthenticated'), { status: 401 });
+    };
+    return { f, seen };
+  };
+
+  it('is not sent again by itself: the session may have changed in between', async () => {
+    const { f, seen } = refusing();
+    await expect(
+      new HttpApi(f)
+        .forUser(
+          'u_1',
+          () => {},
+          () => true,
+        )
+        .untrustBrowser(),
+    ).rejects.toMatchObject({ problem: { code: 'unauthenticated' } });
+    expect(seen).toHaveLength(1);
+  });
+
   it('outlives the page that sends it', async () => {
     const f = vi.fn<Fetch>(async () => new Response(null, { status: 204 }));
     await bound(f).untrustBrowser();

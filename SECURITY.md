@@ -111,9 +111,10 @@ without signing in. **Sign out** in a browser you do not trust also removes what
 for what Lock keeps and the data of apps opened in their own tab. It does not sign you out of your
 sign-in provider.
 
-Adding a machine needs a sign-in within the last 10 minutes; removing one needs only a live session. The
-sign-ins page lists your sessions and has **Sign out everywhere**. Your account is only as safe as your
-sign-in provider's: turn on two-factor authentication there.
+Adding a machine needs a sign-in within the last 10 minutes; in a browser you do not trust, the sign-in
+that opened the session does not count. Removing one needs only a live session. The sign-ins page lists
+your sessions and has **Sign out everywhere**. Your account is only as safe as your sign-in provider's:
+turn on two-factor authentication there.
 
 ### A lost or copied machine key
 

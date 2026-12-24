@@ -4,23 +4,22 @@
 import { CircleNotchIcon } from '@phosphor-icons/react';
 import { useId, useState } from 'react';
 import { ProblemError, stepUpUrl, type Api } from '@/api/client';
-import type { MeResponse } from '@/api/types';
 import { LemLogo } from '@/components/brand';
 import { Button } from '@/components/ui/button';
 import { Alert, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Viewport } from '@/components/Viewport';
 import { signInReturn } from '@/lib/own-tab';
-import { leavePage, tabStorage } from '@/lib/sharing';
-import { sayNo, trustOf } from '@/session/trust';
+import { leavePage } from '@/lib/sharing';
+import { trustOf } from '@/session/trust';
 
 // Neither button is focused in advance: a key still held from the sign-in must not answer.
 export function TrustQuestion({
   api,
-  session,
+  sayNo,
   answered,
 }: {
-  api: Pick<Api, 'me' | 'trustBrowser' | 'untrustBrowser'>;
-  session: Pick<MeResponse, 'session_id'>;
+  api: Pick<Api, 'me' | 'trustBrowser'>;
+  sayNo: () => Promise<void>;
   answered: () => void;
 }) {
   const title = useId();
@@ -45,7 +44,7 @@ export function TrustQuestion({
   };
   const notNow = () => {
     setBusy('no');
-    void sayNo(tabStorage(), session, () => api.untrustBrowser()).then(answered);
+    void sayNo().then(answered);
   };
 
   return (

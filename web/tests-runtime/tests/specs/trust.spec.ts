@@ -6,6 +6,8 @@
 
 import type { BrowserContext, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
+import { shareAnswers, shareForm } from '../lib/sharing.ts';
+import { machineLink } from '../lib/machine-link.ts';
 import { D, RES, accountMenu, contentFrame, cpState, open, plant, probe, setHooks, signIn, signOut, storageOf } from '../lib/rt.ts';
 
 const HOUR = 3600_000;
@@ -97,6 +99,70 @@ test('a sign-in to confirm something else does not ask', async ({ page, context 
   await page.goto(`${D}/auth/step-up?return_to=%2Fsettings`);
   await expect(page.getByRole('link', { name: 'Trust this browser' })).toBeVisible();
   await expect(card(page)).toHaveCount(0);
+});
+
+const FIRST = "You'll sign in again first.";
+
+const freshly = async (page: Page) => ((await (await page.request.get(`${D}/v1/me`)).json()) as { step_up_fresh: boolean }).step_up_fresh;
+
+for (const heard of [true, false]) {
+  test(`adding a machine after Not now${heard ? '' : ' that did not get through'}: one more sign-in, said before it, and it is added`, async ({ page, context }) => {
+    await shortFor(context);
+    await signInByHand(page, await machineLink());
+    if (!heard) await page.route('**/v1/session/untrust', (r) => r.abort());
+    await answer(page, 'Not now').click();
+    await expect(page.getByText(FIRST)).toBeVisible();
+    // Going to sign in and coming back is quick here: the page that comes back is the one that must not send it.
+    await Promise.all([
+      page.waitForRequest(/\/auth\/step-up/).then(() => page.unroute('**/v1/session/untrust')),
+      page.getByRole('button', { name: 'Add', exact: true }).click(),
+    ]);
+    await expect(page.getByRole('heading', { name: /^Add build-box to / })).toBeVisible();
+    await expect(page.getByText(FIRST)).toHaveCount(0);
+    await expect(card(page)).toHaveCount(0);
+    await page.waitForTimeout(1500); // wait-ok: past the first retry, that nothing is sent has no event
+    expect(await freshly(page), 'the sign-in was taken back').toBe(true);
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Added build-box' })).toBeVisible();
+    expect(await isShort(page)).toBe(true);
+  });
+}
+
+test('after Trust a machine is added with no second sign-in', async ({ page, context }) => {
+  await shortFor(context);
+  await signInByHand(page, await machineLink());
+  await answer(page, 'Trust').click();
+  await expect(page.getByRole('heading', { name: /^Add build-box to / })).toBeVisible();
+  await expect(page.getByText(FIRST)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Added build-box' })).toBeVisible();
+});
+
+test('Add machine after Not now: asks for the sign-in, and comes back with a line to run', async ({ page, context }) => {
+  await shortFor(context);
+  await signInByHand(page, '/machines');
+  await answer(page, 'Not now').click();
+  await page.getByRole('button', { name: 'Add machine' }).first().click();
+  const dialog = page.getByRole('dialog', { name: 'Add machine' });
+  await expect(dialog.getByText('Sign in again to add a machine.')).toBeVisible();
+  await dialog.getByRole('link', { name: "Confirm it's you" }).click();
+  await expect(dialog.locator('code', { hasText: 'lem1_' })).toBeVisible();
+});
+
+test('sharing after Not now: one more sign-in, said in the form, which comes back filled in', async ({ page, context }) => {
+  await shareAnswers(page);
+  await shortFor(context);
+  await signInByHand(page);
+  await answer(page, 'Not now').click();
+  await inside(page);
+  const d = await shareForm(page);
+  await d.getByRole('textbox', { name: 'Email' }).fill('bob@example.com');
+  await expect(d.getByText("You'll confirm it's you before it's sent.")).toBeVisible();
+  await d.getByRole('button', { name: 'Invite' }).click();
+  await expect(d.getByText('You signed in again. Invite them to go on.')).toBeVisible();
+  await expect(d.getByRole('textbox', { name: 'Email' })).toHaveValue('bob@example.com');
+  await d.getByRole('button', { name: 'Invite' }).click();
+  await expect(page.getByRole('dialog', { name: 'Send this link to bob@example.com' })).toBeVisible();
 });
 
 for (const width of [320, 390]) {

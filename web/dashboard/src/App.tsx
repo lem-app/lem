@@ -69,7 +69,7 @@ type Left = { by: 'limit'; at: number } | { by: 'person'; provider: Provider | n
 
 type Boot =
   | { state: 'loading' }
-  | { state: 'asking'; api: Api; session: MeResponse; answered: () => void }
+  | { state: 'asking'; api: Api; sayNo: () => Promise<void>; answered: () => void }
   | { state: 'signed-out'; notice?: string; left?: Left }
   | { state: 'error'; message: string }
   | {
@@ -421,11 +421,15 @@ export function App({
           },
           () => true,
         );
-        if (loaded && owesNo(tabStorage(), session)) {
-          forgetAsk(tabStorage());
-          await sayNo(tabStorage(), session, () => asked.untrustBrowser());
-          channel.postMessage('trust');
-          continue;
+        const no = () => sayNo(tabStorage(), session, asked, () => void lookAgain.current(true));
+        if (loaded) {
+          if (owesNo(tabStorage(), session)) {
+            forgetAsk(tabStorage());
+            await no();
+            channel.postMessage('trust');
+            continue;
+          }
+          forgetNo(tabStorage());
         }
         if (!toAsk(tabStorage(), session)) {
           forgetAsk(tabStorage());
@@ -438,7 +442,7 @@ export function App({
             channel.postMessage('trust');
             resolve();
           };
-          if (live) setBoot({ state: 'asking', api: asked, session, answered });
+          if (live) setBoot({ state: 'asking', api: asked, sayNo: no, answered });
         });
         answer = null;
       }
@@ -629,7 +633,7 @@ export function App({
     );
   const retryLogout = () => sendPendingLogout({ storage: localStorage, logout: sendLogout, session: probe });
   if (boot.state === 'asking')
-    return <TrustQuestion api={boot.api} session={boot.session} answered={boot.answered} />;
+    return <TrustQuestion api={boot.api} sayNo={boot.sayNo} answered={boot.answered} />;
   if (boot.state === 'signed-out')
     return (
       <SignedOut

@@ -370,7 +370,10 @@ export class HttpApi implements Api {
   }
 
   async untrustBrowser(): Promise<void> {
-    await this.call('POST', '/v1/session/untrust', null, 204, undefined, { keepalive: true });
+    await this.call('POST', '/v1/session/untrust', null, 204, undefined, {
+      keepalive: true,
+      resend: false,
+    });
   }
 
   async disconnectIdentity(provider: string): Promise<void> {

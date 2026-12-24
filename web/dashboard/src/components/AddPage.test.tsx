@@ -6,6 +6,7 @@ import { encodeBase64Url, humanFingerprint } from '@lem/runtime/lem-protocol.js'
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError, type Api } from '@/api/client';
 import type { LinkHello } from '@/api/types';
+import { leavePage } from '@/lib/sharing';
 import { ENROL_TEXT } from '@/machine/link';
 import { LockStop } from '@/lock/keeper';
 import { fakeLock, type FakeLock } from '@/test-lock';
@@ -43,6 +44,7 @@ function page(
     machines?: ReturnType<typeof machine>[];
     stored?: boolean;
     lock?: FakeLock;
+    fresh?: boolean;
   } = {},
 ) {
   if (opts.stored !== false) sessionStorage.setItem('lem.add', VALUE);
@@ -68,14 +70,14 @@ function page(
       session: {
         user: { id: 'u_1', issuer: 'https://id.example', name: 'Ada', email: 'ada@lem.test' },
         tenant: { id: 't_1', name: 'Ada' },
-        step_up_fresh: true,
+        step_up_fresh: opts.fresh ?? true,
       },
     } as never,
   });
   return { claimLink, replyLink, linkHello };
 }
 
-const problem = (status: number, code: 'conflict' | 'not_found') =>
+const problem = (status: number, code: 'conflict' | 'not_found' | 'reauth_required') =>
   new ProblemError({ type: 'about:blank', title: code, status, code });
 
 describe('AddPage', () => {
@@ -96,6 +98,30 @@ describe('AddPage', () => {
     expect(screen.queryByTestId('add-fingerprint')).toBeNull();
     // Used: the tab keeps no secret.
     await waitFor(() => expect(sessionStorage.getItem('lem.add')).toBeNull());
+  });
+
+  it('without a recent sign-in: says so, and Add signs in again and comes back to the same link', async () => {
+    const to = vi.spyOn(leavePage, 'to').mockImplementation(() => {});
+    const p = page({ fresh: false });
+    expect(await screen.findByText("You'll sign in again first.")).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    expect(to.mock.calls).toEqual([['/auth/step-up?return_to=%2Fadd']]);
+    expect(p.claimLink).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem('lem.add')).toBe(VALUE);
+    cleanup();
+    page();
+    await screen.findByRole('heading', { name: ASKED });
+    expect(screen.queryByText("You'll sign in again first.")).toBeNull();
+    to.mockRestore();
+  });
+
+  it('refused for want of a recent sign-in: the same way back', async () => {
+    const to = vi.spyOn(leavePage, 'to').mockImplementation(() => {});
+    page({ claim: problem(401, 'reauth_required') });
+    fireEvent.click(await screen.findByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(to.mock.calls).toEqual([['/auth/step-up?return_to=%2Fadd']]));
+    expect(sessionStorage.getItem('lem.add')).toBe(VALUE);
+    to.mockRestore();
   });
 
   it('under Lock: sent is not locked, until the machine itself says so', async () => {

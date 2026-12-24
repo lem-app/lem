@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { ProblemError } from '@/api/client';
+import { ProblemError, type Api } from '@/api/client';
 import type { MeResponse } from '@/api/types';
 
 // endsAt: when the sign-in here is over at the latest, in Unix milliseconds.
@@ -47,10 +47,25 @@ export function toAsk(
 
 const OWED_KEY = 'lem.trust-no.v1';
 
-// This tab said Not now to this session, and the control plane has not been heard to take it.
-export function owesNo(tab: Storage | null, session: Pick<MeResponse, 'session_id'>): boolean {
+type Asked = Pick<MeResponse, 'session_id' | 'short_session' | 'step_up_fresh'>;
+
+// A Not now the control plane has not been heard to take. steppedUp: whether a step-up was in force then.
+interface No {
+  session?: string;
+  steppedUp: boolean;
+}
+
+// It is a word on the last proof of who is there, and a step-up is a new one: sent after it, the no would
+// take back what the person has just signed in again for. In a short session step_up_fresh means only that.
+function stands(no: No, session: Asked | null): boolean {
+  if (session === null || session.session_id !== no.session) return false;
+  return trustOf(session).trusted || no.steppedUp || !session.step_up_fresh;
+}
+
+export function owesNo(tab: Storage | null, session: Asked): boolean {
   try {
-    return session.session_id !== undefined && tab?.getItem(OWED_KEY) === session.session_id;
+    const no = JSON.parse(tab?.getItem(OWED_KEY) ?? 'null') as No | null;
+    return no !== null && stands(no, session);
   } catch {
     return false;
   }
@@ -72,31 +87,42 @@ const NO_RETRIES_MS = [1_000, 4_000, 15_000, ...Array.from({ length: 10 }, () =>
 // not get through holds nobody up: it is sent again while the page is there, and as the tab loads again.
 export async function sayNo(
   tab: Storage | null,
-  session: Pick<MeResponse, 'session_id'>,
-  untrust: () => Promise<void>,
+  session: Asked,
+  api: Pick<Api, 'me' | 'untrustBrowser'>,
+  heardLate: () => void,
 ): Promise<void> {
+  const no: No = { session: session.session_id, steppedUp: session.step_up_fresh };
   try {
-    tab?.setItem(OWED_KEY, session.session_id ?? '');
+    tab?.setItem(OWED_KEY, JSON.stringify(no));
   } catch {
     // Sent again by this page alone.
   }
-  const kept = owesNo(tab, session);
+  const settled = () => api.me().then((me) => !stands(no, me));
   const send = async (): Promise<boolean> => {
     try {
-      await untrust();
+      await api.untrustBrowser();
+      return true;
     } catch (e) {
-      if (!(e instanceof ProblemError && e.problem.status === 401)) return false;
+      if (e instanceof ProblemError && e.problem.status === 401) return settled();
+      throw e;
     }
-    forgetNo(tab);
-    return true;
   };
-  if (await send()) return;
+  // Refused in a session that is still there: another tab's Trust came first, and changed the cookie.
+  const say = async (): Promise<boolean> => {
+    const heard = await send()
+      .then((ok) => ok || send())
+      .catch(() => false);
+    if (heard) forgetNo(tab);
+    return heard;
+  };
+  if (await say()) return;
   void (async () => {
     for (const ms of NO_RETRIES_MS) {
       await new Promise((r) => setTimeout(r, ms));
-      // Signed out meanwhile: the cookie may be a newer sign-in's.
-      if (kept && !owesNo(tab, session)) return;
-      if (await send()) return;
+      const over = await settled().catch(() => null);
+      if (over === null) continue;
+      if (over) return forgetNo(tab);
+      if (await say()) return heardLate();
     }
   })();
 }

@@ -34,7 +34,8 @@ const CFG: DashboardConfig = {
 };
 const USER = 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U1';
 const OTHER = 'u_01JDX5Q0Z8K3M4N5P6R7S8T9ZZ';
-const SESSION = `sd_${'A'.repeat(20)}`;
+// Each its own: a page of an earlier test may still have a Not now to send.
+let sessions = 0;
 const HOUR = 60 * 60_000;
 
 const json = (v: object, status = 200) =>
@@ -57,7 +58,17 @@ class FakeSocket extends EventTarget {
 
 // The control plane's side of it: what a session is, and what each answer does.
 function server({ short = true, open = true, endsIn = 12 * HOUR } = {}) {
-  const s = { short, open, out: false, endsAt: Date.now() + endsIn, seen: [] as string[], trustFails: 0 };
+  const s = {
+    id: `sd_${String(++sessions).padStart(20, 'A')}`,
+    short,
+    open,
+    steppedUp: false,
+    untrusts: 0,
+    out: false,
+    endsAt: Date.now() + endsIn,
+    seen: [] as string[],
+    trustFails: 0,
+  };
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
@@ -73,9 +84,9 @@ function server({ short = true, open = true, endsIn = 12 * HOUR } = {}) {
           return json({
             user: { id: USER, issuer: 'https://id.example', name: 'Ada' },
             tenant: { id: 't_01JDX5Q0Z8K3M4N5P6R7S8T9U1', name: 'Ada' },
-            step_up_fresh: true,
+            step_up_fresh: !s.short || s.steppedUp,
             cp_origin: CFG.cpOrigin,
-            session_id: SESSION,
+            session_id: s.id,
             ...(s.short ? { short_session: { ends_at: s.endsAt } } : {}),
             ...(s.short && s.open ? { can_trust: true } : {}),
           });
@@ -85,8 +96,9 @@ function server({ short = true, open = true, endsIn = 12 * HOUR } = {}) {
           s.short = s.open = false;
           return new Response(null, { status: 204 });
         case '/v1/session/untrust':
+          s.untrusts++;
           s.short = true;
-          s.open = false;
+          s.open = s.steppedUp = false;
           return new Response(null, { status: 204 });
         case '/v1/sessions':
           return json({ provider: 'GitHub', sessions: [] });
@@ -248,9 +260,59 @@ describe('Trust this browser?', () => {
     fireEvent.click(await inside());
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Sign out' }));
     expect(s.open).toBe(true);
-    expect(owesNo(sessionStorage, { session_id: SESSION })).toBe(false);
+    expect(
+      owesNo(sessionStorage, { session_id: s.id, step_up_fresh: false, short_session: { ends_at: 1 } }),
+    ).toBe(false);
     await screen.findByRole('link', { name: 'Sign in with Google' }, { timeout: 5000 });
     expect(s.seen).not.toContain('/v1/session/untrust');
+  });
+
+  it('Not now still to be heard is dropped once the person has stepped up for something else', async () => {
+    const s = server();
+    askOnReturn(sessionStorage);
+    render(<App cfg={CFG} />);
+    await question();
+    spoil('/v1/session/untrust', null);
+    press('Not now');
+    await inside();
+    cleanup();
+    s.steppedUp = true;
+    render(<App cfg={CFG} />);
+    await inside();
+    expect(sessionStorage.getItem('lem.trust-no.v1')).toBeNull();
+    // Past the first page's own first retry too.
+    await new Promise((r) => setTimeout(r, 1500)); // wait-ok: proves an absence
+    expect(s.untrusts).toBe(0);
+    expect(s.steppedUp).toBe(true);
+    // Long after, when that step-up no longer counts, it is not taken for one that is still owed.
+    cleanup();
+    s.steppedUp = false;
+    render(<App cfg={CFG} />);
+    await inside();
+    expect(s.untrusts).toBe(0);
+  });
+
+  it("another tab's Trust that came first: Not now is told to the session it left", async () => {
+    const s = server();
+    askOnReturn(sessionStorage);
+    render(<App cfg={CFG} />);
+    await question();
+    s.short = s.open = false;
+    spoil('/v1/session/untrust', problem(401, 'unauthenticated'));
+    press('Not now');
+    await inside();
+    expect(s.short).toBe(true);
+  });
+
+  it('Trust in a browser another tab has trusted meanwhile goes on', async () => {
+    const s = server();
+    askOnReturn(sessionStorage);
+    render(<App cfg={CFG} />);
+    await question();
+    s.short = s.open = false;
+    press('Trust');
+    await inside();
+    expect(asked()).toBe(false);
   });
 
   it('a Trust whose answer was lost: the browser is trusted, and the page goes on', async () => {

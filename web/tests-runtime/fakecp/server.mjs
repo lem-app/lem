@@ -246,7 +246,8 @@ const workspaces = new Map(); // user -> { revision, state }
 // { owner: user key or null for a machine's own link, enrol, shown, hello, reply, claimedBy, machine, expires }
 const links = new Map();
 const LINK_MS = 600_000;
-const fresh = (s) => now() - s.auth_time <= 600_000;
+// As the CP: a short session's own sign-in does not count, only a step-up that nothing has answered since.
+const fresh = (s) => now() - s.auth_time <= 600_000 && (s.ends_at === undefined || s.stepped_up === true);
 
 const id16 = () => encodeBase64Url(randomBytes(16));
 function ulid() {
@@ -418,7 +419,7 @@ async function api(req, res, url) {
         // As the CP: a step-up keeps the session and how long it lasts, under a new cookie.
         if (p === '/auth/step-up' && was?.ends_at !== undefined) {
             sessions.delete(was.cookie);
-            sessions.set(cookie, Object.assign(was, { cookie, auth_time: now(), can_trust: true }));
+            sessions.set(cookie, Object.assign(was, { cookie, auth_time: now(), can_trust: true, stepped_up: true }));
         } else if (short > 0) shorten(sessions.get(cookie), short, true);
         const rt = url.searchParams.get('return_to') ?? '/';
         const to = /^\/(?![/\\])[\x21-\x7e]*$/.test(rt) ? rt : '/';
@@ -447,6 +448,7 @@ async function api(req, res, url) {
         return res.end();
     }
     if (p === '/v1/session/untrust' && req.method === 'POST') {
+        s.stepped_up = false;
         shorten(s, s.ends_at === undefined ? 12 * 3600_000 : s.ends_at - now(), false);
         return send(res, 204, '');
     }
@@ -470,7 +472,7 @@ async function api(req, res, url) {
             return json(res, 200, 'me.response', { user: u, tenant: { id: user.tenant_id, name: user.display_name },
                 ...(s.ends_at === undefined ? {} : { short_session: { ends_at: s.ends_at } }),
                 ...(s.can_trust === true ? { can_trust: true } : {}),
-                step_up_fresh: now() - s.auth_time <= 600_000, cp_origin: CP, session_id: sessionDiscriminator(s.sid),
+                step_up_fresh: fresh(s), cp_origin: CP, session_id: sessionDiscriminator(s.sid),
                 ...(ownTab() ? { own_tab: true } : {}),
                 ...(latest === undefined ? {} : { latest_engine_version: latest }),
                 // Session hook agent-view: the account's switch for the Agent view is on.

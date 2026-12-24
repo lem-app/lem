@@ -117,12 +117,16 @@ export function AddMachineDialog({ close }: DialogProps<'add-machine'>) {
         <DialogDescription>
           {added
             ? 'Its terminals and apps open from here.'
-            : 'Run this line in a terminal on the machine. It works once, for 10 minutes.'}
+            : state.s === 'reauth'
+              ? 'Sign in again to add a machine.'
+              : 'Run this line in a terminal on the machine. It works once, for 10 minutes.'}
         </DialogDescription>
       </DialogHeader>
-      <DialogBody className="gap-4">
-        <AddMachineBody state={state} sameName={sameName} onUnlocked={() => void flow?.resume()} />
-      </DialogBody>
+      {state.s !== 'reauth' && (
+        <DialogBody className="gap-4">
+          <AddMachineBody state={state} sameName={sameName} onUnlocked={() => void flow?.resume()} />
+        </DialogBody>
+      )}
       <DialogFooter>
         {retryable && (
           <Button variant="outline" onClick={again}>
@@ -205,11 +209,7 @@ function AddMachineBody({
         </>
       );
     case 'reauth':
-      return (
-        <Alert icon={KeyIcon} role="status">
-          Adding a machine needs a recent sign-in.
-        </Alert>
-      );
+      return null;
     case 'claimed':
       return (
         <Alert variant="destructive">

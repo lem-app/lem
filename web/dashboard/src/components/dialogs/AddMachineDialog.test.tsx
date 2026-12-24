@@ -9,12 +9,13 @@ import {
   humanFingerprint,
 } from '@lem/runtime/lem-protocol.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Api } from '@/api/client';
+import { ProblemError, type Api } from '@/api/client';
 import type { LinkHello, MachineSummary } from '@/api/types';
 import { ascii, concat, sha256 } from '@/machine/codec';
 import { linkKeys, seal } from '@/machine/link';
 import { machineReadsEnrolReply, must } from '@/test-machine';
 import { fakeWorkspace, machine, OpenDialog, renderSignedIn } from '@/test-utils';
+import { ADD_MACHINE_RESUME } from './AddMachineDialog';
 
 afterEach(() => {
   cleanup();
@@ -56,7 +57,7 @@ async function machineHello(line: string, tail: Uint8Array, breakMac = false) {
   return { hello, pub, keys, k, rid };
 }
 
-function setup(opts: { listed?: MachineSummary[] } = {}) {
+function setup(opts: { listed?: MachineSummary[]; stale?: boolean } = {}) {
   let hello: LinkHello | null = null;
   const order: string[] = [];
   const replies: { mac: string; sealed: string }[] = [];
@@ -67,6 +68,8 @@ function setup(opts: { listed?: MachineSummary[] } = {}) {
   const api: Partial<Api> = {
     machines: vi.fn(async () => ({ machines: opts.listed ?? [] })),
     openLink: vi.fn(async () => {
+      if (opts.stale === true)
+        throw new ProblemError({ type: 'about:blank', title: 'x', status: 401, code: 'reauth_required' });
       order.push('open');
     }),
     linkHello: vi.fn(async () => hello),
@@ -122,6 +125,15 @@ describe('AddMachineDialog', () => {
     expect(screen.getByRole('button', { name: 'Open machine' })).toBeTruthy();
     // No other machine goes by its name: no fingerprint to tell them apart.
     expect(screen.queryByTestId('added-fingerprint')).toBeNull();
+  });
+
+  it('without a recent sign-in: says so, and the way there comes back to this dialog', async () => {
+    setup({ stale: true });
+    expect(await screen.findByText('Sign in again to add a machine.')).toBeTruthy();
+    expect(screen.queryByText(/lem1_/)).toBeNull();
+    expect(screen.getByRole('link', { name: "Confirm it's you" }).getAttribute('href')).toBe(
+      `/auth/step-up?return_to=${encodeURIComponent(`${location.pathname}?${ADD_MACHINE_RESUME}`)}`,
+    );
   });
 
   it('a control carries a label only: nothing is said under the line', async () => {
