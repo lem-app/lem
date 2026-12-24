@@ -50,8 +50,7 @@ Each journey (`lock-journeys`) has an account of its own, with the three machine
 none fails for what the one before it asked of the control plane; the log says how much one person's
 browsers asked in a minute. The lane is red unless every one of its tests ran and passed
 (`lock_lane_ok` in `scripts/e2e.sh`).
-It runs in three parts, `E2E_LANES="lock:1/3 lock:2/3 lock:3/3"`, as on GitHub: each journey enrolls the
-machines anew, and the control plane takes 10 enrollments an hour from one address.
+It runs in three parts for time, `E2E_LANES="lock:1/3 lock:2/3 lock:3/3"`, as on GitHub.
 
 Pictures of the screens a spec passes through, at 320 and 1280 px, are in
 `playwright-browsers/lock-screens/` in the lane's output, and in a run on GitHub in

@@ -223,14 +223,6 @@ describe('removing one', () => {
     expect(screen.getByRole('heading', { name: 'Passkey not removed' })).toBeTruthy();
   });
 
-  it('is not what the list calls one without a name', async () => {
-    await draw({ passkeys: [key(1, { name: 'Family', aaguid: APPLE }), key(2, { aaguid: APPLE })] });
-    await openRename('Family');
-    await type('apple passwords');
-    expect(screen.getByText('Another passkey has this name.')).toBeTruthy();
-    expect(save().disabled).toBe(true);
-  });
-
   it.each([
     ['declined', 'No passkey was used.'],
     ['no-passkey-stays', 'Add another passkey first.'],
@@ -332,6 +324,14 @@ describe('what the owner calls them', () => {
     await flush();
     expect(screen.getByRole('alert').textContent).toBe(words);
     expect(field().value).toBe('Work');
+  });
+
+  it('is not what the list calls one without a name', async () => {
+    await draw({ passkeys: [key(1, { name: 'Family', aaguid: APPLE }), key(2, { aaguid: APPLE })] });
+    await openRename('Family');
+    await type('apple passwords');
+    expect(screen.getByText('Another passkey has this name.')).toBeTruthy();
+    expect(save().disabled).toBe(true);
   });
 
   it('waits until every machine reads names, and says for which', async () => {
