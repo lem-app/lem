@@ -42,7 +42,7 @@ case "$1 $2" in
     esac ;;
   "run view")
     # The green Gate's own jobs, or a queue run's failed ones.
-    case "$*" in *'== "success"'*) printf '%s\n' "$QU_JOBS" ;; *--log-failed*) cat "$QU/log" 2>/dev/null ;; *) cat "$QU/jobs" 2>/dev/null ;; esac
+    case "$*" in *'.conclusion + " "'*) sed 's/^/success /' <<<"$QU_JOBS" ;; *--log-failed*) cat "$QU/log" 2>/dev/null ;; *) cat "$QU/jobs" 2>/dev/null ;; esac
     exit 0 ;;
 esac
 exec "$QU/bin/gh" "$@"

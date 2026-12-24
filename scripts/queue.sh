@@ -9,15 +9,20 @@
 #
 #   scripts/queue.sh N@COMMIT [N@COMMIT...]
 #   LEM_QUEUE_WAIT_MAX=7200                    # the whole run's wait, in seconds
+#   LEM_QUEUE_RENEW_WAIT=120                   # for GitHub to answer a reopening, in seconds
 #
 # COMMIT is all 40 digits: fewer could be made to match another. That it was
 # reviewed is for whoever runs this to know. Refused: a pull request that is not
 # open, is a draft, has another head than COMMIT, conflicts with main, has a red
-# gate or a green one without the jobs its change needs (scripts/ci-table.txt),
-# stands on another's branch, or would go into a main that is shut
+# gate, stands on another's branch, or would go into a main that is shut
 # (scripts/main-open.sh, which says the way in for the fix). A stack lands from
 # the bottom up: when the lower one has merged, GitHub moves the next onto main,
 # which needs a Gate run of its own there.
+#
+# A green gate without the jobs the change needs (scripts/ci-table.txt) came from
+# an older main's plan. The pull request is closed and reopened for a Gate on main as it
+# is, which is then waited for; refused when that one leaves them out too. A
+# Dependabot one is refused at once: closed, it loses its branch.
 #
 # Several are queued as each turns green, and those green at once in the order
 # that costs least when one fails, since every entry behind a failed one is built
@@ -55,6 +60,7 @@ WAIT_MAX="${LEM_QUEUE_WAIT_MAX:-7200}"
 POLL="${LEM_QUEUE_POLL:-60}"
 # Never longer than a poll: a test that polls at once backs off at once too.
 BACKOFF="${LEM_QUEUE_BACKOFF:-$((POLL < 5 ? POLL : 5))}"
+RENEW_WAIT="${LEM_QUEUE_RENEW_WAIT:-120}"
 echo "queue: waiting at most $((WAIT_MAX / 60)) min in all (LEM_QUEUE_WAIT_MAX=$WAIT_MAX s)"
 time_left() { [ "$SECONDS" -lt "$WAIT_MAX" ]; }
 
@@ -77,6 +83,11 @@ api() {
   done
 }
 
+runs_of() { # COMMIT: "id status conclusion created" of each of its own runs
+  api gh run list --workflow gate.yml --event pull_request --commit "$1" --limit 100 \
+    --json databaseId,status,conclusion,createdAt -q '.[] | "\(.databaseId) \(.status) \(.conclusion) \(.createdAt)"'
+}
+
 # From the pull request's own run only: a green manual dispatch says nothing
 # about the head. And only from the newest run of the head that was not
 # cancelled: a run cancelled for a newer one still ends its `gate` job as
@@ -85,16 +96,15 @@ api() {
 # is a verdict still to come. A run from before the pull request last changed
 # its base tested another one, and the queue would throw the entry out for it
 # (queue-entries.sh).
-gate() { # N COMMIT, sets verdict
-  local n="$1" head="$2" out runs live began changed
+gate() { # N COMMIT, sets verdict and live, the run it is of
+  local n="$1" head="$2" out runs began changed
   out="$(api gh pr checks "$n" --json name,bucket,event,link \
     -q '.[] | select(.name == "gate" and .event == "pull_request")
       | .bucket + " " + ((.link // "") | sub(".*/actions/runs/"; "") | sub("/.*"; ""))' 2>"$SCRATCH/cerr")" || {
     if grep -q "no checks reported" "$SCRATCH/cerr"; then out=""; else cat "$SCRATCH/cerr" >&2; exit 1; fi
   }
-  runs="$(api gh run list --workflow gate.yml --event pull_request --commit "$head" --limit 100 \
-    --json databaseId,status,conclusion,createdAt -q '.[] | "\(.databaseId) \(.status) \(.conclusion) \(.createdAt)"')" || exit 1
-  verdict=pending
+  runs="$(runs_of "$head")" || exit 1
+  verdict=pending live=""
   ! awk 'NF && $2 != "completed" {f = 1} END {exit !f}' <<<"$runs" || return 0
   read -r live began <<<"$(awk 'NF && $3 != "cancelled" && $1 + 0 > m {m = $1 + 0; id = $1 " " $4} END {print id}' <<<"$runs")"
   [ -n "$live" ] || return 0
@@ -114,14 +124,21 @@ gate() { # N COMMIT, sets verdict
   fi
 }
 
-# The queue runs no suite: what the pull request's own Gate left out runs only
-# on main. queue-entries.sh refuses such an entry there; here it costs no queue run.
-whole() { # N RUN, sets lacks
+# The queue runs no suite: what the pull request's own Gate left out would run
+# only on main. queue-entries.sh refuses such an entry there; here it costs no
+# queue run.
+whole() { # N RUN [going], sets lacks: the jobs it left out, or, still going, skips
   local jobs ran
   files_of "$1"
   jobs="$(bash "$REPO_ROOT/scripts/ci-paths.sh" --jobs --files "$SCRATCH/files.$1")" || exit 1
-  ran="$(api gh run view "$2" --json jobs -q '.jobs[] | select(.conclusion == "success") | .name')" || exit 1
-  lacks="$(grep . <<<"$jobs" | grep -vxF -f <(printf '%s\n' "$ran") || true)"
+  ran="$(api gh run view "$2" --json jobs -q '.jobs[] | .conclusion + " " + .name')" || exit 1
+  if [ -n "${3:-}" ]; then
+    # A suite skipped whole goes by its call's name alone.
+    lacks="$(awk -F'\t' 'NR == FNR {if (sub(/^skipped /, "")) no[$0]; next} NF {c = $0; sub(/ \/ .*/, "", c); if ($0 in no || c in no) print}' <(printf '%s\n' "$ran") - <<<"$jobs")"
+  else
+    lacks="$(grep . <<<"$jobs" | grep -vxF -f <(sed -n 's/^success //p' <<<"$ran") || true)"
+  fi
+  lacks="$(paste -sd';' - <<<"$lacks")"
   [ -z "$lacks" ]
 }
 
@@ -130,11 +147,82 @@ gate_anew() { # N COMMIT
   echo "gh pr close $1 && gh pr reopen $1, and once its new Gate has started: scripts/queue.sh $1@$2. Not a Dependabot one, whose branch goes when it is closed: merge main into that, and have it read"
 }
 
+in_time() { # COMMAND...: tried until it holds, for RENEW_WAIT
+  local end=$((SECONDS + RENEW_WAIT))
+  until "$@"; do
+    [ "$SECONDS" -lt "$end" ] || return 1
+    sleep "$BACKOFF"
+  done
+}
+main_head() { api gh api 'repos/{owner}/{repo}/commits/main' -q .sha; }
+merged_into() { # TEST-MERGE: the commit of the base it was made on
+  [ -n "$1" ] && api gh api "repos/{owner}/{repo}/commits/$1" -q '.parents[0].sha'
+}
+merge_on_main() { # N
+  local merge on main
+  merge="$(api gh api "repos/{owner}/{repo}/pulls/$1" -q '.merge_commit_sha // empty')" &&
+    on="$(merged_into "$merge")" && main="$(main_head)" && [ "$on" = "$main" ]
+}
+newer_run() { # COMMIT RUN, sets run
+  local runs
+  runs="$(runs_of "$1")" || return 1
+  run="$(awk -v m="$2" '$1 + 0 > m + 0 {m = $1; f = 1} END {if (f) print m}' <<<"$runs")"
+  [ -n "$run" ]
+}
+reopen() { # N; a signal between the two would leave it closed
+  (
+    trap '' INT TERM HUP
+    # The signal still ends the script, whose folder goes with it.
+    SCRATCH="$(mktemp -d)" || exit
+    trap 'rm -rf "$SCRATCH"' EXIT
+    api gh pr close "$1" >/dev/null || refuse "#$1 could not be closed to start its Gate anew" || exit
+    for try in 1 2 3 4; do
+      if gh pr reopen "$1" >/dev/null 2>"$SCRATCH/err"; then exit 0; fi
+      sleep $((BACKOFF * try))
+    done
+    cat "$SCRATCH/err" >&2
+    refuse "#$1 is closed now and could not be reopened: gh pr reopen $1"
+  )
+}
+
+# GitHub runs a reopened pull request's Gate, its plan too, on the test merge
+# it already had, and only then makes one on main as it is. Reading the pull
+# request makes none, and a re-run keeps the merge of its first run. So the run
+# after a stale one is the one on main; now and then a reopening makes no merge,
+# hence a third.
+renew() { # N COMMIT, after gate: 3 once a Gate on main has begun
+  local n="$1" commit="$2" author was="$live" run="" merge on="" main=""
+  author="$(api gh pr view "$n" --json author -q .author.login)" || return 1
+  [[ "$author" != *dependabot* ]] ||
+    refuse "#$n's green Gate left out jobs its change needs ($lacks), and a Dependabot pull request's branch goes when it is closed for another: merge main into it, and have it read" || return
+  echo "queue: #$n's green Gate, run $was, left out jobs its change needs ($lacks): closing and reopening it for one on main"
+  for _ in 1 2 3; do
+    main="$(main_head)" || return 1
+    reopen "$n" || return 1
+    in_time newer_run "$commit" "$was" ||
+      refuse "#$n was closed and reopened, and no Gate began in $RENEW_WAIT s: look at its checks, and once one runs: scripts/queue.sh $n@$commit" || return
+    merge="$(api gh api "repos/{owner}/{repo}/actions/runs/$run" -q '.referenced_workflows[0].sha // empty')" &&
+      on="$(merged_into "$merge")" || refuse "#$n: what its new Gate, run $run, tests could not be read" || return
+    if [ "$on" = "$main" ]; then
+      echo "$run" >"$SCRATCH/renewed.$n"
+      echo "queue: #$n's new Gate, run $run, is on main: waiting for it"
+      return 3
+    fi
+    echo "queue: #$n's new Gate, run $run, is on ${on:0:9}, an older test merge of GitHub's: waiting for one on main"
+    was="$run"
+    in_time merge_on_main "$n" || true
+  done
+  refuse "#$n was closed and reopened three times, and its newest Gate, run $run, still tests the merge into ${on:0:9}, where main was ${main:0:9}. Once GitHub's test merge is on main: scripts/queue.sh $n@$commit"
+}
+still_partial() { # N RUN
+  refuse "#$1's Gate was started anew on main, and run $2 leaves out jobs its change needs too ($lacks). Read what its static job planned, and why: gh run view $2"
+}
+
 # One look at a pull request that is to be queued: 0 queued, 3 not yet, 1 not to
 # be, the reason said. Run in a shell of its own, so that a read that fails ends
 # this one's try and not the watch of the others.
 enqueue() { # N
-  local n="$1" commit="${want[$1]}" pr state draft base head id mergeable on pos
+  local n="$1" commit="${want[$1]}" live lacks renewed pr state draft base head id mergeable on pos
   # Reading mergeable is what makes GitHub work it out.
   pr="$(api gh pr view "$n" --json state,isDraft,baseRefName,headRefOid,id,mergeable \
     -q '[.state, (.isDraft | tostring), .baseRefName, .headRefOid, .id, .mergeable] | join(" ")')" || return 1
@@ -149,11 +237,20 @@ enqueue() { # N
   [ "$mergeable" != CONFLICTING ] || refuse "#$n conflicts with main: merge main into it, and have that read" || return
   (cd "$REPO_ROOT" && bash scripts/main-open.sh "$n") || return 1
   gate "$n" "$commit"
+  renewed="$(cat "$SCRATCH/renewed.$n" 2>/dev/null)" || renewed=""
   case "$verdict" in
     pass) ;;
-    pending) return 3 ;;
+    pending)
+      [ -z "$renewed" ] || whole "$n" "$renewed" going || still_partial "$n" "$renewed" || return
+      return 3
+      ;;
     stale) refuse "#$n was moved onto main after its Gate began, so that run tested another base. Start one on main: $(gate_anew "$n" "$commit")" || return ;;
-    partial) refuse "#$n's green Gate left out what its change needs: $(paste -sd';' - <<<"$lacks"). Start one that runs them: $(gate_anew "$n" "$commit")" || return ;;
+    partial)
+      [ -n "$renewed" ] || { renew "$n" "$commit"; return; }
+      # The listing can be behind, with the run before the new one as the newest.
+      [ "$live" -ge "$renewed" ] || return 3
+      still_partial "$n" "$live" || return
+      ;;
     *) refuse "#$n: gate failed" || return ;;
   esac
   [ "$mergeable" = MERGEABLE ] || return 3

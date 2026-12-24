@@ -41,7 +41,7 @@ case "$1 $2" in
       jq -Rn --arg c "$c" '[inputs | split(" ") | select(.[3] == $c) |
         {databaseId: (.[0] | tonumber), status: .[1], conclusion: .[2]}]' | jq -r "$q"
     ;;
-  "run view") printf '%s\n' "$QU_JOBS" ;;
+  "run view") sed 's/^/success /' <<<"$QU_JOBS" ;;
   "api graphql")
     # Never moved to another base; a watched pull request's state from QU_WATCH.
     case "$*" in *BASE_REF_CHANGED_EVENT*) echo never; exit 0 ;; *'pullRequest(number'*) echo "${QU_WATCH:-MERGED none}"; exit 0 ;; esac
