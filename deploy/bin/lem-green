@@ -23,12 +23,24 @@
 # decided the skip; scripts/ci-reuse.sh checks independently that the pull
 # request's run stands for this tree, on every tagged release.
 #
+# A commit with a run of full.yml, main's one run of every suite, is judged by
+# the newest such run alone (lem_green_full): its red hides behind nothing
+# older, and the rule above is not asked. It counts when it ended green on its
+# first attempt, with its verdict green, a job of every suite, and no job other
+# than green. What a call always skips is let by: a suite's reuse job, never
+# asked in full.yml, and its own verdict, which full.yml's takes the place of.
+# The suites are held by their names in full.yml and not by their shards, or a
+# host could never take the commit that deals them anew; the run's verdict and
+# scripts/ci-full-green.sh hold every shard.
+#
 #   lem-green want
 #       <workflow file>|<its suite, or ->|<jobs, ';' between>
+#   lem-green full-want
+#       the suites a run of full.yml must hold, one a line
 #   lem-green judge SHA RUNS.tsv JOBS.tsv
 #   lem-green queue SHA RUNS.tsv JOBS.tsv     (staging's other way: lem_green_queue)
 #       RUNS.tsv: path, run id, status, conclusion, created_at, event,
-#       head_sha, run_attempt; JOBS.tsv: run id, job name, conclusion, job id
+#       head_sha, run_attempt, head_branch; JOBS.tsv: run id, job name, conclusion, job id
 #       (one line an attempt; the newest attempt has the highest id).
 #       Tab-separated.
 #
@@ -46,6 +58,51 @@ macos-installer.yml|macos_installer|macos-installer verdict
 dashboard.yml|-|dashboard
 ci.yml|-|license-headers
 WANT
+}
+
+lem_green_full_want() {
+  printf '%s\n' static dashboard go runtime e2e bundle installer macos macos-installer
+}
+
+# lem_green_full_run SHA RUNS.tsv: the newest run of full.yml of main's own on
+# the commit, as id, status, conclusion and attempt; nothing when there is none.
+lem_green_full_run() {
+  awk -F'\t' -v sha="$1" '
+    $1 == ".github/workflows/full.yml" && $7 == sha && $9 == "main" &&
+    ($6 == "push" || $6 == "schedule" || $6 == "workflow_dispatch") {print $5 "\t" $2 "\t" $3 "\t" $4 "\t" $8}' "$2" |
+    sort -t$'\t' -k1,1r -k2,2nr | sed -n 1p | cut -f2-
+}
+
+# lem_green_full SHA RUNS.tsv JOBS_FN; exit 0: green; 1: not; 2: a failed
+# fetch; 3: the commit has no run of full.yml.
+lem_green_full() {
+  local id status concl attempt got bad suite missing=0
+  IFS=$'\t' read -r id status concl attempt <<<"$(lem_green_full_run "$1" "$2")"
+  [ -n "$id" ] || return 3
+  [ "$status" = completed ] || { echo "lem-green: full.yml run $id on $1 is still running" >&2; return 1; }
+  [ "$concl" = success ] || { echo "lem-green: full.yml run $id, the newest on $1, ended $concl" >&2; return 1; }
+  [ "$attempt" = 1 ] || { echo "lem-green: full.yml run $id on $1 is green on attempt $attempt, not its first: start a new run" >&2; return 1; }
+  got="$("$3" "$id")" || { echo "lem-green: could not read the jobs of full.yml run $id" >&2; return 2; }
+  bad="$(awk -F'\t' '
+    $2 == "success" || $2 == "skipped" && $1 ~ /^[a-z0-9-]+ \/ (reuse|[a-z0-9-]+ verdict)$/ {next}
+    {print "\"" $1 "\" (" $2 ")"}' <<<"$got" | paste -sd, -)"
+  [ -z "$bad" ] || { echo "lem-green: full.yml run $id on $1 has jobs that are not green: $bad" >&2; missing=1; }
+  [ "$(lem_green_latest "full verdict" <<<"$got")" = success ] || { echo "lem-green: full.yml run $id on $1 has no green job \"full verdict\"" >&2; missing=1; }
+  while IFS= read -r suite; do
+    awk -F'\t' -v p="$suite / " 'index($1, p) == 1 && $2 == "success" {f = 1} END {exit !f}' <<<"$got" ||
+      { echo "lem-green: full.yml run $id on $1 has no green job of \"$suite\"" >&2; missing=1; }
+  done < <(lem_green_full_want)
+  return "$missing"
+}
+
+# lem_green_ended SHA RUNS.tsv: the commit may be green, by its runs alone.
+lem_green_ended() {
+  local wf concl
+  concl="$(lem_green_full_run "$1" "$2" | cut -f3)"
+  [ -z "$concl" ] || { [ "$concl" = success ]; return; }
+  while IFS='|' read -r wf _; do
+    [ -n "$(lem_green_pick "$1" "$2" "$wf")" ] || return 1
+  done < <(lem_green_want)
 }
 
 # lem_green_pick SHA RUNS.tsv WORKFLOW
@@ -82,9 +139,11 @@ lem_green_newest() {
 # lem_green_judge SHA RUNS.tsv JOBS_FN, where JOBS_FN KEY prints that run's
 # jobs as name<TAB>conclusion<TAB>id, every attempt.
 lem_green_judge() {
-  local sha="$1" runs="$2" jobs_fn="$3" wf suite want key got j c why rj newest missing=0
+  local sha="$1" runs="$2" jobs_fn="$3" wf suite want key got j c why rj newest missing=0 rc=0
   local -a js skipped
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "lem-green: $sha is not a full commit" >&2; return 2; }
+  lem_green_full "$sha" "$runs" "$jobs_fn" || rc=$?
+  [ "$rc" = 3 ] || return "$rc"
   while IFS='|' read -r wf suite want; do
     key="$(lem_green_pick "$sha" "$runs" "$wf")"
     if [ -z "$key" ]; then
@@ -170,6 +229,7 @@ lem_green_main() {
   set -euo pipefail
   case "${1:-}" in
     want) lem_green_want ;;
+    full-want) lem_green_full_want ;;
     judge)
       [ $# = 4 ] || { echo "usage: lem-green judge SHA RUNS.tsv JOBS.tsv" >&2; return 2; }
       LEM_GREEN_JOBS="$4"
@@ -181,7 +241,7 @@ lem_green_main() {
       lem_green_queue "$2" "$3" lem_green_jobs_file
       ;;
     *)
-      echo "usage: lem-green want | judge SHA RUNS.tsv JOBS.tsv | queue SHA RUNS.tsv JOBS.tsv" >&2
+      echo "usage: lem-green want | full-want | judge SHA RUNS.tsv JOBS.tsv | queue SHA RUNS.tsv JOBS.tsv" >&2
       return 2
       ;;
   esac

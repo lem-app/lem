@@ -103,7 +103,10 @@ one, `release-build.sh` refuses the stable tag and names the promotion instead.
    ```
 
    The push runs `release-check.yml`, which refuses unless `SHA` is on main and CI's full tier is
-   green on it (`scripts/ci-full-green.sh`). A suite main skipped because the merge queue had passed
+   green on it (`scripts/ci-full-green.sh`). Where the commit has a run of `full.yml` on main, the
+   newest one decides alone, for a candidate too: green on its first attempt, every job of
+   `scripts/ci-full-green.sh --full-want` there and green. Otherwise each suite's own run does. A
+   suite main skipped because the merge queue had passed
    it counts only while the queue's run exists, which GitHub deletes after 90 days: for an older
    commit, run each skipped workflow by hand (`gh workflow run <file> --ref vX.Y.Z`). A commit
    whose message skips CI (`[skip ci]` and its other forms, which the gate refuses in a pull

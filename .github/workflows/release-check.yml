@@ -10,7 +10,8 @@
 # again here (scripts/ci-full-green.sh). A tag pushed before main's runs
 # finish fails: re-run the failed jobs once they are green (a v* tag cannot
 # be moved). A release candidate's tag alone may pass on the merge queue's
-# run of the commit, before main's runs finish; main still runs them.
+# run of the commit, before main's runs finish; main still runs them. A
+# commit with a run of full.yml is judged by the newest one alone.
 #
 # A stable tag must be on the commit of its latest published candidate
 # (scripts/release/candidate.sh), unless no candidate was published and the

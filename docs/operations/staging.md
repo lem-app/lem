@@ -100,7 +100,7 @@ sudo /opt/lem/deploy/bin/lem-promote --newest             # the latest commit th
 
 - it is on main, and later than the commit production runs (`--allow-rollback` takes an earlier one,
   never across a migration; not with `--newest`);
-- its full tier is green on main (the queue's proof alone is staging's, never production's), and its
+- its full tier is green on main, in one run of `full.yml` or in each suite's own (the queue's proof alone is staging's, never production's), and its
   image is signed by `publish-main.yml` on main for it;
 - staging's record shows that exact image healthy in one run for the soak: 30 minutes, or 5 when every
   path that differs from production's commit is under `web/dashboard/`, `internal/control/web/` or
