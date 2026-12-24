@@ -20,6 +20,39 @@ const NEEDS_PLUGIN = new Set(['not_installed', 'broken']);
 // The shell's line editor waits: it takes a paste as one. whole: the screen is no half-drawn past.
 export const atPrompt = ({ buffer, modes }, whole) => whole && buffer.active.type === 'normal' && modes.bracketedPasteMode;
 
+// Whether anything came to the prompt line since it first showed. The page sees its own keys only:
+// what another tab or a guest types reaches it as output, as does a shell that draws its prompt
+// anew. The two cannot be told apart, so either counts.
+export class PromptLine {
+    first = null;
+    echoed = '';
+    is = false;
+
+    changed(term, whole) {
+        if (this.is || !whole || term.buffer.active.type !== 'normal') return this.is;
+        const { before, after } = cursorLine(term.buffer.active);
+        if (before.trim() === '' && after === '') return false;
+        if (!atPrompt(term, whole)) this.echoed = before;
+        // Typed before there was a prompt, the terminal shows it once by itself and the shell
+        // again behind its prompt.
+        else if (this.first === null) {
+            this.first = { before, after };
+            this.is = this.echoed.trim() !== '' && this.echoed !== before && before.endsWith(this.echoed);
+        // A shell clears what it shows at the right end to draw it again; typing clears nothing.
+        } else this.is = before !== this.first.before || (after !== '' && after !== this.first.after);
+        return this.is;
+    }
+}
+
+// The line as the shell wrote it, over as many rows as it wraps to, on either side of the cursor.
+function cursorLine(active) {
+    let y = active.baseY + active.cursorY;
+    const row = active.getLine(y)?.translateToString() ?? '';
+    let before = row.slice(0, active.cursorX);
+    while (active.getLine(y)?.isWrapped === true) before = (active.getLine(--y)?.translateToString() ?? '') + before;
+    return { before, after: row.slice(active.cursorX).trim() };
+}
+
 /**
  * agent: whose lines they are; one that is not here has none, and nothing is typed. name: what it is called.
  * what: 'hold' is before it is known whose: nothing is typed, and another follows with the agent's.
@@ -29,7 +62,7 @@ export const atPrompt = ({ buffer, modes }, whole) => whole && buffer.active.typ
  * has typed here already.
  * host: opened() the user's own typing stream is open; asks() that stream offers the plugin's
  * question; ask() what asks it, null while it loads; agent() that stream offers the agent's;
- * prompt() the shell's line editor waits on the normal screen; held() the user has
+ * prompt() the shell's line editor waits on the normal screen; changed() something came to its line; held() the user has
  * words on their way there, composed or dictated; full() a program has the whole screen; type(line); show(what) draws the strip, null for none; told(is) 'typed' as
  * anything is typed, 'done' as nothing is held any more.
  * at: 'held' (no agent yet), 'plugin' (is it there), 'asking' (its question is open), 'prompt', 'typed' or 'late'.
@@ -49,6 +82,7 @@ export class AgentStart {
         this.timer = 0;
         this.asked = false;
         this.touched = false;
+        this.own = false;
         this.over = false;
         this.state = '';
         this.drawn = '';
@@ -60,6 +94,7 @@ export class AgentStart {
     // Something it waits for may have come.
     step() {
         const { host } = this;
+        if (host.changed()) this.taken();
         this.show();
         if (!host.opened()) return;
         if (this.at === 'plugin') {
@@ -112,8 +147,15 @@ export class AgentStart {
         else this.timer = this.later(() => this.late(), START.prompt);
     }
 
-    // The user typed first: from here on the line could end up behind theirs.
+    // The user typed here.
     typed() {
+        this.own = true;
+        this.taken();
+        this.show();
+    }
+
+    // Someone's words may be on the line: from here on this one could end up behind them.
+    taken() {
         if (this.at === 'typed' || this.touched) return;
         this.touched = true;
         this.host.told('typed');
@@ -122,7 +164,8 @@ export class AgentStart {
 
     // Once, whatever becomes of it: the same line typed twice could be an answer to a question.
     type() {
-        if (this.at === 'typed' || this.at === 'held' || !this.host.opened()) return;
+        if (this.host.changed()) this.taken();
+        if (this.at === 'typed' || this.at === 'held' || this.touched || !this.host.opened()) return;
         this.go('typed');
         // First: a page loaded after this one must never take the line for not typed.
         this.host.told('typed');
@@ -149,11 +192,11 @@ export class AgentStart {
         if (this.over) return;
         const waits = this.at === 'typed';
         const cannot = waits && this.host.opened() && (!this.host.agent() || NEEDS_PLUGIN.has(this.state));
-        const late = this.again && !this.touched ? `Type ${this.line?.trim()} to start` : `${this.name} was not started`;
+        const late = this.again && !this.own ? `Type ${this.line?.trim()} to start` : `${this.name} was not started`;
         const label = this.at === 'held' ? 'Starting…' : !waits ? (this.at === 'late' ? late : `Starting ${this.name}`)
             : this.state === 'no_claude' ? 'Claude Code was not found'
                 : cannot ? 'Message not sent' : `Waiting for ${this.name}`;
-        const shown = this.text !== '' || this.at === 'late' || (waits && this.state === 'no_claude');
+        const shown = this.text !== '' || this.at === 'held' || this.at === 'late' || (waits && this.state === 'no_claude');
         const { startable } = this;
         const drawn = `${shown} ${label} ${startable}`;
         if (drawn === this.drawn) return;

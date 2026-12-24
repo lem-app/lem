@@ -5,7 +5,8 @@ package main
 
 // The shell of terminals opened from now on, as a spec says it (tests/lib/shell.ts): whether its
 // line editor takes a paste as one, as bash, zsh and fish do at their prompt, and what a command
-// prints. A command it names ends the editor, as in a shell; its words bring a prompt back or not.
+// prints. What is typed at the editor shows in every tab. A command it names ends the editor, as
+// in a shell; its words bring a prompt back or not.
 
 import (
 	"encoding/json"

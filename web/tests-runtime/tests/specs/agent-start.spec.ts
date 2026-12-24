@@ -110,7 +110,7 @@ const sessionsWith = (agents: string[]) =>
   hostSessions(RES.termA, { raw: `${JSON.stringify({ sessions: [{ terminal: RES.termA.id, title: 'Fix it', folder: FOLDER, state: 'idle', since: Date.now() - 60_000 }], more: false, agents })}\n` });
 
 // As after a restart: which agents there are is said over a terminal, and none has said it yet.
-async function sendUnsaid(page: Page): ReturnType<typeof made> {
+async function sendUnsaid(page: Page, how: 'Send' | 'Resume' = 'Send'): ReturnType<typeof made> {
   await deafens(page);
   await hostSessions(RES.termA, { raw: '' });
   await signIn(page);
@@ -121,8 +121,8 @@ async function sendUnsaid(page: Page): ReturnType<typeof made> {
   await expect(d.getByLabel('Agent').locator('option')).toHaveText(['Claude Code', 'OpenCode']);
   await expect(d.getByLabel('Agent')).toHaveValue('claude-code');
   const t0 = Date.now();
-  await d.getByRole('textbox', { name: 'Message' }).fill('hello');
-  await d.getByRole('button', { name: 'Send' }).click();
+  if (how === 'Send') await d.getByRole('textbox', { name: 'Message' }).fill('hello');
+  await d.getByRole('button', { name: how }).click();
   const m = await made(page, t0);
   await expect(m.f.locator('.lem-test-rows')).toContainText('$');
   return m;
@@ -160,6 +160,31 @@ test('nor when the frame is loaded again before it has', async ({ page }) => {
   await expect(strip(f)).toContainText(/OpenCode/i);
   expect(await typed(first.res)).toBe('rm -rf ');
   await expect(strip(f)).toContainText('Type opencode to start');
+});
+
+test('nor what is typed in another tab', async ({ page, context }) => {
+  const { res, f } = await sendUnsaid(page);
+  const two = await context.newPage();
+  await two.goto(page.url());
+  await expect.poll(async () => (await hostLog('syn')).filter((l) => l['type'] === 'terminal' && l['resource'] === res.id).length).toBe(2);
+  const other = await resourceFrame(two, res);
+  await expect(other.locator('.lem-test-rows')).toContainText('$');
+  await atTerminal(two, other);
+  await two.keyboard.type('rm -rf ');
+  await expect.poll(() => typed(res)).toBe('rm -rf ');
+  await expect(f.locator('.lem-test-rows')).toContainText('rm -rf');
+  await sessionsWith(['opencode']);
+  await expect(strip(f)).toContainText('OpenCode was not started', { timeout: 30_000 });
+  await expect(strip(f).getByRole('button', { name: 'Start OpenCode' })).toBeHidden();
+  expect(await typed(res)).toBe('rm -rf ');
+});
+
+test('Resume says that it is starting before the machine has said', async ({ page }) => {
+  const { res, f } = await sendUnsaid(page, 'Resume');
+  await expect(strip(f)).toContainText('Starting…');
+  await sessionsWith(['opencode']);
+  await expect.poll(() => typed(res)).toBe('opencode -c\r');
+  await expect(strip(f)).toBeHidden();
 });
 
 test('a message dismissed before the machine has said starts nothing', async ({ page }) => {

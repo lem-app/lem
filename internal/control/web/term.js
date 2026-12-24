@@ -4364,6 +4364,7 @@ function terminal(frame, trip, early) {
 
     // A new session the dashboard asked for in this terminal (agent-start.js), null for none.
     let agentStart = null;
+    let promptLine = null;
     let startOver = false;
     let startShow = null;
     // Words in an input method, and not in the terminal yet.
@@ -4391,6 +4392,7 @@ function terminal(frame, trip, early) {
     function startAgent(agent, what, text, again) {
         import('./agent-start.js').then((m) => {
             if (startOver) return;
+            promptLine ??= new m.PromptLine();
             startShow ??= m.startStrip({
                 start: () => {
                     agentStart?.press();
@@ -4411,6 +4413,7 @@ function terminal(frame, trip, early) {
                 ask: () => agentAsk,
                 agent: () => stream?.agent === true,
                 prompt: () => m.atPrompt(term, drawing === null),
+                changed: () => promptLine.changed(term, drawing === null),
                 held: () => composing || dictation?.holding === true,
                 full: () => term.buffer.active.type !== 'normal',
                 type: (line) => send(TAG_STDIN, new TextEncoder().encode(line)),
