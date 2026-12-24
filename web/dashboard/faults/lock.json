@@ -753,9 +753,9 @@
     },
     {
       "id": "pending-pass-of-another-key",
-      "file": "lock/core.ts",
-      "find": "return same(browserKey, mine.browserKey) && mayUse(me, this.signIn) ? me : null;",
-      "put": "return mayUse(me, this.signIn) ? me : null;",
+      "file": "lock/pass.ts",
+      "find": "  if (!same(browserKey, mine.browserKey)) return null;\n",
+      "put": "",
       "test": {
         "file": "lock/core.test.ts",
         "name": "two tabs > never keep the pass of one key beside the other key"
@@ -764,8 +764,8 @@
     {
       "id": "pending-pass-unverified",
       "file": "lock/core.ts",
-      "find": "if (me !== null && holds !== null && this.isIn) mine",
-      "put": "if (me !== null && (this.isIn || holds !== null)) mine",
+      "find": "mayUse(me, this.signIn) && holds !== null && this.isIn) mine",
+      "put": "mayUse(me, this.signIn) && (this.isIn || holds !== null)) mine",
       "test": {
         "file": "lock/core.test.ts",
         "name": "a Change > that another ended before it was settled leaves the pass another tab made since"
@@ -774,8 +774,8 @@
     {
       "id": "pending-pass-signed-out",
       "file": "lock/core.ts",
-      "find": "if (me !== null && holds !== null && this.isIn) mine",
-      "put": "if (me !== null && holds !== null) mine",
+      "find": "mayUse(me, this.signIn) && holds !== null && this.isIn) mine",
+      "put": "mayUse(me, this.signIn) && holds !== null) mine",
       "test": {
         "file": "lock/core.test.ts",
         "name": "a Change > keeps no pass once the browser is signed out before it is settled"
@@ -1324,8 +1324,8 @@
     {
       "id": "pass-over-sign-out-write",
       "file": "lock/core.ts",
-      "find": "    this.stillIn();\n    const me = { ...m, outs: this.outs };",
-      "put": "    const me = { ...m, outs: this.outs };",
+      "find": "    this.stillIn();\n    const at = {",
+      "put": "    const at = {",
       "test": {
         "file": "lock/core.test.ts",
         "name": "what this browser kept > is asked for a touch again after signing out, and a touch under way then leaves nothing"
@@ -2694,7 +2694,7 @@
     {
       "id": "pass-long-in-a-short-sign-in",
       "file": "lock/pass.ts",
-      "find": "  return me.session === browser.session && passIn(decodeSigned(me.pass).statement).notAfter <= browser.endsAt;\n",
+      "find": "  return me.session === browser.session && termOf(me.pass).notAfter <= browser.endsAt;\n",
       "put": "  return me.session == null || me.session === browser.session;\n",
       "test": {
         "file": "lock/trust.test.ts",
@@ -2714,8 +2714,8 @@
     {
       "id": "pass-short-of-another-short-sign-in",
       "file": "lock/pass.ts",
-      "find": "return me.session === browser.session && passIn",
-      "put": "return passIn",
+      "find": "return me.session === browser.session && termOf",
+      "put": "return termOf",
       "test": {
         "file": "lock/trust.test.ts",
         "name": "an unlock in a browser the person does not trust > opens nothing under another sign-in of the same account: short"
@@ -2724,7 +2724,7 @@
     {
       "id": "pass-past-the-sign-in",
       "file": "lock/pass.ts",
-      "find": " && passIn(decodeSigned(me.pass).statement).notAfter <= browser.endsAt;",
+      "find": " && termOf(me.pass).notAfter <= browser.endsAt;",
       "put": ";",
       "test": {
         "file": "lock/trust.test.ts",
@@ -2743,9 +2743,9 @@
     },
     {
       "id": "pass-short-bound-to-no-sign-in",
-      "file": "lock/trust.ts",
-      "find": "term.until - term.from > SHORT_LIFE ? null : t.session;",
-      "put": "term && t ? null : null;",
+      "file": "lock/pass.ts",
+      "find": "notAfter - issuedAt > SHORT_LIFE ? null : browser.session;",
+      "put": "notAfter && issuedAt ? null : null;",
       "test": {
         "file": "lock/trust.test.ts",
         "name": "an unlock in a browser the person does not trust > is still there after a reload"
@@ -2814,8 +2814,8 @@
     {
       "id": "pass-kept-though-trust-ended",
       "file": "lock/core.ts",
-      "find": "if (chain === null || !mayUse({ ...me, outs: this.outs }, this.signIn)) return;",
-      "put": "if (chain === null) return;",
+      "find": "if (me === null || chain === null || !mayUse(me, this.signIn)) return;",
+      "put": "if (me === null || chain === null) return;",
       "test": {
         "file": "lock/trust.test.ts",
         "name": "how long an unlock lasts > a long one signed while the person took their trust back is never kept"
@@ -2824,8 +2824,8 @@
     {
       "id": "pending-pass-though-trust-ended",
       "file": "lock/core.ts",
-      "find": "same(browserKey, mine.browserKey) && mayUse(me, this.signIn) ? me",
-      "put": "same(browserKey, mine.browserKey) ? me",
+      "find": "if (me !== null && mayUse(me, this.signIn)) await",
+      "put": "if (me !== null) await",
       "test": {
         "file": "lock/trust.test.ts",
         "name": "the key of a pass of 30 days, once the browser is no longer trusted > nor where it went during a Change that is still on its way"
@@ -2834,8 +2834,8 @@
     {
       "id": "settled-pass-though-trust-ended",
       "file": "lock/core.ts",
-      "find": "same(browserKey, mine.browserKey) && mayUse(me, this.signIn) ? me",
-      "put": "same(browserKey, mine.browserKey) ? me",
+      "find": "if (me !== null && mayUse(me, this.signIn) && holds",
+      "put": "if (me !== null && holds",
       "test": {
         "file": "lock/trust.test.ts",
         "name": "a Change still on its way > brings none either to a page that no one told, though what it has could not be deleted"
@@ -2854,8 +2854,8 @@
     {
       "id": "key-of-a-pass-not-kept",
       "file": "lock/core.ts",
-      "find": "    this.spare = null;\n    if (chain === null",
-      "put": "    if (chain === null",
+      "find": "    this.spare = null;\n    if (me === null",
+      "put": "    if (me === null",
       "test": {
         "file": "lock/trust.test.ts",
         "name": "the key of a pass of 30 days, once the browser is no longer trusted > nor where the trust went while Lock was being turned on"

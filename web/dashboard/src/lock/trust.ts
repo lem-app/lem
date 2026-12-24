@@ -29,9 +29,6 @@ export interface Term {
 export const passEnd = (t: BrowserTrust, from: number): number =>
   t.is === 'trusted' ? from + MAX_LIFE : Math.min(from + SHORT_LIFE, t.endsAt);
 
-export const boundTo = (term: Term, t: BrowserTrust): string | null =>
-  term.until - term.from > SHORT_LIFE ? null : t.session;
-
 const SHORT = 'lem.lock-short.v1:';
 const LEFT = 'lem.lock-left.v1:';
 
