@@ -15,6 +15,7 @@ import {
   memoryStorage,
   MemoryLockStore,
 } from '@/test-lock';
+import { holdStill, quiet } from '@/test-still';
 import { hasPass } from './changes';
 import { same } from './codec';
 import type { LockKeeper } from './core';
@@ -29,6 +30,8 @@ const START = 1_800_000_000;
 const BACK = 300;
 const ALL = [{ machine_id: 'mch_1', online: true, status: 'active' }] as unknown as MachineSummary[];
 
+holdStill();
+
 let now = START;
 const clock = () => now;
 let m: LockedMachine;
@@ -42,7 +45,6 @@ const short = (session: string, endsAt = now + SHORT_LIFE): BrowserTrust => ({
   session,
   endsAt,
 });
-const soon = () => new Promise((r) => setTimeout(r, 20));
 
 beforeEach(async () => {
   now = START;
@@ -64,7 +66,7 @@ async function visit(t: BrowserTrust, o: Partial<KeeperDeps> = {}) {
   await clearUntrusted(t.session, store);
   const trust = new FakeTrust(t);
   const lock = page(trust, o);
-  await soon();
+  await quiet();
   return { lock, trust };
 }
 
@@ -72,7 +74,7 @@ async function unlocked(t: BrowserTrust, o: Partial<KeeperDeps> = {}) {
   const v = await visit(t, o);
   await v.lock.look(ALL);
   expect(await v.lock.unlock(phone)).toBe('done');
-  await soon();
+  await quiet();
   return v;
 }
 
@@ -187,7 +189,7 @@ describe('an unlock in a browser the person does not trust', () => {
       // Nothing was cleared, and nothing can be deleted.
       store.dropMe = () => Promise.reject(new Error('disk'));
       const again = page(new FakeTrust(t));
-      await soon();
+      await quiet();
       expect(await store.me('u_1')).not.toBeNull();
       expect(await shows(again)).toBe(false);
       expect(again.view.state).toBe('locked');
@@ -209,7 +211,7 @@ describe('an unlock in a browser the person does not trust', () => {
   it('stays as short as it is once the person trusts the browser, and the next is long', async () => {
     const { lock, trust } = await unlocked(short('sd_1'));
     trust.say(trusted('sd_1'));
-    await soon();
+    await quiet();
     expect(lock.view.until).toBe(START - BACK + SHORT_LIFE);
     await lock.unlock(phone);
     expect(lock.view.until).toBe(START - BACK + MAX_LIFE);
@@ -237,11 +239,11 @@ describe('an unlock of 30 days', () => {
     trust.say(short('sd_1'));
     expect(lock.view).toMatchObject({ state: 'locked', until: null, trusted: false });
     expect(await shows(lock)).toBe(false);
-    await soon();
+    await quiet();
     expect(await store.me('u_1')).toBeNull();
     expect(untrusted.mock.calls).toEqual([['mch_1']]);
     trust.say(trusted('sd_1'));
-    await soon();
+    await quiet();
     expect(await shows(lock)).toBe(false);
   });
 });
@@ -301,17 +303,17 @@ const stoppedDuring = (trust: FakeTrust): Passkeys => ({
   touch: async (o) => {
     const signed = await phone.touch(o);
     trust.say(short('sd_1'));
-    await soon();
+    await quiet();
     return signed;
   },
 });
 
 describe('the key of a pass of 30 days, once the browser is no longer trusted', () => {
   const unlockedAgain = async (lock: LockKeeper) => {
-    await soon();
+    await quiet();
     expect(await store.me('u_1')).toBeNull();
     expect(await lock.unlock(phone)).toBe('done');
-    await soon();
+    await quiet();
     expect(await longForTheKey()).toEqual([]);
   };
 
@@ -342,7 +344,7 @@ describe('the key of a pass of 30 days, once the browser is no longer trusted', 
   it('nor where it went during a Change that is still on its way', async () => {
     const { lock, trust } = await unlocked(trusted('sd_1'));
     trust.say(short('sd_1'));
-    await soon();
+    await quiet();
     trust.say(trusted('sd_1'));
     cp.drop = (q) => q.request.length > 92;
     await lock.change({ signOut: true }, stoppedDuring(trust), ALL);
@@ -367,7 +369,7 @@ describe('a Change still on its way', () => {
     await v.lock.change({ signOut: true }, phone, ALL);
     expect(v.lock.view.pending).toBe('signOut');
     v.trust.say(short('sd_1'));
-    await soon();
+    await quiet();
     return v;
   };
   const leavesThePass = async (lock: LockKeeper) => {
@@ -487,7 +489,7 @@ describe('what is left in a browser the person does not trust', () => {
     const next = await visit(short('sd_2'));
     next.lock.online(ALL);
     await vi.waitFor(async () => expect(await store.pending('u_1')).toBeNull());
-    await soon();
+    await quiet();
     next.lock.close();
     await clearUntrusted(null, store);
     expect(await everything()).toEqual(nothing);

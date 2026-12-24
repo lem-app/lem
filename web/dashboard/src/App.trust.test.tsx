@@ -693,7 +693,7 @@ describe('a browser that is not trusted', () => {
     await screen.findByText(`You were signed out at ${at}.`, {}, { timeout: 5000 });
     expect(location.pathname).toBe('/apps');
     const calls = s.seen.length;
-    await new Promise((r) => setTimeout(r, 1500));
+    await new Promise((r) => setTimeout(r, 1500)); // wait-ok: proves an absence
     expect(s.seen.length).toBe(calls);
     expect(Object.keys(localStorage)).toEqual(['lem.lock-outs.v1']);
   }, 15_000);
