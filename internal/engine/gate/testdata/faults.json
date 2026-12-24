@@ -1,0 +1,107 @@
+[
+  {
+    "ID": "off-keeps-names-key",
+    "File": "chain.go",
+    "Find": "c.SecretEpoch, c.NamesKey = g.epoch+1, \"\"",
+    "Put": "c.SecretEpoch = g.epoch + 1",
+    "Test": "TestTheNamesKeyGoesWithTheLock"
+  },
+  {
+    "ID": "another-id-keeps-names-key",
+    "File": "chain.go",
+    "Find": "\tif now.NamesKeyID != was.NamesKeyID {\n\t\tc.NamesKey = \"\"\n\t}\n",
+    "Put": "",
+    "Test": "TestTheOldNamesKeyGoesWithItsID"
+  },
+  {
+    "ID": "by-hand-keeps-names-key",
+    "File": "chain.go",
+    "Find": "\t\tc.NamesKey = \"\"\n\t\tif c.Chain != nil {\n\t\t\tc.end",
+    "Put": "\t\tif c.Chain != nil {\n\t\t\tc.end",
+    "Test": "TestTheNamesKeyGoesWithTheLock"
+  },
+  {
+    "ID": "take-any-names-key",
+    "File": "chain.go",
+    "Find": "\tif lock.NamesKeyID(t.LockID, key) != t.NamesKeyID {\n\t\treturn nil\n\t}\n",
+    "Put": "\t_, _ = t, key\n",
+    "Test": "TestAnotherNamesKeyIsNotKept"
+  },
+  {
+    "ID": "take-names-key-while-shut",
+    "File": "chain.go",
+    "Find": "err != nil || !g.on || g.shut() != nil || k == g.content.NamesKey",
+    "Put": "err != nil || k == g.content.NamesKey",
+    "Test": "TestTheNamesKeyGoesWithTheLock"
+  },
+  {
+    "ID": "take-names-key-though-refused",
+    "File": "chain.go",
+    "Find": "err != nil || refused != \"\" {\n\t\t\treturn err\n\t\t}\n\t\treturn g.takeNamesKey",
+    "Put": "err != nil {\n\t\t\treturn err\n\t\t}\n\t\treturn g.takeNamesKey",
+    "Test": "TestMoves"
+  },
+  {
+    "ID": "join-without-its-head",
+    "File": "chain.go",
+    "Find": "\tif !slices.Contains(b.heads, want) {\n",
+    "Put": "\tif false && !slices.Contains(b.heads, want) {\n",
+    "Test": "TestJoiningKeepsNoHistoryWithoutItsHead"
+  },
+  {
+    "ID": "join-over-not-ended",
+    "File": "chain.go",
+    "Find": "\tif !b.state.Locked() {\n\t\tc.end(c.Chain.LockID)\n\t}\n",
+    "Put": "",
+    "Test": "TestMoves"
+  },
+  {
+    "ID": "sign-out-keeps-shares",
+    "File": "chain.go",
+    "Find": "\t\tc.SecretEpoch = g.epoch + 1\n\t\tc.endShares()\n",
+    "Put": "\t\tc.SecretEpoch = g.epoch + 1\n",
+    "Test": "TestSharesBelongToTheLockAndItsEpoch"
+  },
+  {
+    "ID": "sign-out-keeps-secret",
+    "File": "chain.go",
+    "Find": "\t\tc.SecretEpoch = g.epoch + 1\n\t\tc.endShares()\n",
+    "Put": "\t\tc.endShares()\n",
+    "Test": "TestSessionsEnd"
+  },
+  {
+    "ID": "off-not-ended",
+    "File": "chain.go",
+    "Find": "\t\tc.end(next.LockID)\n\t\tc.SecretEpoch, c.NamesKey",
+    "Put": "\t\tc.SecretEpoch, c.NamesKey",
+    "Test": "TestATurnedOffLockStaysOff"
+  },
+  {
+    "ID": "start-ended",
+    "File": "chain.go",
+    "Find": "\t\tcase slices.Contains(g.content.Ended, a.LockID):\n\t\t\treturn ErrEnded\n",
+    "Put": "",
+    "Test": "TestATurnedOffLockStaysOff"
+  },
+  {
+    "ID": "offer-ended",
+    "File": "chain.go",
+    "Find": "\t\tif slices.Contains(g.content.Ended, protocol.EncodeBase64URL(first.LockID[:])) {\n\t\t\t*refused = refusedEnded\n\t\t\treturn nil\n\t\t}\n",
+    "Put": "",
+    "Test": "TestALateStartAfterUnlock"
+  },
+  {
+    "ID": "start-beside-a-lock",
+    "File": "chain.go",
+    "Find": "\t\tcase g.on:\n\t\t\treturn ErrOn\n",
+    "Put": "",
+    "Test": "TestNoOtherLockStartsWhileJoining"
+  },
+  {
+    "ID": "fork-taken-for-had",
+    "File": "chain.go",
+    "Find": "if mine, err := signedOf(c.Changes[i]); err != nil || !bytes.Equal(mine.Statement, signed.Statement) {",
+    "Put": "if mine, err := signedOf(c.Changes[i]); err != nil && !bytes.Equal(mine.Statement, signed.Statement) {",
+    "Test": "TestTakingChanges"
+  }
+]

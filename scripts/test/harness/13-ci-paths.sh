@@ -50,6 +50,16 @@ check "ci-paths: the control plane gets -race on its packages" has go_race_cp in
 check "ci-paths: the control plane alone: no WebKit/Firefox e2e" lacks e2e_full internal/cp/adminweb/page.go
 check "ci-paths: the control plane alone: no smoke lane (its set is bigger)" lacks e2e internal/cp/adminweb/page.go
 check "ci-paths: a dashboard page: the smoke lane, not the full tier" bash -c '[ "$1" = "dashboard e2e plan_ok runtime " ]' _ "$(plan web/dashboard/src/components/MachineView.tsx)"
+for f in web/dashboard/src/lock/core.ts web/dashboard/src/components/lock/standing.ts web/dashboard/src/test-lock.ts \
+  web/dashboard/faults/lock.json web/tests-runtime/tests/specs/lock-store.spec.ts \
+  web/dashboard/src/api/operations.ts web/dashboard/src/machine/operate.ts scripts/lock-same.sh; do
+  check "ci-paths: $f puts the planted faults to the tests of Lock" has lock_net "$f"
+done
+for f in web/dashboard/src/components/MachineView.tsx web/dashboard/src/App.tsx web/dashboard/pnpm-lock.yaml \
+  cmd/lem/main.go internal/engine/x.go internal/cp/live/x.go internal/control/web/term.js scripts/lib/build.sh newdir/file.txt; do
+  check "ci-paths: $f does not" lacks lock_net "$f"
+done
+check "ci-paths: a Lock page beside what runs everything does" has lock_net newdir/file.txt web/dashboard/src/lock/core.ts
 for f in web/dashboard/package.json web/dashboard/pnpm-lock.yaml web/dashboard/tab.html web/dashboard/index.html \
   web/dashboard/vite.tab.config.ts web/dashboard/src/lib/root-lock.ts web/dashboard/src/lib/open-resource.ts \
   web/dashboard/term-page.ts \

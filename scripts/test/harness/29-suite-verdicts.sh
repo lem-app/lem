@@ -372,6 +372,7 @@ The clean script's guards (scripts/e2e-clean-test.sh)|matrix.lanes == 'samesite:
 The full-ci label is on|steps.now.outputs.full_label == 'true'
 The full-ci label, the title and the base, as they are now (scripts/pr-now.sh)|github.event_name == 'pull_request'
 The lanes of this run ran at the full size|needs.reuse.outputs.proven != 'true'
+The page does what it did (scripts/lock-same.sh)|${{ !cancelled() && steps.live.outcome != 'failure' }}
 The tree under test|github.event_name == 'pull_request' || github.event_name == 'merge_group'
 This queue group is still live|github.event_name == 'merge_group'
 Type check (tsc --build --noEmit)|${{ !cancelled() && steps.live.outcome != 'failure' }}

@@ -1,0 +1,19 @@
+{
+  "spec": "lock-store",
+  "faults": [
+    {
+      "id": "pass-on-any-history",
+      "file": "lock/store.ts",
+      "find": "      if (!sameHistory(chain ?? null, on)) return false;\n      await request(tx.objectStore(ME)",
+      "put": "      void on;void chain;\n      await request(tx.objectStore(ME)",
+      "test": "a pass is written in the transaction that looks at the history it goes with"
+    },
+    {
+      "id": "pass-over-a-later-one",
+      "file": "lock/store.ts",
+      "find": "if (!outdone(kept, me)) await",
+      "put": "void kept; await",
+      "test": "a pass that came with a Change leaves one that was renewed on the same state since"
+    }
+  ]
+}

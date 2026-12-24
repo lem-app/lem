@@ -57,6 +57,7 @@ jobs:
       go_race_cp: ${{ steps.paths.outputs.go_race_cp }}
       harness: ${{ steps.paths.outputs.harness }}
       dashboard: ${{ steps.paths.outputs.dashboard }}
+      lock_net: ${{ steps.paths.outputs.lock_net }}
       runtime: ${{ steps.paths.outputs.runtime }}
       e2e: ${{ steps.paths.outputs.e2e }}
       e2e_cp: ${{ steps.paths.outputs.e2e_cp }}
@@ -431,6 +432,44 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+  lock-net:
+    name: Lock (planted faults, same as its base)
+    needs: plan
+    if: needs.plan.outputs.lock_net == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      # A replaced queue group's ref is deleted: its run stops here. Only
+      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
+      - name: This queue group is still live
+        id: live
+        if: github.event_name == 'merge_group'
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The tests see each fault (scripts/faults.sh)
+        run: ./scripts/faults.sh
+      # Fewer than by hand, where all of them take three times as long.
+      - name: The page does what it did (scripts/lock-same.sh)
+        if: ${{ !cancelled() && steps.live.outcome != 'failure' }}
+        env:
+          LEM_LOCK_SAME_SEEDED: 4000
+          LEM_LOCK_SAME_JOURNEYS: 300
+          EVENT: ${{ github.event_name }}
+          QUEUE_BASE_REF: ${{ github.event.merge_group.base_ref }}
+        run: |
+          case "$EVENT" in
+            merge_group) base="$(git merge-base HEAD "refs/remotes/origin/${QUEUE_BASE_REF#refs/heads/}")" ;;
+            *) base="$(git rev-parse HEAD^1)" ;;
+          esac
+          ./scripts/lock-same.sh "$base"
+
   runtime:
     name: runtime (chromium ${{ matrix.shard }}/8)
     needs: plan
@@ -673,7 +712,7 @@ jobs:
   gate:
     name: gate
     if: always()
-    needs: [plan, license-headers, dashboard, go, harness, go-race-cp, runtime, e2e-smoke, e2e, runtime-full, go-full, bundle, installer, macos, macos-installer, burn-in]
+    needs: [plan, license-headers, dashboard, lock-net, go, harness, go-race-cp, runtime, e2e-smoke, e2e, runtime-full, go-full, bundle, installer, macos, macos-installer, burn-in]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -700,7 +739,7 @@ jobs:
             case "$(out "$k")" in true | false) ;; *) no "plan output $k is '$(out "$k")', not true or false" ;; esac
           done
           # job:plan output
-          for p in dashboard:dashboard go:go harness:harness go-race-cp:go_race_cp runtime:runtime e2e-smoke:e2e e2e:e2e_cp runtime-full:runtime_full \
+          for p in dashboard:dashboard lock-net:lock_net go:go harness:harness go-race-cp:go_race_cp runtime:runtime e2e-smoke:e2e e2e:e2e_cp runtime-full:runtime_full \
             go-full:go_full bundle:bundle installer:installer macos:macos macos-installer:macos_installer burn-in:burn_in; do
             j="${p%%:*}" k="${p#*:}" want="$(out "${p#*:}")" got="$(result "${p%%:*}")"
             echo "$j: plan $k=$want, $got"

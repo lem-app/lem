@@ -16,6 +16,7 @@ import {
   memoryStorage,
   MemoryLockStore,
 } from '@/test-lock';
+import { givingUp, holdStill, quiet } from '@/test-still';
 import { ASK_MS } from './ask';
 import { extend, type Edit, type OwnChain } from './chain';
 import type { LockKeeper } from './core';
@@ -34,6 +35,8 @@ const listed = (...ids: string[]) =>
 const go = (again: () => void) => again();
 
 const pages: LockKeeper[] = [];
+
+holdStill();
 
 beforeEach(() => {
   now = 1_800_000_000;
@@ -285,9 +288,9 @@ describe('other Changes', () => {
     const { b, machines } = await two('mch_1', 'mch_2');
     await b.hear();
     const [one, other] = machines;
-    one?.unlock();
+    await one?.unlock();
     expect(await b.hear()).toBeNull();
-    other?.unlock();
+    await other?.unlock();
     expect(await b.hear()).toBe('Lock turned off.');
     await b.press();
     expect(await b.hear()).toBeNull();
@@ -409,9 +412,7 @@ describe('a control plane', () => {
   it('that keeps back a Change delays the bar and no more: the changed machine lets this browser in only after it', async () => {
     const { b, m, cp, phone } = await two();
     const old = await LockedMachine.make('mch_1');
-    const set = (fn: () => void, ms: number) => (ms === ASK_MS ? setTimeout(fn, 200) : null);
-    const timers = { set, clear: () => {} };
-    b.page({ timers } as Partial<KeeperDeps>);
+    b.page({ timers: givingUp(ASK_MS) });
     await stranger([m], phone, withKey(m, await passkey()));
     const ask = {
       cid: 'c',
@@ -536,7 +537,7 @@ describe('the note', () => {
     const { b } = await two();
     const chain = vi.fn(() => Promise.reject(new Error('no database')));
     b.page({ store: Object.assign(new MemoryLockStore(), { chain }) });
-    await new Promise((r) => setTimeout(r, 50));
+    await quiet();
     expect(chain.mock.calls.length).toBeLessThan(3);
     expect(b.lock.view).toMatchObject({ kept: 'unreadable', news: null });
   });
@@ -564,7 +565,6 @@ describe('a page that nobody opened a machine in', () => {
     b.page();
     await vi.waitFor(() => expect(b.lock.view.kept).toBe('known'));
   };
-  const settled = () => new Promise((r) => setTimeout(r, 60));
 
   it('asks each machine that has the lock when it is loaded, again after an hour, and not meanwhile', async () => {
     const { b, machines, cp, phone, all } = await two('mch_1', 'mch_2');
@@ -578,11 +578,11 @@ describe('a page that nobody opened a machine in', () => {
     await vi.waitFor(() => expect(b.bar()).toMatch(/^Passkey added/));
     await vi.waitFor(() => expect(asked()).toEqual(both));
     await vi.waitFor(() => expect(b.lock.view.asking).toBe(false));
-    await settled();
+    await quiet();
     cp.requests.length = 0;
     now += 600;
     b.lock.online(all);
-    await settled();
+    await quiet();
     expect(asked()).toEqual(new Set());
     now += 3600;
     b.lock.online(all);
