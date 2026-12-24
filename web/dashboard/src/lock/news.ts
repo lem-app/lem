@@ -7,6 +7,7 @@
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import type { Chain } from './chain';
 import { passkeysAt } from './changes';
+import { read, write } from './local';
 import { keepsAll } from './state';
 import type { Passkey } from './statements';
 
@@ -44,20 +45,11 @@ const AHEAD_S = 5 * 60;
 const KEY = 'lem.lock-seen.v1:';
 
 export function readNote(account: string): string | null {
-  try {
-    return localStorage.getItem(KEY + account);
-  } catch {
-    return null;
-  }
+  return read(KEY + account, null, (text) => text);
 }
 
 export function writeNote(account: string, text: string): boolean {
-  try {
-    localStorage.setItem(KEY + account, text);
-    return true;
-  } catch {
-    return false;
-  }
+  return write(KEY + account, text);
 }
 
 export function watchNote(account: string, fn: () => void): () => void {

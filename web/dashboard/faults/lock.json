@@ -634,8 +634,8 @@
     {
       "id": "note-older-stays",
       "file": "lock/made.ts",
-      "find": "    dropMade(account, id);\n",
-      "put": "",
+      "find": "if (!write(of(account) + id, [lockId, ...machines].join(' '))) dropMade(account, id);",
+      "put": "write(of(account) + id, [lockId, ...machines].join(' '));",
       "test": {
         "file": "lock/made.test.ts",
         "name": "made to be added > and was signed for > is left out by no older note where the storage is full by then"
