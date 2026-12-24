@@ -104,6 +104,7 @@ describe('where a machine stands', () => {
 
 describe('the record of a machine', () => {
   it('keeps what the control plane says apart from what the machine said', () => {
+    expect(machines.isAway('b')).toBe(false);
     machines.setOnline(['a', 'b']);
     machines.setListed(['a']);
     machines.setAnswered('a', true);
@@ -112,6 +113,7 @@ describe('the record of a machine', () => {
     machines.away(new Set(['a']));
     expect(machines.at('a')).toMatchObject({ online: true, listed: true, answered: true });
     expect(machines.at('b')).toMatchObject({ online: false, listed: false, answered: null, outdated: false });
+    expect([machines.isAway('a'), machines.isAway('b')]).toEqual([false, true]);
   });
 
   it('known accident A8: is not all gone once it is forgotten', () => {

@@ -133,9 +133,9 @@ export const holds = (m: Signer, s: Signer): boolean =>
 export class Machines {
   private readonly records = new Map<string, Kept>();
   private turns = 0;
-  // Before there is a list, and before one says who is online, no machine is left out by it.
-  hasList = false;
-  hasOnline = false;
+  // No list yet is not an empty one.
+  private hasList = false;
+  private hasOnline = false;
 
   constructor(private readonly locks: () => Locks) {}
 
@@ -236,6 +236,11 @@ export class Machines {
   close(): void {
     for (const m of this.records.values()) this.drop(m, 'pin', 'heard');
     this.showNone();
+  }
+
+  // Before a list says who is there, nobody is away.
+  isAway(id: string): boolean {
+    return this.hasOnline && !this.at(id).online;
   }
 
   // The key that signed this machine's last report is the one this browser holds it to.

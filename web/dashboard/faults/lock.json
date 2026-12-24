@@ -65,7 +65,7 @@
       "id": "spent-nobody-asked",
       "file": "lock/core.ts",
       "find": "if (chain !== null && this.machines.all(REMOVED, past))",
-      "put": "if (chain !== null && this.machines.hasList)",
+      "put": "if (chain !== null && this.ids('listed').length > 0)",
       "test": {
         "file": "lock/core.test.ts",
         "name": "the password manager is told of a passkey > that was removed, once every machine has signed for that"
@@ -275,7 +275,7 @@
       "id": "forget-all",
       "file": "lock/core.ts",
       "find": "      this.machines.forget(machineId);\n      this.draw();",
-      "put": "      this.machines.forget(machineId);\n      this.asked.delete(machineId);\n      this.outdated.delete(machineId);\n      for (const k of [...this.showed.keys()]) if (k.startsWith(machineId + ' ')) this.showed.delete(k);\n      const has = [...this.showed.values()];\n      this.shown = this.shown.filter((c) => has.some((id) => same(id, c.state.lockId)));\n      this.draw();",
+      "put": "      this.machines.forget(machineId);\n      Object.assign(this.machines.record(machineId), { askedAt: null, outdated: false, showed: [] });\n      this.shown = this.shown.filter((c) => this.machines.shows(c.state.lockId));\n      this.draw();",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "looking > known accident A8: a machine that is forgotten leaves the lock it showed, until a reload"
@@ -364,8 +364,8 @@
     {
       "id": "delegate-by-last-session",
       "file": "lock/core.ts",
-      "find": "if (!this.believed(machineId)) await this.consult",
-      "put": "if (!this.seen.has(machineId) && !this.known.has(machineId)) await this.consult",
+      "find": "if (!this.machines.believed(machineId)) await this.consult",
+      "put": "if (this.machines.at(machineId).heard === null && this.machines.at(machineId).pin === null) await this.consult",
       "test": {
         "file": "lock/core.test.ts",
         "name": "a tab of its own > is let in by what the machine says now, and not by what it said in another session"
@@ -374,7 +374,7 @@
     {
       "id": "give-any-key",
       "file": "lock/core.ts",
-      "find": "m.lockKey === null || !this.believed(machineId)) return;",
+      "find": "m.lockKey === null || !this.machines.believed(machineId)) return;",
       "put": "m.lockKey === null) return;",
       "test": {
         "file": "lock/every-machine.test.ts",
@@ -455,7 +455,7 @@
       "id": "first-names-after-the-touch",
       "file": "lock/core.ts",
       "find": "await this.beginNames(edit.namesKeyId, listed);",
-      "put": "await this.beginNames(edit.namesKeyId, [...this.known.keys()]);",
+      "put": "await this.beginNames(edit.namesKeyId, this.ids('known'));",
       "test": {
         "file": "lock/names-core.test.ts",
         "name": "with the first name the key goes > to no machine that the list hides"
@@ -892,6 +892,16 @@
       }
     },
     {
+      "id": "look-by-the-record",
+      "file": "lock/core.ts",
+      "find": "        if (s === null) return 'nothing';",
+      "put": "        if (this.machines.at(there[i] ?? '').answered !== true) return 'nothing';",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "looking > known accident A9: goes by what a machine said to it, though that one is called offline before the last has answered"
+      }
+    },
+    {
       "id": "who-has-names-silent",
       "file": "lock/questions.ts",
       "find": "export const haveNoNames = (ids: Ids): Question => ({\n  of: ids,\n  by: 'now',",
@@ -974,8 +984,8 @@
     {
       "id": "word-changed-last",
       "file": "lock/core.ts",
-      "find": "    if (where === 'identity') return 'changed';\n    const m = this.machines.at(machineId);\n    if (this.machines.hasOnline && !m.online) return 'offline';\n",
-      "put": "    const m = this.machines.at(machineId);\n    if (this.machines.hasOnline && !m.online) return 'offline';\n    if (where === 'identity') return 'changed';\n",
+      "find": "    if (where === 'identity') return 'changed';\n    if (this.machines.isAway(machineId)) return 'offline';\n",
+      "put": "    if (this.machines.isAway(machineId)) return 'offline';\n    if (where === 'identity') return 'changed';\n",
       "test": {
         "file": "lock/core.test.ts",
         "name": "another browser > says that a machine answers with another key, also once it is called offline, until its own is back"
@@ -984,7 +994,7 @@
     {
       "id": "word-silent",
       "file": "lock/core.ts",
-      "find": "    if (m.answered === false) return 'offline';\n",
+      "find": "    if (answered === false) return 'offline';\n",
       "put": "",
       "test": {
         "file": "lock/core.test.ts",
@@ -994,7 +1004,7 @@
     {
       "id": "word-outdated",
       "file": "lock/core.ts",
-      "find": "return m.outdated ? 'unlocked' : 'offline';",
+      "find": "return outdated ? 'unlocked' : 'offline';",
       "put": "return 'offline';",
       "test": {
         "file": "lock/core.test.ts",
@@ -1174,7 +1184,7 @@
     {
       "id": "heed-any-key",
       "file": "lock/core.ts",
-      "find": "if (said.report.state === 'off' && this.trusted(machineId)) return;",
+      "find": "if (said.report.state === 'off' && this.machines.trusted(machineId)) return;",
       "put": "if (said.report.state === 'off') return;",
       "test": {
         "file": "lock/core.test.ts",
@@ -1184,7 +1194,7 @@
     {
       "id": "taken-without-an-answer",
       "file": "lock/core.ts",
-      "find": "if (this.answers.get(machineId) !== true || this.due !== null) return false;",
+      "find": "if (this.machines.at(machineId).answered !== true || this.due !== null) return false;",
       "put": "if (this.due !== null) return false;",
       "test": {
         "file": "lock/every-machine.test.ts",

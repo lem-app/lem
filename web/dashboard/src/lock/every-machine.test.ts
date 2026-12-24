@@ -313,6 +313,38 @@ describe('looking', () => {
     expect(await b.lock.look(all, true)).toBe('silent');
   });
 
+  it.each<[string, (lock: LockKeeper, silent: Set<string>) => unknown]>([
+    [
+      'is called offline',
+      (lock) =>
+        lock.online([
+          { machine_id: 'mch_1', online: false, status: 'active' } as unknown as MachineSummary,
+          ...listed('mch_2'),
+        ]),
+    ],
+    ['falls silent', (lock, silent) => (silent.add('mch_1'), lock.look(listed('mch_1')))],
+    ['is forgotten', (lock) => lock.forget('mch_1')],
+  ])(
+    'known accident A9: goes by what a machine said to it, though that one %s before the last has answered',
+    async (_, then) => {
+      const { cp, all, silent } = await world('mch_1', 'mch_2');
+      const { lock } = new Browser(cp);
+      const { relay } = cp;
+      let answer = () => {};
+      const slow = new Promise<void>((r) => (answer = r));
+      cp.relay = async (m, q) => {
+        if (m.machine_id === 'mch_2') await slow;
+        return relay(m, q);
+      };
+      const look = lock.look(all, true);
+      await vi.waitFor(() => expect(row(lock, 'mch_1')?.stands).toBe('unlocked'));
+      await then(lock, silent);
+      await vi.waitFor(() => expect(row(lock, 'mch_1')?.stands).not.toBe('unlocked'));
+      answer();
+      expect(await look).toBe('none');
+    },
+  );
+
   it('known accident A8: a machine that is forgotten leaves the lock it showed, until a reload', async () => {
     const { cp, all } = await locked('mch_1');
     const c = new Browser(cp);
