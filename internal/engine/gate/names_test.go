@@ -149,6 +149,46 @@ func TestAnotherNamesKeyIsNotKept(t *testing.T) {
 	bring("another key after it", [32]byte{2}, mine)
 }
 
+// Names begun again under another key, once nobody has the first: the machine then says that it has none.
+func TestTheOldNamesKeyGoesWithItsID(t *testing.T) {
+	r := newRig(t)
+	r.turnOn()
+	r.name(namesKey, 0, "Mac")
+	again := [32]byte{8, 8, 8}
+	r.take(r.lock, "", r.lock.Change(r.passkey, locktest.Name(again, 0, "Family")))
+	if rep := r.namesReport(); rep.NamesKey != "" || rep.State != "on" {
+		t.Errorf("under another key's ID the report has the first: %+v", rep)
+	}
+	if f, raw := r.file(); f.Schema != NamesSchema || bytes.Contains(raw, []byte(protocol.EncodeBase64URL(namesKey[:]))) {
+		t.Errorf("under another key's ID, format %d, the first is still on disk: %v", f.Schema, bytes.Contains(raw, []byte(protocol.EncodeBase64URL(namesKey[:]))))
+	}
+	for key, want := range map[[32]byte]string{namesKey: "", again: protocol.EncodeBase64URL(again[:])} {
+		tk := locktest.Take(r.lock.Head())
+		tk.NamesKey = protocol.EncodeBase64URL(key[:])
+		if refused := r.g.Take(tk); refused != "" || want != "" && r.g.content.NamesKey != want {
+			t.Errorf("a key brought after it: refused %q, kept %q", refused, r.g.content.NamesKey)
+		}
+		if r.g.content.NamesKey == protocol.EncodeBase64URL(namesKey[:]) {
+			t.Error("the first is taken back")
+		}
+	}
+	r.open()
+	if st := r.inspect(); st.Called(st.Trust.Passkeys[0]) != "Family" {
+		t.Errorf("at the machine the passkey is %q", st.Called(st.Trust.Passkeys[0]))
+	}
+}
+
+// A machine that nobody has given the key to yet has a lock that no engine from before names can read.
+func TestALockWithNamesIsInTheirFormatWithoutTheKey(t *testing.T) {
+	r := newRig(t)
+	r.turnOn()
+	r.name([32]byte{1}, 0, "Mac")
+	if f, _ := r.file(); r.g.content.NamesKey != "" || f.Schema != NamesSchema {
+		t.Errorf("format %d, with key %q", f.Schema, r.g.content.NamesKey)
+	}
+	r.open()
+}
+
 // With Lock off whoever the control plane sends is given the operation secret, and could open it.
 func TestTheNamesKeyGoesWithTheLock(t *testing.T) {
 	for name, off := range map[string]func(*rig){
