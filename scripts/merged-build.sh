@@ -34,24 +34,31 @@ image() {
   id="$(mktemp -p "$LOGS")"
   mapfile -t deps < <(lem_deps_contexts "$file")
   lem_build_retry docker buildx build --builder "$LEM_BUILDER" --load --label "$LEM_LABEL=merged-build" \
-    --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" --iidfile "$id" "${deps[@]}" --file "$file" "$@" . >&2
+    --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" --iidfile "$id" "${deps[@]}" --file "$file" "$@" . >&2 || return
   cat "$id"
 }
 dashboard() { local id; id="$(image web/dashboard/Dockerfile)" && lem_dashboard_run "$id"; }
 
 lem_builder
-names=(go dashboard runtime-specs e2e-specs) pids=()
+rc=0
+ended() { # NAME STATUS
+  if [ "$2" = 0 ]; then echo "==> $1: ok"; return; fi
+  rc=1
+  echo "==> $1: FAILED"
+  cat "$LOGS/$1"
+}
+names=(go runtime-specs e2e-specs) pids=()
 LEM_GO_TEST_RUN=0 LEM_GO_TEST_RACE=0 scripts/go-test.sh >"$LOGS/go" 2>&1 & pids+=("$!")
-dashboard >"$LOGS/dashboard" 2>&1 & pids+=("$!")
 image web/tests-runtime/images/Dockerfile --target playwright >"$LOGS/runtime-specs" 2>&1 & pids+=("$!")
 image e2e/images/Dockerfile --target playwright --build-arg COTURN_IMAGE="$COTURN_IMAGE" >"$LOGS/e2e-specs" 2>&1 & pids+=("$!")
-rc=0
 for i in "${!pids[@]}"; do
-  if wait "${pids[i]}"; then echo "==> ${names[i]}: ok"; else
-    rc=1
-    echo "==> ${names[i]}: FAILED"
-    cat "$LOGS/${names[i]}"
-  fi
+  status=0
+  wait "${pids[i]}" || status=$?
+  ended "${names[i]}" "$status"
 done
+# Alone: its tests have limits of seconds, which they miss beside the builds.
+status=0
+dashboard >"$LOGS/dashboard" 2>&1 || status=$?
+ended dashboard "$status"
 lem_after_build
 exit "$rc"
