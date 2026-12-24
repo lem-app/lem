@@ -22,7 +22,7 @@ default shortens them. Only durations and sizes depend on it, never which tests 
 
 Under CI the Playwright suites retry a failed test once; one that passes only on its retry fails
 the run except in the merge queue and on main ([`tests/lib/retry-reporter.ts`](tests/lib/retry-reporter.ts)). A
-probe shard with a failed test runs once more, whole, on the topology that is up
+probe shard with a failed test runs once more, whole, on a new topology
 ([`scripts/lib/go-tests.sh`](../scripts/lib/go-tests.sh)).
 
 ### Adding the machines

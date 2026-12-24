@@ -168,15 +168,19 @@ COMPOSE=(docker compose --file e2e/compose.yaml --project-name "$E2E_PROJECT")
 # killed CI step).
 start_reaper() { lem_reaper 'lem_teardown_project "$1"' "$E2E_PROJECT"; }
 
+collect_logs() { # [SUFFIX]
+  say "collecting logs into $OUT"
+  timeout 60 "${COMPOSE[@]}" --profile run logs --no-color --timestamps >"$OUT/compose${1:-}.log" 2>&1 || true
+  timeout 60 "${COMPOSE[@]}" cp dns:/logs "$OUT/logs${1:-}" >/dev/null 2>&1 || true
+}
+
 cleanup() {
   local rc=$?
   set +e
   trap '' INT TERM HUP
   # What is left to do needs few: the next lane may start.
   lem_cores_give
-  say "collecting logs into $OUT"
-  timeout 60 "${COMPOSE[@]}" --profile run logs --no-color --timestamps >"$OUT/compose.log" 2>&1
-  timeout 60 "${COMPOSE[@]}" cp dns:/logs "$OUT/logs" >/dev/null 2>&1
+  collect_logs
   say "tearing down $E2E_PROJECT"
   lem_clean_place
   lem_teardown_project "$E2E_PROJECT" || rc=1
@@ -489,25 +493,29 @@ start_reaper
 
 lem_cores_browser lane "--project=$PROJECTS"
 lem_cores_take "$REPLY"
-say "starting the topology"
-check_images up
-"${COMPOSE[@]}" up --detach --quiet-pull
+start_topology() {
+  say "starting the topology"
+  check_images up
+  "${COMPOSE[@]}" up --detach --quiet-pull
 
-say "checking containment"
-check_containment
+  say "checking containment"
+  check_containment
 
-# carol is left out on purpose, and bob's GitHub address is unverified so that
-# entry admits nobody (signup.spec.ts). erin is allowed by subject because her
-# address is unverified (probe_sharing_test.go).
-say "allowing the harness's users (lem-control admin allow)"
-for entry in "idp alice@lem.test" "idp bob@lem.test" "github alice@lem.test" "github bob@lem.test" \
-  "idp dave@lem.test" "idp https://idp.lem.test erin"; do
-  # shellcheck disable=SC2086 # the provider and the address are two words
-  if ! "${COMPOSE[@]}" exec -T control lem-control admin allow $entry; then
-    echo "e2e: lem-control admin allow $entry failed" >&2
-    exit 1
-  fi
-done
+  local entry
+  # carol is left out on purpose, and bob's GitHub address is unverified so that
+  # entry admits nobody (signup.spec.ts). erin is allowed by subject because her
+  # address is unverified (probe_sharing_test.go).
+  say "allowing the harness's users (lem-control admin allow)"
+  for entry in "idp alice@lem.test" "idp bob@lem.test" "github alice@lem.test" "github bob@lem.test" \
+    "idp dave@lem.test" "idp https://idp.lem.test erin"; do
+    # shellcheck disable=SC2086 # the provider and the address are two words
+    if ! "${COMPOSE[@]}" exec -T control lem-control admin allow $entry; then
+      echo "e2e: lem-control admin allow $entry failed" >&2
+      exit 1
+    fi
+  done
+}
+start_topology
 
 if [ "${E2E_LANE:-}" = lock ]; then
   # shellcheck disable=SC2016 # expanded in the container
@@ -541,18 +549,25 @@ phase() {
   if [ "$1" = playwright ] && ! lem_retried_record_ok "$copied" "$OUT/playwright-$name" "$OUT/$name.log"; then rc=1; fi
 }
 
-# probe_again ARG...: the probe once more, whole, with the same arguments and on
-# the same topology, judged as go-test.sh judges a package.
+# probe_again ARG...: the probe once more, whole, with the same arguments, on a
+# topology of its own as its tests leave their machines and names behind, and
+# judged as go-test.sh judges a package. Sets rc to 0 for a pass. Not to be
+# called as a condition: check_containment stops the script by set -e.
 probe_again() {
   local name
   perl scripts/lib/go-events.pl "$OUT/probe-first" -p e2e/probe <"$OUT/probe.log" >"$OUT/probe-first.log" &&
-    go_failed "$OUT/probe-first" >/dev/null || return 1
+    go_failed "$OUT/probe-first" >/dev/null || return 0
   rc=0
+  phase egress-first probe "${egress_args[@]}"
+  [ "$rc" = 0 ] || return 0
+  collect_logs -first
+  lem_teardown_project "$E2E_PROJECT"
+  start_topology
   phase probe-again probe "$@"
   perl scripts/lib/go-events.pl "$OUT/probe-again" -p e2e/probe <"$OUT/probe-again.log" >/dev/null || rc=1
-  if [ "$rc" != 0 ] || ! go_passed "$OUT/probe-first" "$OUT/probe-again"; then rc=1; return 1; fi
+  if [ "$rc" != 0 ] || ! go_passed "$OUT/probe-first" "$OUT/probe-again"; then rc=1; return 0; fi
   for name in $(go_named "$OUT/probe-first" e2e/probe); do printf 'e2e/probe › %s\t==> e2e/probe %s failed:\n' "$name" "$name"; done |
-    lem_retried "go, end to end" "$OUT/probe-first.log"
+    lem_retried "go, end to end" "$OUT/probe-first.log" || rc=1
 }
 
 # The lock lane's tests are what shows that a machine refuses a browser, so
@@ -585,6 +600,7 @@ lock_lane_ok() {
 }
 
 rc=0
+egress_args=(-test.v -test.run '^TestZZEgress$')
 projects=()
 for p in $PROJECTS; do projects+=(--project="$p"); done
 # No --pass-with-no-tests anywhere: an empty shard fails.
@@ -624,7 +640,7 @@ for ph in $PHASES; do
       probe_args=(-test.v=test2json -test.timeout 45m -test.skip '^TestZZEgress$' ${probe_run:+-test.run "$probe_run"} "$@")
       phase probe probe "${probe_args[@]}"
       # A person's own choice of tests is told what it did, once.
-      if [ "$rc" != "$before" ] && [ $# = 0 ] && probe_again "${probe_args[@]}"; then rc="$before"; fi
+      if [ "$before" = 0 ] && [ "$rc" != 0 ] && [ $# = 0 ]; then probe_again "${probe_args[@]}"; fi
       ;;
     revoke) phase revoke playwright pnpm exec playwright test --project=revoke ;;
     # scripts/term-bench.sh's measurements, with its TERM_BENCH_* settings. No
@@ -662,7 +678,7 @@ for ph in $PHASES; do
       phase bench playwright env "${bench_env[@]}" pnpm exec playwright test --config=bench/playwright.config.ts
       ;;
     # Last: it checks what every earlier phase asked the resolvers.
-    egress) phase egress probe -test.v -test.run '^TestZZEgress$' ;;
+    egress) phase egress probe "${egress_args[@]}" ;;
     *) echo "e2e: unknown phase $ph" >&2; rc=1 ;;
   esac
   if [ "$ph" = enroll ] && [ "$rc" != 0 ]; then break; fi
