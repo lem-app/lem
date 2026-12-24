@@ -13,6 +13,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ProblemError } from '@/api/client';
 import type { LinkHello, MachineSummary } from '@/api/types';
 import { LockStop, STOP_TEXT } from '@/lock/keeper';
+import { setFlag } from '@/lock/store';
 import {
   fakeLock,
   FakeAuthenticator,
@@ -443,7 +444,35 @@ describe('EnrolFlow', () => {
       vi.stubGlobal('localStorage', memoryStorage());
       const lock = lockPage(cp, { store: new MemoryLockStore(), clock });
       const h = await asked({ lock, machines: list });
-      return { ...h, m, phone, page: lock };
+      return { ...h, cp, m, phone, page: lock };
+    }
+
+    // A machine with Lock on beside one without, and a browser that has never been here.
+    async function beside() {
+      vi.stubGlobal('localStorage', memoryStorage());
+      const [m, off] = [await LockedMachine.make('mch_1'), await LockedMachine.make('mch_2')];
+      const cp = new FakeControlPlane([m, off], clock);
+      await lockPage(cp, { store: new MemoryLockStore(), clock }).turnOn(
+        new FakeAuthenticator(),
+        'Lem',
+        listed(true),
+        (again) => again(),
+      );
+      expect([m.state, off.state]).toEqual(['on', 'off']);
+      vi.stubGlobal('localStorage', memoryStorage());
+      return { cp, m };
+    }
+    const both = (online: boolean) => [...listed(online), { ...must(listed(true)[0]), machine_id: 'mch_2' }];
+
+    async function waited(flow: EnrolFlow) {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+      try {
+        const pressed = flow.add();
+        await vi.advanceTimersByTimeAsync(STARTING_MS * 2);
+        await pressed;
+      } finally {
+        vi.useRealTimers();
+      }
     }
 
     it('finds the one the machines have, and the new machine joins it', async () => {
@@ -499,14 +528,46 @@ describe('EnrolFlow', () => {
       expect(h.calls).toEqual(['hello']);
     });
 
-    it.each(['old', 'busy'] as const)('takes %s for no answer', async (stop) => {
-      const lock = fakeLock({ offered: true });
-      lock.answer('look', async () => {
-        throw new LockStop(stop);
-      });
-      const h = await asked({ lock, machines: listed(true) });
-      await h.flow.add();
+    it.each(['engine_outdated', 'rate_limited'] as const)('takes %s for no answer', async (code) => {
+      const h = await fresh();
+      h.cp.refuse = () => code;
+      await waited(h.flow);
       expect(h.flow.snapshot.s).toBe('unsure');
+      expect(h.calls).toEqual(['hello']);
+    });
+
+    it('takes one that is called too old for one that said nothing, whatever another says', async () => {
+      const { cp } = await beside();
+      cp.refuse = (q) => (q.machine_id === 'mch_1' ? 'engine_outdated' : null);
+      const lock = lockPage(cp, { store: new MemoryLockStore(), clock });
+      const h = await asked({ lock, machines: both(true) });
+      await waited(h.flow);
+      expect(h.flow.snapshot.s).toBe('unsure');
+    });
+
+    it('takes an answer under a key it refuses for none', async () => {
+      const { cp, m } = await beside();
+      const store = new MemoryLockStore();
+      const lock = lockPage(cp, { store, clock });
+      const { state } = m;
+      m.state = 'off';
+      expect(await lock.trust('mch_1', await humanFingerprint(m.machineKey))).toBe(true);
+      m.state = state;
+      cp.machines.set('mch_1', await LockedMachine.make('mch_1'));
+      const h = await asked({ lock, machines: listed(true) });
+      await waited(h.flow);
+      expect(h.flow.snapshot.s).toBe('unsure');
+    });
+
+    it('asks where it knew a lock and lost what it kept of it, though a machine says there is none', async () => {
+      const { cp } = await beside();
+      setFlag('u_1', 'on');
+      const lock = lockPage(cp, { store: new MemoryLockStore(), clock });
+      await lock.look(both(false));
+      const h = await asked({ lock, machines: both(false) });
+      await waited(h.flow);
+      expect(h.flow.snapshot.s).toBe('unsure');
+      expect(h.calls).toEqual(['hello']);
     });
 
     it('adds nothing where the machine list does not come, and can be asked again', async () => {
@@ -520,42 +581,17 @@ describe('EnrolFlow', () => {
       ['there and says nothing: it asks', true, 'unsure'],
       ['not there: it goes on, as before turning Lock on', false, 'added'],
     ] as const)('with one machine that says it has no lock and another %s', async (_, online, state) => {
-      vi.stubGlobal('localStorage', memoryStorage());
-      const [m, off] = [await LockedMachine.make('mch_1'), await LockedMachine.make('mch_2')];
-      const cp = new FakeControlPlane([m, off], clock);
-      await lockPage(cp, { store: new MemoryLockStore(), clock }).turnOn(
-        new FakeAuthenticator(),
-        'Lem',
-        listed(true),
-        (again) => again(),
-      );
-      expect([m.state, off.state]).toEqual(['on', 'off']);
-      vi.stubGlobal('localStorage', memoryStorage());
+      const { cp } = await beside();
       cp.drop = (q) => q.machine_id === 'mch_1';
       const lock = lockPage(cp, { store: new MemoryLockStore(), clock });
-      const list = [...listed(online), { ...must(listed(true)[0]), machine_id: 'mch_2' }];
-      const h = await asked({ lock, machines: list });
-      vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
-      try {
-        const pressed = h.flow.add();
-        await vi.advanceTimersByTimeAsync(STARTING_MS * 2);
-        await pressed;
-      } finally {
-        vi.useRealTimers();
-      }
+      const h = await asked({ lock, machines: both(online) });
+      await waited(h.flow);
       expect(h.flow.snapshot.s).toBe(state);
     });
 
     it('asks for the passkey where the lock is learnt while the question stands', async () => {
       const h = await fresh(false);
-      vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
-      try {
-        const pressed = h.flow.add();
-        await vi.advanceTimersByTimeAsync(STARTING_MS * 2);
-        await pressed;
-      } finally {
-        vi.useRealTimers();
-      }
+      await waited(h.flow);
       expect(h.flow.snapshot.s).toBe('unsure');
       await h.page.look(listed(true));
       await h.flow.withoutLock();

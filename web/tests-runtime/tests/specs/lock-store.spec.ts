@@ -202,3 +202,40 @@ test('a pass is written in the transaction that looks at the history it goes wit
     behind: { all, pass: 2 },
   });
 });
+
+test('a pass that came with a Change leaves one that was renewed on the same state since', async ({ context }) => {
+  const [page] = await pages(context);
+  const kept = await page.evaluate(async (at) => {
+    const { encodePass, signedStatement } = await import(`${at}/store.js`);
+    const { privateKey } = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+    const none = new Uint8Array();
+    const browserKey = new Uint8Array(65).fill(4);
+    const me = (epoch: number, issuedAt: number) => {
+      const pass = encodePass({
+        lockId: new Uint8Array(32).fill(7),
+        accountId: 'u_1',
+        browserKey,
+        issuedAt,
+        notAfter: issuedAt + 60,
+        epoch: new Uint8Array(32).fill(epoch),
+      });
+      const response = { authenticatorData: none, clientDataJSON: none, signature: none };
+      return { key: privateKey, browserKey, pass: signedStatement(pass, { rawId: none, response }), outs: '0' };
+    };
+    const came = me(2, 1000);
+    const after = async (before: Me) => {
+      await store.keepMe('u_1', before, lockAfter(7, 1));
+      await store.keepChain(lockAfter(7, 1), came);
+      const { pass } = (await store.me('u_1')) ?? before;
+      return pass.join() === came.pass.join() ? 'came' : 'stayed';
+    };
+    await store.keepChain(lockAfter(7, 1));
+    return {
+      renewed: await after(me(2, 1001)),
+      earlier: await after(me(2, 999)),
+      ended: await after(me(1, 1001)),
+      signedOut: await after({ ...me(2, 1001), outs: '1' }),
+    };
+  }, AT);
+  expect(kept).toEqual({ renewed: 'stayed', earlier: 'came', ended: 'came', signedOut: 'came' });
+});

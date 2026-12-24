@@ -249,7 +249,7 @@ export class LockKeeper implements Lock {
       }
       if (this.over) return;
       this.chain = chain;
-      this.me = me?.outs === this.outs ? me : null;
+      this.me = this.ofNow(me);
       this.pending = pending;
       this.ended = old;
       this.known.clear();
@@ -260,6 +260,11 @@ export class LockKeeper implements Lock {
     }
     this.hasRead = true;
     await this.refresh();
+  }
+
+  // Not one from before a sign-out.
+  private ofNow(me: Me | null): Me | null {
+    return me?.outs === this.outs ? me : null;
   }
 
   // A lock is in force, as far as this browser knows.
@@ -639,8 +644,11 @@ export class LockKeeper implements Lock {
           if (keepsNot(next.state.passkeys, p) && next.state.locked) this.d.gone?.(p.credentialId);
         const { me } = this;
         // Another tab's touch may have brought another key meanwhile, and this pass is not for that one.
-        if (me !== null && hasPass(pending) && same(passKey(pending), me.browserKey) && this.isIn)
-          mine = { ...me, pass: pending };
+        if (me !== null && hasPass(pending) && same(passKey(pending), me.browserKey)) {
+          // A Change after it may have ended every pass, this one too.
+          const holds = await verifyPass(next.state, pending, this.now()).catch(() => null);
+          if (holds !== null && this.isIn) mine = { ...me, pass: pending };
+        }
       }
       if (s.what === 'lost') this.lost = kindOf(ours, pending);
     } else if (compare(ours, theirs) === 'ahead') {
@@ -653,13 +661,13 @@ export class LockKeeper implements Lock {
     if (sameHistory(await store.keepChain(longer, mine), longer)) {
       this.chain = next;
       this.pending = null;
-      if (mine !== undefined) this.me = mine;
+      this.me = this.ofNow(await store.me(accountId));
       if (pending !== null) await store.dropPending(accountId, pending);
     } else {
       // Another tab was further, or has another lock by now. This page goes by that, or the next Change made
       // here would be on a state that is over already.
       await this.load();
-      if (mine !== undefined && this.isIn) await this.keepLive(mine);
+      if (mine !== undefined && !this.live && this.isIn) await this.keepLive(mine);
     }
     if (this.chain?.state.locked === false) setFlag(accountId, 'over');
   }
@@ -1356,7 +1364,7 @@ export class LockKeeper implements Lock {
       });
     });
     const all = Promise.all(asked).then((a) => {
-      const heard = a.filter((s, i) => s !== null || (each && this.outdated.has(there[i] ?? ''))).length;
+      const heard = a.filter((s, i) => s !== null && (!each || this.trusted(there[i] ?? ''))).length;
       return this.said(heard === a.length || (!each && heard > 0));
     });
     return Promise.race([one, all]);

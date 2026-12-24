@@ -24,7 +24,7 @@ import { forMachine, LockStop, type KeeperDeps, type LockView, type Standing, ty
 import { createdPasskey } from './passkey';
 import { signProof, verifyBrowser } from './proof';
 import { MAX_LIFE, verifyPass } from './state';
-import { flagOf, setFlag, forgetPasses } from './store';
+import { flagOf, setFlag, forgetPasses, type Me } from './store';
 import { readHandover, tabLock, newTabKey, writeHandover, type ConnectionAsk } from './tab';
 
 let now = 0;
@@ -833,6 +833,116 @@ describe('a Change', () => {
       const next = b.page();
       await next.look(all);
       expect(next.view.state).toBe('open');
+    },
+  );
+
+  it.each(['this one', 'one made on it'])(
+    'leaves the newer pass of another tab that has the history up to %s first',
+    async (which) => {
+      const { b, cp, phone, all } = await locked();
+      const other = b.page();
+      await other.look(all);
+      const c = new Browser(cp);
+      await stop(c.lock.heed('mch_1', 'pass_required'));
+      b.here();
+      const keep = b.store.keepChain;
+      let newer: Me | null = null;
+      b.store.keepChain = async (...x) => {
+        b.store.keepChain = keep;
+        if (which === 'one made on it') {
+          c.here();
+          expect(await c.lock.unlock(phone)).toBe('done');
+          const { passkey } = await anotherPasskey(c, new FakeAuthenticator());
+          expect(await c.lock.change({ add: passkey }, phone, all)).toBe('done');
+          b.here();
+        }
+        await other.look(all);
+        now += 100;
+        expect(await other.unlock(phone)).toBe('done');
+        newer = await b.store.me('u_1');
+        return keep(...x);
+      };
+      expect(await b.lock.change({ signOut: true }, phone, all)).toBe('done');
+      expect((await b.store.me('u_1'))?.pass).toEqual(must<Me>(newer).pass);
+      expect(b.lock.view.until).toBe(other.view.until);
+      const next = b.page();
+      await next.look(all);
+      expect(next.view.state).toBe('open');
+    },
+  );
+
+  it('that another ended before it was settled leaves the pass another tab made since', async () => {
+    const { b, cp, phone, all } = await locked();
+    const other = b.page();
+    await other.look(all);
+    const c = new Browser(cp);
+    await stop(c.lock.heed('mch_1', 'pass_required'));
+    expect(await c.lock.unlock(phone)).toBe('done');
+    b.here();
+    // The machine takes it, and its answer is lost.
+    const relay = cp.relay;
+    cp.relay = (r, q) => (handed(q) ? [] : [r]);
+    const { createLock } = cp.api;
+    cp.api.createLock = async (q) => {
+      const r = await createLock(q);
+      if (!handed(q)) return r;
+      await vi.waitFor(() => expect(cp.machines.get('mch_1')?.chain?.changes).toHaveLength(1));
+      throw new Error('lost');
+    };
+    expect(await b.lock.change({ signOut: true }, phone, all)).toBe('done');
+    expect(b.lock.view.pending).toBe('signOut');
+    cp.api.createLock = createLock;
+    cp.relay = relay;
+    c.here();
+    await c.lock.look(all);
+    expect(await c.lock.unlock(phone)).toBe('done');
+    expect(await c.lock.change({ signOut: true }, phone, all)).toBe('done');
+    b.here();
+    const keep = b.store.keepChain;
+    b.store.keepChain = async (...x) => {
+      b.store.keepChain = keep;
+      await other.look(all);
+      expect(await other.unlock(phone)).toBe('done');
+      return keep(...x);
+    };
+    await b.lock.look(all);
+    expect(b.lock.view.state).toBe('open');
+    const next = b.page();
+    await next.look(all);
+    expect(next.view.state).toBe('open');
+  });
+
+  it.each(['before it is settled', 'as it is settled, where another tab was further'])(
+    'keeps no pass once the browser is signed out %s',
+    async (when) => {
+      const { b, cp, phone, all } = await locked();
+      const other = b.page();
+      await other.look(all);
+      const c = new Browser(cp);
+      await stop(c.lock.heed('mch_1', 'pass_required'));
+      b.here();
+      const keep = b.store.keepChain;
+      if (when === 'before it is settled')
+        cp.relay = async (r, q) => {
+          if (handed(q)) await forgetPasses(b.store);
+          return [r];
+        };
+      else
+        b.store.keepChain = async (...x) => {
+          b.store.keepChain = keep;
+          c.here();
+          expect(await c.lock.unlock(phone)).toBe('done');
+          const { passkey } = await anotherPasskey(c, new FakeAuthenticator());
+          expect(await c.lock.change({ add: passkey }, phone, all)).toBe('done');
+          b.here();
+          await other.look(all);
+          await forgetPasses(b.store);
+          return keep(...x);
+        };
+      expect(await b.lock.change({ signOut: true }, phone, all)).toBe('done');
+      expect((await b.store.me('u_1'))?.pass).toBeUndefined();
+      expect(b.lock.view.machines.get('mch_1')?.stands).toBe('locked');
+      expect(b.lock.view.state).toBe('locked');
     },
   );
 

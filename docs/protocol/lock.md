@@ -466,8 +466,9 @@ longer holds by then is dropped, and the lock starts without it.
 
 A browser that knows no lock asks the account's machines before it adds one, and goes by the first
 answer as it does everywhere. Where none of them settles it, or one that is online says nothing, it adds
-nothing until it is asked again or the person says to add the machine without Lock. One that is offline
-is not waited for.
+nothing until it is asked again or the person says to add the machine without Lock. One that the control
+plane calls too old for Lock, or that answers under another key than the browser holds it to, has said
+nothing. One that is offline is not waited for, unless the browser knew a lock and lost what it kept of it.
 
 The browser that adds a machine names the lock's ID and head in its sealed reply, in `enrol.lock`, and
 only if it checked the chain itself. The machine writes both down before it is enrolled. From its

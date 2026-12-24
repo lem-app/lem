@@ -10,6 +10,8 @@
 
 import { same } from './codec';
 import type { History } from './chain';
+import { decodeSigned } from './passkey';
+import { passIn } from './statements';
 
 // This browser's own key, which nothing can export, and the pass that names it.
 export interface Me {
@@ -68,8 +70,8 @@ export interface LockStore {
   // it is on the disk. The flag beside the database tells nobody: a page that needs it reads it.
   watch(fn: () => void): () => void;
   // These two give back what is kept now, which is not always what was asked for. me: the pass that came with
-  // the history, kept in one transaction with it and only where the history kept is that very one, so that no
-  // tab finds the one without the other.
+  // the history and holds on it, kept in one transaction with it and only where the history kept is that very
+  // one, so that no tab finds the one without the other. A later pass for the same state stays.
   keepChain(c: KeptChain, me?: Me): Promise<KeptChain>;
   keepMachine(m: KnownMachine): Promise<KnownMachine>;
   // One at a time: 'other' where another tab's is still on its way. on: the history it was made on. 'over'
@@ -101,6 +103,19 @@ export function longer(kept: KeptChain | null, next: KeptChain): KeptChain {
     next.changes.length > kept.changes.length &&
     kept.changes.every((c, i) => same(c, next.changes[i] ?? new Uint8Array()));
   return follows ? next : kept;
+}
+
+// Another tab had a touch since, on the state that this pass is for.
+export function outdone(kept: Me | null, me: Me): boolean {
+  if (kept === null || kept.outs !== me.outs) return false;
+  const pass = (m: Me) => passIn(decodeSigned(m.pass).statement);
+  try {
+    const [a, b] = [pass(kept), pass(me)];
+    return same(a.lockId, b.lockId) && same(a.epoch, b.epoch) && a.issuedAt > b.issuedAt;
+  } catch {
+    // What cannot be read opens nothing.
+    return false;
+  }
 }
 
 export function replaced(kept: KeptChain | null, next: KeptChain, over: Uint8Array | null): KeptChain {
@@ -285,7 +300,11 @@ export class IdbLockStore implements LockStore {
       const chains = tx.objectStore(CHAINS);
       const next = longer(((await request(chains.get(c.account))) as KeptChain | undefined) ?? null, c);
       await request(chains.put(next, c.account));
-      if (me !== undefined && sameHistory(next, c)) await request(tx.objectStore(ME).put(me, c.account));
+      if (me !== undefined && sameHistory(next, c)) {
+        const mes = tx.objectStore(ME);
+        const kept = ((await request(mes.get(c.account))) as Me | undefined) ?? null;
+        if (!outdone(kept, me)) await request(mes.put(me, c.account));
+      }
       return next;
     });
   }

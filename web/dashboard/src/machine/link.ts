@@ -459,7 +459,8 @@ export class EnrolFlow {
           list.machines.filter((m) => m.status === 'active'),
           true,
         );
-        if (said !== 'silent') return said === 'locked';
+        // One says there is no lock, and this browser knew one: another that has it may be away.
+        if (said !== 'silent') return said === 'locked' || this.lock.view.mayRetire;
         if (this.stopped || Date.now() >= until) return true;
         await new Promise((r) => setTimeout(r, AGAIN_MS));
       }
