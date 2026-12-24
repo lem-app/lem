@@ -51,9 +51,12 @@ job both page-ffwk   runtime / runtime-e2e (webkit 4/6)
 job both page-ffwk   runtime / runtime-e2e (webkit 5/6)
 job both page-ffwk   runtime / runtime-e2e (webkit 6/6)
 job pull smoke       e2e / e2e (smoke)
-job both e2e         e2e / e2e (chromium:1/3)
-job both e2e         e2e / e2e (chromium:2/3)
-job both e2e         e2e / e2e (chromium:3/3)
+job both e2e         e2e / e2e (chromium:1/6)
+job both e2e         e2e / e2e (chromium:2/6)
+job both e2e         e2e / e2e (chromium:3/6)
+job both e2e         e2e / e2e (chromium:4/6)
+job both e2e         e2e / e2e (chromium:5/6)
+job both e2e         e2e / e2e (chromium:6/6)
 job both probe       e2e / e2e (probe:1/4)
 job both probe       e2e / e2e (probe:2/4)
 job both probe       e2e / e2e (probe:3/4 probe:4/4)
@@ -103,7 +106,8 @@ class ci-macos             security macos,harness                               
 class ci                   security go,harness,smoke                                   ^(\.github|scripts|docker|\.claude)/
 class dashboard-guard-test review   web                                                ^web/dashboard/src/((App|SignedOut)|(runtime|session|tab|api|admin|lock|machine|components/(lock|own-tab|sharing|workspace|shell|dialogs))/).*\.test\.tsx?$
 class dashboard-test       open     web                                                ^web/dashboard/src/(([^/]+/)*[^/]+\.test\.tsx?|test-[^/]+\.tsx?)$
-class lock-go              security web,go,race-cp,race-engine,page,page-ffwk,smoke,lock ^internal/(protocol/lock|engine/gate)/|^internal/(engine/host|cp/live)/locks?(_test)?\.go$|^cmd/lem/lock
+class lock-go              security web,go,race-cp,race-engine,page,page-ffwk,smoke,lock ^internal/(protocol/lock|engine/gate)/|^internal/(engine/host|cp/live)/locks?(_test)?\.go$
+class lock-cli             security web,go,race-cp,race-engine,page,page-ffwk,smoke,lock,macos ^cmd/lem/lock
 class lock                 security web,page,page-ffwk,smoke,lock                      ^web/dashboard/src/((components/)?lock/|components/settings/LockPage\.|lib/root-lock)|^e2e/tests/(specs/lock-|lib/(lock|passkeys)\.ts$)
 class frames-go            security web,go,race-cp,page,page-ffwk,e2e,samesite,ffwk,lock,bundle ^internal/cp/serve/
 class frames               security web,go,page,page-ffwk,e2e,samesite,ffwk,lock,cut   ^internal/control/web/(lem-|app-frame|device-shim|ws-shim|label-|clear\.|machine\.|open-stream|connection|runtime-common)
@@ -112,8 +116,9 @@ class deps                 security web,go,race-cp,race-engine,race-holder,page,
 class wire                 security web,go,race-cp,race-engine,race-holder,page,page-ffwk,e2e,probe,cut,lock,samesite,ffwk ^(internal/protocol|protocol)/
 class cp-tests             open     go,race-cp                                         ^internal/cp/(cptest|oidctest)/
 class control-plane        security go,race-cp,e2e,samesite,ffwk,probe,cut,lock,bundle ^(internal/cp|cmd/lem-control)/
-class engine-install       security go,race-engine,race-holder,e2e,probe,cut,lock,installer,macos ^cmd/lem/(install|main|enroll|holder|plugin|open|selfupdate)(_test)?\.go$|^internal/engine/resources/(update(_test)?\.go$|ptyholder/|internal/hostuser/)|^internal/(agentsetup|agentplugin)/
-class engine               security go,race-engine,race-holder,e2e,probe,cut,lock      ^internal/(engine|vtfidelity)/|^cmd/lem/
+class engine-install       security go,race-engine,race-holder,e2e,probe,cut,lock,installer,macos ^cmd/lem/(install|main|enroll|holder|plugin|open|selfupdate)(_test)?\.go$|^internal/engine/resources/(update(_test)?\.go$|(ptyholder|selfupdate|internal/hostuser)/)|^internal/(agentsetup|agentplugin)/
+class engine-mac           security go,race-engine,race-holder,e2e,probe,cut,lock,macos ^cmd/lem/|^internal/engine/(pty/|resources/([^/]+$|(screen|opener|internal/(loopback|peer))/))
+class engine               security go,race-engine,race-holder,e2e,probe,cut,lock      ^internal/(engine|vtfidelity)/
 class viewer               security web,go,page,page-ffwk,smoke                        ^internal/control/web/(viewer|markdown|svg|paths|folder|agent-(file|files|diff))\.js$|^internal/control/web/vendor/
 class terminal             security web,go,page,page-ffwk,smoke                        ^internal/control/([^/]+$|web/(term\.|keybar|dictation|agent-(ask|box|decide|panel|sessions|start|stream|view)\.))
 class terminal-look        review   web,go,page,smoke                                  ^internal/control/
