@@ -2,17 +2,20 @@
 // Copyright (c) 2025 Lem
 
 // Package push tells the machine's owner, through the browser vendor's push service, that an
-// agent's session waits for them or has finished. The engine does it alone: the owner's page gave
-// it the browser's subscription, and the key that subscription was made for, inside its own
-// connection to the machine. The control plane has no part in it and learns nothing of it.
+// agent's session waits for them or has finished, or that the machine's lock changed. The engine
+// does it alone: the owner's page gave it the browser's subscription, and the key that subscription
+// was made for, inside its own connection to the machine. The control plane has no part in it and
+// learns nothing of it.
 package push
 
 import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"slices"
@@ -29,6 +32,16 @@ const (
 	PerMachineWindow  = 10 * time.Minute
 )
 
+// A lock's changes have a limit of their own, so that busy agents cannot use it up: three an hour of
+// each kind. One past that is sent later, with how many there were, and not dropped.
+const (
+	PerLockKind       = 3
+	PerLockKindWindow = time.Hour
+)
+
+// A push for the lock that the push service did not take is sent again after each of these.
+var lockRetries = []time.Duration{5 * time.Minute, 30 * time.Minute, 2 * time.Hour, 12 * time.Hour}
+
 // MaxSubscriptions is the most browsers a machine tells: the owner's phones and tablets.
 const MaxSubscriptions = 8
 
@@ -36,8 +49,8 @@ const MaxSubscriptions = 8
 const Stale = 90 * 24 * time.Hour
 
 // How long the push service keeps a message for a phone it cannot reach. The same for every
-// message, so it says nothing of which one it is.
-const messageTTL = time.Hour
+// push, so it says nothing of which one it is.
+const messageTTL = 24 * time.Hour
 
 // At most this many sends run at once; a message past it is dropped, never queued.
 const maxInFlight = 8
@@ -45,18 +58,29 @@ const maxInFlight = 8
 // The most terminals whose last push is remembered.
 const maxTerminals = 256
 
-// The words a notification carries: all that is ever sent, whatever a session asked or said.
+// Why a push is sent: the agent hub's words and the gate's.
 const (
-	title        = "Lem"
-	bodyNeedsYou = "A session needs you"
-	bodyDone     = "A session finished"
+	NeedsYou    = "needs_you"
+	Done        = "done"
+	LockAdded   = "lock_added"
+	LockRemoved = "lock_removed"
+	LockOn      = "lock_on"
+	LockOff     = "lock_off"
 )
 
-// Why a push is sent: the agent hub's words.
-const (
-	NeedsYou = "needs_you"
-	Done     = "done"
-)
+const title = "Lem"
+
+// The words a notification carries, for one and for several, and the page a tap opens: with the count
+// and the tag, all that is ever sent, whatever a session asked or said and whatever a passkey is
+// called.
+var words = map[string]struct{ one, several, page string }{
+	NeedsYou:    {"A session needs you", "", "/workspaces"},
+	Done:        {"A session finished", "", "/workspaces"},
+	LockAdded:   {"A passkey was added to Lock", "%d passkeys were added to Lock", "/settings/lock"},
+	LockRemoved: {"A passkey was removed from Lock", "%d passkeys were removed from Lock", "/settings/lock"},
+	LockOn:      {"Lock was turned on", "", "/settings/lock"},
+	LockOff:     {"Lock was turned off", "", "/settings/lock"},
+}
 
 const stateFile = "push.json"
 
@@ -87,6 +111,7 @@ type Options struct {
 	// The dashboard's origin: where a tapped notification opens.
 	Origin string
 	Now    func() time.Time
+	After  func(time.Duration, func())
 	Logf   func(format string, a ...any)
 	// How the push service is reached. nil: the network.
 	Transport http.RoundTripper
@@ -105,9 +130,22 @@ type Service struct {
 	// When each terminal was last told of, and when the machine's last pushes were.
 	terminals map[string]time.Time
 	recent    []time.Time
+	// By kind of change to the lock.
+	lock map[string]*lockPush
 
 	slots chan struct{}
 	wg    sync.WaitGroup
+}
+
+// lockPush is one kind of change to the lock.
+type lockPush struct {
+	// When the last pushes were.
+	recent []time.Time
+	// The changes no push has said yet, a name for the latest, and who hears once it is said.
+	n      int
+	change string
+	done   []func()
+	waits  bool
 }
 
 type signed struct {
@@ -121,15 +159,18 @@ func Open(o Options) *Service {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
+	if o.After == nil {
+		o.After = func(d time.Duration, f func()) { time.AfterFunc(d, f) }
+	}
 	if o.Logf == nil {
 		o.Logf = func(string, ...any) {}
 	}
-	s := &Service{o: o, send: newSender(o.Transport), terminals: map[string]time.Time{}, tokens: map[string]signed{},
+	s := &Service{o: o, send: newSender(o.Transport), terminals: map[string]time.Time{}, tokens: map[string]signed{}, lock: map[string]*lockPush{},
 		slots: make(chan struct{}, maxInFlight)}
 	// Once, here: a message is sealed to one size, and words that do not fit it would fail
 	// every send.
-	for _, why := range []string{NeedsYou, Done} {
-		if len(payload(o.Origin, why)) > PlainSize {
+	for why := range words {
+		if len(payload(o.Origin, why, 1<<20, lockTag(why, ""))) > PlainSize {
 			o.Logf("push: off: %s is too long an origin for a notification", o.Origin)
 			s.off = true
 			return s
@@ -218,12 +259,15 @@ func (s *Service) Subscribe(endpoint string, p256dh, auth, key []byte) string {
 	// A page gives what it has each time it opens: the same again changes nothing, and writes
 	// nothing.
 	for _, old := range s.subs {
+		if old.Endpoint != endpoint || !bytes.Equal(old.P256DH, p256dh) || !bytes.Equal(old.Auth, auth) || !bytes.Equal(old.Key, key) {
+			continue
+		}
 		// Past a day it is written again, with today's date: a browser that still gives it is
 		// not stale.
-		if old.Endpoint == endpoint && bytes.Equal(old.P256DH, p256dh) && bytes.Equal(old.Auth, auth) && bytes.Equal(old.Key, key) &&
-			sub.Added-old.Added < 24*60*60 && sub.Added >= old.Added {
+		if sub.Added-old.Added < 24*60*60 && sub.Added >= old.Added {
 			return ""
 		}
+		sub.LastOK = old.LastOK
 	}
 	delete(s.tokens, endpoint)
 	s.prune(s.o.Now())
@@ -235,8 +279,12 @@ func (s *Service) Subscribe(endpoint string, p256dh, auth, key []byte) string {
 	}
 	s.subs = kept
 	if len(s.subs) >= MaxSubscriptions {
-		// The one the push service has taken nothing for the longest makes room.
+		// One nothing was ever delivered to makes room before one that works, and then the one the
+		// push service has taken nothing for the longest.
 		sort.SliceStable(s.subs, func(i, j int) bool {
+			if a, b := s.subs[i].LastOK > 0, s.subs[j].LastOK > 0; a != b {
+				return a
+			}
 			return max(s.subs[i].Added, s.subs[i].LastOK) > max(s.subs[j].Added, s.subs[j].LastOK)
 		})
 		s.subs = s.subs[:MaxSubscriptions-1]
@@ -275,21 +323,30 @@ func (s *Service) Subscriptions() int {
 	return len(s.subs)
 }
 
-func payload(origin, why string) []byte {
-	body := bodyNeedsYou
-	if why == Done {
-		body = bodyDone
+// lockTag is the same at every machine that takes one change, so that where the browser goes by it
+// the owner has one notification of it, and another for each other change.
+func lockTag(why, change string) string {
+	sum := sha256.Sum256([]byte(why + " " + change))
+	return b64.EncodeToString(sum[:16])
+}
+
+func payload(origin, why string, n int, tag string) []byte {
+	w := words[why]
+	body := w.one
+	if n > 1 && w.several != "" {
+		body = fmt.Sprintf(w.several, n)
 	}
 	type notification struct {
 		Title    string `json:"title"`
 		Body     string `json:"body"`
 		Navigate string `json:"navigate"`
+		Tag      string `json:"tag,omitempty"`
 	}
 	// The form a browser shows by itself, with no code of the page's running: 8030 marks it.
 	raw, _ := json.Marshal(struct {
 		WebPush      int          `json:"web_push"`
 		Notification notification `json:"notification"`
-	}{8030, notification{title, body, origin + "/workspaces"}})
+	}{8030, notification{title, body, origin + w.page, tag}})
 	return raw
 }
 
@@ -350,7 +407,7 @@ func (s *Service) Attention(terminal, why string) {
 		todo = append(todo, one{sub, header})
 	}
 	s.mu.Unlock()
-	plain := payload(s.o.Origin, why)
+	plain := payload(s.o.Origin, why, 1, "")
 	for _, t := range todo {
 		select {
 		case s.slots <- struct{}{}:
@@ -367,6 +424,95 @@ func (s *Service) Attention(terminal, why string) {
 	}
 }
 
+// LockChanged tells the owner's browsers that the machine took n changes of one kind to its lock: the
+// kind, in fixed words, and how many, and nothing of whose passkey. change is a name for the last of
+// them that every machine has. done is called once: every browser has it, or none is left to try.
+func (s *Service) LockChanged(why, change string, n int, done func()) {
+	if s.off || (why != LockAdded && why != LockRemoved && why != LockOn && why != LockOff) {
+		done()
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l := s.lock[why]
+	if l == nil {
+		l = &lockPush{}
+		s.lock[why] = l
+	}
+	l.n, l.change, l.done = l.n+n, change, append(l.done, done)
+	if !l.waits {
+		s.tellLock(why, l)
+	}
+}
+
+// tellLock sends what l has, or sees to it that it is sent when the limit allows. The caller holds
+// s.mu.
+func (s *Service) tellLock(why string, l *lockPush) {
+	now := s.o.Now()
+	s.prune(now)
+	l.recent = slices.DeleteFunc(l.recent, func(t time.Time) bool { return now.Sub(t) >= PerLockKindWindow || now.Before(t) })
+	if len(l.recent) >= PerLockKind {
+		l.waits = true
+		s.o.After(PerLockKindWindow-now.Sub(l.recent[0]), func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			l.waits = false
+			s.tellLock(why, l)
+		})
+		return
+	}
+	plain, done, left := payload(s.o.Origin, why, l.n, lockTag(why, l.change)), l.done, len(s.subs)
+	l.n, l.done = 0, nil
+	ended := func() {
+		if left--; left <= 0 {
+			for _, f := range done {
+				f()
+			}
+		}
+	}
+	if left == 0 {
+		ended()
+		return
+	}
+	l.recent = append(l.recent, now)
+	for _, sub := range slices.Clone(s.subs) {
+		s.sendLock(sub.Endpoint, plain, lockRetries, ended)
+	}
+}
+
+// sendLock takes none of the slots, which agents' pushes could fill: its limit bounds it. The caller
+// holds s.mu, and so does whoever calls ended.
+func (s *Service) sendLock(endpoint string, plain []byte, retries []time.Duration, ended func()) {
+	i := slices.IndexFunc(s.subs, func(sub Subscription) bool { return sub.Endpoint == endpoint })
+	if i < 0 {
+		ended()
+		return
+	}
+	sub := s.subs[i]
+	header, err := s.header(sub, s.o.Now())
+	if err != nil {
+		s.o.Logf("push: not sent: %v", err)
+		ended()
+		return
+	}
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		res := s.deliver(sub, header, plain)
+		if res == Failed && len(retries) > 0 {
+			s.o.After(retries[0], func() {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				s.sendLock(endpoint, plain, retries[1:], ended)
+			})
+			return
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		ended()
+	}()
+}
+
 // header is what sub's sends go under now: signed anew when the last is an hour old. The caller
 // holds s.mu.
 func (s *Service) header(sub Subscription, now time.Time) (string, error) {
@@ -381,7 +527,7 @@ func (s *Service) header(sub Subscription, now time.Time) (string, error) {
 	return h, nil
 }
 
-func (s *Service) deliver(sub Subscription, token string, plain []byte) {
+func (s *Service) deliver(sub Subscription, token string, plain []byte) Result {
 	res, status := s.send.send(context.Background(), sub, token, plain, messageTTL)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -398,6 +544,7 @@ func (s *Service) deliver(sub Subscription, token string, plain []byte) {
 	default:
 		s.o.Logf("push: not delivered: status %d", status)
 	}
+	return res
 }
 
 // Wait returns when every send under way has ended.
