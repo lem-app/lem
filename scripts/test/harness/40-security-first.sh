@@ -40,14 +40,16 @@ terminal|web go page page-ffwk smoke|internal/control/web.go internal/control/we
 sign-in|web page page-ffwk e2e ffwk lock|web/dashboard/src/components/ProviderButtons.tsx web/dashboard/src/components/SecurityLists.tsx web/dashboard/src/components/settings/SignIns.tsx web/dashboard/src/components/settings/SignInProviders.tsx web/dashboard/src/components/settings/SecurityPage.tsx web/dashboard/src/components/settings/AccountPage.tsx web/dashboard/src/components/settings/AccountSection.tsx web/dashboard/src/components/settings/ThisBrowser.tsx web/dashboard/src/lib/router.ts web/dashboard/src/lib/arming.ts
 machine|web page page-ffwk e2e ffwk lock cut lock-net|web/dashboard/src/machine/link.ts web/dashboard/src/machine/operate.ts web/dashboard/src/components/AddPage.tsx web/dashboard/src/components/UpdateMachine.tsx web/dashboard/src/components/MachineNotices.tsx web/dashboard/src/components/settings/MachineChanges.tsx web/dashboard/src/components/dialogs/AddMachineDialog.tsx web/dashboard/src/lib/add-link.ts web/dashboard/src/lib/machine-update.ts
 account|web page page-ffwk e2e samesite ffwk|web/dashboard/src/components/dialogs/ActivityDialog.tsx web/dashboard/src/components/shell/AccountMenu.tsx'
+sf_table() { while read -r _ f s want name; do names+=("$f") kinds+=("$s") asks+=(",$want,") res+=("$name"); done < <(grep '^class ' "$1"); }
+sf_row() { for i in "${!res[@]}"; do ! [[ "$1" =~ ${res[i]} ]] || return 0; done; return 1; } # sets i to the first row that has the path
 sf_ok() ( # the table
   local name want paths f s i rc=0 kinds=() names=() asks=() res=()
   [ "$(awk '$1 == "class" && $3 == "security" {print $2}' "$1" | sort -u)" = "$(cut -d'|' -f1 <<<"$SF_CLASSES" | sort)" ] ||
     { echo "the security classes are not those pinned" >&2; return 1; }
-  while read -r _ f s want name; do names+=("$f") kinds+=("$s") asks+=(",$want,") res+=("$name"); done < <(grep '^class ' "$1")
+  sf_table "$1"
   while IFS='|' read -r name want paths; do
     for f in $paths; do
-      for i in "${!res[@]}"; do ! [[ "$f" =~ ${res[i]} ]] || break; done
+      sf_row "$f"
       [ "${names[i]} ${kinds[i]}" = "$name security" ] || { echo "$f is not of class $name" >&2; return 1; }
       for s in $want; do [[ "${asks[i]}" == *",$s,"* ]] || { echo "$f does not run $s" >&2; rc=1; }; done
     done
@@ -68,7 +70,6 @@ sf_planner_ok() ( # the table: ci-paths.sh plans a path of each class so too, bu
   done <<<"$SF_CLASSES"
 )
 check "security first: each security class runs every suite of its own before the merge" sf_ok scripts/ci-table.txt
-check "security first: ... as ci-paths.sh plans it" sf_planner_ok scripts/ci-table.txt
 # Each job asked of a pull request is one its Gate run has, as queue-entries.sh looks for it.
 sf_in_gate() {
   local j
@@ -98,17 +99,18 @@ check "security first guard: ... one that leaves out a part of its suite is caug
 sf_mac_packages() { # the workflows' directory
   sed -e ':a' -e '/\\$/N; s/\\\n//; ta' "$1/macos.yml" "$1/macos-installer.yml" | grep -E '^ +go (test|vet) ' | grep -oE ' \./[A-Za-z0-9_./-]+' | sed 's#^ \./##; s#/$##' | sort -u
 }
-sf_mac_ok() { # the table, the workflows' directory
-  local p f n=0
+sf_mac_ok() ( # the table, the workflows' directory
+  local p f i n=0 kinds=() names=() asks=() res=() s want name
+  sf_table "$1"
   while read -r p; do
     n=$((n + 1))
     for f in "${p%/...}/x.go" "${p%/...}/x_test.go" $([[ "$p" != *... ]] || echo "${p%/...}/x/x.go") \
       $(cut -d'|' -f3 <<<"$SF_CLASSES" | tr ' ' '\n' | grep -E "^${p%/...}/[^/]+\$"); do
-      [[ " $(CI_TABLE="$1" suites "$f") " == *" macos "* ]] || { echo "$f, of a package a Mac tests, runs no macos" >&2; return 1; }
+      sf_row "$f" && [[ "${asks[i]}" == *,macos,* ]] || { echo "$f, of a package a Mac tests, runs no macos" >&2; return 1; }
     done
   done < <(sf_mac_packages "$2")
   [ "$n" -ge 12 ] || { echo "the Macs' packages could not be read" >&2; return 1; }
-}
+)
 check "security first: every package a Mac tests is tested there before the merge" sf_mac_ok scripts/ci-table.txt .github/workflows
 rm -rf "$CP/sf-mac" && cp -r .github/workflows "$CP/sf-mac" && sed -i 's#^          go test -count=1 -v ./internal/agentsetup/$#&\n          go test ./internal/engine/session/#' "$CP/sf-mac/macos.yml"
 check "security first guard: ... a new one there, in a class without, is caught" eval '! cmp -s .github/workflows/macos.yml "$CP/sf-mac/macos.yml" && ! sf_mac_ok scripts/ci-table.txt "$CP/sf-mac" 2>/dev/null'
@@ -121,7 +123,7 @@ sf_browsers() { sed "s/^browsers-before-merge .*/browsers-before-merge $1/" scri
 sf_suites() { CI_TABLE="$CP/sf-browsers" suites "$1"; }
 check "security first: the table says once whether Firefox and WebKit run before the merge" test "$(grep -cxE 'browsers-before-merge (yes|no)' scripts/ci-table.txt)" = 1
 sf_browsers yes
-check "security first: ... yes: they do" eval 'sf_planner_ok "$CP/sf-browsers" && [[ " $(sf_suites internal/cp/serve/csp.go) " == *" ffwk "*" page-ffwk "* ]]'
+check "security first: ... yes: they do, as ci-paths.sh plans it" eval 'sf_planner_ok "$CP/sf-browsers" && [[ " $(sf_suites internal/cp/serve/csp.go) " == *" ffwk "*" page-ffwk "* ]]'
 sf_browsers no
 check "security first: ... no: they do not, and every other suite still does" eval 'sf_planner_ok "$CP/sf-browsers" && [[ "$(sf_suites internal/cp/serve/csp.go)" != *ffwk* ]]'
 sf_browsers maybe

@@ -54,7 +54,11 @@ while read -r kind a b c d; do
       case "$c" in
         -) c="" ;;
         every) c="$(tr ' ' '\n' <<<"$known" | sort -u | grep -vxE 'static|burn-in|' | paste -sd,)" ;;
-        *) [ "$browsers" = yes ] || c="$(tr , '\n' <<<"$c" | grep -vxE 'page-ffwk|ffwk' | paste -sd,)" ;;
+        *)
+          if [ "$browsers" = no ]; then
+            c=",$c," c="${c//,page-ffwk,/,}" c="${c//,ffwk,/,}"
+            c="${c#,}" c="${c%,}"
+          fi ;;
       esac
       for s in ${c//,/ }; do [[ "$known" == *" $s "* ]] || bad "$TABLE: class $a asks for $s, which is no suite of a pull request"; done
       class_name+=("$a") class_kind+=("$b") class_suites+=("${c//,/ }") class_re+=("$d") ;;
