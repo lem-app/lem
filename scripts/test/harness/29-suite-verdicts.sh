@@ -107,7 +107,7 @@ sv_gate_needs() { # e2e's full size: everything planned and green
   for j in $SVG_JOBS; do o="$(jq -c --arg j "$j" '.[$j] = {result: "success", outputs: {}}' <<<"$o")"; done
   for j in $SVG_SUITES; do o="$(jq -c --arg j "${j%%:*}" --arg r "$(sv_ends "${j#*:}" "$1")" '.[$j].outputs.jobs = $r' <<<"$o")"; done
   jq -c --arg k "$(grep -oE '[a-z0-9-]+:[a-z0-9_]+' "$SVG" | sed 's/.*://' | sort -u | tr '\n' ' ')" \
-    '.plan.outputs = ([$k | split(" ")[] | select(. != "") | {(.): "true"}] | add) + {plan_ok: "true", risky: "true", e2e_full: "true", full: "true", browsers_later: "false"}' <<<"$o"
+    '.plan.outputs = ([$k | split(" ")[] | select(. != "") | {(.): "true"}] | add) + {plan_ok: "true", risky: "true", e2e_full: "true", full: "true"}' <<<"$o"
 }
 SVG_NEEDS="$(sv_gate_needs skipped)" SVG_BY_HAND="$(sv_gate_needs success)"
 sv_gate() { # the step's script, a jq edit of the needs, [event], [the needs]
@@ -367,7 +367,6 @@ Run the full-size tests (scripts/e2e.sh, these lanes)|needs.reuse.outputs.proven
 Teardown leaves nothing (scripts/e2e-teardown-test.sh)|matrix.lanes == 'samesite:2/3 allowance'
 Tests (vitest)|${{ !cancelled() && steps.live.outcome != 'failure' }}
 Tests (vitest)|'!cancelled()'
-The browser shards are left to a batch|steps.paths.outputs.browsers_later == 'true'
 The clean script's guards (scripts/e2e-clean-test.sh)|matrix.lanes == 'samesite:2/3 allowance'
 The full-ci label is on|steps.now.outputs.full_label == 'true'
 The full-ci label, the title and the base, as they are now (scripts/pr-now.sh)|github.event_name == 'pull_request'
