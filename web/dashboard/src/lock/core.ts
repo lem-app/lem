@@ -1717,6 +1717,7 @@ export class LockKeeper implements Lock {
       if (this.machines.at(machineId).pin !== null)
         await this.d.store.dropMachine(this.d.accountId, machineId);
       this.machines.forget(machineId);
+      this.shown = this.shown.filter((c) => this.machines.shows(c.state.lockId));
       this.draw();
     });
   }

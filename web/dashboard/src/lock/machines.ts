@@ -228,9 +228,13 @@ export class Machines {
     }
   }
 
-  // Accident A8: what it showed, that it is too old and when it was asked stay until a reload.
+  // Whether it is there and on the list is not this browser's to forget.
   forget(id: string): void {
-    this.drop(this.record(id), 'pin', 'heard', 'answered');
+    const m = this.record(id);
+    this.drop(m, 'pin', 'heard', 'answered');
+    m.outdated = false;
+    m.askedAt = null;
+    m.showed = [];
   }
 
   close(): void {
