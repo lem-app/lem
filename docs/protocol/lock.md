@@ -7,7 +7,7 @@ checks both against the passkeys in its own file, and the control plane's word a
 `internal/protocol/lock` is the machine's side and `web/dashboard/src/lock` the browser's, and
 `protocol/lock-corpus-v1.json` holds both to these rules. `protocol/lock-messages-v1.json` does so for
 the reports and the parts of a chain that go between the two. `internal/engine/gate` decides with it who
-comes in to a machine. No page uses it yet.
+comes in to a machine.
 
 ## Encodings
 
@@ -163,7 +163,7 @@ removal, and nothing comes back when the same passkey is added again. The browse
 new epoch for such a Change by itself. Labels and order may change in the same epoch.
 
 A new epoch, and so each removal, ends every pass but the one signed with it, and all that stands
-under a pass: every endorsement, every delegation and every live session. Every other browser needs
+under a pass: every delegation and every live session. Every other browser needs
 a touch, and each tab a new delegation.
 
 A machine checks that an epoch differs from the one before. It does not check that it was never used.
@@ -225,19 +225,6 @@ whatever signs for it. Only a person changes that: by comparing the new key's fi
 machine (`lem lock status` prints it), or by removing the machine. The first key is the control plane's
 word. One that lies at that moment has its own key held for the machine until a person compares it.
 
-The engine also keeps and shows an endorsement, by which one browser of the owner could pass a key on
-to another. The dashboard neither signs nor reads any.
-
-An endorsement is `lem-lock-endorsed-v1`, a zero byte, `bytes` the signed pass and `bytes` a
-signature by the pass's browser key over:
-
-`lem-lock-endorsement-v1`, a zero byte, `text` control plane origin, `text` account ID, `text`
-machine ID, `u32` key version, 32 bytes the machine's Ed25519 key, `hash` the pass's challenge.
-
-It holds while its pass would admit a browser, by the reader's clock and state, and no longer. Of
-several the machine keeps the one whose pass ends last, and shows it. An endorsement that no longer
-holds has one refusal, `not-endorsed`, whatever the reason.
-
 ## Tabs
 
 A resource in its own tab runs on its own origin and cannot reach the pass. It makes a P-256 key,
@@ -245,8 +232,9 @@ and the browser that holds the pass lets that key open one resource. The delegat
 `lem-lock-delegated-v1`, a zero byte, `bytes` the signed pass, `bytes` the tab's public key and
 `bytes` a signature by the pass's browser key over:
 
-`lem-lock-delegation-v1`, a zero byte, the same fields as an endorsement, `text` resource, `text`
-action, `bytes` the tab's public key.
+`lem-lock-delegation-v1`, a zero byte, `text` control plane origin, `text` account ID, `text` machine
+ID, `u32` key version, 32 bytes the machine's Ed25519 key, `hash` the pass's challenge, `text`
+resource, `text` action, `bytes` the tab's public key.
 
 The browser delegates only for an opening the person started or confirms. Any page can send a
 browser to the dashboard with a key of its own, and that alone earns nothing.
@@ -356,7 +344,6 @@ The library reads no file, keeps no memory and closes nothing. The machine:
 - asks whether Lock is on before it asks for a pass.
 - requires a pass that admits its browser now, checked with the clock, before it turns Lock on.
 - ends live sessions whose pass no longer holds, after every Change and when a pass ends.
-- checks an endorsement before it keeps it, and shows its own to any browser that asks.
 - prints the fingerprint of its key on its own screen, for a person to compare with a browser's.
 - uses each connection ID and permit once, and runs each operation's key once.
 - takes the lock ID and the head from the owner's browser, over a channel the control plane cannot
@@ -463,13 +450,8 @@ did not take them.
 A machine that cannot read its lock never reports `off`. It reports `unreadable` when the file is
 damaged, and `unwritable` when its disk or memory fails and it has not read the lock before.
 
-A `lock_take` may also hold an endorsement: a browser with a pass signs one when the report has none,
-or one that is soon over. The machine goes by the end of the pass because an endorsement has no date,
-and an old one can be brought back. `refused` is `endorsement` when it did not hold; the Changes beside
-it were taken all the same.
-
-The endorsement and the shares come once the browser has the whole chain. A part that brings some of
-the chain may leave them to the next; one that brings none never says `more`. What does not fit there
+The shares come once the browser has the whole chain. A part that brings some of the chain may leave
+them to the next; one that brings none never says `more`. What does not fit there
 is cut from the shares, `shares_cut` says so, and the shares that let somebody in come first. A part
 with `more` therefore says nothing of the shares; only in the last does a missing `shares` mean that the
 machine could not read them.
@@ -496,9 +478,6 @@ again after the hand-over.
 
 A machine keeps the chain of a lock that was turned off, and a Change says by the head it was made for
 whether it goes on from that chain or from the offer.
-
-An endorsement may come with the last part. It is judged there and again at the start; one that no
-longer holds by then is dropped, and the lock starts without it.
 
 ### A machine added while Lock is on
 
@@ -546,6 +525,10 @@ where the owner who turns Lock on is usually not. It is shown there instead: the
 `lem lock status` say when Lock came on, by the machine's own clock, and with which passkey, and
 `lem lock off` turns it off with no network.
 
+Both also say which passkeys were added and removed since, and that Lock was turned off, each with
+the passkey that signed it. `lem lock status` shows the last five. The date beside one is what its signer
+wrote; the log has the machine's own.
+
 A passkey's name there is a hash of `lem-lock-passkey-name-v1`, a zero byte, `bytes` the credential
 ID, `u32` the algorithm and `bytes` the public key: the first 100 bits, in base32, as in a machine
 key's fingerprint. A lock ID and a head are shown by their own first 100 bits. The dashboard shows
@@ -561,7 +544,7 @@ and keeps the chain, for the owner's other machines.
 
 | File             | Holds                                                                                               |
 | ---------------- | --------------------------------------------------------------------------------------------------- |
-| `lock.json`      | the lock ID, First, Changes, head and when it came on; every lock ID turned off; the least epoch of the secret; the lock a machine was added with; the shares in force; the endorsement |
+| `lock.json`      | the lock ID, First, Changes, head and when it came on; every lock ID turned off; the least epoch of the secret; the lock a machine was added with; the shares in force |
 | `lock.exists`    | nothing: it is there once `lock.json` was, so that a file gone missing admits nobody                |
 | `lock-used.json` | the key of each operation that ran, until 30 seconds past its end, and the latest end it has forgotten |
 

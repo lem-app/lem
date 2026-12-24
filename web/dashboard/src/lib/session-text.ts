@@ -59,6 +59,7 @@ export function sessionNotes(machines: SessionsSnapshot['machines']): string[] {
       case 'listed':
         if (is.more)
           add('more', name, (who, many) => `${who} ${many ? 'have' : 'has'} more sessions than are shown.`);
+        if (is.why !== undefined) add(is.why, name, UNAVAILABLE[is.why]);
         break;
       case 'asking':
         add('asking', name, (who) => `Connecting to ${who}…`);

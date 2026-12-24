@@ -30,7 +30,7 @@ permissions:
 
 jobs:
   run:
-    name: run (${{ matrix.engine }} ${{ matrix.shard }}/2, round ${{ matrix.round }})
+    name: run (${{ matrix.engine }} ${{ matrix.shard }}/3, round ${{ matrix.round }})
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -38,8 +38,8 @@ jobs:
       matrix:
         engine: [chromium, webkit, firefox]
         round: [1, 2, 3, 4, 5]
-        shard: [1, 2]
-    timeout-minutes: 30
+        shard: [1, 2, 3]
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -50,7 +50,7 @@ jobs:
           RT_OUT: ${{ runner.temp }}/rt-out
           RT_ALL_ENGINES: "1"
           RT_PROJECT: ${{ matrix.engine }}
-          RT_SHARD: ${{ matrix.shard }}/2
+          RT_SHARD: ${{ matrix.shard }}/3
           RT_SPLIT: "2"
           # A pass on retry is listed by the report job, which is red on any:
           # the run job stays for tests that failed every attempt.
@@ -66,6 +66,7 @@ jobs:
           mkdir -p "$DEST"
           for p in playwright playwright-2; do
             [ -s "$RT_OUT/$p/results.json" ] && cp "$RT_OUT/$p/results.json" "$DEST/$p.json"
+            [ -s "$RT_OUT/$p/quarantine.json" ] && cp "$RT_OUT/$p/quarantine.json" "$DEST/quarantined-$p.json"
           done
           ls "$DEST"
       - name: Upload the reports
@@ -165,15 +166,18 @@ jobs:
         run: |
           set -uo pipefail
           mkdir -p "$OUT"
-          mapfile -t r < <(find "$REPORTS" -name '*.json' -size +0 | sort)
+          mapfile -t r < <(find "$REPORTS" -name '*.json' ! -name 'quarantined-*' -size +0 | sort)
           rc=0
           scripts/flake-report.sh --title "Flake watch: main's tip, each engine five times" --json "$OUT/report.json" "${r[@]}" | tee "$OUT/report.md" >>"$GITHUB_STEP_SUMMARY" || rc=1
-          want=60
+          want=90
           if [ "${#r[@]}" != "$want" ]; then
             printf '\n**%s of %s runners left a report**: a run that ended before its tests is not in the counts.\n' "${#r[@]}" "$want" | tee -a "$OUT/report.md" >>"$GITHUB_STEP_SUMMARY"
             rc=1
           fi
           [ "$RUN" = success ] || { echo "the runs ended $RUN" >&2; rc=1; }
+          mapfile -t q < <(find "$REPORTS" -name 'quarantined-*.json' | sort)
+          GITHUB_STEP_SUMMARY="$OUT/quarantined.md" scripts/quarantine-report.sh "Flake watch" "${q[@]}" || rc=1
+          [ ! -e "$OUT/quarantined.md" ] || tee -a "$OUT/report.md" <"$OUT/quarantined.md" >>"$GITHUB_STEP_SUMMARY"
           exit "$rc"
       - name: Download the Go runs
         if: always()

@@ -14,12 +14,15 @@ import {
   MIN_WEIGHT,
   TOTAL_WEIGHT,
   freshId,
+  holds,
   leaf,
   leaves,
   paneKeys,
   panesOf,
   sameLayout,
   split,
+  withHomes,
+  workspaceOf,
   type Item,
   type Layout,
   type LeafNode,
@@ -112,14 +115,17 @@ export function pass(input: Layout, stored: Layout | null): Normalised {
     kept.add(id);
   }
   const storedWs = new Map<string, string>();
-  for (const w of stored?.workspaces ?? []) for (const id of panesOf(w.root)) storedWs.set(id, w.id);
-  const leafOf = new Map<string, { lf: LeafNode; ws: string }>();
+  for (const p of stored?.panes ?? []) {
+    const w = stored?.workspaces[workspaceOf(stored, p.id)];
+    if (w !== undefined) storedWs.set(p.id, w.id);
+  }
+  const leavesIn = new Map<string, Map<string, LeafNode>>();
   for (const w of workspaces) {
     for (const lf of leaves(w.root)) {
       if (lf.pane === null || !kept.has(lf.pane)) continue;
-      const had = leafOf.get(lf.pane);
-      const home = storedWs.get(lf.pane);
-      if (had === undefined || (had.ws !== home && w.id === home)) leafOf.set(lf.pane, { lf, ws: w.id });
+      const at = leavesIn.get(lf.pane) ?? new Map<string, LeafNode>();
+      leavesIn.set(lf.pane, at);
+      if (!at.has(w.id)) at.set(w.id, lf);
     }
   }
   const fifty = new Set(storedFirst(order().filter((id) => kept.has(id))).slice(0, MAX_PANES));
@@ -128,11 +134,26 @@ export function pass(input: Layout, stored: Layout | null): Normalised {
     kept.delete(id);
     closed++;
   }
+  let room = MAX_PANES - kept.size;
+  const homes = new Map<string, string[]>();
+  for (const id of storedFirst([...kept])) {
+    const at = leavesIn.get(id) ?? new Map<string, LeafNode>();
+    const named = [...new Set(byId.get(id)?.homes ?? [])].filter((ws) => at.has(ws));
+    const home = storedWs.get(id);
+    const [live, ...rest] =
+      named.length > 0 ? named : home !== undefined && at.has(home) ? [home] : [...at.keys()].slice(0, 1);
+    if (live === undefined) continue;
+    const fit = rest.slice(0, room);
+    room -= fit.length;
+    homes.set(id, [live, ...fit]);
+  }
   workspaces = workspaces.map((w) => ({
     ...w,
     root: pruneLeaves(
       w.root,
-      (lf) => lf.pane === null || (kept.has(lf.pane) && leafOf.get(lf.pane)?.lf === lf),
+      (lf) =>
+        lf.pane === null ||
+        (homes.get(lf.pane)?.includes(w.id) === true && leavesIn.get(lf.pane)?.get(w.id) === lf),
     ),
   }));
   const outPanes = panes.filter((p) => kept.has(p.id));
@@ -150,14 +171,19 @@ export function pass(input: Layout, stored: Layout | null): Normalised {
   const placed = new Set<string>();
   for (const w of workspaces) for (const id of panesOf(w.root)) placed.add(id);
   const homeless = outPanes.filter((p) => !placed.has(p.id)).map((p) => p.id);
-  const after: string[][] = workspaces.map(() => []);
-  workspaces = workspaces.map((w, i) => {
-    const all = leaves(w.root);
-    if (all.length <= MAX_LEAVES) return w;
-    const keepLeaves = new Set(all.slice(0, MAX_LEAVES));
-    for (const lf of all.slice(MAX_LEAVES)) if (lf.pane !== null) after[i]?.push(lf.pane);
-    return { ...w, root: pruneLeaves(w.root, (lf) => keepLeaves.has(lf)) };
-  });
+  const cut = workspaces.map((w) => leaves(w.root).slice(MAX_LEAVES));
+  workspaces = workspaces.map((w, i) => ({
+    ...w,
+    root: pruneLeaves(w.root, (lf) => cut[i]?.includes(lf) !== true),
+  }));
+  const seated = new Set(workspaces.flatMap((w) => panesOf(w.root)));
+  const after = cut.map((ls) =>
+    ls.flatMap((lf) => {
+      if (lf.pane === null || seated.has(lf.pane)) return [];
+      seated.add(lf.pane);
+      return [lf.pane];
+    }),
+  );
   const out: Item[] = [];
   const spill: string[] = [];
   let consumed = 0;
@@ -210,14 +236,16 @@ export function pass(input: Layout, stored: Layout | null): Normalised {
     out[at] = { ...w, root: addChild(w.root, id) };
   }
   workspaces = out;
-  const finalPanes = outPanes.filter((p) => kept.has(p.id));
-
-  const withLeaf = workspaces.filter((w) => leaves(w.root).length > 0);
-  if (withLeaf.length > 0) workspaces = withLeaf;
-  else {
-    const first = workspaces[0] ?? input.workspaces[0];
-    workspaces = [{ ...(first ?? { id: freshId('', taken) }), root: leaf(null) }];
-  }
+  workspaces = workspaces.filter((w) => leaves(w.root).length > 0);
+  const finalPanes = outPanes
+    .filter((p) => kept.has(p.id))
+    .map((p) => {
+      const had = homes.get(p.id) ?? [];
+      return withHomes(
+        p,
+        had.filter((ws) => workspaces.some((w) => w.id === ws && holds(w, p.id))),
+      );
+    });
 
   workspaces = workspaces.map((w) => {
     let emptySeen = false;

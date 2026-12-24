@@ -11,8 +11,8 @@ import type { Lock, LockView } from '@/lock/keeper';
 import type { Names } from '@/machine/open-names';
 import type { Workspaces } from '@/runtime/workspace';
 import type { SyncHandle } from '@/runtime/workspace-sync';
+import type { PressedFor } from '@/session/step-up';
 import { trustOf, type Trust } from '@/session/trust';
-import type { PressedFor } from '@/session/trust-press';
 
 export interface Lem {
   cfg: DashboardConfig;

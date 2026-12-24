@@ -151,7 +151,7 @@ test('a size dragged through many steps tells the program its size once', async 
   expect((await resizes())[0]?.cols, 'the size told is not the grid measured again').toBe(cols);
 });
 
-test('from the dashboard, a bad value changes nothing and a font name gets into no style', async ({ page }) => {
+test('from the dashboard, a bad value changes nothing and a font name gets into no style', { tag: '@security' }, async ({ page }) => {
   const f = await terminal(page);
   const base = {
     bg: '#000000',

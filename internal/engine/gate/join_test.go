@@ -4,21 +4,15 @@
 package gate
 
 import (
-	"bytes"
-	"crypto/ed25519"
-	"crypto/rsa"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/lock"
 	"github.com/lem-app/lem/internal/protocol/lock/locktest"
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -298,77 +292,21 @@ func TestSharesBelongToTheLockAndItsEpoch(t *testing.T) {
 
 func identity() lock.MachineIdentity { return lock.MachineIdentity{Machine: here, Key: machineKey} }
 
-func TestEndorsement(t *testing.T) {
-	r := newRig(t)
-	r.turnOn()
-	put := func(e []byte, refused, what string) {
-		t.Helper()
-		take := locktest.Take(r.lock.Head())
-		take.Endorsement = protocol.EncodeBase64URL(e)
-		if got := r.g.Take(take); got != refused {
-			t.Errorf("%s: refused %q, want %q", what, got, refused)
-		}
-	}
-	id := identity()
-	other := id
-	other.Key = [32]byte(ed25519.NewKeyFromSeed(append(make([]byte, 31), 1)).Public().(ed25519.PublicKey))
-	put(r.lock.Endorse(r.browser, other), refusedEndorsement, "another key's")
-	thief := locktest.NewBrowser()
-	thief.Pass = r.browser.Pass
-	put(r.lock.Endorse(thief, id), refusedEndorsement, "by somebody without the pass's key")
-	if rep := r.report(0); rep.Endorsement != "" {
-		t.Fatal("one that was refused is shown")
-	}
-	b := locktest.NewBrowser()
-	r.lock.Grant(r.passkey, b, r.now, time.Hour)
-	short := r.lock.Endorse(b, id)
-	put(short, "", "one for an hour")
-	first := r.lock.Endorse(r.browser, id)
-	put(first, "", "one that holds longer")
-	put(short, "", "the control plane brings the first back")
-	r.open()
-	if got := r.report(1).Endorsement; got != protocol.EncodeBase64URL(first) {
-		t.Fatal("an older one that ends sooner took the place of the one it had")
-	}
-	r.now = r.now.Add(2 * time.Hour)
-	put(short, refusedEndorsement, "one that is over, again")
-	r.now = r.now.Add(30 * 24 * time.Hour)
-	if r.report(1).Endorsement != "" {
-		t.Error("one that is over is shown")
-	}
-	r.lock.Grant(r.passkey, r.browser, r.now, time.Hour)
-	first = r.lock.Endorse(r.browser, id)
-	put(first, "", "one after it")
-
-	// Changes that come with a bad one count all the same.
-	c := r.lock.Change(r.passkey, locktest.NewEpoch)
-	take := locktest.Take(r.lock.Head(), c)
-	take.Endorsement = protocol.EncodeBase64URL(first)
-	if got := r.g.Take(take); got != refusedEndorsement || r.g.built.head() != r.lock.Head() {
-		t.Errorf("an older epoch's beside a Change: %q", got)
-	}
-}
-
 // What does not fit the last part comes in one more.
 func TestTheReportsLastPart(t *testing.T) {
 	r := newRig(t)
 	r.turnOn()
-	take := locktest.Take(r.lock.Head())
-	take.Endorsement = protocol.EncodeBase64URL(r.lock.Endorse(r.browser, identity()))
-	if got := r.g.Take(take); got != "" {
-		t.Fatal(got)
-	}
-	if rep := r.report(0); rep.More || rep.Endorsement == "" {
+	if rep := r.report(0, share); rep.More || rep.Shares == nil {
 		t.Errorf("one part is enough: %+v", rep)
 	}
 	for !r.report(0).More {
 		r.take(r.lock, "", r.lock.Change(r.passkey, func(*lock.Trust) {}))
 	}
 	rep := r.report(0, share)
-	if rep.Endorsement != "" || rep.Shares != nil {
+	if rep.Shares != nil {
 		t.Errorf("more to come, and the last part's members are in this one")
 	}
-	if rep = r.report(1+uint32(len(rep.Changes)), share); rep.More || rep.Endorsement == "" || len(endedIn(rep)) != 1 {
+	if rep = r.report(1+uint32(len(rep.Changes)), share); rep.More || len(endedIn(rep)) != 1 {
 		t.Errorf("the last part: %d changes, more %v, %v", len(rep.Changes), rep.More, rep.Shares)
 	}
 }
@@ -405,45 +343,14 @@ func (r *rig) everything(shares []wire.LockShare) wire.LockReport {
 	return wire.LockReport{}
 }
 
-// A pass signed with a Change carries all of that Change, and an endorsement all of the pass.
-func (r *rig) largeEndorsement() string {
-	r.t.Helper()
-	change := r.lock.NextWithPass(r.passkey, r.browser, r.now, 30*24*time.Hour, func(t *lock.Trust) {
-		t.Passkeys = t.Passkeys[:1]
-		locktest.NewEpoch(t)
-		for i := range 7 {
-			label := strings.Repeat(string(rune('a'+i)), 60)
-			t.Origins = append(t.Origins, "https://"+strings.Repeat(label+".", 3)+locktest.RPID)
-			n := new(big.Int).SetBit(big.NewInt(int64(2*i+1)), 4095, 1)
-			key, err := x509.MarshalPKIXPublicKey(&rsa.PublicKey{N: n, E: 65537})
-			if err != nil {
-				r.t.Fatal(err)
-			}
-			t.Passkeys = append(t.Passkeys, lock.Passkey{CredentialID: bytes.Repeat([]byte{byte(i + 1)}, 1023), Algorithm: -257, PublicKey: key})
-		}
-	})
-	r.lock.Adopt(change)
-	take := locktest.Take(r.lock.Head(), change)
-	take.Endorsement = protocol.EncodeBase64URL(r.lock.Endorse(r.browser, identity()))
-	if got := r.g.Take(take); got != "" {
-		r.t.Fatalf("a large endorsement: %q", got)
-	}
-	return take.Endorsement
-}
-
 func TestTheReportCarriesEveryShare(t *testing.T) {
 	r := newRig(t)
 	if rep := r.everything(manyShares(28)); rep.State != "off" || len(rep.Shares) != 256 || rep.SharesCut || len(endedIn(rep)) != 0 {
 		t.Errorf("with Lock never on: %d shares, cut %v, %d ended", len(rep.Shares), rep.SharesCut, len(endedIn(rep)))
 	}
 	r.turnOn()
-	take := locktest.Take(r.lock.Head())
-	take.Endorsement = protocol.EncodeBase64URL(r.lock.Endorse(r.browser, identity()))
-	if got := r.g.Take(take); got != "" {
-		t.Fatal(got)
-	}
 	rep := r.everything(manyShares(28))
-	if len(rep.Shares) != 256 || rep.SharesCut || len(endedIn(rep)) != 256 || rep.Endorsement == "" {
+	if len(rep.Shares) != 256 || rep.SharesCut || len(endedIn(rep)) != 256 {
 		t.Errorf("with Lock on: %d shares, cut %v, %d ended", len(rep.Shares), rep.SharesCut, len(endedIn(rep)))
 	}
 	want := manyShares(28)[0]
@@ -524,19 +431,12 @@ func TestShorten(t *testing.T) {
 func TestTheReportEndsAndCutsTheEndedSharesFirst(t *testing.T) {
 	r := newRig(t)
 	r.turnOn()
-	e := r.largeEndorsement()
-	if len(e) < 18000 {
-		t.Fatalf("an endorsement of %d characters proves nothing here", len(e))
-	}
 	shares := manyShares(255)
 	last := shares[len(shares)-1].ID
 	if err := r.g.Shared(last, r.now.Add(time.Hour).UnixMilli(), r.g.epoch); err != nil {
 		t.Fatal(err)
 	}
 	rep := r.everything(shares)
-	if rep.Endorsement != e {
-		t.Error("the endorsement was left out")
-	}
 	if !rep.SharesCut || len(rep.Shares) == 0 || len(rep.Shares) >= 256 {
 		t.Fatalf("%d shares, cut %v", len(rep.Shares), rep.SharesCut)
 	}

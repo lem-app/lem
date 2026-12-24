@@ -3,6 +3,7 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
+import { untilShown } from '../lib/panes.ts';
 import { D, RES, U1, signIn, workspace } from '../lib/rt.ts';
 
 interface StoredV2 {
@@ -31,15 +32,6 @@ const shown = (page: Page) =>
     );
 
 const entries = (page: Page) => page.locator('[data-ws-entry]');
-
-/** Plays the page hidden and shown, so the dashboard reads the workspace again. */
-const shownAgain = (page: Page) =>
-  page.evaluate(() => {
-    for (const v of ['hidden', 'visible']) {
-      Object.defineProperty(document, 'visibilityState', { value: v, configurable: true });
-      document.dispatchEvent(new Event('visibilitychange'));
-    }
-  });
 
 const tabDoc = (id: string, r: (typeof RES)[keyof typeof RES]) => ({
   id,
@@ -103,16 +95,7 @@ test('a version-1 workspace is migrated by the first page that reads it, and a s
 
   await two.getByRole('button', { name: 'New workspace' }).first().click();
   await expect.poll(async () => (await stored(two))?.state.workspaces.length).toBe(3);
-  await expect
-    .poll(
-      async () => {
-        await shownAgain(one);
-        await one.waitForTimeout(300);
-        return entries(one).count();
-      },
-      { timeout: 20_000, intervals: [2100] },
-    )
-    .toBe(3);
+  await untilShown(one, async () => (await entries(one).count()) === 3);
 
   await one.context().close();
   await two.context().close();

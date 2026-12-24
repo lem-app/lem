@@ -3417,25 +3417,11 @@
       "note": "version 1 with a version-2 member"
     },
     {
-      "id": "workspace-v2-no-workspaces",
-      "name": "workspace.put.request",
-      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":0,\"state\":{\"v\":2,\"workspaces\":[],\"panes\":[],\"cells\":[{\"workspace\":0,\"weight\":10000}]}}",
-      "ok": false,
-      "note": "at least one workspace"
-    },
-    {
       "id": "workspace-v2-21-workspaces",
       "name": "workspace.put.request",
       "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":0,\"state\":{\"v\":2,\"workspaces\":[{\"id\":\"ws_main_01\"},{\"id\":\"ws_main_01\"},{\"id\":\"ws_main_01\"},{\"id\":\"ws_main_01\"},{\"id\":\"ws_main_01\"},{\"id\":\"ws_main_01\"},{\"id\":\"ws_main_01\"},{\"id\":\"ws_main_01\"},{\"id\":\"ws_main_01\"},{\"id\":\"ws_main_01\"},{\"id\":\"ws_main_01\"},{\"id\":\"ws_main_01\"},{\"id\":\"ws_main_01\"},{\"id\":\"ws_main_01\"},{\"id\":\"ws_main_01\"},{\"id\":\"ws_main_01\"},{\"id\":\"ws_main_01\"},{\"id\":\"ws_main_01\"},{\"id\":\"ws_main_01\"},{\"id\":\"ws_main_01\"},{\"id\":\"ws_main_01\"}],\"panes\":[],\"cells\":[{\"workspace\":0,\"weight\":10000}]}}",
       "ok": false,
       "note": "at most 20 workspaces"
-    },
-    {
-      "id": "workspace-v2-no-cells",
-      "name": "workspace.put.request",
-      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":0,\"state\":{\"v\":2,\"workspaces\":[{\"id\":\"ws_main_01\"}],\"panes\":[],\"cells\":[]}}",
-      "ok": false,
-      "note": "at least one cell"
     },
     {
       "id": "workspace-v2-121-cells",
@@ -3568,6 +3554,20 @@
       "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":0,\"state\":{\"v\":2,\"workspaces\":[{\"id\":\"ws_main_01\"}],\"panes\":[],\"cells\":[{\"workspace\":0,\"parent\":-1,\"weight\":10000}]}}",
       "ok": false,
       "note": "no parent is no member"
+    },
+    {
+      "id": "workspace-v2-cell-away-0",
+      "name": "workspace.put.request",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":0,\"state\":{\"v\":2,\"workspaces\":[{\"id\":\"ws_main_01\"}],\"panes\":[{\"id\":\"pn_term_01\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"}],\"cells\":[{\"workspace\":0,\"weight\":10000,\"pane\":\"pn_term_01\",\"away\":0}]}}",
+      "ok": false,
+      "note": "live is no member"
+    },
+    {
+      "id": "workspace-v2-cell-away-20",
+      "name": "workspace.put.request",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":0,\"state\":{\"v\":2,\"workspaces\":[{\"id\":\"ws_main_01\"}],\"panes\":[{\"id\":\"pn_term_01\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"}],\"cells\":[{\"workspace\":0,\"weight\":10000,\"pane\":\"pn_term_01\",\"away\":20}]}}",
+      "ok": false,
+      "note": "a pane is in at most 20 workspaces"
     },
     {
       "id": "workspace-v2-cell-weight-999",

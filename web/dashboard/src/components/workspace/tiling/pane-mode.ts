@@ -19,7 +19,7 @@ import {
   type Entry,
   type PaneKey,
 } from '@/runtime/pane-mode';
-import { frameAway, type Tab, type Tiles, type Workspaces } from '@/runtime/workspace';
+import { frameAway, type OpenTiles, type Tab, type Workspaces } from '@/runtime/workspace';
 import type { PaneActions } from '../PaneHeader';
 import { focusPicker, takeKeys } from './drag';
 
@@ -32,8 +32,10 @@ export interface PaneMode {
 
 export interface PaneModeEnv {
   workspace: Workspaces;
-  tiles: Tiles;
+  tiles: OpenTiles;
   slots: readonly Tab[];
+  // The same, as the workspace shown draws them.
+  drawn: readonly Tab[];
   visible: boolean;
   full: boolean;
   box: RefObject<HTMLDivElement | null>;
@@ -128,8 +130,9 @@ export function usePaneMode(env: PaneModeEnv): PaneMode | null {
     const e = latest.current;
     // The workspace's own, not the last render's: keys can come faster.
     const t = e.workspace.snapshot.tiles ?? e.tiles;
+    if (t.current === null) return;
     const sel = t.selected;
-    const tab = sel === '' ? null : (e.slots.find((x) => x.id === sel) ?? null);
+    const tab = sel === '' ? null : (e.drawn.find((x) => x.id === sel) ?? null);
     switch (k.kind) {
       case 'none':
         return;

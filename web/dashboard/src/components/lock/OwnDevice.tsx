@@ -18,8 +18,10 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useArming } from '@/lib/arming';
+import { settingsPath } from '@/lib/settings-pages';
 import { tabStorage } from '@/lib/sharing';
-import { forgetPress, pressTrust, type PressedFor } from '@/session/trust-press';
+import { forgetTrip, type PressedFor } from '@/session/step-up';
+import { pressTrust } from '@/session/trust-press';
 
 export interface OwnDevice {
   asks: boolean;
@@ -37,10 +39,10 @@ export function OwnDeviceQuestion({ own, close }: { own: OwnDevice; close: () =>
   const { session } = useLem();
   const [failed, setFailed] = useState(false);
   const { armed, guard, say } = useArming();
-  const mine = () => setFailed(!pressTrust(tabStorage(), session, '/settings', own.what));
+  const mine = () => setFailed(!pressTrust(tabStorage(), session, settingsPath('lock'), own.what));
   // Any other answer takes back a press that was given up at the provider.
   const instead = (then: () => void) => () => {
-    forgetPress(tabStorage());
+    forgetTrip(tabStorage());
     then();
   };
   const cancel = instead(close);

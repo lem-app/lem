@@ -367,10 +367,10 @@ func (s *Service) Link(w http.ResponseWriter, r *http.Request, p Principal) {
 		return
 	}
 	// A new way to sign in to the account: a stolen cookie alone must not add one. The step-up
-	// comes back to Settings, not here: its last redirect arrives cross-site, which a link start
+	// comes back to its page of Settings, not here: its last redirect arrives cross-site, which a link start
 	// refuses.
 	if !s.StepUpFresh(p.Session) {
-		http.Redirect(w, r, StepUpURL("/settings"), http.StatusFound)
+		http.Redirect(w, r, StepUpURL("/settings/account"), http.StatusFound)
 		return
 	}
 	ids, err := s.db.IdentitiesOfUser(r.Context(), p.User.ID)

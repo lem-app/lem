@@ -208,7 +208,7 @@ test('a character outside the basic plane, put in by an emoji panel, arrives who
   await sent(t0, 'A😀B', 'an emoji');
 });
 
-test('a keypress xterm does not take is left to the browser, and nothing is sent for it', async ({ page, browserName }) => {
+test('a keypress xterm does not take is left to the browser, and nothing is sent for it', { tag: '@security' }, async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', CDP_ONLY);
   const f = await shell(page);
   const cdp = await page.context().newCDPSession(page);
@@ -218,7 +218,7 @@ test('a keypress xterm does not take is left to the browser, and nothing is sent
   await sent(t0, '', 'a shortcut');
 });
 
-test('a paste by the keyboard between capitals, and a copy of the selection: each once and in order', async ({ page, context, browserName }) => {
+test('a paste by the keyboard between capitals, and a copy of the selection: each once and in order', { tag: '@security' }, async ({ page, context, browserName }) => {
   test.skip(browserName !== 'chromium', 'clipboard permissions can be granted only on Chromium');
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: D });
   const f = await shell(page);
@@ -240,7 +240,7 @@ test('a paste by the keyboard between capitals, and a copy of the selection: eac
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('more');
 });
 
-test('a view takes no capital, and its keypress is left to the browser', async ({ page }) => {
+test('a view takes no capital, and its keypress is left to the browser', { tag: '@security' }, async ({ page }) => {
   const t0 = Date.now();
   await openAsViewer(page);
   const f = await resourceFrame(page, RES.termA);

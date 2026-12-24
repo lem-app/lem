@@ -189,6 +189,14 @@ describe('HttpApi: the user the page was built for', () => {
     expect(ended).toBe(1);
   });
 
+  it('asks nothing of a page that has ended, who is signed in included', async () => {
+    const seen: { url: string; init: RequestInit | undefined }[] = [];
+    const api = bound(fake(200, '{}', seen));
+    api.close();
+    await expect(api.me()).rejects.toThrow('This sign-in has ended.');
+    expect(seen).toEqual([]);
+  });
+
   it('any other refusal leaves the page as it is', async () => {
     let ended = 0;
     const api = bound(fake(403, problem(403, 'forbidden_origin')), () => ended++);

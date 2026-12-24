@@ -39,27 +39,25 @@ type chainCase struct {
 }
 
 type takeMessage struct {
-	Head        string   `json:"head"`
-	First       string   `json:"first,omitempty"`
-	Genesis     string   `json:"genesis,omitempty"`
-	Changes     []string `json:"changes"`
-	Endorsement string   `json:"endorsement,omitempty"`
+	Head    string   `json:"head"`
+	First   string   `json:"first,omitempty"`
+	Genesis string   `json:"genesis,omitempty"`
+	Changes []string `json:"changes"`
 }
 
 type reportMessage struct {
-	State       string         `json:"state"`
-	Key         string         `json:"key"`
-	LockID      string         `json:"lock_id,omitempty"`
-	Head        string         `json:"head,omitempty"`
-	Seq         uint32         `json:"seq,omitempty"`
-	First       string         `json:"first,omitempty"`
-	Genesis     string         `json:"genesis,omitempty"`
-	Changes     []string       `json:"changes,omitempty"`
-	More        bool           `json:"more,omitempty"`
-	Refused     string         `json:"refused,omitempty"`
-	Endorsement string         `json:"endorsement,omitempty"`
-	Shares      []shareMessage `json:"shares,omitzero"`
-	SharesCut   bool           `json:"shares_cut,omitempty"`
+	State     string         `json:"state"`
+	Key       string         `json:"key"`
+	LockID    string         `json:"lock_id,omitempty"`
+	Head      string         `json:"head,omitempty"`
+	Seq       uint32         `json:"seq,omitempty"`
+	First     string         `json:"first,omitempty"`
+	Genesis   string         `json:"genesis,omitempty"`
+	Changes   []string       `json:"changes,omitempty"`
+	More      bool           `json:"more,omitempty"`
+	Refused   string         `json:"refused,omitempty"`
+	Shares    []shareMessage `json:"shares,omitzero"`
+	SharesCut bool           `json:"shares_cut,omitempty"`
 }
 
 type shareMessage struct {
@@ -87,11 +85,6 @@ func buildMessages() messages {
 	first, made := b64(newAttempt(phone, statement).signed()), b64(genesis(genesisKey, statement))
 	add, remove := b64(newAttempt(phone, two.change()).signed()), b64(newAttempt(phone, three.change()).signed())
 
-	pass.Epoch = three.Epoch
-	who := vouchFields{machine: at, MachineKey: machineKey, AccountID: account}
-	endorsement := b64(who.blob("endorsement", newAttempt(phone, pass.encode()).signed(),
-		rawSign(browser, who.vouch("endorsement", pass.encode())).raw()))
-
 	shares := []shareMessage{
 		{ID: "shr_01JDX5Q0Z8K3M4N5P6R7S8T9V1", Resource: "app_01JDX5Q0Z8K3M4N5P6R7S8T9VW", Grantee: "u_01JDX5Q0Z8K3M4N5P6R7S8T9AC",
 			Role: "app.user", NotAfter: (now+day)*1000 + 123, Held: "listener_changed"},
@@ -100,7 +93,7 @@ func buildMessages() messages {
 	}
 	lockKey := b64(point(p256Key("lock key")))
 	whole := reportMessage{State: "on", Key: lockKey, LockID: lockID, Head: three.head(), Seq: 3, First: first, Genesis: made,
-		Changes: []string{add, remove}, Endorsement: endorsement, Shares: shares}
+		Changes: []string{add, remove}, Shares: shares}
 	report := func(bend func(*reportMessage)) reportMessage {
 		r := whole
 		bend(&r)
@@ -140,15 +133,14 @@ func buildMessages() messages {
 
 	take := good("take-whole", "lock_take", takeMessage{Head: three.head(), First: first, Genesis: made, Changes: []string{add, remove}})
 	good("take-first-part", "lock_take", takeMessage{Head: two.head(), First: first, Genesis: made, Changes: []string{add}})
-	good("take-last-part", "lock_take", takeMessage{Head: three.head(), Changes: []string{remove}, Endorsement: endorsement})
-	good("take-endorsement-alone", "lock_take", takeMessage{Head: three.head(), Changes: []string{}, Endorsement: endorsement})
+	good("take-last-part", "lock_take", takeMessage{Head: three.head(), Changes: []string{remove}})
 	bad("take-without-head", "lock_take", take, `"head":"`+three.head()+`",`, "")
 	bad("take-without-changes", "lock_take", take, `,"changes":["`+add+`","`+remove+`"]`, "")
 	bad("take-unknown-member", "lock_take", take, `"head"`, `"more":true,"head"`)
 
 	full := good("report-whole", "lock_report", whole)
 	more := good("report-more", "lock_report", report(func(r *reportMessage) {
-		r.Changes, r.More, r.Endorsement, r.Shares = []string{add}, true, "", nil
+		r.Changes, r.More, r.Shares = []string{add}, true, nil
 	}))
 	rest := func(r *reportMessage) { r.First, r.Genesis, r.Changes = "", "", []string{remove} }
 	good("report-rest", "lock_report", report(rest))

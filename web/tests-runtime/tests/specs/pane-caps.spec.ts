@@ -121,7 +121,7 @@ test('showing panes as fast as the page can never puts more than 20 frames on it
   expect(await frames(page)).toBeLessThanOrEqual(HARD);
 });
 
-test('sign-out with panes suspended, waiting and resuming asks for no permit afterwards', async ({ page }) => {
+test('sign-out with panes suspended, waiting and resuming asks for no permit afterwards', { tag: '@security' }, async ({ page }) => {
   test.setTimeout(180_000);
   const { groups } = await panes(page, 21, 3);
   await showAll(page, groups);
@@ -237,7 +237,7 @@ async function idleTime(page: Page): Promise<void> {
   }
 }
 
-test('a share revoked while its pane is away: the pane is suspended, and showing it resumes nothing', async ({ page }) => {
+test('a share revoked while its pane is away: the pane is suspended, and showing it resumes nothing', { tag: '@security' }, async ({ page }) => {
   test.setTimeout(180_000);
   await appAway(page);
   // The owner revokes. The list says so once, and is not read again: what the dashboard knew
@@ -264,7 +264,7 @@ test('a share revoked while its pane is away: the pane is suspended, and showing
   await expect(workspace(page).getByRole('button', { name: 'Resume' })).toHaveCount(0);
 });
 
-test('a shared app that never stops sending messages is still suspended after half an hour away, and no other pane in its place', async ({ page }) => {
+test('a shared app that never stops sending messages is still suspended after half an hour away, and no other pane in its place', { tag: '@security' }, async ({ page }) => {
   test.setTimeout(180_000);
   await appAway(page);
   const cid = (await cpState()).connections.filter((c) => c.resource === APP.id).at(-1)?.cid ?? '';

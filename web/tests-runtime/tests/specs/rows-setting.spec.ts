@@ -41,7 +41,7 @@ test('the setting off, or anything but its word: no frames asked for, xterm.js d
   }
 });
 
-test('outside staging, what the browser has stored counts for nothing: xterm.js draws', async ({ page }) => {
+test('outside staging, what the browser has stored counts for nothing: xterm.js draws', { tag: '@security' }, async ({ page }) => {
   const { f, asked } = await openWith(page, 'rows');
   expect(asked, 'the SYN asked for frames').toBe(false);
   await expect(f.locator('.lem-rows')).toHaveCount(0);
@@ -53,7 +53,7 @@ test('screens: the setting on the settings page, on a phone and a desktop', asyn
   await signIn(page);
   for (const [name, width] of [['phone', 360], ['desktop', 1280]] as const) {
     await page.setViewportSize({ width, height: 900 });
-    await page.goto(new URL('/settings', page.url()).toString());
+    await page.goto(new URL('/settings/appearance', page.url()).toString());
     const sw = page.getByRole('switch', { name: 'New terminal renderer' });
     await sw.scrollIntoViewIfNeeded();
     await page.screenshot({ path: `./results/screens/renderer-setting-${name}.png` });

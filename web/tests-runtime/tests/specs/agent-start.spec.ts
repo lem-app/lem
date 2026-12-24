@@ -35,11 +35,13 @@ async function dialog(page: Page): Promise<ReturnType<typeof sessionDialog>> {
   return sessionDialog(page);
 }
 
+// Deaf, a frame answers no ping, and the dashboard loads it again.
+const deafens = (page: Page) => page.addInitScript(() => addEventListener('message', (e) => {
+  if (document.documentElement.dataset['deaf'] !== undefined) e.stopImmediatePropagation();
+}));
+
 async function send(page: Page, text = 'hello'): ReturnType<typeof made> {
-  // Deaf, a frame answers no ping, and the dashboard loads it again.
-  await page.addInitScript(() => addEventListener('message', (e) => {
-    if (document.documentElement.dataset['deaf'] !== undefined) e.stopImmediatePropagation();
-  }));
+  await deafens(page);
   const d = await dialog(page);
   const t0 = Date.now();
   await d.getByLabel('Message').fill(text);
@@ -102,6 +104,134 @@ test('a session starts in the folder of the last one, and its first message is t
   await expect(strip(f)).toBeHidden();
   expect(await typed(res)).toBe('claude\r\r');
   expect(await cpSaw(t0, [secret])).toEqual([]);
+});
+
+const sessionsWith = (agents: string[]) =>
+  hostSessions(RES.termA, { raw: `${JSON.stringify({ sessions: [{ terminal: RES.termA.id, title: 'Fix it', folder: FOLDER, state: 'idle', since: Date.now() - 60_000 }], more: false, agents })}\n` });
+
+// As after a restart: which agents there are is said over a terminal, and none has said it yet.
+async function sendUnsaid(page: Page): ReturnType<typeof made> {
+  await deafens(page);
+  await hostSessions(RES.termA, { raw: '' });
+  await signIn(page);
+  await setHooks(page, ['agent-view']);
+  await page.goto(D);
+  await page.getByRole('region', { name: 'Sessions' }).getByRole('button', { name: 'New session' }).click();
+  const d = sessionDialog(page);
+  await expect(d.getByLabel('Agent').locator('option')).toHaveText(['Claude Code', 'OpenCode']);
+  await expect(d.getByLabel('Agent')).toHaveValue('claude-code');
+  const t0 = Date.now();
+  await d.getByRole('textbox', { name: 'Message' }).fill('hello');
+  await d.getByRole('button', { name: 'Send' }).click();
+  const m = await made(page, t0);
+  await expect(m.f.locator('.lem-test-rows')).toContainText('$');
+  return m;
+}
+
+test('a machine that has not said which agents it has: the message waits, and the one it has is started once it says', async ({ page }) => {
+  const { res, f } = await sendUnsaid(page);
+  await expect(strip(f)).toContainText('Starting…');
+  await expect(strip(f)).toContainText('hello');
+  expect(await typed(res)).toBe('');
+  await sessionsWith(['opencode']);
+  await expect(strip(f)).toContainText('Waiting for OpenCode');
+  expect(await typed(res)).toBe('opencode\r');
+});
+
+test('what the user types before the machine has said is not run', async ({ page }) => {
+  const { res, f } = await sendUnsaid(page);
+  await atTerminal(page, f);
+  await page.keyboard.type('rm -rf ');
+  await expect.poll(() => typed(res)).toBe('rm -rf ');
+  await sessionsWith(['opencode']);
+  await expect(strip(f)).toContainText(/OpenCode/i);
+  expect(await typed(res)).toBe('rm -rf ');
+  await expect(strip(f)).toContainText('OpenCode was not started');
+});
+
+test('nor when the frame is loaded again before it has', async ({ page }) => {
+  const first = await sendUnsaid(page);
+  await atTerminal(page, first.f);
+  await page.keyboard.type('rm -rf ');
+  await expect.poll(() => typed(first.res)).toBe('rm -rf ');
+  const f = await loadedAgain(page, first);
+  await expect(f.locator('.lem-test-rows')).toContainText('$');
+  await sessionsWith(['opencode']);
+  await expect(strip(f)).toContainText(/OpenCode/i);
+  expect(await typed(first.res)).toBe('rm -rf ');
+  await expect(strip(f)).toContainText('Type opencode to start');
+});
+
+test('a message dismissed before the machine has said starts nothing', async ({ page }) => {
+  const { res, f } = await sendUnsaid(page);
+  await strip(f).getByRole('button', { name: 'Dismiss' }).click();
+  await expect(strip(f)).toBeHidden();
+  await sessionsWith(['opencode']);
+  await expect(page.getByRole('complementary').getByText('Fix it')).toBeVisible();
+  await expect(strip(f)).toBeHidden();
+  expect(await typed(res)).toBe('');
+});
+
+test('of several agents the one picked starts, has the first message, and is picked the next time', async ({ page }) => {
+  await sessionsWith(['claude-code', 'opencode', 'pi']);
+  const d = await dialog(page);
+  const agents = d.getByLabel('Agent');
+  await expect(agents.locator('option')).toHaveText(['Claude Code', 'OpenCode']);
+  await expect(agents).toHaveValue('claude-code');
+  await agents.selectOption('opencode');
+  const t0 = Date.now();
+  await d.getByRole('textbox', { name: 'Message' }).fill('hello');
+  await d.getByRole('button', { name: 'Send' }).click();
+  const { args, res, f } = await made(page, t0);
+  expect(args).toEqual({ label: expect.stringMatching(/^shell \d+$/), cols: 80, rows: 24, cwd: FOLDER });
+  await expect(strip(f)).toContainText('Waiting for OpenCode');
+  expect(await typed(res)).toBe('opencode\r');
+  await host('can', '["send"]', '', res.id);
+  await host('session', JSON.stringify({ ...SESSION, agent: 'opencode', id: 'home' }), '', res.id);
+  await host('say', '{"kind":"state","status":"idle"}', '', res.id);
+  await expect.poll(async () => (await told(res)).map((a) => [a['do'], a['text']])).toEqual([['send', 'hello']]);
+  await expect(strip(f)).toBeHidden();
+  expect(await typed(res)).toBe('opencode\r');
+  await page.goto(D);
+  await page.getByRole('region', { name: 'Sessions' }).getByRole('button', { name: 'New session' }).click();
+  await expect(d.getByLabel('Agent')).toHaveValue('opencode');
+});
+
+test('with one agent there is nothing to pick', async ({ page }) => {
+  await sessionsWith(['opencode', 'pi']);
+  const d = await dialog(page);
+  await expect(d.getByPlaceholder('Message OpenCode')).toBeVisible();
+  await expect(d.getByLabel('Agent')).toHaveCount(0);
+  const t0 = Date.now();
+  await d.getByRole('button', { name: 'Resume' }).click();
+  const { res } = await made(page, t0);
+  await expect.poll(() => typed(res)).toBe('opencode -c\r');
+});
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 320, height: 640 } });
+  test('the agent has a row of its own, and the title and the pickers keep theirs', async ({ page }) => {
+    await sessionsWith(['claude-code', 'opencode']);
+    await signIn(page);
+    await setHooks(page, ['agent-view']);
+    await page.goto(D);
+    await page.getByRole('region', { name: 'Sessions' }).getByRole('button', { name: 'New session' }).click();
+    const d = sessionDialog(page);
+    const place = async (part: ReturnType<typeof d.getByLabel>) => {
+      const b = (await part.boundingBox())!;
+      expect(b.x + b.width).toBeLessThanOrEqual(320);
+      return { top: b.y, bottom: b.y + b.height, middle: b.y + b.height / 2 };
+    };
+    const agent = await place(d.getByLabel('Agent'));
+    const title = await place(d.getByRole('heading', { name: 'New session' }));
+    const message = await place(d.getByRole('textbox', { name: 'Message' }));
+    expect(title.bottom - title.top).toBeLessThan(32);
+    expect(title.bottom).toBeLessThan(agent.top);
+    expect(agent.bottom).toBeLessThanOrEqual(message.top);
+    const row = (await place(d.getByLabel('Machine'))).middle;
+    for (const part of [d.getByLabel('Folder', { exact: true }), d.getByRole('button', { name: 'Send' })])
+      expect(Math.abs((await place(part)).middle - row)).toBeLessThanOrEqual(2);
+  });
 });
 
 test('Resume starts Claude’s own list of sessions, and the one chosen shows in the Agent view', async ({ page }) => {
@@ -311,7 +441,7 @@ test('one line is typed, however often a prompt comes', async ({ page }) => {
 
 test('a frame that makes no certificate is loaded again by itself, starts Claude once, and has the keys as the first would', async ({ page }) => {
   await page.addInitScript(() => {
-    if (window === top || sessionStorage.getItem('loaded') !== null) return;
+    if (location.pathname !== '/__bb/term' || sessionStorage.getItem('loaded') !== null) return;
     sessionStorage.setItem('loaded', '');
     RTCPeerConnection.generateCertificate = () => new Promise(() => {});
   });

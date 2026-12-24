@@ -12,6 +12,7 @@ import { Alert, AlertRow } from '@/components/ui/card';
 import { InventoryContext } from '@/lib/inventory';
 import { useNotices } from '@/lib/notices';
 import { navigate } from '@/lib/router';
+import { settingsPath } from '@/lib/settings-pages';
 
 const when = (ms: number): string =>
   new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -81,7 +82,7 @@ export function MachineNotices() {
       <AlertRow
         actions={
           <>
-            <Button size="xs" variant="outline" onClick={() => navigate('/settings')}>
+            <Button size="xs" variant="outline" onClick={() => navigate(settingsPath('security'))}>
               Review
             </Button>
             <Button size="xs" variant="ghost" disabled={busy} onClick={onDismiss}>

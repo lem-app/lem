@@ -3,7 +3,6 @@
 
 import { CheckIcon, CircleNotchIcon, KeyIcon } from '@phosphor-icons/react';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { stepUpUrl } from '@/api/client';
 import { useLem, useLock } from '@/app-context';
 import { CommandBox, Dot } from '@/components/brand';
 import { UnlockCard } from '@/components/lock/UnlockCard';
@@ -21,6 +20,8 @@ import { browserName } from '@/machine/codec';
 import { ENROL_TEXT, EnrolFlow, type EnrolState } from '@/machine/link';
 import { useInventory } from '@/lib/inventory';
 import { machinePath, navigate } from '@/lib/router';
+import { tabStorage } from '@/lib/sharing';
+import { stepUp } from '@/session/step-up';
 import { untold } from '@/components/lock/standing';
 import { STANDING_TEXT } from '@/lock/keeper';
 import { useDialogs, type DialogProps } from './controller';
@@ -134,11 +135,9 @@ export function AddMachineDialog({ close }: DialogProps<'add-machine'>) {
           </Button>
         )}
         {state.s === 'reauth' && (
-          <Button asChild>
-            <a href={stepUpUrl(`${location.pathname}?${ADD_MACHINE_RESUME}`)}>
-              <KeyIcon aria-hidden="true" />
-              Confirm it&apos;s you
-            </a>
+          <Button onClick={() => stepUp(tabStorage(), `${location.pathname}?${ADD_MACHINE_RESUME}`)}>
+            <KeyIcon aria-hidden="true" />
+            Confirm it&apos;s you
           </Button>
         )}
         {state.s === 'added' ? (

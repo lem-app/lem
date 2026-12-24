@@ -525,12 +525,15 @@ test('agent_start: a terminal takes it after init, from its origin only; an app 
         s.send(start, { source: { postMessage() {} } });
         s.send({ ...start, do: 'claude; id' });
         s.send({ ...start, cwd: '/srv' });
+        s.send({ ...start, agent: 'bash' });
         await settle();
         assert.deepEqual(got, [], 'before init, another origin, another source, or not in the schema');
         s.send(start);
         s.send({ v: 1, t: 'agent_start', do: 'resume', again: true });
+        s.send({ v: 1, t: 'agent_start', do: 'start', agent: 'opencode' });
+        s.send({ v: 1, t: 'agent_start', do: 'hold' });
         await settle();
-        assert.deepEqual(got, kind === 'terminal' ? [['start', 'a\nb', false], ['resume', '', true]] : []);
+        assert.deepEqual(got, kind === 'terminal' ? [['claude-code', 'start', 'a\nb', false], ['claude-code', 'resume', '', true], ['opencode', 'start', '', false], ['claude-code', 'hold', '', false]] : []);
     }
 });
 
@@ -538,7 +541,7 @@ test('agent_start: a terminal takes it after init, from its origin only; an app 
 test('agent_start: a terminal shown in a tab of its own does not take it from the tab\'s shell', async () => {
     for (const [origin, want] of [[tabOf('terminal'), []], [CP, ['resume']]]) {
         const got = [];
-        const s = setup({ config: TAB_CONFIG, hooks: { onAgentStart: (what) => got.push(what) } });
+        const s = setup({ config: TAB_CONFIG, hooks: { onAgentStart: (_agent, what) => got.push(what) } });
         s.send(initFor('terminal'), { origin });
         await settle();
         s.send({ v: 1, t: 'agent_start', do: 'resume' }, { origin });
@@ -954,6 +957,22 @@ test('a failed send on a connection already replaced ends nothing', async () => 
     assert.equal(s.frame.pc, pc2);
     assert.notEqual(s.frame.session, null);
     assert.deepEqual(events, ['end']);
+});
+
+// Chromium can take an open channel back to connecting for good, its messages still coming in:
+// waited for, it would hold the connection until the relay is tried.
+test('a channel the browser takes back to connecting ends the connection at the hello', async () => {
+    const s = await ready();
+    s.send(offer());
+    await settle();
+    const pc = FakePC.instances[1];
+    const dc = { readyState: 'open', send() {}, close() { this.readyState = 'closed'; } };
+    pc.ondatachannel({ channel: dc });
+    dc.readyState = 'connecting';
+    dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'session.hello', cid: CID }) });
+    await settle();
+    assert.equal(s.frame.pc, null);
+    assert.deepEqual(states(s), ['closed']);
 });
 
 test('a send the open channel refuses ends no session: the frame is not told, and the connection stays', async () => {

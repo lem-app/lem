@@ -287,7 +287,7 @@ async function spyCopies(page: Page): Promise<void> {
 
 const copies = (f: Frame) => f.evaluate(() => (window as unknown as { __copies: string[] }).__copies);
 
-test.describe('touch selection', () => {
+test.describe('touch selection', { tag: '@security' }, () => {
   test.beforeEach(async ({ page, browserName, context }) => {
     await spyCopies(page);
     if (browserName === 'chromium') await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: D });

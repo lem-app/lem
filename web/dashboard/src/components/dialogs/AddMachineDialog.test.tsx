@@ -14,7 +14,8 @@ import type { LinkHello, MachineSummary } from '@/api/types';
 import { ascii, concat, sha256 } from '@/machine/codec';
 import { linkKeys, seal } from '@/machine/link';
 import { machineReadsEnrolReply, must } from '@/test-machine';
-import { fakeWorkspace, machine, OpenDialog, renderSignedIn } from '@/test-utils';
+import { leavePage } from '@/lib/sharing';
+import { backFrom, fakeWorkspace, machine, OpenDialog, renderSignedIn } from '@/test-utils';
 import { ADD_MACHINE_RESUME } from './AddMachineDialog';
 
 afterEach(() => {
@@ -131,9 +132,12 @@ describe('AddMachineDialog', () => {
     setup({ stale: true });
     expect(await screen.findByText('Sign in again to add a machine.')).toBeTruthy();
     expect(screen.queryByText(/lem1_/)).toBeNull();
-    expect(screen.getByRole('link', { name: "Confirm it's you" }).getAttribute('href')).toBe(
-      `/auth/step-up?return_to=${encodeURIComponent(`${location.pathname}?${ADD_MACHINE_RESUME}`)}`,
-    );
+    const to = vi.spyOn(leavePage, 'to').mockImplementation(() => {});
+    history.replaceState(null, '', '/');
+    fireEvent.click(screen.getByRole('button', { name: "Confirm it's you" }));
+    expect(backFrom(to.mock.calls[0]?.[0] ?? '')).toBe(`/?${ADD_MACHINE_RESUME}`);
+    to.mockRestore();
+    history.replaceState(null, '', '/');
   });
 
   it('a control carries a label only: nothing is said under the line', async () => {

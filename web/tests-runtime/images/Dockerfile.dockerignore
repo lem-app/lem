@@ -4,8 +4,10 @@
 !go.sum
 !internal/
 !protocol/vectors/wire/workspace-v2.json
+!protocol/vectors/return-to-v1.json
 !web/dashboard/
 !web/tests-runtime/
+!quarantine.json
 **/node_modules
 **/dist
 web/tests-runtime/tests/results

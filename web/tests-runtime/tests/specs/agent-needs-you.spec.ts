@@ -70,7 +70,7 @@ const waiting = state('waiting', { waiting_for: 'permission' });
 test.beforeEach(() => agent.on());
 test.afterEach(() => agent.off());
 
-test("the owner: the pane says working, needs you and done; away, the terminal and its workspace are marked, the title counts it, and one notification in fixed words leads to it", async ({ page }) => {
+test("the owner: the pane says working, needs you and done; away, the terminal and its workspace are marked, the title counts it, and one notification in fixed words leads to it", { tag: '@security' }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await standIns(page);
   await agent.can('send', 'queue', 'interrupt', 'decide');
@@ -155,7 +155,7 @@ test('a question answered elsewhere no longer counts, and a closed terminal take
   await expect.poll(() => page.title()).toBe('Lem');
 });
 
-test('a guest who may type is never called for what the agent asks the owner: no needs you, no mark, no notification', async ({ page }) => {
+test('a guest who may type is never called for what the agent asks the owner: no needs you, no mark, no notification', { tag: '@security' }, async ({ page }) => {
   await standIns(page);
   // As the engine has it: a page that is not the owner's is not told the session takes decisions.
   await agent.can('send', 'queue', 'interrupt');

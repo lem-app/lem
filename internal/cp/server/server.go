@@ -623,7 +623,7 @@ func (c *Core) ownNavigation(w http.ResponseWriter, r *http.Request) bool {
 	if r.URL.Path == "/auth/link" {
 		c.Auth.WritePage(w, auth.Page{Status: http.StatusForbidden, Title: "Nothing was connected",
 			Body:    []string{"Another site sent you here to connect a sign-in provider. To connect one, open Settings.", tooOld},
-			Primary: auth.Action{Label: "Open Settings", Href: "/settings"}})
+			Primary: auth.Action{Label: "Open Settings", Href: "/settings/account"}})
 		return false
 	}
 	c.Auth.WritePage(w, auth.Page{Status: http.StatusForbidden, Title: "Continue to Lem?",

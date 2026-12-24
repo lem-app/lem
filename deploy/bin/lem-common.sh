@@ -502,7 +502,7 @@ lem_cert_missing() {
     return 1
   fi
   for h in "$host" "aaaaaaaaaaaaaaaaaaaaa.$suffix"; do
-    if ! openssl x509 -noout -checkhost "$h" <<<"$1" 2>/dev/null | grep -q ' does match certificate'; then
+    if ! openssl x509 -noout -checkhost "$h" <<<"$1" 2>/dev/null | grep ' does match certificate' >/dev/null; then
       echo "does not cover $h"
       return 1
     fi

@@ -21,12 +21,12 @@ import { useLem } from '@/app-context';
 import { Button } from '@/components/ui/button';
 import { FieldError, Input, Label } from '@/components/ui/card';
 import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { MenuButton, type MenuItem } from '@/components/ui/menu';
+import { MenuButton, menusSettled, type MenuItem } from '@/components/ui/menu';
 import { navigate, useRoute, WORKSPACES_PATH } from '@/lib/router';
 import { cn } from '@/lib/utils';
 import { MAX_WORKSPACES, panesOf, type Item } from '@/runtime/layout/model';
 import { tile } from '@/runtime/layout/tile';
-import { isSuspended, type Tab } from '@/runtime/workspace';
+import { isSuspended, livePanes, type OpenTiles, type Tab } from '@/runtime/workspace';
 import { SUSPENDED_TEXT } from './conn';
 import { AttentionDot, NEEDS_YOU, useAttention } from './TabSignals';
 import {
@@ -51,9 +51,17 @@ export function workspaceLabel(w: Item, tabs: readonly Tab[]): string {
   return ps.length > 1 ? `${name} +${ps.length - 1}` : name;
 }
 
+/** The way to where a pane is live. */
+export function useGoTo(paneId: string): () => void {
+  const { workspace } = useLem();
+  return () => {
+    if (menusSettled()) workspace.show(paneId);
+  };
+}
+
 // A workspace with a pane that will connect anew when shown: said in words, where its name is.
-export function hasSuspended(w: Item, tabs: readonly Tab[]): boolean {
-  const ids = panesOf(w.root);
+export function hasSuspended(w: Item, tabs: readonly Tab[], live: OpenTiles['live']): boolean {
+  const ids = livePanes(w, live);
   return tabs.some((t) => ids.includes(t.id) && isSuspended(t));
 }
 
@@ -89,6 +97,7 @@ function useEntryMenu(): {
   const [refused, setRefused] = useState(false);
   const itemsFor = (w: Item, i: number, n: number, mount: ListMount): MenuItem[] => {
     const row = mount === 'toolbar';
+    const asks = panesOf(w.root).length > 0;
     return [
       {
         label: 'Rename…',
@@ -118,9 +127,9 @@ function useEntryMenu(): {
           ]
         : []),
       {
-        label: n === 1 ? 'Close all panes' : 'Close workspace…',
+        label: asks ? 'Close workspace…' : 'Close workspace',
         icon: <XIcon aria-hidden="true" />,
-        onSelect: () => (n === 1 ? void workspace.closeWorkspace(w.id) : setClosing(w)),
+        onSelect: () => (asks ? setClosing(w) : void workspace.closeWorkspace(w.id)),
       },
     ];
   };
@@ -299,7 +308,7 @@ export function WorkspaceList({ mount, className }: { mount: ListMount; classNam
   useEffect(() => () => gesture.current?.(), []);
   const attention = useAttention(
     (t?.workspaces ?? []).map((w) => {
-      const ids = panesOf(w.root);
+      const ids = t === null ? [] : livePanes(w, t.live);
       return view.tabs.filter((x) => ids.includes(x.id));
     }),
   );
@@ -360,10 +369,10 @@ export function WorkspaceList({ mount, className }: { mount: ListMount; classNam
       >
         {t.workspaces.map((w, i) => {
           const label = workspaceLabel(w, tabs);
-          const current = onView && w.id === t.current.id;
+          const current = onView && w.id === t.current?.id;
           const count = panesOf(w.root).length;
           const needs = attention[i] === true;
-          const suspended = hasSuspended(w, tabs);
+          const suspended = hasSuspended(w, tabs, t.live);
           const name = `${label}, workspace ${i + 1} of ${n}, ${count === 1 ? '1 pane' : `${count} panes`}${suspended ? `, ${SUSPENDED_TEXT.title}` : ''}${needs ? NEEDS_YOU : ''}`;
           const target = drop === w.id;
           const dragged = reorder?.id === w.id;

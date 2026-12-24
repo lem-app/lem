@@ -11,7 +11,7 @@ import type { LockView, PasskeyView, Passkeys } from '@/lock/keeper';
 import { fakeLock, type FakeLock } from '@/test-lock';
 import { ALPHA, armedPage, at, BETA, button, count, flush, known, press } from '@/test-lock-screens';
 import { list, renderSignedIn } from '@/test-utils';
-import { takePress, type PressedFor } from '@/session/trust-press';
+import { takeTrip, type PressedFor } from '@/session/step-up';
 import { LockSection } from './LockSection';
 
 const QUESTION = 'Is this your own device?';
@@ -90,9 +90,9 @@ function leftFor() {
   const url = new URL(to.mock.calls[0]?.[0] ?? '', location.origin);
   expect(url.pathname).toBe('/auth/step-up');
   const back = url.searchParams.get('return_to') ?? '';
-  expect(back).toMatch(/^\/settings\?trust=[0-9a-f-]{36}$/);
+  expect(back).toMatch(/^\/settings\/security\?back=[0-9a-f-]{36}$/);
   history.replaceState(null, '', back);
-  return takePress(sessionStorage);
+  return takeTrip(sessionStorage);
 }
 const tap = async (name: string) => {
   await act(async () => fireEvent.click(button(name)));
@@ -127,7 +127,7 @@ describe('turning Lock on', () => {
     const { trustBrowser } = await visit(lock);
     await tap('Turn on Lock');
     await press(MINE);
-    expect(leftFor()).toMatchObject({ session: 'sd_1', path: '/settings', what: 'lock-on' });
+    expect(leftFor()).toMatchObject({ trust: 'sd_1', path: '/settings/lock', what: 'lock-on' });
     expect(asks()).toBe(true);
     expect(trustBrowser).not.toHaveBeenCalled();
     expect(did(lock)).toEqual([]);
@@ -250,7 +250,7 @@ describe('adding a passkey', () => {
     await visit(on());
     await tap('Add passkey');
     await press(MINE);
-    expect(leftFor()).toMatchObject({ path: '/settings', what: 'add-passkey' });
+    expect(leftFor()).toMatchObject({ path: '/settings/lock', what: 'add-passkey' });
     cleanup();
     const lock = on();
     lock.show({ trusted: true });

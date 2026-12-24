@@ -16,9 +16,11 @@ import type { InventoryItem, MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
 import { Input } from '@/components/ui/card';
 import { Dialog, DialogBody, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { useSettingsPages } from '@/components/settings/use-pages';
 import { STATE_ICON, STATE_WORD } from '@/components/workspace/TabSignals';
 import { useInventory } from '@/lib/inventory';
 import { machinePath, navigate } from '@/lib/router';
+import { settingsPath } from '@/lib/settings-pages';
 import { cn } from '@/lib/utils';
 import { canOpen, openInWorkspace } from '@/lib/open-resource';
 import { machineUp, resourceStatus } from '@/lib/resource-status';
@@ -50,9 +52,8 @@ const PAGES: { label: string; path: string; icon: Icon }[] = [
   { label: 'Home', path: '/', icon: HouseIcon },
   { label: 'Apps', path: '/apps', icon: AppWindowIcon },
   { label: 'Terminals', path: '/terminals', icon: TerminalWindowIcon },
-  { label: 'Workspace', path: '/workspace', icon: LayoutIcon },
+  { label: 'Workspaces', path: '/workspace', icon: LayoutIcon },
   { label: 'Machines', path: '/machines', icon: HardDrivesIcon },
-  { label: 'Settings & security', path: '/settings', icon: GearSixIcon },
 ];
 
 const GROUPS: Entry['group'][] = ['Sessions', 'Terminals', 'Apps', 'Machines', 'Pages'];
@@ -74,6 +75,7 @@ function useEntries(hold: boolean): {
   const view = useSessions();
   const sessions = useSteadyOrder(view?.sessions ?? NO_SESSIONS, hold);
   const on = view !== null;
+  const { pages } = useSettingsPages();
   return useMemo(() => {
     const out: Entry[] = [];
     for (const session of sessions) {
@@ -141,8 +143,19 @@ function useEntries(hold: boolean): {
           target: { kind: 'page', path: p.path },
         }),
       );
+    for (const p of pages)
+      out.push(
+        entry({
+          key: `p${settingsPath(p.id)}`,
+          group: 'Pages',
+          icon: GearSixIcon,
+          label: p.name,
+          detail: 'Settings',
+          target: { kind: 'page', path: settingsPath(p.id) },
+        }),
+      );
     return { entries: out, loading: inv.loading, machines: machines.length, sessions: on };
-  }, [inv, sessions, on]);
+  }, [inv, sessions, on, pages]);
 }
 
 export function matches(e: Pick<Entry, 'text'>, query: string): boolean {

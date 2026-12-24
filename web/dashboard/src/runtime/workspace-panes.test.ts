@@ -379,6 +379,30 @@ describe('one terminal opened on two pages before either read the other', () => 
 });
 
 describe('the current workspace', () => {
+  it('is the one this browser showed last, at the next load', () => {
+    const page = () =>
+      new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1', localStorage);
+    const before = page();
+    before.adoptLayout(layoutOf(L(1), L(2)));
+    before.switchTo(wid(1));
+    const after = page();
+    after.adoptLayout(layoutOf(L(1), L(2)));
+    expect(after.currentWorkspace).toBe(wid(1));
+    localStorage.clear();
+  });
+
+  it('with none, an app opened makes one and it is current; the app closed, there is none', async () => {
+    const ws = workspaces();
+    ws.adoptLayout({ workspaces: [], panes: [] });
+    const id = await ws.openShared(share(), { label: 'grafana', machine: 'nas', owner: 'Alice' });
+    expect(ws.toLayout().workspaces.map((w) => [w.id, w.root])).toEqual([[ws.currentWorkspace, leaf(id)]]);
+    expect(ws.shownPanes()).toEqual([id]);
+    ws.closeLeaf(id);
+    expect(ws.snapshot).toMatchObject({ tabs: [], tiles: { workspaces: [], current: null } });
+    expect(ws.currentWorkspace).toBe('');
+    expect(ws.shownPanes()).toEqual([]);
+  });
+
   it('another device’s document never switches it: the current one kept by ID wherever it moved', () => {
     const ws = workspaces();
     ws.adoptLayout(layoutOf(L(1), L(2)));
