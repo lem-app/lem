@@ -19,8 +19,6 @@ export interface SharingSnapshot {
   shared: Loaded<ShareItem[]>;
   sharedMore: number;
   seenAt: number;
-  // The owner's list was not read at its latest poll: what is kept of it may be out of date.
-  ownedFailed: boolean;
 }
 
 export type SharingEvent =
@@ -66,7 +64,6 @@ const OFF: SharingSnapshot = {
   shared: { state: 'ok', value: [] },
   sharedMore: 0,
   seenAt: 0,
-  ownedFailed: false,
 };
 
 function moreInvitations(r: SharedListResponse): number {
@@ -115,7 +112,6 @@ export class SharingStore {
           shared: { state: 'loading' },
           sharedMore: 0,
           seenAt,
-          ownedFailed: false,
         }
       : OFF;
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.onVisible);
@@ -181,9 +177,7 @@ export class SharingStore {
           this.set({
             state: 'on',
             [kind]: { state: 'ok', value: shares },
-            ...(kind === 'shared'
-              ? { sharedMore: moreInvitations(r as SharedListResponse) }
-              : { ownedFailed: false }),
+            ...(kind === 'shared' ? { sharedMore: moreInvitations(r as SharedListResponse) } : {}),
           });
           if (before.state === 'ok')
             for (const ev of sharingEvents(kind, before.value, shares))
@@ -200,7 +194,6 @@ export class SharingStore {
           }
           if (this.snap[kind].state !== 'ok')
             this.set({ [kind]: { state: 'error', message: e instanceof Error ? e.message : 'Failed.' } });
-          if (kind === 'owned' && !this.snap.ownedFailed) this.set({ ownedFailed: true });
           return e;
         },
       )

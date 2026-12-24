@@ -236,9 +236,6 @@ function textInto(box, text, keep) {
 // terminal beside it stands still meanwhile.
 const WORD_NODES = 12000;
 
-// Over a user's message this page did not send, while someone else may type here: it may be
-// theirs. Who wrote it is not known, so it says only what this page knows.
-const NOT_MINE = 'Not sent from this page';
 // This page's sends still looked for: a few at most, the oldest let go first.
 const SENDING_MAX = 8;
 
@@ -336,19 +333,13 @@ export class AgentView {
         this.stepSaid = '';
         this.ticking = 0;
         this.placing = 0;
-        // A message carries where it was written, not by whom: a guest who may type writes from a
-        // Lem page and in the terminal as the owner does. So while someone else may type here,
-        // only the words this page sent (sending, until the session's copy comes back; the ids of
-        // those copies in mine) go unmarked; every other, and this page's own after a reload, says
-        // it was not sent from this page.
+        // The words this page sent, until the session's copy comes back, and the ids of those
+        // copies: they are not new to the user, and go with the files they were sent with.
         this.sending = [];
         this.mine = new Set();
         // The files this page sent with a message of mine, by the message's id: shown as files, a
         // picture as itself. A page that did not send them knows only what the words say.
         this.attached = new Map();
-        // Whether someone else may type here. Until the dashboard says so, every user message is
-        // this user's own, as it is in a terminal nobody else types in, and carries no mark.
-        this.others = false;
         this.restTimer = 0;
         this.layout = null;
         this.onScreen = true;
@@ -1004,13 +995,6 @@ export class AgentView {
         this.unshown = false;
         const since = running.size === 1 ? Date.now() : null;
         for (const id of running) if (this.began.has(id)) this.began.get(id).since = since;
-    }
-
-    othersType(on) {
-        if (on === this.others) return;
-        this.others = on;
-        for (const unit of this.at.values()) if (unit.kind === 'message') this.touch(unit);
-        this.soon();
     }
 
     // Takes one of this page's sent words off the list: the record of it, undefined when not there.
@@ -1800,14 +1784,8 @@ export class AgentView {
         unit.el.dataset.role = item.role;
         if (unit.form === null) {
             const body = make('div');
-            const who = user ? make('div', 'lem-agent-who') : null;
-            unit.el.append(...(who === null ? [] : [who]), body, this.copyButton(() => unit.form.text));
-            unit.form = { body, who };
-        }
-        if (unit.form.who !== null) {
-            const theirs = this.others && !this.mine.has(item.id);
-            unit.form.who.hidden = !theirs;
-            unit.form.who.textContent = theirs ? NOT_MINE : '';
+            unit.el.append(body, this.copyButton(() => unit.form.text));
+            unit.form = { body };
         }
         unit.el.classList.toggle('lem-agent-empty', this.empty(unit));
         // The user's own words are as typed, never read as Markdown; the files that end them are

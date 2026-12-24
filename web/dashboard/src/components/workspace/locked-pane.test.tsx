@@ -18,7 +18,6 @@ import { PaneState } from './Panes';
 // What a program can put over its terminal, as marks: each has tests of its own.
 vi.mock('./CopyAsk', () => ({ CopyAsk: () => <i data-testid="over-frame">copy</i> }));
 vi.mock('./LinkAsk', () => ({ LinkAsk: () => <i data-testid="over-frame">link</i> }));
-vi.mock('./AgentOthers', () => ({ AgentOthers: () => <i data-testid="over-frame">agents</i> }));
 vi.mock('@/runtime/connection', async () => ({
   ResourceConnection: (await import('@/test-fake-conn')).FakeConn,
 }));
@@ -69,7 +68,7 @@ it('a pane in full screen warns too of a pass about to end', async () => {
 describe('A pane that Lock kept from connecting', () => {
   it('has the card, with its frame put away and nothing of it to press', async () => {
     const { tabs, lock } = await setup('locked');
-    expect(screen.getAllByTestId('over-frame').map((e) => e.textContent)).toEqual(['copy', 'link', 'agents']);
+    expect(screen.getAllByTestId('over-frame').map((e) => e.textContent)).toEqual(['copy', 'link']);
     stop(tabs[0], 'unlock');
     expect(screen.getByTestId('unlock-card')).toBeTruthy();
     expect(screen.queryAllByTestId('over-frame')).toEqual([]);

@@ -426,28 +426,6 @@ test('sessions_ask: a terminal shown in a tab of its own does not take it from t
     }
 });
 
-test('agent_others: a terminal takes a boolean after init, from its origin only; any other value is refused', async () => {
-    for (const kind of ['terminal', 'app']) {
-        const got = [];
-        const s = setup({ kind, host: byId(kind === 'app' ? 'base-app' : 'terminal').host, hooks: { onAgentOthers: (on) => got.push(on) } });
-        s.send({ v: 1, t: 'agent_others', on: true });
-        await settle();
-        s.send(initFor(kind === 'app' ? 'base-app' : 'terminal', kind));
-        await settle();
-        s.send({ v: 1, t: 'agent_others', on: true }, { origin: 'https://evil.test' });
-        s.send({ v: 1, t: 'agent_others', on: true }, { source: { postMessage() {} } });
-        for (const on of ['true', 1, null, {}]) s.send({ v: 1, t: 'agent_others', on });
-        s.send({ v: 1, t: 'agent_others' });
-        s.send({ v: 1, t: 'agent_others', on: true, who: 'u_1' });
-        await settle();
-        assert.deepEqual(got, [], 'before init, another origin, another source, or not a boolean');
-        s.send({ v: 1, t: 'agent_others', on: true });
-        s.send({ v: 1, t: 'agent_others', on: false });
-        await settle();
-        assert.deepEqual(got, kind === 'terminal' ? [true, false] : []);
-    }
-});
-
 test('agent_bar, agent_layout: a terminal takes them after init, from its origin only; an app never', async () => {
     for (const kind of ['terminal', 'app']) {
         const got = [];
