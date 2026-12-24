@@ -14,6 +14,7 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
+  useState,
   type ComponentProps,
   type CSSProperties,
   type ReactNode,
@@ -111,13 +112,14 @@ export function Dialog({
   const description = useId();
   // A press that starts inside and ends on the backdrop (selecting text) is not a backdrop click.
   const downOnBackdrop = useRef(false);
+  const [browserCloses, setBrowserCloses] = useState(0);
 
   useLayoutEffect(() => {
     const el = ref.current;
     if (el === null) return;
     if (open) show(el);
     else hide(el);
-  }, [open]);
+  }, [open, browserCloses]);
   const keyboard = useKeyboardViewport();
   const kb = open ? keyboard : null;
   const up = kb !== null;
@@ -171,7 +173,10 @@ export function Dialog({
       }}
       onClose={() => {
         // Closed by the browser itself (Escape pressed twice).
-        if (open) onOpenChange(false);
+        if (!open) return;
+        onOpenChange(false);
+        // A caller that keeps it open has it shown again.
+        setBrowserCloses((n) => n + 1);
       }}
       onPointerDown={(e) => {
         downOnBackdrop.current = e.target === e.currentTarget;
