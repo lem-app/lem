@@ -344,6 +344,23 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
       ]);
     });
 
+    it('a document that was offered nothing is no reason to hold back the next', () => {
+      const f = frame('terminal', true);
+      f.host.post(INIT);
+      f.host.post(OFFER);
+      f.host.reload();
+      f.host.post(INIT);
+      f.host.startAgent('opencode', 'start', 'hello');
+      f.host.reload();
+      const w = f.host.el.contentWindow;
+      if (w === null) throw new Error('no frame window');
+      const post = vi.spyOn(w, 'postMessage');
+      f.host.post(INIT);
+      expect(post.mock.calls.map(([m]) => m as FrameOut).filter((m) => m.t === 'agent_start')).toEqual([
+        { ...START, do: 'start', agent: 'opencode', text: 'hello' },
+      ]);
+    });
+
     it('dismissed meanwhile, nothing is told', () => {
       const { host, starts, begin, said } = begun();
       said('done');
