@@ -150,11 +150,11 @@ echo more >>"$GQ/docs/a.md"
 gq add -A && gq commit -q -m 'second entry: a doc'
 GQ_HEAD="$(/usr/bin/git -C "$GQ" rev-parse HEAD)"
 # Not committed: the plan's own script, beside the history it reads.
-cp scripts/ci-paths.sh scripts/rollup.sh "$GQ/scripts/"
+cp scripts/ci-paths.sh "$GQ/scripts/"
 awk '/^        id: paths$/ {p = 1} p && /^        run: \|$/ {r = 1; next} r && /^$/ {exit} r {sub(/^          /, ""); print}' "$GY" >/tmp/gq-step.sh
 plan_step() { # EVENT FULL_LABEL QUEUE_BASE_REF QUEUE_HEAD: the true keys, sorted; fails as the step fails
   local o
-  o="$(cd "$GQ" && : >/tmp/gq-out && EVENT="$1" FULL_LABEL="$2" HEAD_BRANCH=x QUEUE_BASE_REF="$3" QUEUE_HEAD="$4" GITHUB_OUTPUT=/tmp/gq-out \
+  o="$(cd "$GQ" && : >/tmp/gq-out && EVENT="$1" FULL_LABEL="$2" QUEUE_BASE_REF="$3" QUEUE_HEAD="$4" GITHUB_OUTPUT=/tmp/gq-out \
     PATH=/usr/bin:/bin bash /tmp/gq-step.sh >/dev/null 2>&1 && sed -n 's/=true$//p' /tmp/gq-out | sort | tr '\n' ' ')" || return 1
   printf '%s' "$o"
 }
@@ -167,8 +167,8 @@ check "gate.yml plan step: pull request: the fast tier on its last commit (a doc
 gq checkout -q "$GQ_FIRST"
 q_first() { local p; p="$(plan_step merge_group false refs/heads/main "$GQ_FIRST")" && [[ " $p " == *" go_full "* ]]; }
 check "gate.yml plan step: the queue's first entry plans its engine suites" q_first
-pr_engine() { local p; p="$(plan_step pull_request false '' '')" && [[ " $p " == *" go "* && " $p " != *" go_full "* && " $p " != *" installer "* ]]; }
-check "gate.yml plan step: a pull request's engine change: go, no full-tier suite" pr_engine
+pr_engine() { local p; p="$(plan_step pull_request false '' '')" && [[ " $p " == *" go "* && " $p " == *" e2e "* && " $p " != *" go_full "* && " $p " != *" installer "* ]]; }
+check "gate.yml plan step: a pull request's engine change: go and the browsers, no full-tier suite" pr_engine
 pr_label() { local p; p="$(plan_step pull_request true '' '')" && [[ " $p " == *" go_full "* && " $p " == *" macos_installer "* && " $p " == *" full "* ]]; }
 check "gate.yml plan step: the full-ci label: the full tier, everything" pr_label
 gq checkout -q "$GQ_HEAD"
@@ -176,7 +176,7 @@ check "gate.yml plan step: workflow_dispatch: everything" bash -c '[[ " $1 " == 
 # The plan's tier, which the e2e call and the Go job read: fast only for a
 # pull request without the full-ci label.
 step_tier() { plan_step "$@" >/dev/null && sed -n 's/^tier=//p' /tmp/gq-out; }
-check "gate.yml plan step: a pull request whose head cannot be told from a batch's: fast" test "$(step_tier pull_request false '' '')" = fast
+check "gate.yml plan step: a pull request's tier is fast" test "$(step_tier pull_request false '' '')" = fast
 check "gate.yml plan step: the queue's tier is queue" test "$(step_tier merge_group false refs/heads/main "$GQ_HEAD")" = queue
 check "gate.yml plan step: the full-ci label's tier is queue" test "$(step_tier pull_request true '' '')" = queue
 check "gate.yml plan step: workflow_dispatch's tier is queue" test "$(step_tier workflow_dispatch false '' '')" = queue
@@ -289,18 +289,18 @@ sed 's/^      all_engines: .*/      all_engines: false/' "$GY" >"$GP/engines.yml
 check "gate.yml guard: the engines never asked for fails" not gate_e2e_engines "$GP/engines.yml"
 
 # gate.yml's Go job: no harness step (the harness job runs beside it), the
-# darwin cross-build skipped on a pull request only, batch or not; go.yml's job, the
+# darwin cross-build skipped on a pull request only; go.yml's job, the
 # queue's for the engine, keeps both.
 gate_go_job() { awk '/^  go:$/ {p = 1; print; next} p && /^  [^ ]/ {exit} p' "$1"; }
 go_job_ok() {
   local j
   j="$(gate_go_job "$1")"
   [ -n "$j" ] && ! grep -q 'harness-test.sh' <<<"$j" &&
-    grep -qxF "          LEM_GO_TEST_DARWIN: \${{ (needs.plan.outputs.tier == 'fast' || needs.plan.outputs.tier == 'push') && '0' || '1' }}" <<<"$j" &&
+    grep -qxF "          LEM_GO_TEST_DARWIN: \${{ needs.plan.outputs.tier == 'fast' && '0' || '1' }}" <<<"$j" &&
     grep -qxF "    if: needs.plan.outputs.harness == 'true'" "$1"
 }
 check "gate.yml: the go job has no harness step, and skips darwin on a pull request only" go_job_ok "$GY"
-sed "s/(needs.plan.outputs.tier == 'fast' || needs.plan.outputs.tier == 'push') \&\& '0' || '1'/'0'/" "$GY" >"$GP/darwin.yml"
+sed "s/needs.plan.outputs.tier == 'fast' \&\& '0' || '1'/'0'/" "$GY" >"$GP/darwin.yml"
 check "gate.yml guard: darwin skipped in the queue too fails" not go_job_ok "$GP/darwin.yml"
 sed '/^          LEM_GO_TEST_DARWIN:/a\      - run: ./scripts/harness-test.sh' "$GY" >"$GP/go_harness.yml"
 check "gate.yml guard: the harness step back in the go job fails" not go_job_ok "$GP/go_harness.yml"

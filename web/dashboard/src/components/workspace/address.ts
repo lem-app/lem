@@ -7,7 +7,7 @@
 
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { useLem } from '@/app-context';
-import { parseRoute, setAddress, workspacePath, type Route } from '@/lib/router';
+import { parseRoute, setAddress, workspacePath, WORKSPACES_PATH, type Route } from '@/lib/router';
 
 /** False while the address names a workspace that is not here, or not read yet. */
 export function useWorkspaceAddress(route: Route): boolean {
@@ -32,10 +32,10 @@ export function useWorkspaceAddress(route: Route): boolean {
     }
     const now = workspace.snapshot.tiles;
     if (now === null) return;
-    const want = workspacePath(now.current.id, now.selected);
+    const want = now.current === null ? WORKSPACES_PATH : workspacePath(now.current.id, now.selected);
     if (want !== path) {
       // A workspace that is gone leaves no entry behind: Back to it would only go Home.
-      const left = r.id !== undefined && r.id !== now.current.id && workspace.workspaceIds.includes(r.id);
+      const left = r.id !== undefined && r.id !== now.current?.id && workspace.workspaceIds.includes(r.id);
       inStep.current = want;
       setAddress(want, left ? 'push' : 'replace');
     }

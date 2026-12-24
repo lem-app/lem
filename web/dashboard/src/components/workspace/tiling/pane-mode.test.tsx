@@ -6,7 +6,7 @@ import { useRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FocusGuard, markGiven } from '@/runtime/focus-guard';
 import { FOCUS_OUT_MAX } from '@/runtime/pane-mode';
-import type { Tab, Tiles, Workspaces } from '@/runtime/workspace';
+import type { OpenTiles, Tab, Workspaces } from '@/runtime/workspace';
 import type { PaneActions } from '../PaneHeader';
 import { usePaneMode } from './pane-mode';
 
@@ -23,7 +23,7 @@ const tiles = {
   index: 0,
   selected: 'p',
   zoom: null,
-} as unknown as Tiles;
+} as unknown as OpenTiles;
 
 const workspace = {
   shownPanes: () => ['p'],

@@ -45,7 +45,7 @@ files and services, which on your machine are the real ones. The head of each sc
 
 - `scripts/gate.sh --quick` is the inner loop. `--dry-run` says what the change has to pass
   and names the files an independent review reads first.
-- `scripts/queue.sh` lands a pull request, or names the `scripts/rollup.sh` command that will.
+- `scripts/queue.sh N@COMMIT` lands a pull request, at the commit its review read.
 - Each agent has a worktree and a scratch folder of its own. `scripts/e2e-clean.sh --mine --yes`
   in the worktree before it goes.
 
