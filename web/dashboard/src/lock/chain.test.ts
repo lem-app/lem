@@ -33,7 +33,6 @@ interface Case {
 
 interface VouchCase {
   id: string;
-  do: 'endorsement' | 'tab';
   state: string;
   now: number;
   pass: string;
@@ -284,10 +283,9 @@ const connection = (c: VouchCase) => ({
 });
 
 describe('vouching', () => {
-  const tabs = corpus.vouches.filter((c) => c.do === 'tab');
-  const tab = named(tabs, 'tab-valid');
+  const tab = named(corpus.vouches, 'tab-valid');
 
-  it.each(tabs.map((c) => [c.id, c] as const))('%s: the messages', async (_, c) => {
+  it.each(corpus.vouches.map((c) => [c.id, c] as const))('%s: the messages', async (_, c) => {
     const [d, pass] = [delegation(c), bytes(c.pass)];
     if (c.want === 'binding') {
       expect(await refusal(() => tabMessage(d, pass, connection(c)))).toBe('binding');

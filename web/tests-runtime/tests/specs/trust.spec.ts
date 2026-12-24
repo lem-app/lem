@@ -30,7 +30,7 @@ const isShort = async (page: Page) => 'short_session' in ((await (await page.req
 
 test('the question comes before a deep link, by keyboard, and Trust signs in again and goes on to it', async ({ page, context }) => {
   await shortFor(context);
-  await signInByHand(page, '/settings');
+  await signInByHand(page, '/settings/security');
   await expect(card(page)).toBeVisible();
   await expect(page.getByRole('main')).toHaveCount(0);
   expect(await page.evaluate(() => document.activeElement === document.body), 'a button was focused in advance').toBe(true);
@@ -38,7 +38,7 @@ test('the question comes before a deep link, by keyboard, and Trust signs in aga
   await answer(page, 'Trust').focus();
   await Promise.all([page.waitForRequest(/\/auth\/step-up/), page.keyboard.press('Enter')]);
   await expect(page.getByText('You trust this browser.')).toBeVisible();
-  expect(page.url()).toBe(`${D}/settings`);
+  expect(page.url()).toBe(`${D}/settings/security`);
   await expect(card(page)).toHaveCount(0);
   expect(await isShort(page)).toBe(false);
 });
@@ -49,7 +49,7 @@ for (const [how, back] of [
 ] as const) {
   test(`the sign-in for Trust given up ${how}: nothing is trusted, whatever the person signs in for next`, async ({ page, context }) => {
     await shortFor(context);
-    await signInByHand(page, '/settings');
+    await signInByHand(page, '/settings/security');
     await expect(card(page)).toBeVisible();
     await page.route('**/auth/step-up*', (r) => r.fulfill({ contentType: 'text/html', body: '<h1>Provider</h1>' }));
     await answer(page, 'Trust').click();
@@ -58,7 +58,7 @@ for (const [how, back] of [
     await back(page);
     await expect(card(page)).toBeVisible();
     await expect(card(page).getByRole('alert')).toHaveCount(0);
-    await page.goto(`${D}/auth/step-up?return_to=%2Fsettings`);
+    await page.goto(`${D}/auth/step-up?return_to=%2Fsettings%2Fsecurity`);
     await expect(card(page)).toBeVisible();
     expect(await isShort(page)).toBe(true);
     await answer(page, 'Trust').click();
@@ -100,7 +100,7 @@ test('Not now is the last word until the person signs in again', async ({ page, 
   await inside(page);
   await expect(card(page)).toHaveCount(0);
   expect((await trustByHand(page)).status()).toBe(401);
-  await page.goto(`${D}/settings`);
+  await page.goto(`${D}/settings/security`);
   await Promise.all([page.waitForRequest(/\/auth\/step-up/), page.getByRole('button', { name: 'Trust this browser' }).click()]);
   await expect(page.getByText('You trust this browser.')).toBeVisible();
 });
@@ -126,7 +126,7 @@ test('a sign-in to confirm something else does not ask', async ({ page, context 
   await signInByHand(page);
   await answer(page, 'Not now').click();
   await inside(page);
-  await page.goto(`${D}/auth/step-up?return_to=%2Fsettings`);
+  await page.goto(`${D}/auth/step-up?return_to=%2Fsettings%2Fsecurity`);
   await expect(page.getByRole('button', { name: 'Trust this browser' })).toBeVisible();
   await expect(card(page)).toHaveCount(0);
 });
@@ -289,7 +289,7 @@ test('the server ends the session under an open terminal: the signed-out page, a
 test('a session that ended with no page open is cleared at the next visit', async ({ page, context }) => {
   await shortFor(context);
   await signIn(page);
-  await page.goto(`${D}/settings`);
+  await page.goto(`${D}/settings/security`);
   await page.evaluate(() => localStorage.setItem('lem.look.v1', '{}'));
   await page.close();
   await context.clearCookies({ name: '__Host-lem_session' });
@@ -303,7 +303,7 @@ test('no notifications are offered where the browser is not trusted', async ({ p
   await shortFor(context);
   await signIn(page);
   await setHooks(page, ['agent-view']);
-  await page.goto(`${D}/settings`);
+  await page.goto(`${D}/settings/notifications`);
   await expect(page.getByText('Only in a browser you trust.')).toBeVisible();
   await expect(page.getByRole('switch', { name: /notifications/i })).toHaveCount(0);
 });

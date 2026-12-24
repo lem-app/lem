@@ -183,7 +183,7 @@ const (
 var (
 	toSignIn   = Action{"Back to sign in", "/"}
 	toLem      = Action{"Back to Lem", "/"}
-	toSettings = Action{"Back to Settings", "/settings"}
+	toSettings = Action{"Back to Settings", "/settings/account"}
 )
 
 func retry(slug string) Action {

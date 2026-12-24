@@ -2,12 +2,13 @@
 // Copyright (c) 2025 Lem
 
 import { stepUpUrl } from '@/api/client';
+import { settingsPath } from '@/lib/settings-pages';
 import { leavePage } from '@/lib/sharing';
 
 const KEY = 'lem.step-up.v1';
 const PARAM = 'back';
 // The control plane goes back to no address with a query on Home, nor to one with a % in it.
-const BACK = '/settings';
+const BACK = settingsPath('security');
 
 export interface Trip {
   nonce: string;

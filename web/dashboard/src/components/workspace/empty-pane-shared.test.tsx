@@ -60,7 +60,11 @@ describe('a blank pane', () => {
     const open = within(section).getByRole('button', { name: /build/ });
     expect(open.textContent).toContain("Ada's laptop");
     fireEvent.click(open);
-    expect(workspace.openShared).toHaveBeenCalledWith(active, expect.objectContaining({ label: 'build' }));
+    expect(workspace.openShared).toHaveBeenCalledWith(
+      active,
+      expect.objectContaining({ label: 'build' }),
+      true,
+    );
   });
 
   it("without the machine's name, says whose it is, and the pane takes that", async () => {
@@ -77,6 +81,7 @@ describe('a blank pane', () => {
     expect(workspace.openShared).toHaveBeenCalledWith(
       s,
       expect.objectContaining({ machine: "James's machine" }),
+      true,
     );
   });
 

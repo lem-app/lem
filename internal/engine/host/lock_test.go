@@ -588,6 +588,7 @@ func TestLockHalfWrittenIsLogged(t *testing.T) {
 	if _, res := r.operate(o, r.opProof(r.browser, o)); res.Sealed == "" || res.Lock != "" {
 		t.Fatalf("lock.start: %+v", res)
 	}
+	r.newsTold()
 	if want := "turned on with passkey " + r.passkey.Entry().Name(); !strings.Contains(logs.String(), want) {
 		t.Errorf("not in the log: %s", want)
 	}

@@ -750,7 +750,7 @@ function revoke(s) {
     for (const [machine, h] of Object.entries(hosts)) {
         h.send(JSON.stringify({ v: 1, type: 'policy.revoke', id: ulid(), epoch: 0, permit_ids: ids.filter((j) => [...conns.values()].some((c) => c.jti === j && c.machine === machine)) }));
     }
-    for (const ws of s.sockets) ws.close();
+    for (const ws of s.sockets) ws.close(4001, 'signed out');
 }
 
 function toBrowser(ws, msg) {

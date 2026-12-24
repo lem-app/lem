@@ -197,7 +197,7 @@ test.describe('the keyboard, on a phone', () => {
     });
   }
 
-  test('a key typed while the keyboard still moves reaches the machine once, before the new size', async ({ page }) => {
+  test('a key typed while the keyboard still moves reaches the machine once, before the new size', { tag: '@security' }, async ({ page }) => {
     const f = await shell(page);
     await safari(page, [0]);
     await page.waitForTimeout(500);
@@ -254,7 +254,7 @@ test.describe('the keyboard, on a tablet', () => {
     isMobile: async ({ browserName }, use) => use(browserName !== 'firefox'),
   });
 
-  test('a pane that loses the keys to the one beside it gives up its key bar at once', async ({ page }) => {
+  test('a pane that loses the keys to the one beside it gives up its key bar at once', { tag: '@security' }, async ({ page }) => {
     await onScreen(page, TABLET);
     await signIn(page, 'u1', '/workspaces');
     await open(page, RES.termA);

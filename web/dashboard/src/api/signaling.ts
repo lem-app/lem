@@ -42,6 +42,7 @@ const REOPEN_AFTER = new Set([1001, 1006, 4000]);
 // at most this many times in a row.
 export const TAB_AUTH_TRIES = 3;
 const CONTRACT = 4002;
+export const SESSION_ENDED = 4001;
 export const USER_MISMATCH = 4003;
 
 export class SignalingSocket implements Signaling {

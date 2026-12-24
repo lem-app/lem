@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { DashboardConfig, Provider } from './lib/config';
@@ -100,7 +100,12 @@ function server({ short = true, endsIn = 12 * HOUR } = {}) {
           s.steppedUp = false;
           return new Response(null, { status: 204 });
         case '/v1/sessions':
-          return json({ provider: 'GitHub', sessions: [] });
+          return json({
+            provider: 'GitHub',
+            sessions: [
+              { session_id: s.id, signed_in_at: 0, current: true, ...(s.short ? { short: true } : {}) },
+            ],
+          });
         case '/v1/machines':
           return json({ machines: [] });
         default:
@@ -128,6 +133,9 @@ const question = () => screen.findByRole('heading', { name: 'Trust this browser?
 const inside = async () =>
   (await screen.findAllByRole('button', { name: /^Account menu/ }))[0] as HTMLElement;
 const asked = () => screen.queryByRole('heading', { name: 'Trust this browser?' }) !== null;
+// This browser's row in Settings. Its buttons stand below the list until that is read.
+const onItsRow = async (name: string) =>
+  within(await screen.findByRole('list', { name: 'Sessions' })).getByRole('button', { name });
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 
 // Trust is pressed, and the page is left for the provider.
@@ -179,7 +187,7 @@ afterEach(() => {
 });
 
 describe('Trust this browser?', () => {
-  it.each(['/', '/settings', '/i', '/add', `/tab/t${'a'.repeat(20)}`])(
+  it.each(['/', '/settings/security', '/i', '/add', `/tab/t${'a'.repeat(20)}`])(
     'comes before %s, and nothing of the account is read or opened until it is answered',
     async (path) => {
       history.replaceState(null, '', path);
@@ -387,7 +395,7 @@ describe('Trust this browser?', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     cleanup();
     // The person signs in again after all, but for something else.
-    comeBack(s, '/settings');
+    comeBack(s, '/settings/security');
     await question();
     cleanup();
     comeBack(s, to);
@@ -433,8 +441,8 @@ describe('Trust this browser?', () => {
 
   it('a sign-out takes a press with it', async () => {
     server();
-    load('/settings');
-    fireEvent.click(await screen.findByRole('button', { name: 'Trust this browser' }));
+    load('/settings/security');
+    fireEvent.click(await onItsRow('Trust this browser'));
     expect(sessionStorage.getItem('lem.step-up.v1')).not.toBeNull();
     await signOutHere();
     expect(Object.keys(sessionStorage)).toEqual([]);
@@ -450,9 +458,9 @@ describe('Trust this browser?', () => {
     press('Not now');
     await inside();
     cleanup();
-    load('/settings');
+    load('/settings/security');
     spoil('/v1/session/untrust', null);
-    fireEvent.click(await screen.findByRole('button', { name: 'Trust this browser' }));
+    fireEvent.click(await onItsRow('Trust this browser'));
     cleanup();
     const untrusts = s.untrusts;
     comeBack(s, new URL(left[0] ?? '', CFG.cpOrigin).searchParams.get('return_to') ?? '');
@@ -476,8 +484,8 @@ describe('Trust this browser?', () => {
 
   it('from Settings: applied on the way back, and the other tabs hear of it', async () => {
     const s = server();
-    load('/settings');
-    fireEvent.click(await screen.findByRole('button', { name: 'Trust this browser' }));
+    load('/settings/security');
+    fireEvent.click(await onItsRow('Trust this browser'));
     const to = new URL(left[0] ?? '', CFG.cpOrigin).searchParams.get('return_to') ?? '';
     cleanup();
     const other = new BroadcastChannel(SESSION_CHANNEL);
@@ -573,15 +581,48 @@ describe('a browser that is not trusted', () => {
     expect(Object.keys(localStorage)).toEqual(['lem.lock-outs.v1']);
   }, 15_000);
 
+  it('ended on a page where nothing asks for anything: it looks by itself', async () => {
+    server({ endsIn: 1500 });
+    render(<App cfg={CFG} />);
+    await inside();
+    const was = globalThis.fetch;
+    vi.stubGlobal('fetch', async (i: RequestInfo | URL, init?: RequestInit) =>
+      String(i).endsWith('/v1/me') ? problem(401, 'unauthenticated') : was(i, init),
+    );
+    await screen.findByText(/^You were signed out at /, {}, { timeout: 5000 });
+  }, 15_000);
+
+  it('Stop trusting while the page is already looking: what it says is of after the press', async () => {
+    server({ short: false });
+    load('/settings/security');
+    const stop = await onItsRow('Stop trusting');
+    const was = globalThis.fetch;
+    let late = () => {};
+    vi.stubGlobal('fetch', async (i: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(i).endsWith('/v1/me')) return was(i, init);
+      vi.stubGlobal('fetch', was);
+      return new Promise((r) => (late = () => r(problem(503, 'unavailable'))));
+    });
+    const other = new BroadcastChannel(SESSION_CHANNEL);
+    other.postMessage('trust');
+    await waitFor(() => expect(globalThis.fetch).toBe(was));
+    fireEvent.click(stop);
+    await screen.findByText(/^You're signed in here until /);
+    late();
+    other.close();
+  });
+
   it('Stop trusting in another tab is followed here, and the page stays up', async () => {
     const s = server({ short: false });
-    history.replaceState(null, '', '/settings');
+    history.replaceState(null, '', '/settings/security');
     render(<App cfg={CFG} />);
     await screen.findByText('You trust this browser.');
+    await screen.findByText('Trusted');
     s.short = true;
     const other = new BroadcastChannel(SESSION_CHANNEL);
     other.postMessage('trust');
     await screen.findByText(/^You're signed in here until /);
+    await waitFor(() => expect(screen.queryByText('Trusted'), 'the sign-ins list').toBeNull());
     other.close();
   });
 });
@@ -670,10 +711,10 @@ describe('push notifications an earlier sign-in turned on', () => {
   it('are ended, and the machines told, as the person stops trusting it', async () => {
     const push = await subscribed();
     server({ short: false });
-    history.replaceState(null, '', '/settings');
+    history.replaceState(null, '', '/settings/security');
     render(<App cfg={CFG} />);
     await waitFor(() => expect(push.given).toHaveLength(1));
-    fireEvent.click(await screen.findByRole('button', { name: 'Stop trusting' }));
+    fireEvent.click(await onItsRow('Stop trusting'));
     await screen.findByText(/^You're signed in here until /);
     await waitFor(() => expect(push.kept()).toBe(false));
     expect(push.ended).toEqual(['https://web.push.apple.com/1']);

@@ -48,7 +48,7 @@ test('a sign-in is short, and the person is asked whether to trust the browser',
   const ctx = await browser.newContext();
   try {
     const page = await ctx.newPage();
-    await page.goto(`${D}/settings`);
+    await page.goto(`${D}/settings/security`);
     await page.getByRole('link', { name: PROVIDERS.idp }).click();
     await page.locator('button[data-sub="alice"]').click();
     await expect(trustQuestion(page)).toBeVisible({ timeout: 20_000 });
@@ -73,15 +73,15 @@ test('a sign-in is short, and the person is asked whether to trust the browser',
     await page.goto(D);
     await expect(trustQuestion(page), 'the sign-in for it was given up').toBeVisible();
     expect(await trust()).toBe(401);
-    await page.goto(`${D}/settings`);
+    await page.goto(`${D}/settings/security`);
     await trustQuestion(page).getByRole('button', { name: 'Trust', exact: true }).click();
     await page.locator('button[data-sub="alice"]').click();
     await expect(page.getByText('You trust this browser.')).toBeVisible();
-    await expect(page).toHaveURL(`${D}/settings`);
+    await expect(page).toHaveURL(`${D}/settings/security`);
     expect((await me(page)).short_session).toBeUndefined();
     expect((await me(page)).session_id, 'trusting made another session').toBe(before.session_id);
     expect((await cookie())?.expires, 'the trusted cookie ends with the browser').toBeGreaterThan(Date.now() / 1000 + 86_400);
-    await openSettings(other);
+    await openSettings(other, 'Security');
     await expect(other.getByText('You trust this browser.')).toBeVisible();
 
     await page.getByRole('button', { name: 'Stop trusting' }).click();
@@ -106,7 +106,7 @@ test('after Not now nobody at that browser can trust it without signing in again
     await expect(accountMenu(page)).toBeVisible();
     await expect(trustQuestion(page)).toHaveCount(0);
 
-    await openSettings(page);
+    await openSettings(page, 'Security');
     await page.getByRole('button', { name: 'Trust this browser' }).click();
     await page.locator('button[data-sub="alice"]').click();
     await expect(page.getByText('You trust this browser.')).toBeVisible();
@@ -188,7 +188,7 @@ test('sign out everywhere: the recent sign-ins, then every session of the user e
   const pa = await alice.newPage();
   await signIn(pa, 'alice');
 
-  await openSettings(p1);
+  await openSettings(p1, 'Security');
   const list = p1.getByRole('list', { name: 'Sessions' });
   // Another spec may have left more of bob's sessions, so the count is not asserted.
   await expect(list.getByRole('listitem').first()).toBeVisible();

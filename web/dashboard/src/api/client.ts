@@ -154,6 +154,7 @@ class PageUser {
 export class HttpApi implements Api {
   private readonly fetch: Fetch;
   private readonly user: PageUser | null;
+  onSignedOut: (() => void) | null = null;
   // What reads the names a machine sealed.
   names: {
     machines(list: readonly MachineSummary[]): void;
@@ -180,14 +181,15 @@ export class HttpApi implements Api {
   }
 
   private headers(path: string, base: Record<string, string>): Record<string, string> {
+    if (this.user?.ended === true) throw new Error('This sign-in has ended.');
     if (path === ME_PATH) return base;
     if (this.user === null) throw new Error(`${path}: the page's user is not known yet`);
-    if (this.user.ended) throw new Error('This sign-in has ended.');
     return { ...base, [USER_HEADER]: this.user.id };
   }
 
   private refused(problem: Problem, retryAfter: number | null = null): ProblemError {
     if (problem.code === 'user_mismatch' && this.user !== null) this.user.foreign();
+    if (problem.code === 'unauthenticated') this.onSignedOut?.();
     return new ProblemError(problem, retryAfter);
   }
 

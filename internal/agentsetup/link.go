@@ -7,10 +7,12 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -28,7 +30,7 @@ type kind struct {
 	own      []string // folders of the home that its installers alone put the program in
 	packages []string // npm's names for it
 	min      string   // the first version that loads the plugin
-	inside   func(io.Reader) string
+	inside   func(io.Reader) (string, error)
 	config   func(home string, env map[string]string) string
 	plugins  string // the folder of config it loads plugins from
 	files    func() map[string][]byte
@@ -44,6 +46,9 @@ type Link struct {
 	ConfigDir string   // the agent's
 	Programs  []string // where its program may be
 	Plugin    map[string][]byte
+
+	reading sync.Mutex
+	seen    map[string]readProgram // by this process, those that told no version among them
 }
 
 type linkRecord struct {
@@ -94,11 +99,22 @@ type readProgram struct {
 // reader tells versions from programs' bytes, or from known where a program is as it was then.
 func (l *Link) reader(known, read map[string]readProgram) func(string) string {
 	return func(path string) string {
+		l.reading.Lock()
+		defer l.reading.Unlock()
 		var st unix.Stat_t
 		if unix.Stat(path, &st) != nil {
 			return ""
 		}
 		now := readProgram{Inode: st.Ino, Size: st.Size, Changed: st.Ctim.Nano()}
+		if was, ok := l.seen[path]; ok {
+			now.Version = was.Version
+			if now == was {
+				if was.Version != "" {
+					read[path] = was
+				}
+				return was.Version
+			}
+		}
 		if was, ok := known[path]; ok && versionRE.MatchString(was.Version) {
 			now.Version = was.Version
 			if now == was {
@@ -111,9 +127,17 @@ func (l *Link) reader(known, read map[string]readProgram) func(string) string {
 			return ""
 		}
 		defer f.Close()
-		if now.Version = l.inside(f); now.Version != "" {
+		if now.Version, err = l.inside(f); err != nil {
+			return ""
+		}
+		if now.Version != "" {
 			read[path] = now
 		}
+		if l.seen == nil {
+			l.seen = map[string]readProgram{}
+		}
+		maps.DeleteFunc(l.seen, func(was string, _ readProgram) bool { return !isProgram(was) })
+		l.seen[path] = now
 		return now.Version
 	}
 }
@@ -319,6 +343,8 @@ func (l *Link) Here() bool {
 	_, err := os.Stat(l.ConfigDir)
 	return l.hasProgram() || err == nil
 }
+
+func (l *Link) Found() bool { return l.hasProgram() }
 
 func (l *Link) hasProgram() bool { return slices.ContainsFunc(l.Programs, isProgram) }
 

@@ -5,7 +5,7 @@
 // device would have left it.
 
 import { expect, type Page } from '@playwright/test';
-import { D, RES, U1, cpState, since, type Res } from './rt.ts';
+import { D, RES, U1, cpState, since, workspace, type Res } from './rt.ts';
 
 export const MACHINE = RES.termA.machine;
 
@@ -73,3 +73,28 @@ export async function asked(of: Res[], from = 0): Promise<number[]> {
   const got = since((await cpState()).connections, from);
   return of.map((t) => got.filter((c) => c.resource === t.id).length);
 }
+
+/** Plays the page hidden and shown, so the dashboard reads the workspace again. */
+const shownAgain = (page: Page) =>
+  page.evaluate(() => {
+    for (const v of ['hidden', 'visible']) {
+      Object.defineProperty(document, 'visibilityState', { value: v, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }
+  });
+
+/** The dashboard reads it again only if its last read was 2 s ago or more. */
+export async function untilShown(page: Page, done: () => Promise<boolean>): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        await shownAgain(page);
+        return done();
+      },
+      { timeout: 20_000, intervals: [2100] },
+    )
+    .toBe(true);
+}
+
+/** An empty pane's list takes no press within the layout's settle. */
+export const layoutSettled = (page: Page) => expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');

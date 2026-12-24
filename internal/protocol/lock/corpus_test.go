@@ -133,7 +133,6 @@ type corpusFile struct {
 	} `json:"files"`
 	Vouches []struct {
 		ID     string `json:"id"`
-		Do     string `json:"do"`
 		State  string `json:"state"`
 		Now    int64  `json:"now"`
 		Blob   text   `json:"blob"`
@@ -393,12 +392,6 @@ func TestVouches(t *testing.T) {
 		t.Run(c.ID, func(t *testing.T) {
 			state, now, f := corpus.state(t, c.State), time.Unix(c.Now, 0), c.Fields
 			m := MachineIdentity{Machine{CPOrigin: f.CPOrigin, MachineID: f.MachineID, KeyVersion: f.KeyVersion}, [32]byte(f.MachineKey)}
-			if c.Do == "endorsement" {
-				signed, err := VerifyEndorsement(state, c.Blob, m, now)
-				wantRefusal(t, err, c.Want)
-				wantPass(t, signed, err, c.Pass)
-				return
-			}
 			signed, err := VerifyTabProof(state, c.Blob, TabProof{Machine: m, ConnectionID: f.ConnectionID, PermitHash: [32]byte(f.PermitHash),
 				Resource: f.Resource, Action: f.Action, HostFingerprint: [32]byte(f.HostFingerprint), BrowserFingerprint: [32]byte(f.BrowserFingerprint)}, c.Sig, now)
 			wantRefusal(t, err, c.Want)

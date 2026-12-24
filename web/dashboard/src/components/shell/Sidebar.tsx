@@ -84,11 +84,11 @@ function RailWorkspaces({ current, count }: { current: boolean; count: number })
       menuLabel="Workspaces"
       items={[
         ...t.workspaces.map((w) => ({
-          label: hasSuspended(w, tabs)
+          label: hasSuspended(w, tabs, t.live)
             ? `${workspaceLabel(w, tabs)} · ${SUSPENDED_TEXT.title}`
             : workspaceLabel(w, tabs),
           icon:
-            current && w.id === t.current.id ? (
+            current && w.id === t.current?.id ? (
               <CheckIcon aria-hidden="true" />
             ) : (
               <span className="size-3.5" />

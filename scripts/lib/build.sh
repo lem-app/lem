@@ -987,6 +987,19 @@ lem_retried_record_ok() {
   fi
 }
 
+# lem_quarantine_record_ok DIR LOG: a quarantined test fails no run, so the
+# record is all that names it (web/tests-runtime/tests/lib/deal.mjs).
+lem_quarantine_record_ok() {
+  local n m
+  n="$(sed -nE 's/^deal: quarantined here: ([0-9]+), .*/\1/p' "$2")"
+  [ -n "$n" ] || return 0
+  m="$(jq length "$1/quarantine.json" 2>/dev/null)" || m=none
+  [ "$m" = "$n" ] || {
+    echo "lem: $n quarantined test(s) ran here, and $1/quarantine.json records $m: what they did would go unseen. Run it again; if it stays so, the runner's results are not copied out" >&2
+    return 1
+  }
+}
+
 # lem_checkout_gone PATH succeeds only on positive evidence that the checkout
 # is gone. Exit 1: it exists; 2: cannot tell.
 lem_checkout_gone() {
@@ -1095,7 +1108,7 @@ lem_builder_is_ours() {
   local name="${1:-$LEM_BUILDER}"
   [ "$(docker buildx inspect "$name" 2>/dev/null | awk '/^Driver:/ {print $2; exit}')" = docker-container ] || return 1
   docker inspect "buildx_buildkit_${name}0" --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null |
-    grep -qx "$LEM_BUILDER_MARK"
+    grep -x "$LEM_BUILDER_MARK" >/dev/null
 }
 
 # Docker Hub refuses some of GitHub's runners outright, which no further attempt
@@ -1114,7 +1127,7 @@ lem_hub_mirror_on() {
 }
 
 lem_hub_mirror_set() {
-  docker info --format '{{json .RegistryConfig.Mirrors}}' 2>/dev/null | grep -qF "//$LEM_HUB_MIRROR_HOST"
+  docker info --format '{{json .RegistryConfig.Mirrors}}' 2>/dev/null | grep -F "//$LEM_HUB_MIRROR_HOST" >/dev/null
 }
 
 # lem_hub_mirror fails no build: without the cache, Docker Hub is still there.

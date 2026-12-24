@@ -64,15 +64,13 @@ async function shots(page: Page, name: string) {
 const card = (page: Page) => page.getByRole('region', { name: 'Trust this browser?' });
 
 async function settings(page: Page, name: string) {
-  await setHooks(page, ['agent-view']);
-  await page.goto(`${D}/settings`);
+  await page.goto(`${D}/settings/security`);
   await expect(page.getByRole('list', { name: 'Sessions' })).toBeVisible();
   await shots(page, `settings-${name}`);
-  for (const [size, vp] of SIZES) {
-    await page.setViewportSize({ width: vp.width, height: 2400 });
-    await page.waitForTimeout(300); // wait-ok: screenshots only
-    await page.screenshot({ path: `${OUT}/trust-settings-${name}-${size}-whole.png` });
-  }
+  await setHooks(page, ['agent-view']);
+  await page.goto(`${D}/settings/notifications`);
+  await expect(page.getByRole('heading', { level: 1, name: 'Notifications' })).toBeVisible();
+  await shots(page, `notifications-${name}`);
 }
 
 test('the question, and a browser that is not trusted', async ({ page }) => {

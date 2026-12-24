@@ -125,7 +125,7 @@ var (
 
 // openCodeInside finds what OpenCode's build writes into the program: its version and then its
 // channel, two constants side by side whose names the build shortens.
-func openCodeInside(r io.Reader) string {
+func openCodeInside(r io.Reader) (string, error) {
 	const before = 64
 	buf := make([]byte, 1<<20)
 	kept := 0
@@ -139,12 +139,15 @@ func openCodeInside(r io.Reader) string {
 			}
 			at += i
 			if m := openCodeBuilt.FindSubmatch(have[max(0, at-before):at]); m != nil {
-				return string(m[1])
+				return string(m[1]), nil
 			}
 			at += len(openCodeChannel)
 		}
+		if err == io.EOF || err == io.ErrUnexpectedEOF {
+			return "", nil
+		}
 		if err != nil {
-			return ""
+			return "", err
 		}
 		kept = copy(buf, have[len(have)-before-len(openCodeChannel):])
 	}

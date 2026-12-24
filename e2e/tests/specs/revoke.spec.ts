@@ -130,7 +130,7 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   await expect(banner, 'the banner does not show the machine added after it was dismissed').toContainText(`Machine ${MACHINES.b} approved`);
   await expect(banner).toContainText(`from ${notice?.network ?? '?'}`);
   await banner.getByRole('button', { name: 'Review' }).click();
-  await expect(page).toHaveURL(`${D}/settings`);
+  await expect(page).toHaveURL(`${D}/settings/security`);
   await expect(page.getByRole('list', { name: 'Machine changes' }).getByRole('listitem').filter({ hasText: `Machine ${MACHINES.b} approved` })).toHaveCount(2);
   await staleCtx.close();
 });

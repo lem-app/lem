@@ -33,7 +33,7 @@ const full = {
 } as unknown as Storage;
 
 describe('a step-up', () => {
-  it.each(['/', '/?share=resume', '/settings?confirm=shr_1', '/machines/m%3A1?add=machine'])(
+  it.each(['/', '/?share=resume', '/settings/sharing?confirm=shr_1', '/machines/m%3A1?add=machine'])(
     'from %s comes back to it, by an address the control plane goes back to, once',
     (path) => {
       const url = left(path);
@@ -41,13 +41,13 @@ describe('a step-up', () => {
       expect(back(url)?.path).toBe(path);
       expect(location.pathname + location.search).toBe(path);
       expect(back(url)).toBeNull();
-      expect(location.pathname + location.search).toBe('/settings');
+      expect(location.pathname + location.search).toBe('/settings/security');
     },
   );
 
   it.each([
     ['somewhere else', '/'],
-    ['where it was, by Back', '/settings'],
+    ['where it was, by Back', '/machines'],
     ['with a word of someone else', '/settings?back=1'],
   ])('is over once the tab loads %s', (_, path) => {
     const url = left();
@@ -82,7 +82,7 @@ describe('a step-up', () => {
     expect(back('/?back=1')).toBeNull();
     expect(sessionStorage.length).toBe(0);
     expect(back(left('//evil.test/'))).toBeNull();
-    expect(location.pathname).toBe('/settings');
+    expect(location.pathname).toBe('/settings/security');
     const url = left();
     forgetTrip(sessionStorage);
     expect(back(url)).toBeNull();

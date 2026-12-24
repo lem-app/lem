@@ -10,6 +10,7 @@ import {
   CornersInIcon,
   MagnifyingGlassIcon,
   PlusIcon,
+  SquaresFourIcon,
   TerminalWindowIcon,
   UsersThreeIcon,
   XIcon,
@@ -44,7 +45,7 @@ import { cn } from '@/lib/utils';
 import { leaves } from '@/runtime/layout/model';
 import { keyOf, type Side } from '@/runtime/layout/ops';
 import { useSessions } from '@/runtime/sessions';
-import { WorkspaceFull, type Tab, type Tiles } from '@/runtime/workspace';
+import { drawnTab, WorkspaceFull, type OpenTiles, type Tab } from '@/runtime/workspace';
 import {
   AGENT_BOTH_MIN,
   AGENT_ICON,
@@ -71,7 +72,7 @@ import {
 } from './conn';
 import { useOwnTab, usePaneMenu, type BesideAction } from './Panes';
 import { useNeedsYou, usePhoneItems } from './phone-row';
-import { emptyText, useOpenIds, useResourceGroups } from './ResourceList';
+import { emptyText, useOpenPanes, useResourceGroups, type OpenPane } from './ResourceList';
 import {
   AttentionDot,
   NEEDS_YOU,
@@ -83,6 +84,7 @@ import {
 } from './TabSignals';
 import { captureMarks, startsGesture } from './tiling/drag';
 import { useUnseenPress } from './tiling/unseen-press';
+import { useGoTo, workspaceLabel } from './WorkspaceList';
 
 export type PaneTone = 'active' | 'dim' | 'plain' | 'selected';
 
@@ -653,7 +655,7 @@ export function PaneHeader({
         )}
       >
         {keyed && <span className="sr-only">Has the keyboard.</span>}
-        {narrow && <Back except={tab?.id ?? null} />}
+        {narrow && <Back except={tab === null || tab.liveIn !== undefined ? null : tab.id} />}
         {tab !== null ? (
           <TabWords
             tab={tab}
@@ -759,7 +761,7 @@ export function PaneHeader({
 function useOpenHere(): (machine: MachineSummary, item: InventoryItem) => void {
   const { workspace } = useLem();
   return (machine, item) => {
-    workspace.open(machine.machine_id, machine.alias, item).catch((e: unknown) => {
+    workspace.openHere(machine.machine_id, machine.alias, item).catch((e: unknown) => {
       if (e instanceof WorkspaceFull || (e instanceof DOMException && e.name === 'AbortError')) return;
       throw e;
     });
@@ -767,13 +769,14 @@ function useOpenHere(): (machine: MachineSummary, item: InventoryItem) => void {
 }
 
 // Only shares in force are offered: one that ended, or still waits for access, opens nothing.
-function useSharedHere(query: string): ShareItem[] {
+function useSharedHere(query: string, here: ReadonlySet<string>): ShareItem[] {
   const { shared } = useSharing();
   if (shared.state !== 'ok') return [];
   const q = query.trim();
   return shared.value.filter(
     (s) =>
       s.state === 'active' &&
+      !here.has(s.resource) &&
       (q === '' ||
         matches(
           {
@@ -784,11 +787,38 @@ function useSharedHere(query: string): ShareItem[] {
   );
 }
 
-function SharedRows({ shares, openIds }: { shares: ShareItem[]; openIds: ReadonlySet<string> }) {
+const ROW = 'flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm max-md:min-h-11';
+const ROW_BUTTON = 'hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+
+function GoThere({ pane }: { pane: OpenPane }) {
+  const { workspace } = useLem();
+  const tabs = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.tabs);
+  const label = `Go to ${workspaceLabel(pane.liveIn, tabs)}`;
+  const go = useGoTo(pane.id);
+  return (
+    <Button
+      size="icon-sm"
+      variant="ghost"
+      className="max-md:size-11"
+      aria-label={label}
+      title={label}
+      onClick={go}
+    >
+      <SquaresFourIcon aria-hidden="true" />
+    </Button>
+  );
+}
+
+function SharedRows({
+  shares,
+  elsewhere,
+}: {
+  shares: ShareItem[];
+  elsewhere: ReadonlyMap<string, OpenPane>;
+}) {
   const { workspace } = useLem();
   // More than one pane can be blank at once.
   const heading = useId();
-  const row = 'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm';
   return (
     <>
       <h3 id={heading} className="px-2 pt-3 pb-1 text-xs font-medium text-muted-foreground">
@@ -797,31 +827,24 @@ function SharedRows({ shares, openIds }: { shares: ShareItem[]; openIds: Readonl
       <ul className="flex flex-col" aria-labelledby={heading}>
         {shares.map((s) => {
           const I = isAppShare(s) ? AppWindowIcon : TerminalWindowIcon;
+          const pane = elsewhere.get(s.resource);
           const inner = (
             <>
               <I className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
               <span className="min-w-0 flex-1 truncate">{plain(resourceName(s))}</span>
-              {openIds.has(s.resource) && (
-                <span className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
-                  open
-                </span>
-              )}
               <span className="min-w-0 shrink truncate text-xs text-muted-foreground">
                 {plain(ownersMachine(s))}
               </span>
             </>
           );
           return (
-            <li key={s.id} data-share={s.id}>
+            <li key={s.id} className="flex items-center gap-1" data-share={s.id}>
               {canOpenShared(s) ? (
                 <button
                   type="button"
-                  className={cn(
-                    row,
-                    'hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                  )}
+                  className={cn(ROW, ROW_BUTTON)}
                   onClick={() => {
-                    openShared(workspace, s).catch((e: unknown) => {
+                    openShared(workspace, s, true).catch((e: unknown) => {
                       if (e instanceof WorkspaceFull || e instanceof DOMException) return;
                       throw e;
                     });
@@ -831,11 +854,12 @@ function SharedRows({ shares, openIds }: { shares: ShareItem[]; openIds: Readonl
                 </button>
               ) : (
                 // The share holds, but its app is not on the owner's machine now: nothing to open.
-                <div className={cn(row, 'text-muted-foreground')}>
+                <div className={cn(ROW, 'text-muted-foreground')}>
                   {inner}
                   <span className="shrink-0 text-xs">Offline</span>
                 </div>
               )}
+              {pane !== undefined && <GoThere pane={pane} />}
             </li>
           );
         })}
@@ -846,12 +870,8 @@ function SharedRows({ shares, openIds }: { shares: ShareItem[]; openIds: Readonl
 
 function NewHere({ label, onClick }: { label: string; onClick: () => void }) {
   return (
-    <li>
-      <button
-        type="button"
-        className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        onClick={onClick}
-      >
+    <li className="flex">
+      <button type="button" className={cn(ROW, ROW_BUTTON)} onClick={onClick}>
         <PlusIcon className="size-4 text-muted-foreground" aria-hidden="true" />
         {label}
       </button>
@@ -869,12 +889,12 @@ export function EmptyPane({
   onDrag: (e: ReactPointerEvent<HTMLElement>, machine: MachineSummary, item: InventoryItem) => void;
 }) {
   const dialogs = useDialogs();
-  const openIds = useOpenIds();
+  const { here, elsewhere } = useOpenPanes();
   const open = useOpenHere();
   const sessions = useSessions() !== null;
   const [query, setQuery] = useState('');
-  const listing = useResourceGroups(query);
-  const shares = useSharedHere(query);
+  const listing = useResourceGroups(query, here);
+  const shares = useSharedHere(query, here);
   const flat = listing.groups.flatMap((g) => g.items.map((item) => ({ machine: g.machine, item })));
   return (
     <div
@@ -908,11 +928,12 @@ export function EmptyPane({
           )}
           {flat.map(({ machine, item }) => {
             const I = item.ref.kind === 'terminal' ? TerminalWindowIcon : AppWindowIcon;
+            const pane = elsewhere.get(item.ref.id);
             return (
-              <li key={item.ref.id}>
+              <li key={item.ref.id} className="flex items-center gap-1">
                 <button
                   type="button"
-                  className="flex w-full touch-none items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className={cn(ROW, ROW_BUTTON, 'touch-none')}
                   onPointerDown={(e) => {
                     if (e.button !== 0) return;
                     onDrag(e, machine, item);
@@ -925,19 +946,17 @@ export function EmptyPane({
                 >
                   <I className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                   <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                  {openIds.has(item.ref.id) && (
-                    <span className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
-                      open
-                    </span>
-                  )}
-                  <span className="shrink-0 text-xs text-muted-foreground">{machine.alias}</span>
+                  <span className="min-w-0 shrink truncate text-xs text-muted-foreground">
+                    {machine.alias}
+                  </span>
                 </button>
+                {pane !== undefined && <GoThere pane={pane} />}
               </li>
             );
           })}
           <NewHere label="New terminal" onClick={() => dialogs.open({ kind: 'terminal' })} />
         </ul>
-        {shares.length > 0 && <SharedRows shares={shares} openIds={openIds} />}
+        {shares.length > 0 && <SharedRows shares={shares} elsewhere={elsewhere} />}
       </div>
     </div>
   );
@@ -949,14 +968,16 @@ export function PaneChips({
   compact,
   settling = false,
 }: {
-  tiles: Tiles;
+  tiles: OpenTiles;
   compact: boolean;
   settling?: boolean;
 }) {
   const { workspace } = useLem();
   const tabs = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.tabs);
   const keys = leaves(tiles.current.root).map(keyOf);
-  const attention = useAttention(keys.map((k) => tabs.filter((x) => x.id === k)));
+  const attention = useAttention(
+    keys.map((k) => tabs.filter((x) => x.id === k && drawnTab(x, tiles).liveIn === undefined)),
+  );
   if (keys.length < 2) return null;
   return (
     <div
@@ -985,8 +1006,7 @@ export function PaneChips({
               // or a chip a change just moved here.
               const chipLive = !settling && menusSettled();
               if (!chipLive) return;
-              if (t === undefined) workspace.select('');
-              else workspace.show(t.id);
+              workspace.pick(k);
             }}
             data-testid="pane-chip"
           >
