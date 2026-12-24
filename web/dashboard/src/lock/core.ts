@@ -131,6 +131,24 @@ interface First {
   namesKeyId: Uint8Array;
 }
 
+// The names of a lock's passkeys, for a Change.
+interface NamesOf {
+  key: Uint8Array | null;
+  // This Change gives the lock its first names, and these machines get the key.
+  begins: boolean;
+  listed: readonly string[];
+}
+
+// A Change that this page makes on that chain.
+interface Making {
+  chain: OwnChain;
+  added: Uint8Array | null;
+  names: NamesOf;
+  made: Uint8Array;
+  // over: also until it was signed.
+  kept: 'kept' | 'other' | 'over';
+}
+
 // Who a touch is asked for here, and from when to when what it signs is good.
 interface Signer {
   mine: Mine;
@@ -1348,49 +1366,59 @@ export class LockKeeper implements Lock {
     if (!(await this.newest(there))) return 'no-machine';
     const { chain } = this;
     if (chain === null || this.phase() !== 'held') return 'needs-unlock';
-    const mine = await this.holder();
-    const who = { accountId: this.d.accountId, browserKey: mine.browserKey };
-    const term = this.term();
+    const signer = this.signer(await this.holder());
+    const names = this.namesFor(chain, machines);
+    this.lost = null;
+    const added = 'add' in c ? c.add.credentialId : null;
+    // Another page told the password manager that it opens nothing.
+    if (added !== null && !this.leftovers.sign(added)) return 'lost';
+    const it: Making = { chain, added, names, made: NONE, kept: 'over' };
+    const outcome = await attempt(async () => {
+      const edit = await editOf(chain.state, c, names.key);
+      it.made = await newChange(chain, edit, signer.who, signer.term, k.touch);
+      const next = headOf(await extend<Chain>(chain, [it.made]));
+      await saved(() => this.turn(() => this.keepChange(it, edit.namesKeyId, next, signer.mine)));
+    });
+    // What was signed, if anything, never left this page.
+    if (added !== null && it.kept !== 'kept') this.leftovers.unsign(added);
+    return outcome === 'done' ? this.handOn(it, there) : outcome;
+  }
+
+  // Before the touch: what a machine is while the passkey dialog is up, nobody has seen.
+  private namesFor(chain: OwnChain, machines: readonly MachineSummary[]): NamesOf {
     const begins = chain.state.namesKeyId === undefined && this.namesKey.waitsFor.length === 0;
-    const namesKey = begins ? newNamesKey() : this.names.key(chain.state);
-    // Before the touch: what a machine is while the passkey dialog is up, nobody has seen.
+    const key = begins ? newNamesKey() : this.names.key(chain.state);
     const listed = this.machines.which(
       underLock(machines.filter((m) => m.status !== 'revoked').map((m) => m.machine_id)),
       ({ where }) => ['locked', 'behind', 'joining'].includes(where),
     );
-    this.lost = null;
-    let made = NONE;
-    let kept = 'over' as 'kept' | 'other' | 'over';
-    const added = 'add' in c ? c.add.credentialId : null;
-    // Another page told the password manager that it opens nothing.
-    if (added !== null && !this.leftovers.sign(added)) return 'lost';
-    const outcome = await attempt(async () => {
-      const edit = await editOf(chain.state, c, namesKey);
-      made = await newChange(chain, edit, who, term, k.touch);
-      const next = headOf(await extend<Chain>(chain, [made]));
-      await saved(() =>
-        this.turn(async () => {
-          this.stillIn();
-          if (added !== null) this.leftovers.stillMade(added);
-          await this.reader.renote((n) => withOwn(n, b64(next)));
-          // Before it goes anywhere: after a reload the same bytes have to be sent again.
-          if (begins && edit.namesKeyId !== undefined && namesKey !== null)
-            await this.names.keep(edit.namesKeyId, namesKey);
-          const on = { lockId: chain.state.lockId, changes: chain.changes };
-          kept = await this.d.store.keepPending(this.d.accountId, made, on);
-          if (kept !== 'kept') return this.load();
-          this.pending = made;
-          this.spare = null;
-          if (begins && edit.namesKeyId !== undefined)
-            await this.namesKey.beginNames(edit.namesKeyId, listed);
-          if (this.me === null && hasPass(made)) await this.keepPass(passFor(mine, made, this.signIn), chain);
-          await this.refresh();
-        }),
-      );
-    });
-    // What was signed, if anything, never left this page.
-    if (added !== null && kept !== 'kept') this.leftovers.unsign(added);
-    if (outcome !== 'done') return outcome;
+    return { key, begins, listed };
+  }
+
+  // Before it goes anywhere: after a reload the same bytes have to be sent again.
+  private async keepChange(
+    it: Making,
+    namesKeyId: Uint8Array | undefined,
+    next: Uint8Array,
+    mine: Mine,
+  ): Promise<void> {
+    const { chain, added, names, made } = it;
+    this.stillIn();
+    if (added !== null) this.leftovers.stillMade(added);
+    await this.reader.renote((n) => withOwn(n, b64(next)));
+    const first = names.begins ? namesKeyId : undefined;
+    if (first !== undefined && names.key !== null) await this.names.keep(first, names.key);
+    const on = { lockId: chain.state.lockId, changes: chain.changes };
+    it.kept = await this.d.store.keepPending(this.d.accountId, made, on);
+    if (it.kept !== 'kept') return this.load();
+    this.pending = made;
+    this.spare = null;
+    if (first !== undefined) await this.namesKey.beginNames(first, names.listed);
+    if (this.me === null && hasPass(made)) await this.keepPass(passFor(mine, made, this.signIn), chain);
+    await this.refresh();
+  }
+
+  private async handOn({ chain, added, made, kept }: Making, there: readonly string[]): Promise<Outcome> {
     if (kept === 'other') return 'pending';
     // Else another Change arrived during the touch, and no machine can take this one any more.
     if (kept === 'kept') await this.send(there);
