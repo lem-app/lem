@@ -1528,7 +1528,7 @@
       "put": "() => Promise.resolve({ ...lacks, whole: this.chain ?? chain })",
       "test": {
         "file": "lock/core.test.ts",
-        "name": "a machine that gets the lock late > known fault F1: is not started where a Change arrives on the way, for the proof is over the state with it, and is at the next press"
+        "name": "a machine that gets the lock late > is started at the first press where a Change arrives on the way, on the lock as it was then, and has the Change after"
       }
     },
     {
@@ -1538,7 +1538,7 @@
       "put": "head: b64(headOf(this.chain ?? chain)),\n      genesis",
       "test": {
         "file": "lock/core.test.ts",
-        "name": "a machine that gets the lock late > known fault F1: is not started where a Change arrives on the way, for the proof is over the state with it, and is at the next press"
+        "name": "a machine that gets the lock late > is started at the first press where a Change arrives on the way, on the lock as it was then, and has the Change after"
       }
     },
     {
@@ -2069,6 +2069,46 @@
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "a machine that is handed what it lacks in several parts > is given no more by a page that was closed, as at a sign-out (off)"
+      }
+    },
+    {
+      "id": "start-proves-live-head",
+      "file": "lock/core.ts",
+      "find": "    const head = headOf(on);\n",
+      "put": "    const head = headOf(chain);\n",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a machine that gets the lock late > is started at the first press where a Change arrives on the way, on the lock as it was then, and has the Change after"
+      }
+    },
+    {
+      "id": "start-proves-live-pass",
+      "file": "lock/core.ts",
+      "find": "const { chain: on, me: mine } = by ?? { chain, me };",
+      "put": "const { chain: on, me: mine } = { chain, ...by, me };",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a machine that gets the lock late > is started also where this browser itself ends every pass on the way, by the pass from before"
+      }
+    },
+    {
+      "id": "start-by-an-ended-pass",
+      "file": "lock/core.ts",
+      "find": "me === null || !this.live) return NOTHING;",
+      "put": "me === null || (!this.live && by === undefined)) return NOTHING;",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a machine that gets the lock late > is not started by a pass that another browser ended on the way"
+      }
+    },
+    {
+      "id": "start-on-a-given-up-lock",
+      "file": "lock/core.ts",
+      "find": "    if (!same(on.state.lockId, chain.state.lockId)) return NOTHING;\n",
+      "put": "",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a machine that gets the lock late > is not started on a lock that another took the place of on the way"
       }
     }
   ]

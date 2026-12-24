@@ -171,6 +171,11 @@ interface Making {
 type Stored = 'loading' | LockView['unread'] | 'done';
 const isUnread = (s: Stored): s is LockView['unread'] => s === 'storage' || s === 'newer';
 
+interface Opens {
+  chain: OwnChain;
+  me: Me;
+}
+
 type Mine = Pick<Me, 'key' | 'browserKey'>;
 
 const NONE = new Uint8Array();
@@ -241,6 +246,8 @@ export class LockKeeper implements Lock {
   // The offers that were answered on this page, for a storage that keeps nothing.
   private readonly refused = new Set<string>();
   private readonly handover: Handover;
+  // Each lock.start under way, by its key: the chain that the machine was handed, and the pass that is good there.
+  private readonly starting = new Map<string, Opens>();
   private stored: Stored;
   private loaded: Promise<void>;
   // One at a time: whatever reads the chain or the pass and then writes it.
@@ -1035,6 +1042,7 @@ export class LockKeeper implements Lock {
   private async show(
     machineId: string,
     message: (b: Binding) => Promise<Uint8Array>,
+    by?: Opens,
   ): Promise<string | undefined> {
     await this.ready();
     const { chain, me } = this;
@@ -1042,14 +1050,17 @@ export class LockKeeper implements Lock {
       return this.d.offered || knewLock(this.d.accountId) ? NOTHING : undefined;
     const m = this.machines.at(machineId).pin;
     if (m === null || m.lockKey === null || me === null || !this.live) return NOTHING;
+    const { chain: on, me: mine } = by ?? { chain, me };
+    // Another lock took its place meanwhile.
+    if (!same(on.state.lockId, chain.state.lockId)) return NOTHING;
     const at: Machine = this.identity(machineId, m);
-    const head = headOf(chain);
+    const head = headOf(on);
     const sig = await signProof(
-      me.key,
-      await message({ ...at, head, pass: decodeSigned(me.pass).statement }),
+      mine.key,
+      await message({ ...at, head, pass: decodeSigned(mine.pass).statement }),
     );
     const to = { cpOrigin: this.d.cpOrigin, machineId, keyVersion: m.keyVersion };
-    const plain = concat(Uint8Array.of(1), head, sig, me.pass);
+    const plain = concat(Uint8Array.of(1), head, sig, mine.pass);
     return b64(await sealBox('lem-lock-shown-v1', to, m.lockKey, plain));
   }
 
@@ -1068,7 +1079,7 @@ export class LockKeeper implements Lock {
   }
 
   operation(machineId: string, a: OperationAsk): Promise<string | undefined> {
-    return this.show(machineId, (b) => operationMessage({ ...b, ...a }));
+    return this.show(machineId, (b) => operationMessage({ ...b, ...a }), this.starting.get(a.key));
   }
 
   secret(machineId: string, epk: Uint8Array): Promise<string | undefined> {
@@ -1433,7 +1444,8 @@ export class LockKeeper implements Lock {
     if (stands !== 'locked') throw this.stopAt(machineId, stands);
   }
 
-  // What the machine said against it, if it said so.
+  // On the lock as it is at the press: a Change that arrives on the way goes to the machine after, as to any
+  // other that is behind. Returns what the machine said against it, if it said so.
   private async start(machineId: string): Promise<Stop | null> {
     const { chain, me } = this;
     const m = this.machines.at(machineId).pin;
@@ -1451,11 +1463,16 @@ export class LockKeeper implements Lock {
       genesis: b64(chain.genesis),
     };
     const target = { kind: 'machine' as const, id: machineId };
-    const doc = { kind: 'lock.start' as const, key: opKey(), target, args };
-    const r = await this.d.run(machineId, doc).catch((e: unknown) => {
-      if (e instanceof OperationUnsettled && e.code === 'rate_limited') throw new LockStop('busy');
-      return null;
-    });
+    const key = opKey();
+    const doc = { kind: 'lock.start' as const, key, target, args };
+    this.starting.set(key, { chain, me });
+    const r = await this.d
+      .run(machineId, doc)
+      .catch((e: unknown) => {
+        if (e instanceof OperationUnsettled && e.code === 'rate_limited') throw new LockStop('busy');
+        return null;
+      })
+      .finally(() => this.starting.delete(key));
     // Its answer to a lock that was taken off there, and to one that is on: which, its report tells.
     return r?.ok === false && r.error.code === 'permission_denied' ? 'ended' : null;
   }
