@@ -77,8 +77,8 @@ ge_init() { # SCRIPT: every test container it starts, race passes, whole run and
   grep '^run .* node --test ' "$FAKE/calls" | grep -- ' --init ' >/dev/null
 }
 check "go-test: every test container runs under an init, which a kill reaches" ge_init scripts/go-test.sh
-for n in 1 2 3 4; do
-  awk -v n="$n" '/docker run --rm --init/ && ++k == n {sub(/ --init/, "")} {print}' scripts/go-test.sh >scripts/go-test-planted.sh
+for n in 1 2 3; do
+  awk -v n="$n" '/docker run (--rm )?--init/ && ++k == n {sub(/ --init/, "")} {print}' scripts/go-test.sh >scripts/go-test-planted.sh
   check "go-test guard: container $n without it fails" eval '! cmp -s scripts/go-test.sh scripts/go-test-planted.sh && ! ge_init scripts/go-test-planted.sh'
 done
 rm -f scripts/go-test-planted.sh

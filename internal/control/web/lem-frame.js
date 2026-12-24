@@ -196,6 +196,7 @@ export function offerMode(msg) {
     return msg !== null && typeof msg === 'object' && msg.mode === 'view' ? 'view' : 'control';
 }
 const HELLO_TIMEOUT_MS = 30000;
+const PATH_AGAIN_MS = 1000;
 
 /** A restart's session.ping n: 16 bytes, base64url without padding. */
 const PING_N = /^[A-Za-z0-9_-]{22}$/;
@@ -611,10 +612,19 @@ export class ResourceFrame {
         }
     }
 
+    // Not while ICE is down: open would call the connection back before it is.
     async saySelected(pc) {
         const path = await selectedPath(pc);
-        if (pc !== this.pc || this.session === null) return;
+        if (pc !== this.pc || this.session === null || this.iceDown) return;
         this.post(path ? { v: 1, t: 'state', cid: this.cid, s: 'open', path } : { v: 1, t: 'state', cid: this.cid, s: 'open' });
+    }
+
+    // The browser may select another pair at any time, also just after the
+    // channel opened. One that has no event for it is asked once more.
+    followSelected(pc) {
+        const ice = iceTransportOf(pc);
+        if (ice && 'onselectedcandidatepairchange' in ice) ice.onselectedcandidatepairchange = () => void this.saySelected(pc);
+        else setTimeout(() => void this.saySelected(pc), PATH_AGAIN_MS);
     }
 
     // A new PeerConnection for this connection, with servers; it replaces
@@ -787,6 +797,7 @@ export class ResourceFrame {
     }
 
     async opened(pc) {
+        this.followSelected(pc);
         const path = await selectedPath(pc);
         if (pc !== this.pc) return;
         this.session = { cid: this.cid, swsp: this.swsp, mode: this.mode };
@@ -834,9 +845,16 @@ export class ResourceFrame {
     }
 }
 
+// The one ICE transport: the data channel's (max-bundle).
+const iceTransportOf = (pc) => pc.sctp?.transport?.iceTransport;
+
 // The selected candidate pair's kind: relay when either end is a relay
-// candidate, otherwise direct. null when the stats do not say.
+// candidate, otherwise direct. null when the browser does not say.
+// The transport is asked first: Chromium's and WebKit's stats are cached for
+// 50 ms, and a change of pair does not clear them.
 export async function selectedPath(pc) {
+    const selected = iceTransportOf(pc)?.getSelectedCandidatePair?.();
+    if (selected) return pathKind(selected.local.type, selected.remote.type);
     let stats;
     try { stats = await pc.getStats(); } catch (e) { return null; }
     let pair = null;
@@ -851,6 +869,10 @@ export async function selectedPath(pc) {
     if (pair === null) return null;
     const local = stats.get(pair.localCandidateId);
     const remote = stats.get(pair.remoteCandidateId);
+    return pathKind(local?.candidateType, remote?.candidateType);
+}
+
+function pathKind(local, remote) {
     if (!local && !remote) return null;
-    return local?.candidateType === 'relay' || remote?.candidateType === 'relay' ? 'relay' : 'direct';
+    return local === 'relay' || remote === 'relay' ? 'relay' : 'direct';
 }
