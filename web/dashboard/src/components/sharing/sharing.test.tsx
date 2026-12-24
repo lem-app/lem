@@ -19,6 +19,7 @@ import { COMPACT_QUERY } from '@/lib/viewport';
 import { placeholder } from '@/machine/names';
 import type { Tab } from '@/runtime/workspace';
 import {
+  backFrom,
   fakeClock,
   fakeWorkspace,
   list,
@@ -253,8 +254,8 @@ describe('Share dialog: inviting', () => {
     fireEvent.click(within(d).getByRole('button', { name: "Continue and confirm it's you" }));
     await waitFor(() => expect(to).toHaveBeenCalled());
     const url = to.mock.calls[0]?.[0] ?? '';
-    expect(url).toBe(`/auth/step-up?return_to=${encodeURIComponent('/?share=resume')}`);
     expect(url).not.toContain('bob');
+    expect(backFrom(url)).toBe('/?share=resume');
     expect(JSON.parse(sessionStorage.getItem('lem-share-draft') ?? '{}')).toMatchObject({
       email: 'bob@example.com',
       role: 'terminal.typist',
@@ -503,16 +504,13 @@ describe('Confirm: giving access to the account that accepted', () => {
 
   it('a sign-in needed: straight to the step-up, returning to this confirmation; said before the click', async () => {
     const to = vi.spyOn(leavePage, 'to').mockImplementation(() => {});
-    history.replaceState(null, '', '/settings');
+    history.replaceState(null, '', '/');
     const api = fakeApi({ confirmShare: vi.fn(async () => Promise.reject(refused(401, 'reauth_required'))) });
     const d = await confirmDialog(api);
     expect(d.textContent).toContain("You'll sign in again first.");
     fireEvent.click(within(d).getByRole('button', { name: 'Give access' }));
-    await waitFor(() =>
-      expect(to).toHaveBeenCalledWith(
-        `/auth/step-up?return_to=${encodeURIComponent(`/settings?confirm=${accepted.id}`)}`,
-      ),
-    );
+    await waitFor(() => expect(to).toHaveBeenCalled());
+    expect(backFrom(to.mock.calls[0]?.[0] ?? '')).toBe(`/?confirm=${accepted.id}`);
     to.mockRestore();
     cleanup();
     const again = await confirmDialog(fakeApi(), accepted, { signedIn: true });

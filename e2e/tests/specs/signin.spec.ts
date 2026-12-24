@@ -115,6 +115,40 @@ test('after Not now nobody at that browser can trust it without signing in again
   }
 });
 
+test('what needed one more sign-in on Home is there again after it', async ({ browser }) => {
+  const ctx = await browser.newContext();
+  try {
+    const page = await ctx.newPage();
+    await signIn(page, 'alice', '/', 'idp', 'Not now');
+    await createTerminal(page, await machineId(page, 'a'));
+    await page.goto(D);
+    // Home shows a few terminals, and the new one need not be among them.
+    const more = page.getByRole('main').getByRole('button', { name: /^More: t-/ }).first();
+    const label = ((await more.getAttribute('aria-label')) ?? '').slice('More: '.length);
+    await more.click();
+    await page.getByRole('dialog', { name: label }).getByRole('button', { name: 'Share…' }).click();
+    const share = page.getByRole('dialog', { name: `Share "${label}"` });
+    await share.getByRole('textbox', { name: 'Email' }).fill('bob@lem.test');
+    await share.getByRole('button', { name: 'Invite' }).click();
+    await page.locator('button[data-sub="alice"]').click();
+    await expect.soft(share.getByRole('textbox', { name: 'Email' }), 'the invitation was lost').toHaveValue('bob@lem.test', { timeout: 20_000 });
+    await expect(page).toHaveURL(`${D}/`);
+
+    const headers = { ...(await asPage(page)), Origin: D };
+    expect((await page.request.post(`${D}/v1/session/untrust`, { headers })).status()).toBe(204);
+    await page.goto(D);
+    await page.getByRole('button', { name: 'Create', exact: true }).first().click();
+    await page.getByRole('button', { name: /^Connect a machine/ }).click();
+    const add = page.getByRole('dialog', { name: 'Add machine' });
+    await add.getByText("Confirm it's you").click();
+    await page.locator('button[data-sub="alice"]').click();
+    await expect(add.locator('code', { hasText: 'lem1_' }), 'Add machine was lost').toBeVisible({ timeout: 20_000 });
+    await expect(page).toHaveURL(`${D}/`);
+  } finally {
+    await ctx.close();
+  }
+});
+
 // Never by email: a GitHub account at the address Alice's account verified joins it only once
 // she connects it from her Settings; until then it signs in to nothing and creates nothing.
 test("sign-in with GitHub at Alice's address joins her account only once she connects it", async ({ browser }) => {

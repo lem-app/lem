@@ -62,7 +62,8 @@ import {
   type SignOutDeps,
 } from '@/session/signout';
 import { askOnReturn, forgetAsk, forgetNo, owesNo, sayNo, toAsk, trustOf } from '@/session/trust';
-import { forgetPress, pressHolds, pressTrust, takePress } from '@/session/trust-press';
+import { forgetTrip, takeTrip, type Trip } from '@/session/step-up';
+import { pressHolds, pressTrust } from '@/session/trust-press';
 import { forgetBrowser, markTrusted, markUntrusted, pendOrigins, untrustedUser } from '@/session/untrusted';
 
 // How a browser that is not trusted was signed out.
@@ -347,7 +348,7 @@ export function App({
       forgetOnSignOut(tabStorage(), false);
       restartAnswered(tabStorage());
       forgetNo(tabStorage());
-      forgetPress(tabStorage());
+      forgetTrip(tabStorage());
     };
     const pastEnd = (): Left | undefined => {
       const trust = page.current?.trust;
@@ -405,8 +406,7 @@ export function App({
       return look();
     };
     // The session this page goes by, once the question that follows a sign-in is out of the way.
-    const signedIn = async (): Promise<MeResponse | null> => {
-      const press = takePress(tabStorage());
+    const signedIn = async (trip: Trip | null): Promise<MeResponse | null> => {
       let pressed = false;
       for (let loaded = true; ; loaded = false) {
         let me = await api.me();
@@ -426,12 +426,12 @@ export function App({
           () => true,
         );
         const no = () => {
-          forgetPress(tabStorage());
+          forgetTrip(tabStorage());
           return sayNo(tabStorage(), session, asked, () => void lookAgain.current(true));
         };
         if (loaded) {
           // Before a Not now still to be heard: the press is the later word.
-          if (press !== null && pressHolds(press, session)) {
+          if (trip !== null && pressHolds(trip, session)) {
             forgetNo(tabStorage());
             pressed = true;
             // Refused, or its answer lost: the next look says which.
@@ -473,6 +473,7 @@ export function App({
       setTimeout(() => void clearOnLoad(deps(channel), userId).catch(() => {}), 0);
     };
     const start = async () => {
+      const trip = takeTrip(tabStorage());
       // The logout is sent again only for the session it was meant to end; a newer sign-in drops
       // it.
       const r = await resumeSignOut(deps(channel));
@@ -482,7 +483,7 @@ export function App({
         clearInBackground();
         return;
       }
-      const session = await signedIn();
+      const session = await signedIn(trip);
       if (session === null) {
         forgetAsk(tabStorage());
         forgetNo(tabStorage());
@@ -579,7 +580,7 @@ export function App({
       forgetOnSignOut(tabStorage(), then === INVITATION_PATH);
       restartAnswered(tabStorage());
       forgetNo(tabStorage());
-      forgetPress(tabStorage());
+      forgetTrip(tabStorage());
       void signOut(deps(channel), sessionId.current)
         .catch((): LogoutOutcome => ({ kind: 'pending', status: null }))
         .then((o) => {

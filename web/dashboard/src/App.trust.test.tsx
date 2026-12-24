@@ -435,7 +435,7 @@ describe('Trust this browser?', () => {
     server();
     load('/settings');
     fireEvent.click(await screen.findByRole('button', { name: 'Trust this browser' }));
-    expect(sessionStorage.getItem('lem.trust-press.v1')).not.toBeNull();
+    expect(sessionStorage.getItem('lem.step-up.v1')).not.toBeNull();
     await signOutHere();
     expect(Object.keys(sessionStorage)).toEqual([]);
   });

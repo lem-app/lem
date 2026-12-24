@@ -13,7 +13,6 @@ import {
   WarningIcon,
 } from '@phosphor-icons/react';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
-import { stepUpUrl } from '@/api/client';
 import type { ShareItem, ShareRole } from '@/api/types';
 import { useLem, useLock } from '@/app-context';
 import { Button } from '@/components/ui/button';
@@ -41,7 +40,6 @@ import {
   granteeName,
   invitationLink,
   isAppId,
-  leavePage,
   isOver,
   isPending,
   lifetimes,
@@ -61,6 +59,7 @@ import {
   type TerminalRole,
 } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
+import { stepUp } from '@/session/step-up';
 import type { DialogProps } from '@/components/dialogs/controller';
 import { useLive } from '@/components/dialogs/use-live';
 import { useOwnedSeen, useReports } from './actions';
@@ -205,7 +204,7 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
         case 'reauth_required':
           // The form waits in this tab, never the URL; the sign-in comes back to it.
           saveDraft(tabStorage(), { machineId, resourceId, ...t });
-          leavePage.to(stepUpUrl(resumePath(location.pathname, { share: 'resume' })));
+          stepUp(tabStorage(), resumePath(location.pathname, { share: 'resume' }));
           return;
         case 'limit_reached': {
           const kind = limitKind('create', err, all, where);

@@ -97,7 +97,7 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   await expect(dialog.getByText('Sign in again to add a machine.')).toBeVisible();
   await expect(dialog.locator('code', { hasText: 'lem1_' }), 'the dialog showed a line past the window').toHaveCount(0);
   const cookieBefore = await sessionCookie(staleCtx);
-  await dialog.getByRole('link', { name: "Confirm it's you" }).click();
+  await dialog.getByRole('button', { name: "Confirm it's you" }).click();
   await sp.locator('button[data-sub="alice"]').click();
   // Back from the round trip, the dialog opens again with a line.
   const line = dialog.locator('code', { hasText: 'lem1_' });

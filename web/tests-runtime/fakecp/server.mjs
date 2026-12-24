@@ -34,6 +34,8 @@ const DASH = process.env.DASHBOARD_DIR ?? '/srv/dashboard';
 const SCHEMA = JSON.parse(readFileSync(process.env.SCHEMA ?? '/srv/schema.json', 'utf8'));
 // Refuses to start unless the fake's workspace rule agrees with the CP's vectors.
 selfCheck(JSON.parse(readFileSync(process.env.WORKSPACE_VECTORS ?? '/srv/workspace-v2.json', 'utf8')));
+// The CP's own rule: internal/cp/auth/returnto_test.go holds the file to it.
+const RETURN_TO = JSON.parse(readFileSync('/srv/return-to-v1.json', 'utf8'));
 const { validate, validateText, validateType, parseStrictJSON, WireError } = await import(`${RUNTIME}/lem-wire.js`);
 const { isOriginHost, originHost, originCore } = await import(`${RUNTIME}/lem-label.js`);
 const { decodeBase64Url, encodeBase64Url } = await import(`${RUNTIME}/lem-protocol.js`);
@@ -422,7 +424,7 @@ async function api(req, res, url) {
             sessions.set(cookie, Object.assign(was, { cookie, auth_time: now(), stepped_up: true }));
         } else if (short > 0) shorten(sessions.get(cookie), short);
         const rt = url.searchParams.get('return_to') ?? '/';
-        const to = /^\/(?![/\\])[\x21-\x7e]*$/.test(rt) ? rt : '/';
+        const to = rt.length <= RETURN_TO.max_bytes && new RegExp(RETURN_TO.pattern).test(rt) ? rt : '/';
         res.writeHead(302, { Location: to, 'Set-Cookie': `__Host-lem_session=${cookie}; Path=/; Secure; HttpOnly; SameSite=Lax` });
         return res.end();
     }

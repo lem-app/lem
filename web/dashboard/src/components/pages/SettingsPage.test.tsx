@@ -327,7 +327,7 @@ describe('Settings: whether this browser is trusted', () => {
     expect(screen.queryByRole('button', { name: 'Stop trusting' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Trust this browser' }));
     expect(to.mock.calls).toEqual([
-      [expect.stringMatching(/^\/auth\/step-up\?return_to=%2Fsettings%3Ftrust%3D[0-9a-f-]{36}$/)],
+      [expect.stringMatching(/^\/auth\/step-up\?return_to=%2Fsettings%3Fback%3D[0-9a-f-]{36}$/)],
     ]);
     to.mockRestore();
     sessionStorage.clear();

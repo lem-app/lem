@@ -18,7 +18,6 @@ import {
   XIcon,
 } from '@phosphor-icons/react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { stepUpUrl } from '@/api/client';
 import type { MachineSummary, ShareItem } from '@/api/types';
 import { useLem, useLock } from '@/app-context';
 import { CommandBox } from '@/components/brand';
@@ -62,7 +61,7 @@ import {
   isAppShare,
   isHeld,
   isOver,
-  leavePage,
+  tabStorage,
   limitKind,
   limitText,
   machineName,
@@ -77,6 +76,7 @@ import {
   timeLeft,
 } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
+import { stepUp } from '@/session/step-up';
 import { Identity, RoleBadge, stateVariant, stateWord, Text } from './bits';
 
 // An engine whose version already has app sharing was refused for a session negotiated before
@@ -123,7 +123,7 @@ export function ContinueSharing({
       if (!live.current) return;
       switch (problemCode(e)) {
         case 'reauth_required':
-          if (at !== undefined) leavePage.to(stepUpUrl(resumePath(location.pathname, { repin: at.id })));
+          if (at !== undefined) stepUp(tabStorage(), resumePath(location.pathname, { repin: at.id }));
           return;
         case 'conflict': {
           await store?.refresh('owned');
@@ -497,7 +497,7 @@ export function ConfirmPanel({
       if (!live.current) return;
       switch (problemCode(e)) {
         case 'reauth_required':
-          leavePage.to(stepUpUrl(resumePath(location.pathname, { confirm: share.id })));
+          stepUp(tabStorage(), resumePath(location.pathname, { confirm: share.id }));
           return;
         case 'conflict': {
           // The share changed, or another confirm got there first: shown again as it is now, never

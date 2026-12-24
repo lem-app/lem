@@ -168,15 +168,17 @@ test('after Trust a machine is added with no second sign-in', async ({ page, con
   await expect(page.getByRole('heading', { name: 'Added build-box' })).toBeVisible();
 });
 
-test('Add machine after Not now: asks for the sign-in, and comes back with a line to run', async ({ page, context }) => {
+test('Add machine from Home after Not now: asks for the sign-in, and comes back with a line to run', async ({ page, context }) => {
   await shortFor(context);
-  await signInByHand(page, '/machines');
+  await signInByHand(page);
   await answer(page, 'Not now').click();
-  await page.getByRole('button', { name: 'Add machine' }).first().click();
+  await page.getByRole('button', { name: 'Create', exact: true }).first().click();
+  await page.getByRole('button', { name: /^Connect a machine/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Add machine' });
   await expect(dialog.getByText('Sign in again to add a machine.')).toBeVisible();
-  await dialog.getByRole('link', { name: "Confirm it's you" }).click();
+  await dialog.getByRole('button', { name: "Confirm it's you" }).click();
   await expect(dialog.locator('code', { hasText: 'lem1_' })).toBeVisible();
+  await expect(page).toHaveURL(`${D}/`);
 });
 
 test('sharing after Not now: one more sign-in, said in the form, which comes back filled in', async ({ page, context }) => {
