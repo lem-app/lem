@@ -1075,6 +1075,9 @@ func TestUntrustEndsTheSignInsTabs(t *testing.T) {
 	}
 
 	later := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
+	if later.from != "" {
+		t.Fatal("opened again after Untrust, it goes on with what the tab before it had")
+	}
 	untrust()
 	if st := later.state(); st != wire.TabSignedOut {
 		t.Fatalf("a tab opened since, after another Untrust: %q", st)
