@@ -1051,7 +1051,7 @@ test.describe('the code of a machine', () => {
     await expect(workspace(me.page).getByText("This machine's identity doesn't match.").first()).toBeVisible({
       timeout: 60_000,
     });
-    await openSettings(me.page);
+    await openSettings(me.page, 'Lock');
     await expect(lockRow(me.page, 'a')).toContainText('Machine key changed', { timeout: 60_000 });
     await expect(lockRow(me.page, 'b')).toContainText('Locked');
     await picture(me.page, 'key-changed', { tall: true });
