@@ -15,6 +15,8 @@ import {
   memoryStorage,
   MemoryLockStore,
 } from '@/test-lock';
+import { hasPass } from './changes';
+import { same } from './codec';
 import type { LockKeeper } from './core';
 import type { KeeperDeps, Passkeys } from './keeper';
 import { createdPasskey, decodeSigned } from './passkey';
@@ -102,6 +104,13 @@ describe('how long an unlock lasts', () => {
     expect(lock.view.until).toBe(START + 3600);
     expect(await shows(lock)).toBe(true);
     now = START + 3600;
+    expect(await shows(lock)).toBe(false);
+  });
+
+  it('opens nothing once the sign-in is to end before it', async () => {
+    const { lock, trust } = await unlocked(short('sd_1'));
+    expect(await shows(lock)).toBe(true);
+    trust.say(short('sd_1', START + 3600));
     expect(await shows(lock)).toBe(false);
   });
 
@@ -269,14 +278,99 @@ describe('an unlock of 30 days in a page that no one told', () => {
   });
 });
 
-describe('a Change still on its way', () => {
-  it('brings no pass of 30 days to a browser no longer trusted, nor one under a key it has no more', async () => {
-    const { lock, trust } = await unlocked(trusted('sd_1'));
-    cp.drop = (q) => q.request.length > 92;
-    await lock.change({ signOut: true }, phone, ALL);
-    expect(lock.view.pending).toBe('signOut');
+/** Whoever copies the browser's files has the key and every pass in the history. */
+const longForTheKey = async (): Promise<Pass[]> => {
+  const me = await store.me('u_1');
+  const chain = await store.chain('u_1');
+  if (me === null || chain === null) throw new Error('not unlocked');
+  const waiting = await store.pending('u_1');
+  const changes = [...chain.changes, ...(waiting === null ? [] : [waiting])];
+  return [chain.first, ...changes.filter(hasPass)]
+    .map(passOf)
+    .filter((p) => same(p.browserKey, me.browserKey) && p.notAfter > now + SHORT_LIFE);
+};
+
+const notYetLocked = async () => {
+  cp = new FakeControlPlane([await LockedMachine.make('mch_1')], clock);
+};
+const turnOn = (lock: LockKeeper, k: Passkeys = phone) => lock.turnOn(k, 'Lem', ALL, (again) => again());
+
+/** The person takes their trust back in another tab with the passkey's dialog still open. */
+const stoppedDuring = (trust: FakeTrust): Passkeys => ({
+  create: phone.create,
+  touch: async (o) => {
+    const signed = await phone.touch(o);
     trust.say(short('sd_1'));
     await soon();
+    return signed;
+  },
+});
+
+describe('the key of a pass of 30 days, once the browser is no longer trusted', () => {
+  const unlockedAgain = async (lock: LockKeeper) => {
+    await soon();
+    expect(await store.me('u_1')).toBeNull();
+    expect(await lock.unlock(phone)).toBe('done');
+    await soon();
+    expect(await longForTheKey()).toEqual([]);
+  };
+
+  it('is not the next unlock’s, where Lock was turned on with it', async () => {
+    await notYetLocked();
+    const { lock, trust } = await visit(trusted('sd_1'));
+    await turnOn(lock);
+    expect(await longForTheKey()).toHaveLength(1);
+    trust.say(short('sd_1'));
+    await unlockedAgain(lock);
+  });
+
+  it('nor where a Change was signed with it', async () => {
+    const { lock, trust } = await unlocked(trusted('sd_1'));
+    expect(await lock.change({ signOut: true }, phone, ALL)).toBe('done');
+    expect(await longForTheKey()).toHaveLength(1);
+    trust.say(short('sd_1'));
+    await unlockedAgain(lock);
+  });
+
+  it('nor where the trust went while Lock was being turned on', async () => {
+    await notYetLocked();
+    const { lock, trust } = await visit(trusted('sd_1'));
+    await turnOn(lock, stoppedDuring(trust));
+    await unlockedAgain(lock);
+  });
+
+  it('nor where it went during a Change that is still on its way', async () => {
+    const { lock, trust } = await unlocked(trusted('sd_1'));
+    trust.say(short('sd_1'));
+    await soon();
+    trust.say(trusted('sd_1'));
+    cp.drop = (q) => q.request.length > 92;
+    await lock.change({ signOut: true }, stoppedDuring(trust), ALL);
+    expect(lock.view.pending).toBe('signOut');
+    await unlockedAgain(lock);
+  });
+
+  it('nor in a page that has not yet dropped it', async () => {
+    const { lock } = await unlocked(trusted('sd_1'));
+    expect(await lock.change({ signOut: true }, phone, ALL)).toBe('done');
+    const other = await visit(trusted('sd_1'));
+    other.trust.say(short('sd_1'));
+    await vi.waitFor(async () => expect(await store.me('u_1')).toBeNull());
+    await unlockedAgain(lock);
+  });
+});
+
+describe('a Change still on its way', () => {
+  const underWay = async () => {
+    const v = await unlocked(trusted('sd_1'));
+    cp.drop = (q) => q.request.length > 92;
+    await v.lock.change({ signOut: true }, phone, ALL);
+    expect(v.lock.view.pending).toBe('signOut');
+    v.trust.say(short('sd_1'));
+    await soon();
+    return v;
+  };
+  const leavesThePass = async (lock: LockKeeper) => {
     await lock.unlock(phone);
     const mine = await kept();
     expect(mine).not.toBeNull();
@@ -285,6 +379,16 @@ describe('a Change still on its way', () => {
     expect(lock.view.pending).toBeNull();
     expect(await kept()).toEqual(mine);
     expect(await shows(lock)).toBe(false);
+  };
+
+  it('brings no pass of 30 days to a browser no longer trusted', async () => {
+    await leavesThePass((await underWay()).lock);
+  });
+
+  it('nor one under a key it has no more, where it is trusted again', async () => {
+    const { lock, trust } = await underWay();
+    trust.say(trusted('sd_1'));
+    await leavesThePass(lock);
   });
 });
 
@@ -387,5 +491,24 @@ describe('what is left in a browser the person does not trust', () => {
     store.forget = forget;
     await clearUntrusted(null, store);
     expect(await everything()).toEqual(nothing);
+  });
+
+  it('has the names deleted at a later visit too, where another page held on to them', async () => {
+    (await unlocked(short('sd_1'))).lock.close();
+    const deleteDatabase = vi.fn((): { onsuccess?: () => void } => {
+      throw new Error('blocked');
+    });
+    vi.stubGlobal('indexedDB', { deleteDatabase });
+    await clearUntrusted(null, store);
+    expect(deleteDatabase).toHaveBeenCalledTimes(1);
+    deleteDatabase.mockImplementation(() => {
+      const r: { onsuccess?: () => void } = {};
+      queueMicrotask(() => r.onsuccess?.());
+      return r;
+    });
+    await clearUntrusted(null, store);
+    await clearUntrusted(null, store);
+    expect(deleteDatabase).toHaveBeenCalledTimes(2);
+    vi.stubGlobal('indexedDB', undefined);
   });
 });

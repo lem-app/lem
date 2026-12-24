@@ -1004,9 +1004,10 @@ export class LockKeeper implements Lock {
     return { s: await this.ask(machineId, { lockKey, keyVersion: m.keyVersion, take }), end };
   }
 
-  // Made ahead where a touch is likely: it has to follow the press at once. One key for good.
+  // Made ahead where a touch is likely: it has to follow the press at once. A key goes with its pass: the
+  // history holds passes too, and one of 30 days there would open for whoever has the key.
   private holder(): Promise<Mine> {
-    if (this.me !== null) return Promise.resolve(this.me);
+    if (this.me !== null && mayUse(this.me, this.browser)) return Promise.resolve(this.me);
     if (this.spare === null) {
       const made = browserPair();
       made.catch(() => {
@@ -1107,6 +1108,7 @@ export class LockKeeper implements Lock {
   // Not one that is over already: another tab may have put a good one there. Nor one that was signed while
   // the person took back their trust in this browser.
   private async keepLive(me: Omit<Me, 'outs'>): Promise<void> {
+    this.spare = null;
     if (this.chain === null || !mayUse(me, this.browser)) return;
     try {
       await verifyPass(this.chain.state, me.pass, this.now());
@@ -1346,6 +1348,7 @@ export class LockKeeper implements Lock {
         kept = await this.d.store.keepPending(this.d.accountId, made, on);
         if (kept !== 'kept') return this.load();
         this.pending = made;
+        this.spare = null;
         if (this.me === null && hasPass(made)) await this.keepSigned(mine, made);
         await this.refresh();
       });
