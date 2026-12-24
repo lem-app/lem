@@ -618,18 +618,29 @@ test('a conversation of 4,000 items opens at once, drawing only what is near', a
   const own = cdp === null ? null : await page.context().newCDPSession(f).catch(() => cdp);
   const slow = Number(process.env['RT_AGENT_SLOW'] ?? '1');
   if (slow > 1) await own?.send('Emulation.setCPUThrottlingRate', { rate: slow });
-  const figures = await f.evaluate(async (dashboard) => {
+  type Opened = Window & { rtOpened?: Promise<{ open: number; opened: number }> };
+  await f.evaluate(async () => {
+    const frame = () => new Promise<number>((r) => requestAnimationFrame(r));
+    const painted = async () => { await frame(); await frame(); };
+    const drawn = () => document.querySelectorAll('.lem-agent-scroll .lem-agent-unit').length;
+    await painted();
+    (window as Opened).rtOpened = new Promise((done) => {
+      window.addEventListener('message', async (e) => {
+        if ((e.data as { t?: string } | null)?.t !== 'agent_layout') return;
+        const t0 = performance.now();
+        while (drawn() === 0) await frame();
+        await painted();
+        done({ open: performance.now() - t0, opened: drawn() });
+      }, true);
+    });
+  });
+  await layoutButton(f, 'Agent').click();
+  const figures = await f.evaluate(async () => {
+    const { open, opened } = await (window as Opened).rtOpened!;
     const frame = () => new Promise<number>((r) => requestAnimationFrame(r));
     const painted = async () => { await frame(); await frame(); };
     const s = document.querySelector('.lem-agent-scroll') as HTMLElement;
     const drawn = () => document.querySelectorAll('.lem-agent-scroll .lem-agent-unit').length;
-    await painted();
-    const t0 = performance.now();
-    window.dispatchEvent(new MessageEvent('message', { origin: dashboard, source: window.parent, data: { v: 1, t: 'agent_layout', layout: 'agent' } }));
-    while (drawn() === 0) await frame();
-    await painted();
-    const open = performance.now() - t0;
-    const opened = drawn();
     let drawnMost = 0;
     const gaps: number[] = [];
     const own: number[] = [];
@@ -652,7 +663,7 @@ test('a conversation of 4,000 items opens at once, drawing only what is near', a
     const most = drawnMost;
     const home = performance.now() - t1;
     return { open, opened, most, p50: gaps[50], p95: gaps[95], worst: gaps[99], own: own[own.length >> 1]!, home, first: document.querySelector('.lem-agent-unit')?.textContent };
-  }, D);
+  });
   console.log(`agent view, 4,000 items, cpu/${slow}: ${JSON.stringify(figures)}`);
   expect(figures.opened).toBeLessThanOrEqual(200);
   expect(figures.most, 'what was scrolled past stayed on the page').toBeLessThanOrEqual(200);
