@@ -1,0 +1,1675 @@
+{
+  "suite": ["src/lock", "src/components/lock", "src/machine/link.test.ts"],
+  "faults": [
+    {
+      "id": "turn-on-skips-silent",
+      "file": "lock/core.ts",
+      "find": "heard.length > 0 && !this.on ? heard : there",
+      "put": "heard.length > 0 ? heard : there",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "turning Lock on again > known accident A6: asks a machine that was silent a moment ago once more while a lock is still on here"
+      }
+    },
+    {
+      "id": "nowhere-empty-list",
+      "file": "lock/core.ts",
+      "find": "return Boolean(this.listed?.size) && this.everyone.every(without);",
+      "put": "return this.everyone.every(without);",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a lock that was turned off is called old > by no empty list, nor before there is one"
+      }
+    },
+    {
+      "id": "nowhere-list-only",
+      "file": "lock/core.ts",
+      "find": "this.everyone.every(without);",
+      "put": "[...(this.listed ?? [])].every(without);",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a lock that was turned off is called old > known accident A1: not while a machine that only this browser knows is silent, though the list is all that is promised"
+      }
+    },
+    {
+      "id": "nowhere-any-key",
+      "file": "lock/core.ts",
+      "find": "if (this.answers.get(id) !== true || !this.trusted(id)) return false;",
+      "put": "if (this.answers.get(id) !== true) return false;",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a lock that was turned off is called old > by no \"off\" under another key than the machine has"
+      }
+    },
+    {
+      "id": "spent-empty-list",
+      "file": "lock/core.ts",
+      "find": "chain !== null && this.listed?.size && this.everyone",
+      "put": "chain !== null && this.listed !== null && this.everyone",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "the password manager is told of a passkey > that was removed, on a later page not by what is remembered of a machine that is silent"
+      }
+    },
+    {
+      "id": "spent-no-list",
+      "file": "lock/core.ts",
+      "find": "chain !== null && this.listed?.size && this.everyone.every(past)",
+      "put": "chain !== null && this.everyone.every(past)",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "the password manager is told of a passkey > that was removed, on a later page not by what is remembered of a machine that is silent"
+      }
+    },
+    {
+      "id": "spent-nobody-asked",
+      "file": "lock/core.ts",
+      "find": "chain !== null && this.listed?.size && this.everyone.every(past)",
+      "put": "chain !== null && this.listed?.size",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "the password manager is told of a passkey > that was removed, once every machine has signed for that"
+      }
+    },
+    {
+      "id": "made-needs-machines",
+      "file": "lock/core.ts",
+      "find": "made !== null && this.listed !== null",
+      "put": "made !== null && this.listed?.size",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a passkey that was made here and left > known accident A4: is settled by an empty list where nothing was given out"
+      }
+    },
+    {
+      "id": "made-no-list",
+      "file": "lock/core.ts",
+      "find": "else if (made !== null && this.listed !== null)",
+      "put": "else if (made !== null)",
+      "test": {
+        "file": "lock/made.test.ts",
+        "name": "made to be added > and was signed for > nor before a list of the machines was read, for one may have joined since the note"
+      }
+    },
+    {
+      "id": "sweep-not-by-the-disk",
+      "file": "lock/core.ts",
+      "find": "if (this.over || pending !== null) return;",
+      "put": "if (this.over) return;",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a passkey that was made here and left > is not settled by a page that has yet to hear of a Change with it, also where no news can be noted"
+      }
+    },
+    {
+      "id": "waits-for-listed-only",
+      "file": "lock/core.ts",
+      "find": "(ids.length > 0 ? ids : [...this.known.keys()])",
+      "put": "ids",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "the first name of a lock > waits for a machine that this browser knows and that reads none, also before there is a list"
+      }
+    },
+    {
+      "id": "waits-for-outdated",
+      "file": "lock/core.ts",
+      "find": "if (stands === 'unknown' && this.outdated.has(id)) return false;",
+      "put": "",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "the first name of a lock > known accident A3: does not wait for a machine that was never heard and is called too old"
+      }
+    },
+    {
+      "id": "who-has-names-no-outdated",
+      "file": "lock/core.ts",
+      "find": "return m === undefined || !['never', 'unlocked', 'other'].includes(this.placed(m));",
+      "put": "return m === undefined ? !this.outdated.has(id) : !['never', 'unlocked', 'other'].includes(this.placed(m));",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "the first name of a lock > known accident A3: but the names are never called lost beside such a machine"
+      }
+    },
+    {
+      "id": "in-force-any-key",
+      "file": "lock/core.ts",
+      "find": "r.state === 'off' || !this.trusted(id)",
+      "put": "r.state === 'off'",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "two locks are never made where there is one > but nobody can keep a lost one in place by an \"on\" under another key than the machine has"
+      }
+    },
+    {
+      "id": "in-force-silent",
+      "file": "lock/core.ts",
+      "find": "if (this.answers.get(id) !== true || r.state === 'off'",
+      "put": "if (r.state === 'off'",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "looking > says that there is a lock only when a machine says so now"
+      }
+    },
+    {
+      "id": "may-retire-silent",
+      "file": "lock/core.ts",
+      "find": "if (this.answers.get(id) !== true || !this.trusted(id) || report.state",
+      "put": "if (!this.trusted(id) || report.state",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a lock nobody can open any more > gives way to a new one when a machine that had it signed that it is off, and none says on"
+      }
+    },
+    {
+      "id": "may-retire-any-key",
+      "file": "lock/core.ts",
+      "find": "if (this.answers.get(id) !== true || !this.trusted(id) || report.state",
+      "put": "if (this.answers.get(id) !== true || report.state",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "turning Lock on > is off again at a machine that lost its lock, and never by the word of another key"
+      }
+    },
+    {
+      "id": "checked-any-key",
+      "file": "lock/core.ts",
+      "find": "some((id) => this.trusted(id));",
+      "put": "some(() => true);",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "unlocking > spends none on the word of another key than the machine has"
+      }
+    },
+    {
+      "id": "checked-not-silent",
+      "file": "lock/core.ts",
+      "find": "some((id) => this.trusted(id));",
+      "put": "some((id) => this.trusted(id) && this.answers.get(id) === true);",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a press on Unlock > goes on where a machine has answered on this visit and is silent since"
+      }
+    },
+    {
+      "id": "still-takes-known-only",
+      "file": "lock/core.ts",
+      "find": "new Set([...this.known.keys(), ...(this.listed ?? [])])",
+      "put": "new Set([...this.known.keys()])",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a Change > that removes a passkey names a listed machine that was never heard here, for it may still take it"
+      }
+    },
+    {
+      "id": "still-takes-outdated",
+      "file": "lock/core.ts",
+      "find": "where === 'unknown' && !this.outdated.has(id);",
+      "put": "where === 'unknown';",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a Change > that removes a passkey names a listed machine that was never heard here, for it may still take it"
+      }
+    },
+    {
+      "id": "still-takes-by-head",
+      "file": "lock/core.ts",
+      "find": "(forked || unheard ? ever : passkeysAt(chain, at))",
+      "put": "(unheard ? ever : passkeysAt(chain, at))",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a Change > that removes a passkey names a machine whose other history cannot be read: it may still take it"
+      }
+    },
+    {
+      "id": "still-takes-no-branch",
+      "file": "lock/core.ts",
+      "find": "(forked ? m?.branch?.passkeys : undefined) ??",
+      "put": "undefined ??",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a Change > made while another browser made one elsewhere splits the machines, and every passkey that opens one is named"
+      }
+    },
+    {
+      "id": "lacks-by-id",
+      "file": "lock/core.ts",
+      "find": "!set.some((q) => sameKey(p, q));",
+      "put": "!set.some((q) => same(p.credentialId, q.credentialId));",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a Change > that gives the ID of a passkey another key is another passkey, and is listed"
+      }
+    },
+    {
+      "id": "wanted-joining",
+      "file": "lock/core.ts",
+      "find": "return stands === 'behind' ||",
+      "put": "return stands === 'behind' || stands === 'joining' ||",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "by itself a page > known accident A5: does not go back to a machine added with the lock whose hand-over failed"
+      }
+    },
+    {
+      "id": "new-enough-trusted",
+      "file": "lock/core.ts",
+      "find": "this.outdated.has(id) ? []",
+      "put": "this.outdated.has(id) || !this.trusted(id) ? []",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "turning Lock on again > known accident A7: is stopped as too old by what answers under another key than the machine has"
+      }
+    },
+    {
+      "id": "look-trusted",
+      "file": "lock/core.ts",
+      "find": "(!each || this.trusted",
+      "put": "(this.trusted",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "looking > known accident A2: takes an \"off\" under another key for no lock, but not where a machine is to be added"
+      }
+    },
+    {
+      "id": "forget-all",
+      "file": "lock/core.ts",
+      "find": "this.answers.delete(machineId);\n      this.draw();",
+      "put": "this.answers.delete(machineId);\n      this.asked.delete(machineId);\n      this.outdated.delete(machineId);\n      for (const k of [...this.showed.keys()]) if (k.startsWith(machineId + ' ')) this.showed.delete(k);\n      const has = [...this.showed.values()];\n      this.shown = this.shown.filter((c) => has.some((id) => same(id, c.state.lockId)));\n      this.draw();",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "looking > known accident A8: a machine that is forgotten leaves the lock it showed, until a reload"
+      }
+    },
+    {
+      "id": "hark-any-key",
+      "file": "lock/core.ts",
+      "find": "this.trusted(id) && since",
+      "put": "since",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "by itself a page > asks a machine again that only another key answered for"
+      }
+    },
+    {
+      "id": "hark-fork-and-joining",
+      "file": "lock/core.ts",
+      "find": "['locked', 'behind'].includes(this.placed(m))) return false;",
+      "put": "['locked', 'behind', 'joining', 'fork'].includes(this.placed(m))) return false;",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "by itself a page > asks none for news that took other Changes: none of its own can be taken here"
+      }
+    },
+    {
+      "id": "newest-asks-silent",
+      "file": "lock/core.ts",
+      "find": "const asked = heard.length > 0 ? heard : there;",
+      "put": "const asked = there;",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a Change > is not held up before the touch by a machine that was silent a moment ago"
+      }
+    },
+    {
+      "id": "past-any-key",
+      "file": "lock/core.ts",
+      "find": "without && itself &&",
+      "put": "without &&",
+      "test": {
+        "file": "lock/made.test.ts",
+        "name": "made to be added > and was signed for > nor where another answers for the machine that took it, and says that it is off"
+      }
+    },
+    {
+      "id": "past-silent",
+      "file": "lock/core.ts",
+      "find": "without && itself && this.answers.get(machineId) === true",
+      "put": "without && itself",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "the password manager is told of a passkey > that was removed, on a later page not by what is remembered of a machine that is silent"
+      }
+    },
+    {
+      "id": "past-fork",
+      "file": "lock/core.ts",
+      "find": "where === 'never' || where === 'unlocked' || where === 'locked';",
+      "put": "where !== 'unknown';",
+      "test": {
+        "file": "lock/made.test.ts",
+        "name": "made to be added > and was signed for > nor once another Change won, while one machine may have taken this one"
+      }
+    },
+    {
+      "id": "freed-never-counts",
+      "file": "lock/core.ts",
+      "find": "w === 'unlocked' || w === 'never')",
+      "put": "w === 'unlocked')",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a lock is over > though a machine that this browser knows never had it"
+      }
+    },
+    {
+      "id": "newer-hidden-by-a-key",
+      "file": "lock/core.ts",
+      "find": "[...this.known.values()].some((m) => this.placed(m) === 'other')",
+      "put": "[...this.known.keys()].some((id) => this.where(id) === 'other')",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a lock is over > and nobody hides that a machine has a newer one by answering for it under another key"
+      }
+    },
+    {
+      "id": "delegate-by-last-session",
+      "file": "lock/core.ts",
+      "find": "if (!this.believed(machineId)) await this.consult",
+      "put": "if (!this.seen.has(machineId) && !this.known.has(machineId)) await this.consult",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a tab of its own > is let in by what the machine says now, and not by what it said in another session"
+      }
+    },
+    {
+      "id": "give-any-key",
+      "file": "lock/core.ts",
+      "find": "m.lockKey === null || !this.believed(machineId)) return;",
+      "put": "m.lockKey === null) return;",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "by itself a page > hands a machine nothing more once another key answers in its place"
+      }
+    },
+    {
+      "id": "give-without-its-head",
+      "file": "lock/core.ts",
+      "find": "if (none && indexOf(whole, m.head) < 0) return;",
+      "put": "",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a Change > that only the other side has never goes to a machine that is added again on this one"
+      }
+    },
+    {
+      "id": "give-gap-ends-it",
+      "file": "lock/core.ts",
+      "find": "if (none && s?.report.refused === 'gap' && end > sent && end < whole.changes.length) {",
+      "put": "if (none && sent < -1) {",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a Change > of more than one part reaches a machine that is added, which keeps none before it has them all"
+      }
+    },
+    {
+      "id": "view-known-and-listed",
+      "file": "lock/core.ts",
+      "find": "new Set([...this.known.keys(), ...this.answers.keys()])",
+      "put": "new Set([...this.known.keys(), ...(this.listed ?? [])])",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a page lists > each machine that answered, with a list or not, and none for being on the list"
+      }
+    },
+    {
+      "id": "new-passkey-by-last-word",
+      "file": "lock/core.ts",
+      "find": "filter((id) => this.where(id) === 'locked');",
+      "put": "filter((id) => { const m = this.known.get(id); return m !== undefined && this.placed(m) === 'locked'; });",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a Change > is not shown as taken by a machine that another key answers for"
+      }
+    },
+    {
+      "id": "other-lock-silent-not-ours",
+      "file": "lock/core.ts",
+      "find": "const ours = this.on && [...this.known.values()].some(has);",
+      "put": "const ours = this.on && [...this.known.values()].some((m) => has(m) && this.answers.get(m.machineId) === true);",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a press on Unlock > is for the lock kept here while a machine last signed for it, though that one is silent and another has a newer"
+      }
+    },
+    {
+      "id": "start-once",
+      "file": "lock/core.ts",
+      "find": "&& !first && again)",
+      "put": "&& !first && false)",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a machine that gets the lock late > and forgets half of it on the way is given it once more, and not for ever"
+      }
+    },
+    {
+      "id": "start-for-ever",
+      "file": "lock/core.ts",
+      "find": "again = false;\n",
+      "put": "",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a machine that gets the lock late > and forgets half of it on the way is given it once more, and not for ever"
+      }
+    },
+    {
+      "id": "first-names-after-the-touch",
+      "file": "lock/core.ts",
+      "find": "await this.beginNames(edit.namesKeyId, listed);",
+      "put": "await this.beginNames(edit.namesKeyId, [...this.known.values()]);",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "with the first name the key goes > to no machine that the list hides"
+      }
+    },
+    {
+      "id": "first-names-none",
+      "file": "lock/core.ts",
+      "find": "          if (begins && edit.namesKeyId !== undefined) await this.beginNames(edit.namesKeyId, listed);\n",
+      "put": "          void listed;\n",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "a lock from before names > goes over to them with its first rename, and nothing of it is made again"
+      }
+    },
+    {
+      "id": "names-to-unvouched",
+      "file": "lock/core.ts",
+      "find": "    if (!m.vouched && !same(m.begun ?? NONE, chain.state.namesKeyId ?? NONE)) return false;\n",
+      "put": "",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "the names of a new lock > are not given to a machine that only the control plane speaks for"
+      }
+    },
+    {
+      "id": "names-begun-of-any-key",
+      "file": "lock/core.ts",
+      "find": "!same(m.begun ?? NONE, chain.state.namesKeyId ?? NONE)",
+      "put": "m.begun === undefined",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "with the first name the key goes > nowhere from a browser whose first name was not taken: it has that of another then"
+      }
+    },
+    {
+      "id": "names-key-kept-late",
+      "file": "lock/core.ts",
+      "find": "            await this.names.keep(edit.namesKeyId, namesKey);",
+      "put": "            void 0;",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "the key to the names > is in this browser before the first statement under it leaves, and gets to a machine from the next page"
+      }
+    },
+    {
+      "id": "names-key-of-a-lost-change",
+      "file": "lock/core.ts",
+      "find": "await this.names.drop(made);",
+      "put": "void made;",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "a lock from before names > keeps no names key of a rename that was lost"
+      }
+    },
+    {
+      "id": "names-while-locked",
+      "file": "lock/core.ts",
+      "find": "      this.live ? { name: this.names.name(p), was: this.names.was(p) } : { name: '', was: '' };",
+      "put": "      ({ name: this.names.name(p), was: this.names.was(p) });",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "the names of a new lock > are there from the first touch, for every browser that unlocks and no other"
+      }
+    },
+    {
+      "id": "waiting-settled-by-bytes",
+      "file": "lock/core.ts",
+      "find": "if (!(await holdsChange(chain, waiting)))",
+      "put": "if (!chain.changes.some((c) => same(c, waiting)))",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "the key to the names > is kept by the next page too, where another tab has gone on with that signature"
+      }
+    },
+    {
+      "id": "sent-settled-by-bytes",
+      "file": "lock/core.ts",
+      "find": "(await holdsChange(this.chain, made))",
+      "put": "this.chain.changes.some((c) => same(c, made))",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "the key to the names > is kept where a machine has the rename with the other signature that is good"
+      }
+    },
+    {
+      "id": "given-not-noted",
+      "file": "lock/core.ts",
+      "find": "      this.noteGiven(m);\n      const { s, end }",
+      "put": "      const { s, end }",
+      "test": {
+        "file": "lock/made.test.ts",
+        "name": "made to be added > and was signed for > nor where another machine was given it after the one that took it"
+      }
+    },
+    {
+      "id": "started-not-noted",
+      "file": "lock/core.ts",
+      "find": "    this.noteGiven(m);\n    // The first pass",
+      "put": "    // The first pass",
+      "test": {
+        "file": "lock/made.test.ts",
+        "name": "made to turn Lock on > nor where the list leaves out the machine that has it"
+      }
+    },
+    {
+      "id": "noted-without-key",
+      "file": "lock/core.ts",
+      "find": "[named(m.machineId, b64(m.machineKey))]",
+      "put": "[m.machineId]",
+      "test": {
+        "file": "lock/made.test.ts",
+        "name": "made to be added > and was signed for > nor where another machine was given it after the one that took it"
+      }
+    },
+    {
+      "id": "sign-not-noted",
+      "file": "lock/core.ts",
+      "find": "    if (m.noted) this.noteFor(id, b64(m.lockId), this.everyone);\n",
+      "put": "",
+      "test": {
+        "file": "lock/made.test.ts",
+        "name": "made to be added > and was signed for > has the machines noted that joined since it was made, before the touch"
+      }
+    },
+    {
+      "id": "sign-though-left",
+      "file": "lock/core.ts",
+      "find": "    if (this.left.has(id)) return false;\n",
+      "put": "",
+      "test": {
+        "file": "lock/made.test.ts",
+        "name": "made to be added > is not added once the person gave it up, before the touch or during it"
+      }
+    },
+    {
+      "id": "change-though-settled",
+      "file": "lock/core.ts",
+      "find": "          if (added !== null) this.stillMade(added);\n",
+      "put": "",
+      "test": {
+        "file": "lock/made.test.ts",
+        "name": "made to be added > is not added once the person gave it up, before the touch or during it"
+      }
+    },
+    {
+      "id": "turn-on-though-settled",
+      "file": "lock/core.ts",
+      "find": "          this.stillMade(passkey.credentialId);\n",
+      "put": "",
+      "test": {
+        "file": "lock/made.test.ts",
+        "name": "made to turn Lock on > turns nothing on once the person gave it up during the touch"
+      }
+    },
+    {
+      "id": "tell-beside-anothers",
+      "file": "lock/core.ts",
+      "find": "knowsOther(accountId) ||\n      othersMade(accountId);",
+      "put": "knowsOther(accountId);",
+      "test": {
+        "file": "lock/made.test.ts",
+        "name": "made to be added > is left alone while another account is turning Lock on here"
+      }
+    },
+    {
+      "id": "note-forgets",
+      "file": "lock/core.ts",
+      "find": "[...new Set([...before, ...machines])]",
+      "put": "[...new Set([...machines])]",
+      "test": {
+        "file": "lock/made.test.ts",
+        "name": "made to be added > and was signed for > nor where another machine was given it after the one that took it"
+      }
+    },
+    {
+      "id": "note-older-stays",
+      "file": "lock/made.ts",
+      "find": "    dropMade(account, id);\n",
+      "put": "",
+      "test": {
+        "file": "lock/made.test.ts",
+        "name": "made to be added > and was signed for > is left out by no older note where the storage is full by then"
+      }
+    },
+    {
+      "id": "unsign-though-kept",
+      "file": "lock/core.ts",
+      "find": "if (added !== null && kept !== 'kept') this.unsign(added);",
+      "put": "if (added !== null) this.unsign(added);",
+      "test": {
+        "file": "lock/made.test.ts",
+        "name": "made to be added > and is in the lock > is never called unknown, whatever is noted of it"
+      }
+    },
+    {
+      "id": "turn-on-unsign-though-handed",
+      "file": "lock/core.ts",
+      "find": "if (!handed) this.unsign",
+      "put": "this.unsign",
+      "test": {
+        "file": "lock/made.test.ts",
+        "name": "made to turn Lock on > is never called unknown once Lock is on with it"
+      }
+    },
+    {
+      "id": "unlock-any-never",
+      "file": "lock/core.ts",
+      "find": "touch, this.unsaid)",
+      "put": "touch, false)",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "the passkeys an unlock asks for > are any on the one press after a passkey that showed nothing of its lock"
+      }
+    },
+    {
+      "id": "unlock-any-always",
+      "file": "lock/core.ts",
+      "find": "touch, this.unsaid)",
+      "put": "touch, true)",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "the passkeys an unlock asks for > are those of the lock the machine has now, so a device offers none of one that was turned off"
+      }
+    },
+    {
+      "id": "unlock-silence-is-enough",
+      "file": "lock/touch.ts",
+      "find": "if (!said && !(await hasSigned(chain, signed, who.origin))) throw new LockError('unsaid');",
+      "put": "void hasSigned;",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "the passkeys an unlock asks for > are never enough for a lock made up around the owner's own passkey"
+      }
+    },
+    {
+      "id": "unlock-stays-on-one",
+      "file": "lock/core.ts",
+      "find": "['other-passkey', 'removed', 'declined']",
+      "put": "['other-passkey', 'removed']",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "the passkeys an unlock asks for > move on to the next lock that is shown where a device has none of those asked for"
+      }
+    },
+    {
+      "id": "own-change-is-news",
+      "file": "lock/core.ts",
+      "find": "          await this.renote((n) => withOwn(n, b64(next)));\n",
+      "put": "          void next;\n",
+      "test": {
+        "file": "lock/news.test.ts",
+        "name": "a passkey that another browser added > is told of in every browser but that one, and a press in one says nothing to the others"
+      }
+    },
+    {
+      "id": "own-lock-is-news",
+      "file": "lock/core.ts",
+      "find": "          await this.renote((n) => withOwn(n, b64(headOf(chain))));\n",
+      "put": "",
+      "test": {
+        "file": "lock/news.test.ts",
+        "name": "other Changes > this browser’s own are none, also in a page that never saw them settled"
+      }
+    },
+    {
+      "id": "change-unsaved",
+      "file": "lock/core.ts",
+      "find": "      await saved(() =>\n        this.turn(async () => {\n          this.stillIn();",
+      "put": "      await (async (f: () => Promise<unknown>) => f())(() =>\n        this.turn(async () => {\n          this.stillIn();",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "what stops short of a touch, or after it > a pass that could not be written says so, and is no dialog that was closed"
+      }
+    },
+    {
+      "id": "unlock-unsaved",
+      "file": "lock/core.ts",
+      "find": "await saved(() => this.turn(() => this.adopt(",
+      "put": "await (async (f: () => Promise<unknown>) => f())(() => this.turn(() => this.adopt(",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a press on Unlock > that could not be written says so, and is no dialog that was closed"
+      }
+    },
+    {
+      "id": "split-by-head-alone",
+      "file": "lock/core.ts",
+      "find": "here !== undefined && !same(here, m.branch?.head ?? NONE)",
+      "put": "true",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a Change > a machine on another state whose history cannot be read is not said to be split"
+      }
+    },
+    {
+      "id": "pending-pass-of-another-key",
+      "file": "lock/core.ts",
+      "find": " && same(passKey(pending), me.browserKey)",
+      "put": "",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "two tabs > never keep the pass of one key beside the other key"
+      }
+    },
+    {
+      "id": "pending-pass-unverified",
+      "file": "lock/core.ts",
+      "find": "if (holds !== null && this.isIn) mine",
+      "put": "if (this.isIn || holds !== null) mine",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a Change > that another ended before it was settled leaves the pass another tab made since"
+      }
+    },
+    {
+      "id": "pending-pass-signed-out",
+      "file": "lock/core.ts",
+      "find": "if (holds !== null && this.isIn) mine",
+      "put": "if (holds !== null) mine",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a Change > keeps no pass once the browser is signed out before it is settled"
+      }
+    },
+    {
+      "id": "pass-not-read-back",
+      "file": "lock/core.ts",
+      "find": "      this.me = this.ofNow(await store.me(accountId));\n",
+      "put": "",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a Change > keeps its pass beside its history, whatever another tab writes as it is settled"
+      }
+    },
+    {
+      "id": "pass-dropped",
+      "file": "lock/core.ts",
+      "find": "      if (mine !== undefined && !this.live && this.isIn) await this.keepLive(mine);\n",
+      "put": "",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a Change > keeps its pass where another tab has the history up to one made on it first, and not the pass"
+      }
+    },
+    {
+      "id": "transports-from-history",
+      "file": "lock/passkey.ts",
+      "find": "transportNames(keptTransports(d.id))",
+      "put": "transportNames((only.find((p) => String(p.credentialId) === String(new Uint8Array(d.id as ArrayBuffer))) as Passkey | undefined)?.transports ?? 0)",
+      "test": {
+        "file": "lock/transports.test.ts",
+        "name": "how a passkey is reached > is asked by every route in a browser that did not make it, whatever the history says"
+      }
+    },
+    {
+      "id": "newer-release-reads-as-storage",
+      "file": "lock/core.ts",
+      "find": "e instanceof LockError && e.code === 'newer' ? 'newer' : 'storage'",
+      "put": "'storage'",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "what this browser kept > that a later release wrote is not read either, and says so"
+      }
+    },
+    {
+      "id": "nowhere-silent",
+      "file": "lock/core.ts",
+      "find": "if (this.answers.get(id) !== true || !this.trusted(id)) return false;",
+      "put": "if (!this.trusted(id)) return false;",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a lock that was turned off is called old > only while every machine still answers"
+      }
+    },
+    {
+      "id": "nowhere-another-lock",
+      "file": "lock/core.ts",
+      "find": "return r?.state === 'off' || (r?.state === 'on' && r.lock_id !== b64(lockId));",
+      "put": "return r?.state === 'off';",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "the passkeys of a lock are called old > and never those of the lock that is on beside it"
+      }
+    },
+    {
+      "id": "freed-by-one",
+      "file": "lock/core.ts",
+      "find": "all.includes('unlocked') && all.every((w) => w === 'unlocked' || w === 'never')",
+      "put": "all.includes('unlocked')",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a lock that was taken off at the machines > is over once the last of them has signed it, and none that is only silent counts"
+      }
+    },
+    {
+      "id": "in-force-away-meanwhile",
+      "file": "lock/core.ts",
+      "find": "return !(old && indexOf(chain, decodeBase64Url(r.head ?? '')) >= 0);",
+      "put": "return true;",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "machines that were away > while Lock was turned off are no lock to stop for when it is turned on again"
+      }
+    },
+    {
+      "id": "look-each-not",
+      "file": "lock/core.ts",
+      "find": "(!each || this.trusted(there[i] ?? ''))",
+      "put": "true",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "looking > known accident A2: takes an \"off\" under another key for no lock, but not where a machine is to be added"
+      }
+    },
+    {
+      "id": "look-one-is-enough",
+      "file": "lock/core.ts",
+      "find": "this.said(heard === a.length || (!each && heard > 0))",
+      "put": "this.said(heard > 0)",
+      "test": {
+        "file": "machine/link.test.ts",
+        "name": "EnrolFlow > a browser that knows no lock > takes one that is called too old for one that said nothing, whatever another says"
+      }
+    },
+    {
+      "id": "who-has-names-silent",
+      "file": "lock/core.ts",
+      "find": "        this.answers.get(id) === true &&\n        this.where(id) === 'locked' &&\n        readsNames(m)",
+      "put": "        this.where(id) === 'locked' &&\n        readsNames(m)",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "the key to the names > may come back with a machine that is away, and with none where each says that it has none"
+      }
+    },
+    {
+      "id": "vouch-any-key",
+      "file": "lock/core.ts",
+      "find": "!m.vouched && this.believed(machineId)",
+      "put": "!m.vouched",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "the key to the names > goes to no machine for a press during which another key answered"
+      }
+    },
+    {
+      "id": "learn-any-key",
+      "file": "lock/core.ts",
+      "find": "wrapped === undefined || !this.believed(id) || this.shut",
+      "put": "wrapped === undefined || this.shut",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "the key to the names > is not asked of a machine that another key answers for"
+      }
+    },
+    {
+      "id": "first-names-revoked",
+      "file": "lock/core.ts",
+      "find": "(m.status === 'revoked' ? [] : (this.known.get(m.machine_id) ?? []))",
+      "put": "(this.known.get(m.machine_id) ?? [])",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "with the first name the key goes > to no machine that the list hides"
+      }
+    },
+    {
+      "id": "wanted-not-all-while-due",
+      "file": "lock/core.ts",
+      "find": "const all = this.due !== null || (this.on",
+      "put": "const all = (this.on",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a Change > is sent again when a machine comes online, or is still there after a while"
+      }
+    },
+    {
+      "id": "wanted-not-all-while-locked",
+      "file": "lock/core.ts",
+      "find": "const all = this.due !== null || (this.on && !this.live && !this.checked);",
+      "put": "const all = this.due !== null;",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "by itself a page > asks a machine at once that is back while a person may press Unlock and none has answered"
+      }
+    },
+    {
+      "id": "wanted-never-heard",
+      "file": "lock/core.ts",
+      "find": "return stands === 'behind' || (this.on && stands === 'unknown' && !this.outdated.has(id));",
+      "put": "return stands === 'behind';",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "turning Lock on > asks a machine that was off once it is there, and locks it with one press"
+      }
+    },
+    {
+      "id": "still-takes-hidden-by-a-key",
+      "file": "lock/core.ts",
+      "find": "const where = m === undefined ? this.where(id) : this.placed(m);",
+      "put": "const where = this.where(id);",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a Change > that removes a passkey names a machine whose other history cannot be read: it may still take it"
+      }
+    },
+    {
+      "id": "word-changed-last",
+      "file": "lock/core.ts",
+      "find": "    if (where === 'identity') return 'changed';\n    if (this.up !== null && !this.up.has(machineId)) return 'offline';",
+      "put": "    if (this.up !== null && !this.up.has(machineId)) return 'offline';\n    if (where === 'identity') return 'changed';",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "another browser > says that a machine answers with another key, also once it is called offline, until its own is back"
+      }
+    },
+    {
+      "id": "word-silent",
+      "file": "lock/core.ts",
+      "find": "    if (this.answers.get(machineId) === false) return 'offline';\n",
+      "put": "",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a machine nobody has asked on this visit > stands after a reload as it last said, until it was asked and did not answer"
+      }
+    },
+    {
+      "id": "word-outdated",
+      "file": "lock/core.ts",
+      "find": "return this.outdated.has(machineId) ? 'unlocked' : 'offline';",
+      "put": "return 'offline';",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a machine too old for Lock > is not locked, is opened as without Lock, and says what to do when it is to be locked"
+      }
+    },
+    {
+      "id": "balks-at-a-gap",
+      "file": "lock/core.ts",
+      "find": "no !== undefined && no !== 'gap'",
+      "put": "no !== undefined",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "by itself a page > asks again for a gap in what a machine was handed, and is stuck by any other word"
+      }
+    },
+    {
+      "id": "hear-listed-only",
+      "file": "lock/core.ts",
+      "find": "[...new Set([...this.known.keys(), ...(this.up ?? [])])]",
+      "put": "[...(this.up ?? [])]",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "unlocking > spends no touch while no machine answers"
+      }
+    },
+    {
+      "id": "hear-known-only",
+      "file": "lock/core.ts",
+      "find": "[...new Set([...this.known.keys(), ...(this.up ?? [])])]",
+      "put": "[...this.known.keys()]",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a press on Unlock > asks the machines of the list where this browser knows none yet"
+      }
+    },
+    {
+      "id": "turned-on-silent",
+      "file": "lock/core.ts",
+      "find": "this.answers.get(id) === true && this.where(id) === 'locked';\n    const ids",
+      "put": "this.where(id) === 'locked';\n    const ids",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "turning Lock on again > tells of a machine by what it signed last, and not where it fell silent since"
+      }
+    },
+    {
+      "id": "other-lock-of-any",
+      "file": "lock/core.ts",
+      "find": "machineId !== undefined ? [machineId] : ours ? []",
+      "put": "ours ? []",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "two locks are never made where there is one > and one made beside it is gone over to for the machine that has it, though this browser is open"
+      }
+    },
+    {
+      "id": "split-found-not",
+      "file": "lock/core.ts",
+      "find": "else if (this.parted(machineId, ours, s)) {",
+      "put": "else if (this.parted(machineId, ours, s) && this.over) {",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a Change > made while another browser made one elsewhere splits the machines, and every passkey that opens one is named"
+      }
+    },
+    {
+      "id": "tell-beside-a-newer",
+      "file": "lock/core.ts",
+      "find": "      this.newer ||\n      this.mislaid ||",
+      "put": "      this.mislaid ||",
+      "test": {
+        "file": "lock/made.test.ts",
+        "name": "made to turn Lock on > nor is it where this browser had a lock before, which is off"
+      }
+    },
+    {
+      "id": "tell-while-mislaid",
+      "file": "lock/core.ts",
+      "find": "      this.newer ||\n      this.mislaid ||",
+      "put": "      this.newer ||",
+      "test": {
+        "file": "lock/made.test.ts",
+        "name": "made to turn Lock on > is left alone where another page turned Lock on: some systems delete that lock’s passkey"
+      }
+    },
+    {
+      "id": "tell-beside-a-shown",
+      "file": "lock/core.ts",
+      "find": "      this.shown.length > 0 ||\n      this.ended.some",
+      "put": "      this.ended.some",
+      "test": {
+        "file": "lock/made.test.ts",
+        "name": "made to turn Lock on > is left alone where another browser turned Lock on meanwhile"
+      }
+    },
+    {
+      "id": "tell-beside-an-ended",
+      "file": "lock/core.ts",
+      "find": "      this.ended.some((c) => c.state.locked) ||\n",
+      "put": "",
+      "test": {
+        "file": "lock/made.test.ts",
+        "name": "made to turn Lock on > is left alone where an earlier lock was taken off at the machines only: no Change says that it is off"
+      }
+    },
+    {
+      "id": "tell-beside-anothers-lock",
+      "file": "lock/core.ts",
+      "find": "      knowsOther(accountId) ||\n      othersMade",
+      "put": "      othersMade",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "the password manager is told of a passkey > that was removed, not while another account's lock is on in this browser"
+      }
+    },
+    {
+      "id": "tell-one-in-the-lock",
+      "file": "lock/core.ts",
+      "find": "    if (other || (!isOver && this.isKnown(credentialId))) return;",
+      "put": "    if (other) return;",
+      "test": {
+        "file": "lock/made.test.ts",
+        "name": "made to be added > and is in the lock > nor where a device gave it out for a new one"
+      }
+    },
+    {
+      "id": "tell-one-on-its-way",
+      "file": "lock/core.ts",
+      "find": "    if (pending !== null && !keepsNot(changeIn(pending).passkeys, { credentialId })) return;\n",
+      "put": "",
+      "test": {
+        "file": "lock/made.test.ts",
+        "name": "made to be added > and is in the lock > nor where that one is in a Change on its way"
+      }
+    },
+    {
+      "id": "for-new-while-locked",
+      "file": "lock/core.ts",
+      "find": "|| this.state === 'locked') throw new LockStop('unlock');\n    return null;",
+      "put": ") throw new LockStop('unlock');\n    return null;",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "two locks are never made where there is one > though the one kept here is over and a machine has another since, silent or not"
+      }
+    },
+    {
+      "id": "for-new-unread",
+      "file": "lock/core.ts",
+      "find": "if (this.unread || !this.hasRead || this.state === 'locked')",
+      "put": "if (this.state === 'locked')",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "what is kept here > is unreadable where the store does not open, and what is gone is never \"no lock\""
+      }
+    },
+    {
+      "id": "machine-any-key",
+      "file": "lock/core.ts",
+      "find": "if (m !== null && !isNamed(m)) throw new LockStop('identity');\n",
+      "put": "",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "the key a machine is held to > is the one this browser knows, whatever the control plane names"
+      }
+    },
+    {
+      "id": "machine-of-another",
+      "file": "lock/core.ts",
+      "find": "if (guest ? all.length > 0 : all.some((m) => m.account !== this.d.accountId))",
+      "put": "if (all.length < 0)",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "the key a machine is held to > holds for a machine offered as a share, or under another account"
+      }
+    },
+    {
+      "id": "heed-any-key",
+      "file": "lock/core.ts",
+      "find": "if (said.report.state === 'off' && this.trusted(machineId)) return;",
+      "put": "if (said.report.state === 'off') return;",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a lock that was taken off at the machines > is not off by another key where this browser lost what it kept and has met the machine since"
+      }
+    },
+    {
+      "id": "taken-without-an-answer",
+      "file": "lock/core.ts",
+      "find": "if (this.answers.get(machineId) !== true || this.due !== null) return false;",
+      "put": "if (this.due !== null) return false;",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "whoever waits for a machine to have the lock > waits while it is silent, whatever it had before"
+      }
+    },
+    {
+      "id": "stop-says-refused-for-old",
+      "file": "lock/core.ts",
+      "find": "      return new LockStop('old');\n    return new LockStop(where",
+      "put": "      return new LockStop('refused');\n    return new LockStop(where",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "the names of a new lock > leave a machine that went back to an engine from before them to be updated, not unlocked"
+      }
+    },
+    {
+      "id": "delegate-off-while-locked",
+      "file": "lock/core.ts",
+      "find": "if (stands === 'unlocked' || stands === 'never') return 'off';",
+      "put": "return 'off';",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a tab of its own > opens what a pane opens once the lock is over"
+      }
+    },
+    {
+      "id": "elsewhere-though-here",
+      "file": "lock/core.ts",
+      "find": "asked?.every((p) => staysPut(p) && !this.isHere(p))",
+      "put": "asked?.every((p) => staysPut(p))",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a passkey that only the browser it was made in has > is not somewhere else in the browser that used it last, nor in the one it was made in"
+      }
+    },
+    {
+      "id": "locked-not-while-offline",
+      "file": "components/lock/standing.ts",
+      "find": "!r.stuck && (isOn(r) || (r.stands === 'offline' && r.on))",
+      "put": "!r.stuck && isOn(r)",
+      "test": {
+        "file": "components/lock/standing.test.ts",
+        "name": "The heading > says on or off only if every machine is"
+      }
+    },
+    {
+      "id": "locked-though-stuck",
+      "file": "components/lock/standing.ts",
+      "find": "!r.stuck && (isOn(r)",
+      "put": "(isOn(r)",
+      "test": {
+        "file": "components/lock/standing.test.ts",
+        "name": "The heading > says on or off only if every machine is"
+      }
+    },
+    {
+      "id": "off-while-offline",
+      "file": "components/lock/standing.ts",
+      "find": "=> r.stands === 'unlocked';",
+      "put": "=> r.stands === 'unlocked' || (r.stands === 'offline' && !r.on);",
+      "test": {
+        "file": "components/lock/lock.test.tsx",
+        "name": "Turning Lock off > offers no way back once one machine took it, while the others are still being asked"
+      }
+    },
+    {
+      "id": "unlisted-left-out",
+      "file": "components/lock/standing.ts",
+      "find": "    ...[...view.machines.keys()]\n      .filter((id) => !ids.has(id))",
+      "put": "    ...[...view.machines.keys()]\n      .filter(() => false)",
+      "test": {
+        "file": "components/lock/LockSection.test.tsx",
+        "name": "Lock in Settings > shows a split also of a machine that is left off the list"
+      }
+    },
+    {
+      "id": "part-head-early",
+      "file": "lock/core.ts",
+      "find": "head: b64(whole.heads[end] ?? NONE),",
+      "put": "head: b64(whole.heads[Math.max(end - 1, 0)] ?? NONE),",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "machines that were away > while Lock was turned off and on again are taken out of the old lock first"
+      }
+    },
+    {
+      "id": "names-take-no-head",
+      "file": "lock/core.ts",
+      "find": "const take = { head: b64(m.head ?? NONE), changes: []",
+      "put": "const take = { head: b64(NONE), changes: []",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "the key to the names > goes to a machine that was added here, once it has the lock"
+      }
+    },
+    {
+      "id": "pins-order",
+      "file": "lock/core.ts",
+      "find": "for (const m of machines) this.known.set(m.machineId, m);",
+      "put": "for (const m of [...machines].reverse()) this.known.set(m.machineId, m);",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a press on Unlock > is for the lock of the machine met first, where each has another"
+      }
+    },
+    {
+      "id": "flag-after-chain",
+      "file": "lock/core.ts",
+      "find": "    setFlag(accountId, 'on');\n    const next: KeptChain = { account: accountId, lockId: state.lockId, first, genesis, changes };\n    let kept: KeptChain;\n    try {\n      kept = await store.replaceChain(next, over);\n",
+      "put": "    const next: KeptChain = { account: accountId, lockId: state.lockId, first, genesis, changes };\n    let kept: KeptChain;\n    try {\n      kept = await store.replaceChain(next, over);\n      setFlag(accountId, 'on');\n",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a lock that is written into this browser > is never there for another page to read as none"
+      }
+    },
+    {
+      "id": "flag-not-put-back",
+      "file": "lock/core.ts",
+      "find": "      setFlag(accountId, was);\n      throw e;",
+      "put": "      void was;\n      throw e;",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a lock that is written into this browser > and could not be leaves it as one that knows none"
+      }
+    },
+    {
+      "id": "pass-over-sign-out-read",
+      "file": "lock/core.ts",
+      "find": "return me?.outs === this.outs ? me : null;",
+      "put": "return me;",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "what this browser kept > is asked for a touch again after signing out, and a touch under way then leaves nothing"
+      }
+    },
+    {
+      "id": "pass-over-sign-out-write",
+      "file": "lock/core.ts",
+      "find": "    this.stillIn();\n    const me = { ...m, outs: this.outs };",
+      "put": "    const me = { ...m, outs: this.outs };",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "what this browser kept > is asked for a touch again after signing out, and a touch under way then leaves nothing"
+      }
+    },
+    {
+      "id": "adopt-over-sign-out",
+      "file": "lock/core.ts",
+      "find": "    this.stillIn();\n    const { store, accountId } = this.d;",
+      "put": "    const { store, accountId } = this.d;",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "signing out while the passkey dialog is up > leaves no lock in a browser that was about to open it for the first time"
+      }
+    },
+    {
+      "id": "delegate-over-sign-out",
+      "file": "lock/core.ts",
+      "find": "    this.stillIn();\n    const delegation",
+      "put": "    const delegation",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a tab of its own > gets nothing from a page that has not heard of the sign-out"
+      }
+    },
+    {
+      "id": "repin-over-sign-out",
+      "file": "lock/core.ts",
+      "find": "      this.stillIn();\n      const m = this.fresh(",
+      "put": "      const m = this.fresh(",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "signing out while the passkey dialog is up > leaves the key of a machine as it was, also where its code was just typed in"
+      }
+    },
+    {
+      "id": "change-over-sign-out",
+      "file": "lock/core.ts",
+      "find": "          this.stillIn();\n          if (added",
+      "put": "          if (added",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "signing out while the passkey dialog is up > leaves no Change, and no machine is given one"
+      }
+    },
+    {
+      "id": "adopt-over-what-is-there",
+      "file": "lock/core.ts",
+      "find": "store.replaceChain(next, over);",
+      "put": "store.replaceChain(next, this.chain?.state.lockId ?? null);",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "two locks are never made where there is one > though another tab makes it during the second touch, and this one has heard of it"
+      }
+    },
+    {
+      "id": "nowhere-unreadable",
+      "file": "lock/core.ts",
+      "find": "return r?.state === 'off' || (r?.state === 'on' && r.lock_id !== b64(lockId));",
+      "put": "return r?.lock_id !== b64(lockId);",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "the passkeys of a lock are called old > not while a machine that answers is still under it"
+      }
+    },
+    {
+      "id": "past-other",
+      "file": "lock/core.ts",
+      "find": "where === 'never' || where === 'unlocked' || where === 'locked';",
+      "put": "where === 'never' || where === 'unlocked' || where === 'locked' || where === 'other';",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "the password manager is told of a passkey > that was removed before, not once this browser has heard of another lock"
+      }
+    },
+    {
+      "id": "freed-never-heard",
+      "file": "lock/core.ts",
+      "find": "w === 'unlocked' || w === 'never');",
+      "put": "w === 'unlocked' || w === 'never' || w === 'unknown');",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a lock is still in force > while a machine that was added with it was never heard, though the others signed that they are off"
+      }
+    },
+    {
+      "id": "newer-silent",
+      "file": "lock/core.ts",
+      "find": "some((m) => this.placed(m) === 'other')",
+      "put": "some((m) => this.placed(m) === 'other' && this.answers.get(m.machineId) === true)",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "two locks are never made where there is one > though the one kept here is over and a machine has another since, silent or not"
+      }
+    },
+    {
+      "id": "in-force-unreadable",
+      "file": "lock/core.ts",
+      "find": "r.state === 'off' || !this.trusted(id)) return false;\n      // It was",
+      "put": "r.state !== 'on' || !this.trusted(id)) return false;\n      // It was",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "two locks are never made where there is one > though the one machine that answers is unreadable"
+      }
+    },
+    {
+      "id": "waits-for-by-key",
+      "file": "lock/core.ts",
+      "find": "const stands = m === undefined ? 'unknown' : this.placed(m);",
+      "put": "const stands = m === undefined ? 'unknown' : this.where(id);",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "the first name of a lock > waits for no machine that signed that it is off, whoever answers for it since"
+      }
+    },
+    {
+      "id": "names-gone-by-last-word",
+      "file": "lock/core.ts",
+      "find": "this.where(id) === 'locked' &&\n        readsNames(m)",
+      "put": "this.placed(m) === 'locked' &&\n        readsNames(m)",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "the key to the names > is not called lost by the word of another key than the machine has"
+      }
+    },
+    {
+      "id": "first-names-by-key",
+      "file": "lock/core.ts",
+      "find": ".filter((m) => ['locked', 'behind', 'joining'].includes(this.placed(m)));",
+      "put": ".filter((m) => ['locked', 'behind', 'joining'].includes(this.where(m.machineId)));",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "the first name of a lock > brings their key to a machine that was under the lock then, though another key answered for it"
+      }
+    },
+    {
+      "id": "wanted-by-last-word",
+      "file": "lock/core.ts",
+      "find": "const stands = this.chain === null ? null : this.where(id);\n      const m = this.known.get(id);",
+      "put": "const m = this.known.get(id);\n      const stands = this.chain === null ? null : m === undefined ? this.where(id) : this.placed(m);",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "by itself a page > goes to no machine with what it lacks while another key answers for it"
+      }
+    },
+    {
+      "id": "showed-without-key",
+      "file": "lock/core.ts",
+      "find": "const by = `${machineId} ${s.keyVersion} ${b64(s.machineKey)}`;",
+      "put": "const by = machineId;",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a lock that was taken off at the machines > still is there for a browser that was only ever refused, by the word of another key or by silence"
+      }
+    },
+    {
+      "id": "turn-on-beside-another-tab",
+      "file": "lock/core.ts",
+      "find": "if (this.locked || flagOf(accountId) !== flag) return 'locked';",
+      "put": "if (this.locked) return 'locked';",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "two locks are never made where there is one > though another tab makes it before the second touch, or during it"
+      }
+    },
+    {
+      "id": "listed-revoked",
+      "file": "lock/core.ts",
+      "find": "machines.filter((m) => m.status !== 'revoked').map((m) => m.machine_id));",
+      "put": "machines.map((m) => m.machine_id));",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a lock that was turned off is called old > though the list still has a machine that was removed from the account"
+      }
+    },
+    {
+      "id": "away-keeps-answers",
+      "file": "lock/core.ts",
+      "find": "for (const said of [this.answers, this.outdated])",
+      "put": "for (const said of [this.outdated])",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "the key to the names > may come back with a machine that is away, and with none where each says that it has none"
+      }
+    },
+    {
+      "id": "all-offline-is-none",
+      "file": "lock/core.ts",
+      "find": "    if (machines.length > 0 && there.length === 0) return 'silent';\n",
+      "put": "",
+      "test": {
+        "file": "machine/link.test.ts",
+        "name": "EnrolFlow > a browser that knows no lock > adds nothing while none of them answers, until the person says to go on without"
+      }
+    },
+    {
+      "id": "start-live-chain",
+      "file": "lock/core.ts",
+      "find": "this.hand(machineId, m.lockKey, m, chain, at, first)",
+      "put": "this.hand(machineId, m.lockKey, m, this.chain ?? chain, at, first)",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a machine that gets the lock late > known fault F1: is not started where a Change arrives on the way, for the proof is over the state with it, and is at the next press"
+      }
+    },
+    {
+      "id": "start-names-live-head",
+      "file": "lock/core.ts",
+      "find": "head: b64(headOf(chain)),\n      genesis",
+      "put": "head: b64(headOf(this.chain ?? chain)),\n      genesis",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a machine that gets the lock late > known fault F1: is not started where a Change arrives on the way, for the proof is over the state with it, and is at the next press"
+      }
+    },
+    {
+      "id": "keep-live-unverified",
+      "file": "lock/core.ts",
+      "find": "await verifyPass(chain.state, me.pass, this.now());\n    } catch (e) {",
+      "put": "void verifyPass;\n    } catch (e) {",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "two tabs > never put a shorter history in the place of a longer one, nor a pass that is over"
+      }
+    },
+    {
+      "id": "adopt-pending-stays",
+      "file": "lock/core.ts",
+      "find": "      this.chain = chain;\n      this.pending = null;\n    } else {",
+      "put": "      this.chain = chain;\n    } else {",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a lock that is written into this browser > takes along no Change that was on its way to the one before"
+      }
+    },
+    {
+      "id": "taken-though-silent-with-no-lock",
+      "file": "lock/core.ts",
+      "find": "answered && this.chain === null",
+      "put": "this.chain === null",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "whoever waits for a machine to have the lock > waits while it is silent, also where no lock is known"
+      }
+    },
+    {
+      "id": "one-machine-two-hands",
+      "file": "lock/core.ts",
+      "find": "const p = before.catch(() => {}).then(() => this.bring(machineId));",
+      "put": "const p = Promise.resolve().then(() => (void before, this.bring(machineId)));",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "the names of a new lock > are never handed over with what turns Lock on, nor before the machine says that it is on"
+      }
+    },
+    {
+      "id": "newest-one-is-enough",
+      "file": "lock/core.ts",
+      "find": "await Promise.all(asked.map((id) => this.consult(id)));",
+      "put": "await Promise.race(asked.map((id) => this.consult(id)));",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "machines that were away > do not decide what a Change is made on: the newest there is does"
+      }
+    },
+    {
+      "id": "names-to-behind",
+      "file": "lock/core.ts",
+      "find": "!== null && this.placed(m) === 'locked';",
+      "put": "!== null && ['locked', 'behind'].includes(this.placed(m));",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "the key to the names > goes to no machine that lacks a Change and does not take it"
+      }
+    },
+    {
+      "id": "names-to-not-off",
+      "file": "lock/core.ts",
+      "find": "!== null && this.placed(m) === 'locked';",
+      "put": "!== null && m.state !== 'off';",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "by itself a page > known accident A5: does not go back to a machine added with the lock whose hand-over failed"
+      }
+    },
+    {
+      "id": "proof-over-old-head",
+      "file": "lock/core.ts",
+      "find": "await message({ ...at, head, pass:",
+      "put": "await message({ ...at, head: chain.heads[0] ?? head, pass:",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a machine with another chain > that was off when Lock came on is given the whole of it, part by part"
+      }
+    },
+    {
+      "id": "branch-id",
+      "file": "lock/core.ts",
+      "find": "id: b64(m.head), passkeys",
+      "put": "id: b64(m.machineKey), passkeys",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a page lists > two machines on one other branch as one side of the split"
+      }
+    },
+    {
+      "id": "names-key-with-the-lock",
+      "file": "lock/core.ts",
+      "find": "...(withFirst ? { first: b64(whole.first), genesis: b64(whole.genesis) } : {}),",
+      "put": "...(withFirst ? { first: b64(whole.first), genesis: b64(whole.genesis) } : {}),\n      ...(withFirst && this.names.key(whole.state) ? { names_key: b64(this.names.key(whole.state) ?? NONE) } : {}),",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "the key to the names > never goes with the lock to a machine that is still off"
+      }
+    },
+    {
+      "id": "noted-after-the-first-byte",
+      "file": "lock/core.ts",
+      "find": "      this.noteGiven(m);\n      const { s, end } = await this.hand(machineId, m.lockKey, m, whole, at, none && sent === 0);",
+      "put": "      const { s, end } = await this.hand(machineId, m.lockKey, m, whole, at, none && sent === 0);\n      this.noteGiven(m);",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a Change > that adds a passkey is noted for a machine before that is given the first byte of it"
+      }
+    },
+    {
+      "id": "secret-proof-over-another-request",
+      "file": "lock/core.ts",
+      "find": "requestHash: await secretRequestHash(epk)",
+      "put": "requestHash: epk.slice(0, 32)",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "the names of a new lock > are there from the first touch, for every browser that unlocks and no other"
+      }
+    },
+    {
+      "id": "keep-me-though-further",
+      "file": "lock/core.ts",
+      "find": "if (!(await this.d.store.keepMe(this.d.accountId, me, at))) return false;",
+      "put": "await this.d.store.keepMe(this.d.accountId, me, at);",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "two tabs > of which one adds a passkey during a touch in the other both list it after that, with no word between them"
+      }
+    },
+    {
+      "id": "unsure-by-the-offer-alone",
+      "file": "machine/link.ts",
+      "find": "if (!offered && kept === 'none') return false;",
+      "put": "if (!offered) return false;",
+      "test": {
+        "file": "machine/link.test.ts",
+        "name": "EnrolFlow > a browser that knows no lock > asks where it knew a lock and lost what it kept of it, though a machine says there is none: the control plane leaves out that it offers one"
+      }
+    }
+  ]
+}

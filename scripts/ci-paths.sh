@@ -30,7 +30,7 @@ export LC_ALL=C
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 
-KEYS="go go_race_cp harness dashboard runtime e2e e2e_cp risky runtime_full e2e_full go_full bundle installer macos macos_installer full"
+KEYS="go go_race_cp harness dashboard lock_net runtime e2e e2e_cp risky runtime_full e2e_full go_full bundle installer macos macos_installer full"
 
 TIER="${CI_TIER:-queue}"
 case "$TIER" in fast | queue) ;; *) echo "ci-paths: CI_TIER is '$TIER', not fast or queue" >&2; exit 2 ;; esac
@@ -41,7 +41,9 @@ FULL_KEYS="runtime_full e2e_full go_full bundle installer macos macos_installer"
 everything() {
   local k
   for k in $KEYS; do
-    if { [ "$TIER" = queue ] && [[ " e2e harness go go_race_cp " == *" $k "* ]]; } ||
+    if [ "$k" = lock_net ]; then
+      echo "$k=$lock_net"
+    elif { [ "$TIER" = queue ] && [[ " e2e harness go go_race_cp " == *" $k "* ]]; } ||
       { [ "$TIER" = fast ] && [[ " go_race_cp $FULL_KEYS " == *" $k "* ]]; }; then
       echo "$k=false"
     else
@@ -51,6 +53,14 @@ everything() {
   echo "burn_in=$burn_in"
   echo "tier=$TIER"
   echo "plan_ok=true"
+}
+
+# What Lock does in the page, and what holds it there: scripts/faults.sh and scripts/lock-same.sh.
+# Of the paths alone, also where everything else runs: no other change can turn them red.
+LOCK_NET='^(web/dashboard/(src/(lock|components/lock)/|src/test-(lock[^/]*|still)\.tsx?$|src/machine/(link(\.test)?|operate)\.ts$|src/api/operations\.ts$|faults/|scripts/faults\.mjs$)|web/tests-runtime/tests/specs/lock-store\.spec\.ts$|protocol/vectors/lock-|internal/control/web/lem-protocol\.js$|scripts/(faults|lock-same)\.sh$)'
+lock_net=false
+lock_net_from() { # the paths, one a line
+  if grep -E "$LOCK_NET" <<<"$1" >/dev/null; then lock_net=true; fi
 }
 
 # Keep in step with scripts/burn-in.sh.
@@ -81,6 +91,7 @@ elif [ "${CI_FULL:-}" = 1 ]; then
     *) files="$(changed "$1" "$2")" ;;
   esac
   burn_in_from "$files"
+  lock_net_from "$files"
   everything
   exit 0
 fi
@@ -98,7 +109,7 @@ else
     git ls-files -z --others --exclude-standard | tr '\n\0' '?\n'
   )"
 fi
-[ "$classify" = 1 ] || burn_in_from "$files"
+[ "$classify" = 1 ] || { burn_in_from "$files"; lock_net_from "$files"; }
 
 CI_SELF='^(\.github/|scripts/|docker/harness-test\.Dockerfile)'
 SCRIPTS_CLAIMED='^scripts/((release-build|release-publish|installer-plant)\.sh$|release/)'
@@ -160,7 +171,7 @@ SUITES="GO DASH RUNTIME E2E BUNDLE INSTALLER MACOS MACOS_INSTALLER"
 QUEUE_FULL_EXCEPT='^internal/cp/(adminweb|cptest|oidctest)/'
 CLASSES="ENGINE BROWSER CP CP_GO OWN_RUNTIME OWN_E2E OWN_GO OWN_BUNDLE OWN_INSTALLER OWN_MACOS OWN_MACOS_INSTALLER"
 
-for v in CI_SELF SCRIPTS_CLAIMED HARNESS_ONLY RETRY_SWITCH INERT QUARANTINE DASH_TEST_ONLY QUEUE_FULL QUEUE_FULL_EXCEPT $SUITES $CLASSES; do
+for v in CI_SELF SCRIPTS_CLAIMED HARNESS_ONLY RETRY_SWITCH INERT QUARANTINE DASH_TEST_ONLY LOCK_NET QUEUE_FULL QUEUE_FULL_EXCEPT $SUITES $CLASSES; do
   rc=0
   [[ "" =~ ${!v} ]] || rc=$?
   [ "$rc" -le 1 ] || { echo "ci-paths: $v is not a valid regex" >&2; exit 2; }
@@ -267,6 +278,7 @@ echo "go=$gate_go"
 echo "go_race_cp=$race_cp"
 echo "harness=$harness"
 echo "dashboard=$(tf h DASH)"
+echo "lock_net=$lock_net"
 echo "runtime=$(tf h RUNTIME)"
 echo "e2e=$smoke"
 echo "e2e_cp=$e2e_cp"

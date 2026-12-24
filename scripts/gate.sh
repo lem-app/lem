@@ -46,7 +46,9 @@ run_check() {
       local id
       id="$(docker build -q --label org.lem.harness=dashboard --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
         -f web/dashboard/Dockerfile -t "lem-dashboard:local-$LEM_CHECKOUT_ID" .)" &&
-        lem_dashboard_run "$id"
+        lem_dashboard_run "$id" &&
+        { [ "${GATE_LOCK_NET:-}" != true ] ||
+          { scripts/faults.sh && LEM_LOCK_SAME_SEEDED=4000 LEM_LOCK_SAME_JOURNEYS=300 scripts/lock-same.sh; }; }
       ;;
     go)
       LEM_GO_TEST_RACE=0 scripts/go-test.sh &&
@@ -249,7 +251,9 @@ else
   fi
   RACE=0
   grep -qx 'go_race_cp=true' <<<"$plan" && RACE=cp
-  echo "==> gate ($tier tier): always${checks[*]:+, ${checks[*]}}$([ "$RACE" = cp ] && echo ' (go with -race over the control plane)')"
+  GATE_LOCK_NET="$(sed -n 's/^lock_net=//p' <<<"$plan")"
+  export GATE_LOCK_NET
+  echo "==> gate ($tier tier): always${checks[*]:+, ${checks[*]}}$([ "$RACE" = cp ] && echo ' (go with -race over the control plane)')$([ "$GATE_LOCK_NET" = true ] && [[ " ${checks[*]} " == *" dashboard "* ]] && echo ' (dashboard with scripts/faults.sh and scripts/lock-same.sh)')"
   grep -E '^(runtime_full|e2e_full|go_full|bundle|installer|macos|macos_installer)=true$' <<<"$plan" |
     sed 's/=true$//; s/^/==> also in the merge queue, in the gate: /'
   if [ "${#paths[@]}" -gt 0 ]; then
