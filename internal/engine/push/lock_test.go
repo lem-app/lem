@@ -110,7 +110,7 @@ func TestALockPushSaysWhichKindAndNoMore(t *testing.T) {
 		}
 		n := w.reads(p, got[0])
 		tags[n.Tag] = true
-		if n.Tag == "" || (n != shownOnPhone{"Lem", body, "https://app.lem.test/settings", n.Tag}) {
+		if n.Tag == "" || (n != shownOnPhone{"Lem", body, "https://app.lem.test/settings/lock", n.Tag}) {
 			t.Errorf("%s: the phone reads %+v", why, n)
 		}
 		// The push service cannot tell it from an agent's.

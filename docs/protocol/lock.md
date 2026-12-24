@@ -504,7 +504,7 @@ for the Agent view, and whether the Agent view is on now or not. Without one tur
   of it, and no answer to a browser says that it was sent. The push service learns that this phone was
   sent a message, and when. The message has the size and headers of an agent's.
 - It names no passkey, person or machine. Several passkeys added or removed at once, by one Change or
-  more, are counted: "2 passkeys were added to Lock". A tap opens Settings.
+  more, are counted: "2 passkeys were added to Lock". A tap opens Lock in Settings.
 - A Change the machine had, one it refuses, and what was in the lock a machine was added with send none.
 - Each machine sends its own. Those for one change have one `tag`, a hash of the kind and the head, for
   the browser to show them as one.

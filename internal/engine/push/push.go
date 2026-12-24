@@ -76,10 +76,10 @@ const title = "Lem"
 var words = map[string]struct{ one, several, page string }{
 	NeedsYou:    {"A session needs you", "", "/workspaces"},
 	Done:        {"A session finished", "", "/workspaces"},
-	LockAdded:   {"A passkey was added to Lock", "%d passkeys were added to Lock", "/settings"},
-	LockRemoved: {"A passkey was removed from Lock", "%d passkeys were removed from Lock", "/settings"},
-	LockOn:      {"Lock was turned on", "", "/settings"},
-	LockOff:     {"Lock was turned off", "", "/settings"},
+	LockAdded:   {"A passkey was added to Lock", "%d passkeys were added to Lock", "/settings/lock"},
+	LockRemoved: {"A passkey was removed from Lock", "%d passkeys were removed from Lock", "/settings/lock"},
+	LockOn:      {"Lock was turned on", "", "/settings/lock"},
+	LockOff:     {"Lock was turned off", "", "/settings/lock"},
 }
 
 const stateFile = "push.json"
