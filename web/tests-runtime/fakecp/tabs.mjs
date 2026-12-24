@@ -107,6 +107,9 @@ export function ownTabs(x) {
         return n !== undefined && n.host === host && n.exp > now();
     }
 
+    // As the CP: a short session's tab opens only in the run of the browser it was opened in.
+    const otherRun = (row, run) => row.s.ends_at !== undefined && (run === undefined || run !== row.run);
+
     const rowByKey = (host, jkt) => rows.find((r) => r.host === host && r.keys.has(jkt)) ?? null;
 
     function issue(row) {
@@ -187,6 +190,7 @@ export function ownTabs(x) {
                 try { pub = await subtle.importKey('jwk', { kty: 'EC', crv: 'P-256', x: body.jwk.x, y: body.jwk.y }, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']); } catch { return fail('jwk'); }
                 if (!(await verify(pub, 'session', origin, [encodeBase64Url(sha(decodeBase64Url(body.code)))], body.sig))) return fail('sig');
                 if (c.s.revoked) return fail('session');
+                if (c.s.ends_at !== undefined && body.run === undefined) return fail('no_run');
                 c.spent = true;
                 let row = rows.find((r) => r.host === host && r.s === c.s && r.state === 'live');
                 if (!row) {
@@ -199,8 +203,9 @@ export function ownTabs(x) {
                     for (const ws of [...row.sockets]) if (ws.jkt !== jkt) ws.close(4000, 're-keyed');
                 }
                 row.keys.set(jkt, pub);
-                tlog.secrets.push(jkt, body.o, body.sig);
+                tlog.secrets.push(jkt, body.o, body.sig, ...(body.run === undefined ? [] : [body.run]));
                 row.current = jkt;
+                row.run = body.run;
                 tlog.exchanges.push({ at: now(), host, proof, ok: true, why: '' });
                 return json(res, 200, 'tab.token.response', issue(row));
             }
@@ -216,6 +221,7 @@ export function ownTabs(x) {
                 if (!(await verify(row.keys.get(body.jkt), 'token', origin, [body.nonce], body.sig))) return problem(res, 404, 'not_found', 'Not found');
                 if (row.state !== 'live') return json(res, 200, 'tab.token.response', { state: row.state });
                 if (row.current !== body.jkt) return json(res, 200, 'tab.token.response', { state: 'rekeyed' });
+                if (otherRun(row, body.run)) return json(res, 200, 'tab.token.response', { state: 'signed_out' });
                 return json(res, 200, 'tab.token.response', issue(row));
             }
             if ((p === '/me' || p === '/presence') && req.method === 'GET') {
@@ -239,7 +245,7 @@ export function ownTabs(x) {
                 tlog.secrets.push(body.sig);
                 if (!spendNonce(host, body.nonce)) return problem(res, 409, 'conflict', 'Conflict');
                 const row = rowByKey(host, body.jkt);
-                if (!row || row.state !== 'live' || row.current !== body.jkt || row.s.revoked
+                if (!row || row.state !== 'live' || row.current !== body.jkt || row.s.revoked || otherRun(row, body.run)
                     || !(await verify(row.keys.get(body.jkt), 'connect', origin, [body.nonce, body.fp_b, body.transport, ...(body.replaces === undefined ? [] : [body.replaces])], body.sig)))
                     return problem(res, 404, 'not_found', 'Not found');
                 return permit(res, row, body);
@@ -251,7 +257,7 @@ export function ownTabs(x) {
                 if (!spendNonce(host, body.nonce)) return problem(res, 409, 'conflict', 'Conflict');
                 const row = rowByKey(host, body.jkt);
                 const sh = SHARES.find((y) => y.share_id === decodeURIComponent(rv[1]));
-                if (!row || row.state !== 'live' || row.current !== body.jkt || row.target.share || !sh || sh.ended || sh.owner !== row.target.user || sh.resource !== row.target.resource
+                if (!row || row.state !== 'live' || row.current !== body.jkt || otherRun(row, body.run) || row.target.share || !sh || sh.ended || sh.owner !== row.target.user || sh.resource !== row.target.resource
                     || !(await verify(row.keys.get(body.jkt), 'revoke', origin, [body.nonce, sh.share_id], body.sig)))
                     return problem(res, 404, 'not_found', 'Not found');
                 tlog.revokes.push(sh.share_id);
@@ -361,7 +367,7 @@ export function ownTabs(x) {
                 const ok = r !== null && r.current === msg.jkt && (await verify(r.keys.get(msg.jkt), 'socket', origin, [nonce], msg.sig));
                 tlog.auths.push({ at: now(), host, ok });
                 if (!ok) { ws.close(4002, 'auth'); return; }
-                if (r.state !== 'live') { ws.close(4001, 'ended'); return; }
+                if (r.state !== 'live' || otherRun(r, msg.run)) { ws.close(4001, 'ended'); return; }
                 clearTimeout(timer);
                 row = r;
                 ws.jkt = msg.jkt;
