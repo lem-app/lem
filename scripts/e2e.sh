@@ -110,7 +110,7 @@ spec_list() {
     fi
     if [[ $line =~ $re ]]; then
       seen[${BASH_REMATCH[1]}]=1
-      if [[ " ${2:-} " == *" ${BASH_REMATCH[1]} "* ]]; then items[${BASH_REMATCH[1]}:${BASH_REMATCH[2]}]=1; else items[${BASH_REMATCH[1]}]=1; fi
+      if [[ " ${2:-} " == *" ${BASH_REMATCH[1]} "* ]]; then items["${BASH_REMATCH[1]}:${BASH_REMATCH[2]}"]=1; else items[${BASH_REMATCH[1]}]=1; fi
       n=$((n + 1))
       continue
     fi

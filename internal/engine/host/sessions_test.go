@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lem-app/lem/internal/agentsetup"
 	swsp "github.com/lem-app/lem/internal/engine/protocol"
 	"github.com/lem-app/lem/internal/engine/resources/agent"
 	"github.com/lem-app/lem/internal/protocol"
@@ -123,6 +124,28 @@ func TestSessionsStreamEndToEnd(t *testing.T) {
 	claude := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(claude, ".config/opencode"), 0o700); err != nil {
 		t.Fatal(err)
+	}
+	for _, name := range []string{"claude", "opencode"} {
+		at := filepath.Join(claude, ".local/bin", name)
+		if err := os.MkdirAll(filepath.Dir(at), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(at, []byte("#!/bin/sh\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lib := filepath.Join(claude, "lem")
+	if err := os.MkdirAll(lib, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, one := range agentsetup.Of(lib, claude, map[string]string{"CLAUDE_CONFIG_DIR": claude}).All() {
+		plan, err := one.Plan(agentsetup.Install)
+		if err == nil {
+			err = one.Apply(agentsetup.Install, plan.Digest)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	h := newAgentHarnessOf(t, &own, claude)
 	a, b := h.realTerminal(), h.realTerminalNamed("other")

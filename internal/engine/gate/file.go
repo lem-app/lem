@@ -59,8 +59,6 @@ type content struct {
 	Shares map[string]int64 `json:"shares,omitempty"`
 	// The secret's epoch when every share was last ended: a guest let in before it is out.
 	SharesFrom uint32 `json:"shares_from,omitempty"`
-	// What a browser with a pass signed about this machine's key, for browsers that never saw it.
-	Endorsement string `json:"endorsement,omitempty"`
 }
 
 // The lock this machine was added with: its ID and head, from the browser that added it.

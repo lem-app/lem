@@ -2,6 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { DesktopIcon, DeviceMobileIcon, HardDrivesIcon } from '@phosphor-icons/react';
+import type { ReactNode } from 'react';
 import type { MachineNotice, SessionInfo } from '@/api/types';
 import { noticeText, useCurrentNames } from '@/components/MachineNotices';
 import { Badge } from '@/components/ui/card';
@@ -13,10 +14,13 @@ export const NOT_YOU =
 export function SessionList({
   sessions,
   label,
+  own,
   compact = false,
 }: {
   sessions: SessionInfo[];
   label: string;
+  // Under this browser's own sign-in.
+  own?: ReactNode;
   compact?: boolean;
 }) {
   return (
@@ -26,7 +30,10 @@ export function SessionList({
         return (
           <li
             key={s.session_id}
-            className={cn('flex items-center gap-3.5 text-sm', compact ? 'px-3.5 py-3' : 'px-5 py-3.5')}
+            className={cn(
+              'flex flex-wrap items-center gap-x-3.5 gap-y-2 text-sm',
+              compact ? 'px-3.5 py-3' : 'px-5 py-3.5',
+            )}
           >
             <span
               aria-hidden="true"
@@ -49,6 +56,7 @@ export function SessionList({
               </span>
             </div>
             {s.current && <Badge variant="success">This session</Badge>}
+            {s.current && own !== undefined && <div className="basis-full pl-[3.125rem]">{own}</div>}
           </li>
         );
       })}

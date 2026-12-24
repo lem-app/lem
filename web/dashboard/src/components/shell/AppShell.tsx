@@ -60,7 +60,7 @@ function Page({ route }: { route: Route }) {
     case 'add':
       return <AddPage />;
     case 'settings':
-      return <SettingsPage />;
+      return <SettingsPage page={route.page} />;
     case 'shared':
       return <SharedRoute />;
     case 'invitation':
@@ -116,7 +116,12 @@ function Layout() {
     useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.full !== null) && onWorkspace;
   const { kb, away } = useStillWhilePressed(useKeyboardLayout(useChromeAway(onWorkspace, full)));
   const inventory = useContext(InventoryContext);
-  const page = route.name === 'machine' ? `machine:${route.machineId}` : route.name;
+  const page =
+    route.name === 'machine'
+      ? `machine:${route.machineId}`
+      : route.name === 'settings'
+        ? `settings:${route.page ?? ''}`
+        : route.name;
   useEffect(() => inventory?.refresh(), [page, inventory]);
   useEffect(() => {
     if (inventory === null) return;

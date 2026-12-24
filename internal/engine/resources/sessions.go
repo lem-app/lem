@@ -41,7 +41,7 @@ type sessionList struct {
 	Sessions []SessionRow `json:"sessions"`
 	// There are sessions past what is given.
 	More bool `json:"more"`
-	// The agents found on the machine, by the names their sessions have.
+	// The agents set up on the machine, by the names their sessions have.
 	Agents []string `json:"agents,omitempty"`
 }
 
@@ -180,13 +180,7 @@ func (p *SessionsPage) line() []byte {
 		rows = append(rows, sessionRow(s, t.text))
 	}
 	p.titles = titles
-	var agents []string
-	for _, a := range p.m.cfg.AgentSetup.All() {
-		if a.Here() {
-			agents = append(agents, a.ID())
-		}
-	}
-	return encodeSessions(rows, agents)
+	return encodeSessions(rows, p.m.cfg.AgentSetup.Ready())
 }
 
 // title is what the agent calls session s now, "" while it does not say. Claude Code's plugin is

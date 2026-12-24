@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { cleanup } from '@testing-library/react';
+import { cleanup, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderSignedIn } from '@/test-utils';
 import { TopBar } from './TopBar';
@@ -50,4 +50,13 @@ describe('the navigation strip (below md)', () => {
       else delete (Element.prototype as { scrollLeft?: number }).scrollLeft;
     }
   });
+});
+
+it('says which page of Settings is shown, with the way to the list', () => {
+  renderSignedIn(<TopBar route={{ name: 'settings', page: 'lock' }} workspaces={0} />, {
+    api: { machines: async () => ({ machines: [] }) },
+  });
+  const crumbs = within(screen.getByRole('navigation', { name: 'Breadcrumb' }));
+  expect(crumbs.getByRole('link', { name: 'Settings' }).getAttribute('href')).toBe('/settings');
+  expect(crumbs.getByText('Lock').getAttribute('aria-current')).toBe('page');
 });

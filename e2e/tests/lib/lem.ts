@@ -308,10 +308,13 @@ export async function signOut(page: Page, opts: { noWaitAfter?: boolean } = {}):
   await page.getByRole('menu', { name: 'Account' }).getByRole('menuitem', { name: 'Sign out' }).click(opts);
 }
 
-export async function openSettings(page: Page): Promise<void> {
+export async function openSettings(page: Page, name: 'Account' | 'Security' | 'Lock'): Promise<void> {
   await accountMenu(page).click();
-  await page.getByRole('menu', { name: 'Account' }).getByRole('menuitem', { name: 'Settings & security' }).click();
+  await page.getByRole('menu', { name: 'Account' }).getByRole('menuitem', { name: 'Settings' }).click();
+  await settingsList(page).getByRole('link', { name }).click();
 }
+
+export const settingsList = (page: Page): Locator => page.getByRole('navigation', { name: 'Settings' });
 
 export async function signIn(page: Page, who: Person | 'alice-gh' = 'alice', returnTo = '/', provider: ProviderName = who === 'alice-gh' ? 'github' : 'idp'): Promise<void> {
   // The workspace lives on the CP and outlives the browser, so the first sign-in of each
@@ -405,7 +408,7 @@ async function pressFresh(page: Page, press: () => Promise<void>, then: Locator)
 
 /** Alice's page, signed in at the IdP: alice-gh becomes a way into her account, from Settings. */
 export async function connectGitHub(page: Page): Promise<void> {
-  await openSettings(page);
+  await openSettings(page, 'Account');
   const row = githubRow(page);
   await expect(row.getByRole('link', { name: 'Connect' }).or(row.getByText('Connected'))).toBeVisible();
   if (await row.getByText('Connected').isVisible()) return;
@@ -416,7 +419,7 @@ export async function connectGitHub(page: Page): Promise<void> {
 
 /** Alice's page, signed in at the IdP: alice-gh is no longer a way into her account. */
 export async function disconnectGitHub(page: Page): Promise<void> {
-  await openSettings(page);
+  await openSettings(page, 'Account');
   const row = githubRow(page);
   await expect(row.getByRole('link', { name: 'Connect' }).or(row.getByText('Connected'))).toBeVisible();
   if (await row.getByRole('link', { name: 'Connect' }).isVisible()) return;

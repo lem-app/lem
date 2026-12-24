@@ -44,7 +44,7 @@ for (const height of [320, 600]) test(`${height} px high: why access was not giv
     json(r, 409, { type: 'about:blank', title: 'conflict', status: 409, code: 'conflict' }, 'application/problem+json'),
   );
   await signIn(page);
-  await go(page, '/settings');
+  await go(page, '/settings/sharing');
   await page.getByRole('button', { name: 'Review' }).first().click();
   const d = page.getByRole('dialog', { name: 'Give access?' });
   await d.getByRole('button', { name: 'Give access' }).click();
