@@ -1569,12 +1569,13 @@ test.describe('a browser the person does not trust', () => {
     const a = door('a');
     const tabPage = await theirs.context.newPage();
     await tabPage.goto(address);
-    await expect(tabPage.getByTestId('tab-status')).not.toHaveAttribute('data-status', 'open');
+    const isOver = () => expect(tabPage.getByTestId('tab-ended')).toHaveAttribute('data-end', 'signed_out');
+    await isOver();
     await openFromMachine(theirs.page, unnamed(t));
     await expect(unlockCard(theirs.page)).toBeVisible({ timeout: 60_000 });
     await a.refused();
     await expect(tab(theirs.page, t)).not.toHaveAttribute('data-status', 'open');
-    await expect(tabPage.getByTestId('tab-status')).not.toHaveAttribute('data-status', 'open');
+    await isOver();
     a.letNobodyIn();
     expect(phone.signed, 'a scan nobody pressed for').toBe(scans);
     await unlock({ ...theirs, device: phone });
