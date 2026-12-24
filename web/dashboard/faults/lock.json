@@ -1670,6 +1670,96 @@
         "file": "lock/core.test.ts",
         "name": "two tabs > of which one adds a passkey during a touch in the other both list it after that, with no word between them"
       }
+    },
+    {
+      "id": "over-listed-too",
+      "file": "lock/questions.ts",
+      "find": "export const OVER: Question = {\n  of: 'known',\n  by: 'last',\n  silent: 'no',\n  tooOld: 'no',\n  nobody: false,\n  list: 'not needed',\n};",
+      "put": "export const OVER: Question = {\n  of: 'known or listed',\n  by: 'last',\n  silent: 'no',\n  tooOld: 'no',\n  nobody: false,\n  list: 'not needed',\n};",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a lock is over > though a machine on the list was never heard"
+      }
+    },
+    {
+      "id": "still-ours-held",
+      "file": "lock/questions.ts",
+      "find": "export const STILL_OURS: Question = {\n  of: 'known',\n  by: 'last',\n  silent: 'left out',\n  tooOld: 'left out',\n  nobody: false,\n  list: 'not needed',\n};",
+      "put": "export const STILL_OURS: Question = {\n  of: 'known',\n  by: 'held',\n  silent: 'left out',\n  tooOld: 'left out',\n  nobody: false,\n  list: 'not needed',\n};",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a press on Unlock > goes over to a newer lock though another key answers for one that has it"
+      }
+    },
+    {
+      "id": "may-have-names-held",
+      "file": "lock/questions.ts",
+      "find": "export const MAY_HAVE_NAMES: Which = { of: 'listed', by: 'last', silent: 'yes', tooOld: 'yes' };",
+      "put": "export const MAY_HAVE_NAMES: Which = { of: 'listed', by: 'held', silent: 'yes', tooOld: 'yes' };",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "the key to the names > is called lost though another key answers for a machine that is off"
+      }
+    },
+    {
+      "id": "may-have-names-known",
+      "file": "lock/questions.ts",
+      "find": "export const MAY_HAVE_NAMES: Which = { of: 'listed', by: 'last', silent: 'yes', tooOld: 'yes' };",
+      "put": "export const MAY_HAVE_NAMES: Which = { of: 'known or listed', by: 'last', silent: 'yes', tooOld: 'yes' };",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "the key to the names > is called lost by the machines on the list, and not before there is one, whatever else this browser knows"
+      }
+    },
+    {
+      "id": "unheard-held",
+      "file": "lock/questions.ts",
+      "find": "export const UNHEARD: Which = { of: 'known or listed', by: 'last', silent: 'yes', tooOld: 'no' };",
+      "put": "export const UNHEARD: Which = { of: 'known or listed', by: 'held', silent: 'yes', tooOld: 'no' };",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a Change > that removes a passkey names a machine that was added since and that only another key answered for"
+      }
+    },
+    {
+      "id": "draw-pinless-heard",
+      "file": "lock/core.ts",
+      "find": "(unheard.includes(id) && (pin !== null || heard === null))",
+      "put": "unheard.includes(id)",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a Change > that removes a passkey names no machine that was off before another tab made the lock"
+      }
+    },
+    {
+      "id": "wanted-all-unknown",
+      "file": "lock/core.ts",
+      "find": "(all && this.machines.at(id).pin !== null)",
+      "put": "all",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "by itself a page > waits for no machine that it does not know and that is too old, while a person may press Unlock"
+      }
+    },
+    {
+      "id": "note-known-only",
+      "file": "lock/core.ts",
+      "find": "this.noteFor(id, b64(lockId), this.ids('known or listed'));",
+      "put": "this.noteFor(id, b64(lockId), this.ids('known'));",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a Change > that adds a passkey is noted for a machine of the list that was never heard, before anything is signed"
+      }
+    },
+    {
+      "id": "hark-again-at-once",
+      "file": "lock/core.ts",
+      "find": " &&\n        since(this.machines.at(id).askedAt) >= AGAIN_S,",
+      "put": ",",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "by itself a page > asks a machine for news no second time at once, where only another key answered"
+      }
     }
   ]
 }
