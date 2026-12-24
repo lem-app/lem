@@ -419,8 +419,8 @@ async function api(req, res, url) {
         // As the CP: a step-up keeps the session and how long it lasts, under a new cookie.
         if (p === '/auth/step-up' && was?.ends_at !== undefined) {
             sessions.delete(was.cookie);
-            sessions.set(cookie, Object.assign(was, { cookie, auth_time: now(), can_trust: true, stepped_up: true }));
-        } else if (short > 0) shorten(sessions.get(cookie), short, true);
+            sessions.set(cookie, Object.assign(was, { cookie, auth_time: now(), stepped_up: true }));
+        } else if (short > 0) shorten(sessions.get(cookie), short);
         const rt = url.searchParams.get('return_to') ?? '/';
         const to = /^\/(?![/\\])[\x21-\x7e]*$/.test(rt) ? rt : '/';
         res.writeHead(302, { Location: to, 'Set-Cookie': `__Host-lem_session=${cookie}; Path=/; Secure; HttpOnly; SameSite=Lax` });
@@ -437,19 +437,19 @@ async function api(req, res, url) {
     }
     if (s === null) return problem(res, 401, 'unauthenticated', 'Sign in');
     if (p === '/v1/session/trust' && req.method === 'POST') {
-        if (s.can_trust !== true) return problem(res, 401, 'reauth_required', 'Recent sign-in required');
+        // As the CP: a long session has nothing to answer, and a short one needs a step-up for it.
+        if (s.ends_at === undefined || !fresh(s)) return problem(res, 401, 'reauth_required', 'Recent sign-in required');
         const cookie = encodeBase64Url(randomBytes(32));
         sessions.delete(s.cookie);
         s.cookie = cookie;
         delete s.ends_at;
-        delete s.can_trust;
         sessions.set(cookie, s);
         res.writeHead(204, { 'Set-Cookie': `__Host-lem_session=${cookie}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=2592000` });
         return res.end();
     }
     if (p === '/v1/session/untrust' && req.method === 'POST') {
         s.stepped_up = false;
-        shorten(s, s.ends_at === undefined ? 12 * 3600_000 : s.ends_at - now(), false);
+        shorten(s, s.ends_at === undefined ? 12 * 3600_000 : s.ends_at - now());
         return send(res, 204, '');
     }
     const user = USERS[s.user];
@@ -471,7 +471,6 @@ async function api(req, res, url) {
             const latest = [...s.hooks].map((h) => /^latest:(v.+)$/.exec(h)?.[1]).find((v) => v !== undefined);
             return json(res, 200, 'me.response', { user: u, tenant: { id: user.tenant_id, name: user.display_name },
                 ...(s.ends_at === undefined ? {} : { short_session: { ends_at: s.ends_at } }),
-                ...(s.can_trust === true ? { can_trust: true } : {}),
                 step_up_fresh: fresh(s), cp_origin: CP, session_id: sessionDiscriminator(s.sid),
                 ...(ownTab() ? { own_tab: true } : {}),
                 ...(latest === undefined ? {} : { latest_engine_version: latest }),
@@ -732,10 +731,8 @@ function runOperation(s, machineId, m, doc, request, keep) {
 }
 
 // Cookie rt-short=<ms>, set by a spec: a sign-in in that browser is short, and lasts that long.
-function shorten(s, ms, can) {
+function shorten(s, ms) {
     s.ends_at = now() + ms;
-    if (can) s.can_trust = true;
-    else delete s.can_trust;
     const at = s.ends_at;
     setTimeout(() => {
         if (s.revoked || s.ends_at !== at) return;

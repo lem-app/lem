@@ -28,16 +28,53 @@ const inside = (page: Page) => expect(accountMenu(page)).toBeVisible();
 const trustByHand = (page: Page) => page.request.post(`${D}/v1/session/trust`, { headers: { Origin: D } });
 const isShort = async (page: Page) => 'short_session' in ((await (await page.request.get(`${D}/v1/me`)).json()) as object);
 
-test('the question comes before a deep link, by keyboard, and Trust goes on to it', async ({ page, context }) => {
+test('the question comes before a deep link, by keyboard, and Trust signs in again and goes on to it', async ({ page, context }) => {
   await shortFor(context);
   await signInByHand(page, '/settings');
   await expect(card(page)).toBeVisible();
   await expect(page.getByRole('main')).toHaveCount(0);
   expect(await page.evaluate(() => document.activeElement === document.body), 'a button was focused in advance').toBe(true);
+  expect((await trustByHand(page)).status(), 'the sign-in alone was enough').toBe(401);
   await answer(page, 'Trust').focus();
-  await page.keyboard.press('Enter');
+  await Promise.all([page.waitForRequest(/\/auth\/step-up/), page.keyboard.press('Enter')]);
   await expect(page.getByText('You trust this browser.')).toBeVisible();
-  expect(new URL(page.url()).pathname).toBe('/settings');
+  expect(page.url()).toBe(`${D}/settings`);
+  await expect(card(page)).toHaveCount(0);
+  expect(await isShort(page)).toBe(false);
+});
+
+for (const [how, back] of [
+  ['by Back', (page: Page) => page.goBack()],
+  ['by the way home its page gives', (page: Page) => page.goto(D)],
+] as const) {
+  test(`the sign-in for Trust given up ${how}: nothing is trusted, whatever the person signs in for next`, async ({ page, context }) => {
+    await shortFor(context);
+    await signInByHand(page, '/settings');
+    await expect(card(page)).toBeVisible();
+    await page.route('**/auth/step-up*', (r) => r.fulfill({ contentType: 'text/html', body: '<h1>Provider</h1>' }));
+    await answer(page, 'Trust').click();
+    await expect(page.getByRole('heading', { name: 'Provider' })).toBeVisible();
+    await page.unroute('**/auth/step-up*');
+    await back(page);
+    await expect(card(page)).toBeVisible();
+    await expect(card(page).getByRole('alert')).toHaveCount(0);
+    await page.goto(`${D}/auth/step-up?return_to=%2Fsettings`);
+    await expect(card(page)).toBeVisible();
+    expect(await isShort(page)).toBe(true);
+    await answer(page, 'Trust').click();
+    await expect(page.getByText('You trust this browser.')).toBeVisible();
+  });
+}
+
+test('a Trust that is refused all the same: the question again, saying so', async ({ page, context }) => {
+  await shortFor(context);
+  await signInByHand(page);
+  await page.route('**/v1/session/trust', (r) => r.fulfill({ status: 503, contentType: 'application/problem+json', body: JSON.stringify({ type: 'about:blank', title: 'Unavailable', status: 503, code: 'unavailable' }) }));
+  await answer(page, 'Trust').click();
+  await expect(card(page).getByRole('alert')).toHaveText("This browser couldn't be trusted. Try again.");
+  await page.unroute('**/v1/session/trust');
+  await answer(page, 'Trust').click();
+  await inside(page);
   expect(await isShort(page)).toBe(false);
 });
 
@@ -63,15 +100,8 @@ test('Not now is the last word until the person signs in again', async ({ page, 
   await inside(page);
   await expect(card(page)).toHaveCount(0);
   expect((await trustByHand(page)).status()).toBe(401);
-  // Even where this tab is made to believe that it is to ask.
-  await page.evaluate(() => sessionStorage.setItem('lem.trust-ask.v1', '1'));
-  await page.reload();
-  await inside(page);
-  await expect(card(page)).toHaveCount(0);
-
   await page.goto(`${D}/settings`);
-  await page.getByRole('link', { name: 'Trust this browser' }).click();
-  await answer(page, 'Trust').click();
+  await Promise.all([page.waitForRequest(/\/auth\/step-up/), page.getByRole('button', { name: 'Trust this browser' }).click()]);
   await expect(page.getByText('You trust this browser.')).toBeVisible();
 });
 
@@ -97,7 +127,7 @@ test('a sign-in to confirm something else does not ask', async ({ page, context 
   await answer(page, 'Not now').click();
   await inside(page);
   await page.goto(`${D}/auth/step-up?return_to=%2Fsettings`);
-  await expect(page.getByRole('link', { name: 'Trust this browser' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Trust this browser' })).toBeVisible();
   await expect(card(page)).toHaveCount(0);
 });
 

@@ -88,8 +88,8 @@ test('the question, and a browser that is not trusted', async ({ page }) => {
     r.fulfill({ status: 401, contentType: 'application/problem+json', body: JSON.stringify({ type: 'about:blank', title: 'Recent sign-in required', status: 401, code: 'reauth_required' }) }),
   );
   await card(page).getByRole('button', { name: 'Trust', exact: true }).click();
-  await expect(card(page).getByRole('button', { name: 'Sign in again' })).toBeVisible();
-  await shots(page, 'question-late');
+  await expect(card(page).getByRole('alert')).toBeVisible();
+  await shots(page, 'question-refused');
   await card(page).getByRole('button', { name: 'Not now' }).click();
   await expect(accountMenu(page)).toBeVisible();
   await shots(page, 'home-untrusted');
@@ -126,7 +126,7 @@ test('a browser that is trusted', async ({ page }) => {
   await page.getByRole('link', { name: 'Sign in with Google' }).click();
   await card(page).getByRole('button', { name: 'Trust', exact: true }).click();
   await expect(accountMenu(page)).toBeVisible();
-  await shots(page, 'home-trusted');
+  await shots(page, 'back-trusted');
   await settings(page, 'trusted');
 });
 

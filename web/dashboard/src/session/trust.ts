@@ -15,10 +15,11 @@ export function trustOf(session: Pick<MeResponse, 'short_session'>): Trust {
 
 const ASK_KEY = 'lem.trust-ask.v1';
 
-// This tab is on its way to a sign-in that is to end in the question.
-export function askOnReturn(tab: Storage | null): void {
+// This tab is on its way to a sign-in that is to end in the question. left: the session it goes from, if
+// any: back in that one, the person did not sign in.
+export function askOnReturn(tab: Storage | null, left = ''): void {
   try {
-    tab?.setItem(ASK_KEY, '1');
+    tab?.setItem(ASK_KEY, left);
   } catch {
     // Not asked then, and the session stays short.
   }
@@ -32,14 +33,15 @@ export function forgetAsk(tab: Storage | null): void {
   }
 }
 
-// Only in the tab that went to sign in for it: a sign-in to confirm something else opens the chance too.
+// Only in the tab that went to sign in, until it is answered.
 export function toAsk(
   tab: Storage | null,
-  session: Pick<MeResponse, 'short_session' | 'can_trust'>,
+  session: Pick<MeResponse, 'session_id' | 'short_session'>,
 ): boolean {
-  if (trustOf(session).trusted || session.can_trust !== true) return false;
+  if (tab === null || trustOf(session).trusted) return false;
   try {
-    return tab?.getItem(ASK_KEY) === '1';
+    const left = tab.getItem(ASK_KEY);
+    return left !== null && left !== session.session_id;
   } catch {
     return false;
   }
@@ -92,11 +94,15 @@ export async function sayNo(
   heardLate: () => void,
 ): Promise<void> {
   const no: No = { session: session.session_id, steppedUp: session.step_up_fresh };
+  let kept = false;
   try {
     tab?.setItem(OWED_KEY, JSON.stringify(no));
+    kept = tab !== null;
   } catch {
     // Sent again by this page alone.
   }
+  // By a later page of this tab, where the person pressed Trust since: Back brings this one to life again.
+  const dropped = () => kept && tab?.getItem(OWED_KEY) === null;
   const settled = () => api.me().then((me) => !stands(no, me));
   const send = async (): Promise<boolean> => {
     try {
@@ -119,6 +125,7 @@ export async function sayNo(
   void (async () => {
     for (const ms of NO_RETRIES_MS) {
       await new Promise((r) => setTimeout(r, ms));
+      if (dropped()) return;
       const over = await settled().catch(() => null);
       if (over === null) continue;
       if (over) return forgetNo(tab);

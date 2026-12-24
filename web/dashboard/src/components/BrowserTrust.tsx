@@ -3,17 +3,16 @@
 
 import { CircleNotchIcon } from '@phosphor-icons/react';
 import { useEffect, useState } from 'react';
-import { stepUpUrl } from '@/api/client';
 import { useLem, useTrust } from '@/app-context';
 import { Button } from '@/components/ui/button';
 import { Alert } from '@/components/ui/card';
 import { tabStorage } from '@/lib/sharing';
 import { clock, cn } from '@/lib/utils';
-import { askOnReturn } from '@/session/trust';
+import { NOT_TRUSTED } from './TrustQuestion';
+import { pressTrust } from '@/session/trust-press';
 
-// Trusting goes through the provider and comes back to the question: the press alone trusts nothing.
 export function BrowserTrust() {
-  const { api, sessionChanged } = useLem();
+  const { api, session, sessionChanged } = useLem();
   const trust = useTrust();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -26,6 +25,10 @@ export function BrowserTrust() {
       .then(sessionChanged)
       .catch((e: unknown) => setError(e instanceof Error ? e.message : 'Failed.'))
       .finally(() => setBusy(false));
+  };
+
+  const start = () => {
+    if (!pressTrust(tabStorage(), session, '/settings')) setError(NOT_TRUSTED);
   };
 
   return (
@@ -42,10 +45,8 @@ export function BrowserTrust() {
             Stop trusting
           </Button>
         ) : (
-          <Button asChild variant="outline" size="sm">
-            <a href={stepUpUrl('/settings')} onClick={() => askOnReturn(tabStorage())}>
-              Trust this browser
-            </a>
+          <Button variant="outline" size="sm" onClick={start}>
+            Trust this browser
           </Button>
         )}
       </div>

@@ -63,7 +63,19 @@ test('a sign-in is short, and the person is asked whether to trust the browser',
     await expect(accountMenu(other)).toBeVisible();
     await expect(trustQuestion(other)).toHaveCount(0);
 
+    const trust = async () => {
+      const r = await page.request.post(`${D}/v1/session/trust`, { headers: { ...(await asPage(page)), Origin: D } });
+      return r.status();
+    };
+    expect(await trust(), 'the sign-in alone was enough').toBe(401);
     await trustQuestion(page).getByRole('button', { name: 'Trust', exact: true }).click();
+    await expect(page.locator('button[data-sub="alice"]')).toBeVisible();
+    await page.goto(D);
+    await expect(trustQuestion(page), 'the sign-in for it was given up').toBeVisible();
+    expect(await trust()).toBe(401);
+    await page.goto(`${D}/settings`);
+    await trustQuestion(page).getByRole('button', { name: 'Trust', exact: true }).click();
+    await page.locator('button[data-sub="alice"]').click();
     await expect(page.getByText('You trust this browser.')).toBeVisible();
     await expect(page).toHaveURL(`${D}/settings`);
     expect((await me(page)).short_session).toBeUndefined();
@@ -95,9 +107,8 @@ test('after Not now nobody at that browser can trust it without signing in again
     await expect(trustQuestion(page)).toHaveCount(0);
 
     await openSettings(page);
-    await page.getByRole('link', { name: 'Trust this browser' }).click();
+    await page.getByRole('button', { name: 'Trust this browser' }).click();
     await page.locator('button[data-sub="alice"]').click();
-    await trustQuestion(page).getByRole('button', { name: 'Trust', exact: true }).click();
     await expect(page.getByText('You trust this browser.')).toBeVisible();
   } finally {
     await ctx.close();

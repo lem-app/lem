@@ -325,6 +325,8 @@ export async function signIn(page: Page, who: Person | 'alice-gh' = 'alice', ret
   await link.click();
   await page.locator(`button[data-sub="${who}"]`).click();
   await trustQuestion(page).getByRole('button', { name: answer, exact: true }).click({ timeout: 20_000 });
+  // Trust takes a sign-in of its own.
+  if (answer === 'Trust') await page.locator(`button[data-sub="${who}"]`).click();
   await signedIn();
   if (!first) return;
   emptied.set(who, attempt);
