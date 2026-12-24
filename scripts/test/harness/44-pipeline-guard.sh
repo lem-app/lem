@@ -53,7 +53,7 @@ allow gh pr edit 5 --title t --add-label full-ci
 allow gh pr view 5 --json state
 allow gh pr checks 5
 allow gh pr create --title t --body b --label ci
-allow scripts/queue.sh --wait 5 6
+allow scripts/queue.sh 5@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 allow git commit -m "never gh pr merge; scripts/queue.sh does"
 allow echo gh pr merge
 # Pushes.

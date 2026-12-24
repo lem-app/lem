@@ -11,10 +11,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lem-app/lem/internal/canary"
 	"github.com/lem-app/lem/internal/engine/gate"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/lock"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -207,6 +209,46 @@ func TestNamesFollowTheSecret(t *testing.T) {
 		t.Fatal("Lock turned off at the machine left the secret as it was")
 	}
 	opens("once Lock is turned off at the machine")
+}
+
+// A browser reads the names once it has their key, and the control plane takes what a machine sends in
+// the order it came: the names go first, or the browser reads those it can no longer open.
+func TestNamesGoBeforeTheirKey(t *testing.T) {
+	parallel(t)
+	r := newLockRig(t, harnessOpts{})
+	r.report(terminalItem(trmA, "build"))
+	r.res.mu.Lock()
+	r.res.slow = 200 * time.Millisecond
+	r.res.mu.Unlock()
+	asks := func(when string, m *wire.SecretRequestMsg) {
+		t.Helper()
+		r.session().send(m)
+		if a := r.secretResult(m.ID); a.Sealed == "" {
+			t.Fatalf("%s: no secret: %+v", when, a)
+		}
+		r.mu.Lock()
+		log := slices.Clone(r.log)
+		r.mu.Unlock()
+		for _, v := range log {
+			if s, ok := v.(*wire.InventorySnapshot); ok && slices.Equal(r.namesIn(s), []string{"build"}) {
+				return
+			}
+			if a, ok := v.(*wire.SecretResult); ok && a.RequestID == m.ID {
+				t.Errorf("%s the key came before the names it opens", when)
+				return
+			}
+		}
+	}
+	r.turnOn()
+	m, priv := r.secretRequest(nil)
+	m.Lock = r.shown(r.lock.Secret(r.browser, lock.SecretProof{Machine: r.machine(), Head: r.lock.Head(),
+		RequestHash: protocol.SecretRequestHash(priv.PublicKey().Bytes())}))
+	asks("with Lock turned on", m)
+	if err := gate.Forget(r.dir); err != nil {
+		t.Fatal(err)
+	}
+	m, _ = r.secretRequest(nil)
+	asks("with Lock turned off at the machine", m)
 }
 
 func TestNamesFitTheReport(t *testing.T) {

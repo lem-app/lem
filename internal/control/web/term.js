@@ -183,7 +183,7 @@ export class KeyGate {
     }
 }
 
-// WebKit refuses the grid's focus() for up to about 600 ms after a tab opens, so it is retried, but
+// WebKit can refuse the grid's focus() until the user acts in this frame, so it is retried, but
 // only
 // while this frame keeps the keys and nothing in it took them: a late retry stole the keys from a
 // dashboard
@@ -203,6 +203,8 @@ export function gridFocuser(env) {
         go(false);
     };
 }
+
+const MODIFIERS = ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'];
 
 // A key that brought the user to this terminal, and is still held when the terminal gets the keys:
 // only its repeats come here, and they are no typing of the user's. An Enter or Space chose it in
@@ -5096,7 +5098,7 @@ function terminal(frame, trip, early) {
     }, true);
     pasteField.addEventListener('paste', pasteIn);
     for (const field of [pasteField, pasteLayer]) field.addEventListener('keydown', (e) => {
-        if (e.isComposing || ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) return;
+        if (e.isComposing || MODIFIERS.includes(e.key)) return;
         // Android's IME keys (229, Unidentified): the text comes after, and the field must keep the
         // focus until
         // then or the first character is lost.
@@ -5568,7 +5570,7 @@ function terminal(frame, trip, early) {
         return sel.toString();
     }
     document.addEventListener('keydown', (e) => {
-        if (hist === null || ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) return;
+        if (hist === null || MODIFIERS.includes(e.key)) return;
         // A key at nobody (the body, the view not clicked) is nobody's: what was typed for find
         // must not reach the shell.
         if (findBar.contains(e.target) || agentView?.owns(e.target) || holdsKeys() || askKeys()) return;
@@ -5832,11 +5834,17 @@ function terminal(frame, trip, early) {
         else if (document.activeElement !== findInput) findInput.focus();
     });
 
+    const keysElsewhere = () => !findBar.hidden || viewerOpen() || filesKeys() || agentKeys() || askKeys();
+    // The grid was refused the focus, and the user has done nothing in this frame since.
+    let refused = false;
     const focusGrid = gridFocuser({
-        focusGrid: () => term.focus(),
+        focusGrid: () => {
+            term.focus();
+            refused = document.activeElement === document.body;
+        },
         hasFocus: () => document.hasFocus(),
-        idle: () => document.activeElement === document.body,
-        findOpen: () => !findBar.hidden || viewerOpen() || filesKeys() || agentKeys() || askKeys(),
+        idle: () => refused,
+        findOpen: keysElsewhere,
         now: () => performance.now(),
         setTimeout: (fn, ms, ...a) => setTimeout(fn, ms, ...a),
         clearTimeout: (t) => clearTimeout(t),
@@ -5849,6 +5857,18 @@ function terminal(frame, trip, early) {
         else if (findBar.hidden) focusGrid();
         else findInput.focus();
     }
+    for (const type of ['focusin', 'blur', 'pointerdown', 'mousedown', 'touchstart']) {
+        window.addEventListener(type, (e) => {
+            if (e.isTrusted) refused = false;
+        }, { capture: true, passive: true });
+    }
+    window.addEventListener('keydown', (e) => {
+        if (!refused || !e.isTrusted || keysElsewhere()) return;
+        focusGrid();
+        if (document.activeElement !== term.textarea) return;
+        e.stopImmediatePropagation();
+        if (!term.textarea.dispatchEvent(new KeyboardEvent('keydown', e))) e.preventDefault();
+    }, true);
 
     tellKeys = (has) => frame.post({ v: 1, t: 'keys', has });
     tellFocusOut = () => frame.post({ v: 1, t: 'focus_out' });
