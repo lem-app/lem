@@ -201,7 +201,7 @@ const PATH_AGAIN_MS = 1000;
 /** A restart's session.ping n: 16 bytes, base64url without padding. */
 const PING_N = /^[A-Za-z0-9_-]{22}$/;
 
-const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'files', 'agent_ask', 'agent_start', 'agent_bar', 'agent_layout', 'agent_others', 'sessions_ask', 'open_answer', 'agent_push', 'agent_unpush', 'wheel', 'touch', 'look', 'go']);
+const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'files', 'agent_ask', 'agent_start', 'agent_bar', 'agent_layout', 'sessions_ask', 'open_answer', 'agent_push', 'agent_unpush', 'wheel', 'touch', 'look', 'go']);
 
 /**
  * One resource frame. env carries what the browser provides, so the
@@ -228,7 +228,6 @@ const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', '
  *   onFiles()               a terminal: D asks it to open its Files panel
  *   onAgentAsk()            a terminal: D asks it to open its question about the
  *                           Claude Code plugin
- *   onAgentOthers(on)       a terminal: whether someone else may type in it
  *   onOpenAnswer(id, state) a terminal: what became of an open_ask
  *   onSessionsAsk(on)       a terminal, or a machine's own connection: whether D wants the
  *                           machine's live agent sessions told
@@ -363,7 +362,6 @@ export class ResourceFrame {
         else if (t === 'agent_start' && this.kind === 'terminal' && !this.viaTab) this.hooks.onAgentStart?.(msg.agent ?? 'claude-code', msg.do, msg.text ?? '', msg.again === true);
         else if (t === 'agent_bar' && this.kind === 'terminal') this.hooks.onAgentBar?.(msg.on);
         else if (t === 'agent_layout' && this.kind === 'terminal') this.hooks.onAgentLayout?.(msg.layout);
-        else if (t === 'agent_others' && this.kind === 'terminal') this.hooks.onAgentOthers?.(msg.on === true);
         // Never an app's: its realm is app script's, which is told nothing of the machine's agents.
         // Nor through a tab's shell, which shows one resource and is told of no other terminal.
         else if (t === 'sessions_ask' && this.kind === 'terminal' && !this.viaTab) this.hooks.onSessionsAsk?.(msg.on === true);
