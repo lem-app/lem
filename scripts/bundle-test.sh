@@ -740,8 +740,6 @@ out="$(hardening "$CP"; hardening "$TURN")"
 if [ -z "$out" ]; then row "container hardening (all)" "inspect every container" "-" "pass"; else
   fail "$out"; row "container hardening (all)" "inspect every container" "-" "FAIL"; fi
 
-# Counted, never `grep -q`: an early exit would end the writer with SIGPIPE,
-# and under pipefail the pipeline would report the find as a failure.
 scan_secrets() {
   local s f id img found=""
   local grep_args=()
@@ -1624,7 +1622,6 @@ c_fw_cmp() {
   fw_installed
   grep -q "a reboot would load that one" <<<"$w" || { echo "the installed file older than the loaded rules: no warning: $w"; rc=1; }
   cp "$STAGE/turn-nft-loaded" "$STAGE/turn-nft-output"
-  # Captured first: grep -q quitting early would end status by SIGPIPE.
   w="$(turn_x "$FWCHECK" status 2>&1 || true)"
   grep -qx "host firewall: ok (compared in a throwaway network namespace)" <<<"$w" ||
     { echo "status does not say the namespace compared: $(grep '^host firewall' <<<"$w")"; rc=1; }
