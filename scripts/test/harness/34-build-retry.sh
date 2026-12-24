@@ -40,7 +40,7 @@ check "build retry: the last attempt's error is shown" grep -q "failure 7" "$FAK
 # person at the keyboard sees the error at once.
 br_tries() { # environment, then the count of failures before a success
   rm -f /tmp/br-n
-  env -u LEM_BUILD_ATTEMPTS "${@:1:$#-1}" LEM_BUILD_BACKOFF=0 BR_FAILS="${!#}" bash -c '. scripts/lib/build.sh
+  env -u LEM_BUILD_ATTEMPTS LEM_RETRIED_PASS=strict "${@:1:$#-1}" LEM_BUILD_BACKOFF=0 BR_FAILS="${!#}" bash -c '. scripts/lib/build.sh
     lem_build_retry bash -c "echo x >>/tmp/br-n; [ \$(wc -l </tmp/br-n) -gt \$BR_FAILS ] || { echo \"\${BR_SAYS:-toomanyrequests: slow down}\" >&2; exit 1; }" 2>/dev/null'
   echo "$? $(wc -l </tmp/br-n | tr -d ' ')"
 }
@@ -49,6 +49,7 @@ check "build retry: on a runner, the third attempt may pass" test "$(br_tries GI
 mkdir -p /tmp/br-slow && printf '#!/bin/sh\nsleep 0.3\nexec %s "$@"\n' "$(command -v tee)" >/tmp/br-slow/tee && chmod +x /tmp/br-slow/tee
 check "build retry: what it said is read to its end before it is judged" test "$(br_tries GITHUB_ACTIONS=true PATH="/tmp/br-slow:$PATH" 2)" = "0 3"
 rm -rf /tmp/br-slow
+check "build retry: in a job without the switch, one attempt" test "$(br_tries GITHUB_ACTIONS=true LEM_RETRIED_PASS= 9)" = "1 1"
 check "build retry: off a runner, one attempt" test "$(br_tries GITHUB_ACTIONS= 9)" = "1 1"
 check "build retry: LEM_BUILD_ATTEMPTS sets the bound" test "$(br_tries GITHUB_ACTIONS= LEM_BUILD_ATTEMPTS=2 9)" = "1 2"
 check "build retry: a bound that is no number is one attempt" test "$(br_tries GITHUB_ACTIONS=true LEM_BUILD_ATTEMPTS=x 9)" = "1 1"
@@ -89,7 +90,7 @@ br_harness() { # how many builds fail; prints the status, the builds and the run
   fake_reset
   echo 'Driver: docker' >"$FAKE/driver"
   echo "$1" >"$FAKE/build_fails"
-  env -u LEM_BUILDER -u LEM_BUILD_ATTEMPTS GITHUB_ACTIONS=true LEM_BUILD_BACKOFF=0 bash scripts/harness-test.sh 12- >/dev/null 2>"$FAKE/err"
+  env -u LEM_BUILDER -u LEM_BUILD_ATTEMPTS LEM_RETRIED_PASS=strict GITHUB_ACTIONS=true LEM_BUILD_BACKOFF=0 bash scripts/harness-test.sh 12- >/dev/null 2>"$FAKE/err"
   echo "$? $(grep -c '^buildx build ' "$FAKE/calls") $(grep -c '^run ' "$FAKE/calls")"
 }
 check "build retry: harness-test.sh survives a first build that fails on a runner" test "$(br_harness 1)" = "0 2 1"

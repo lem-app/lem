@@ -632,12 +632,17 @@ lem_make_network() {
 # runner's network drops a connection now and then, which fails the job before
 # any test has run. On a runner the build alone is tried up to three times
 # (LEM_BUILD_ATTEMPTS, anywhere), and only where it says that the network or
-# the daemon failed it (lem_infra_cause); elsewhere once, so the person at the
-# keyboard sees the error at once. Each attempt prints what it printed, so a
-# build that is wrong fails with its own error.
+# the daemon failed it (lem_infra_cause) and the job has the switch that decides
+# on a record of it (LEM_RETRIED_PASS); a push, which proves nothing, on any
+# runner. Elsewhere once, so the person at the keyboard sees the error at once.
+# Each attempt prints what it printed, so a build that is wrong fails with its
+# own error.
 lem_build_retry() {
   local n="${LEM_BUILD_ATTEMPTS:-}" i=1 rc log cause="" first=""
-  [ -n "$n" ] || { [ "${GITHUB_ACTIONS:-}" = true ] && n=3 || n=1; }
+  if [ -z "$n" ]; then
+    n=1
+    if [ "${GITHUB_ACTIONS:-}" = true ] && { [ -n "${LEM_RETRIED_PASS:-}" ] || [ "$1 ${2:-}" = "docker push" ]; }; then n=3; fi
+  fi
   case "$n" in *[!0-9]*) n=1 ;; esac
   [ "$n" -gt 1 ] || { "$@"; return; }
   log="$(mktemp)" || return 1

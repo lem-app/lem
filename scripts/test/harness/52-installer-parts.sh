@@ -38,7 +38,7 @@ ip_all() { [ "$(sed -nE 's/^\[ "\$\{#distros\[@\]\}" -gt 0 \] \|\| distros=\((.*
 check "installer parts: with none named, the script runs every distribution it knows" ip_all scripts/installer-test.sh
 sed 's/ || distros=(debian12 ubuntu2204 alma9)$/ || distros=(debian12 alma9)/' scripts/installer-test.sh >/tmp/ip.sh
 check "installer parts guard: a distribution left out fails" eval '! ip_all /tmp/ip.sh'
-ip_ci() { [ "$(grep -E 'installer-test\.sh' "$1" | grep -E '^ +run: ')" = '        run: ./scripts/once-more.sh "installer" ./scripts/installer-test.sh' ]; }
+ip_ci() { [ "$(grep -E 'installer-test\.sh' "$1" | grep -E '^ +run: ')" = '        run: ./scripts/installer-test.sh' ]; }
 check "installer parts: installer.yml runs the whole script on every distribution" ip_ci .github/workflows/installer.yml
 for a in --bootstrap-only debian12; do
   sed "s/installer-test.sh\$/installer-test.sh $a/" .github/workflows/installer.yml >/tmp/ip.yml
