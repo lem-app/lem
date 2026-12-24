@@ -10,6 +10,8 @@ import { D, RES, closeConnections, cpState, dropSignaling, open, originOf, resou
 // The dashboard's caps on a wide page (web/dashboard/src/runtime/caps.ts).
 const HARD = 20;
 const IDLE_MIN = 30;
+// One start's turn after another, once the first ones are used up (web/dashboard/src/runtime/pacing.ts).
+const TURN_MS = 60_000 / 7;
 const WIDE = { width: 2000, height: 1200 };
 
 const groupsOf = (terms: Res[], per: number): Res[][] => {
@@ -35,6 +37,20 @@ async function showAll(page: Page, groups: Res[][]): Promise<void> {
     await showWorkspace(page, w);
     await expect.poll(() => live(page, g)).toEqual(labels(g));
   }
+}
+
+// Shows the workspaces in order until a pane on screen waits its turn. Panes on screen go first, so
+// each workspace is left only once it has had its turns.
+async function showOneThatWaits(page: Page, groups: Res[][]): Promise<void> {
+  const waiting = workspace(page).getByTestId('pane-waiting').first();
+  const opened = async (g: Res[]) => (await Promise.all(g.map((t) => tab(page, t).getAttribute('data-status')))).every((s) => s === 'open');
+  for (const [w, g] of groups.entries()) {
+    await showWorkspace(page, w);
+    await expect.poll(() => live(page, g)).toEqual(labels(g));
+    await expect.poll(async () => (await waiting.isVisible()) || (await opened(g)), { timeout: 60_000 }).toBe(true);
+    if (await waiting.isVisible()) return;
+  }
+  throw new Error('every pane had its turn');
 }
 
 const newWorkspace = (page: Page) => page.getByRole('button', { name: 'New workspace' }).first().click();
@@ -140,17 +156,15 @@ test('sign-out with panes suspended, waiting and resuming asks for no permit aft
   const { groups } = await panes(page, 24, 3);
   await showAll(page, groups);
   await expect.poll(() => suspendedEntries(page)).toEqual([0, 1]);
-  // Suspended panes resume behind those that still wait their turn, more than have one before the
-  // sign-out.
-  for (const [w, g] of groups.slice(0, 3).entries()) {
-    await showWorkspace(page, w);
-    await expect.poll(() => live(page, g)).toEqual(labels(g));
-  }
+  await showOneThatWaits(page, groups);
   await expect.poll(() => frames(page)).toBe(HARD);
-  // The next one's turn comes while the sign-out is under way.
-  await expect(workspace(page).getByTestId('pane-waiting').filter({ hasText: /About [1-3] s/ }).first()).toBeVisible({ timeout: 30_000 });
+  // The next turn comes while the sign-out is under way.
+  await page.route('**/auth/logout*', async (route) => {
+    await new Promise((r) => setTimeout(r, TURN_MS + 1_500)); // wait-ok: longer than a turn takes to come
+    await route.continue();
+  });
   await signOut(page);
-  await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 30_000 });
   const out = Date.now();
   await page.waitForTimeout(12_000);
   const order = await page.evaluate(() => (window as unknown as { __asked: string[] }).__asked);
