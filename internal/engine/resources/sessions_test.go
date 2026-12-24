@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -78,6 +79,13 @@ func TestSessionsAreTheOwnersAlone(t *testing.T) {
 // agentHere links an agent of terminal id to the engine and has it say lines.
 func (e *env) agentHere(id string) (say func(lines ...string)) {
 	e.t.Helper()
+	say, _ = e.agentUntil(id)
+	return say
+}
+
+// agentUntil is agentHere for an agent that ends before the test does.
+func (e *env) agentUntil(id string) (say func(lines ...string), end func()) {
+	e.t.Helper()
 	dir, err := os.MkdirTemp("", "ls")
 	if err != nil {
 		e.t.Fatal(err)
@@ -96,13 +104,14 @@ func (e *env) agentHere(id string) (say func(lines ...string)) {
 		defer close(ran)
 		agent.Link{Socket: sock, Min: 10 * time.Millisecond}.Run(ctx, in, out)
 	}()
-	e.t.Cleanup(func() {
+	end = sync.OnceFunc(func() {
 		cancel()
 		_, _, _ = w.Close(), r.Close(), in.Close()
 		<-served
 		<-ran
 		_ = os.RemoveAll(dir)
 	})
+	e.t.Cleanup(end)
 	var linked struct {
 		T string
 		N int
@@ -119,7 +128,7 @@ func (e *env) agentHere(id string) (say func(lines ...string)) {
 			// A begin names the link it is for.
 			_, _ = io.WriteString(w, strings.Replace(l, `"n":0`, fmt.Sprintf(`"n":%d`, linked.N), 1)+"\n")
 		}
-	}
+	}, end
 }
 
 func agentBegins(id, cwd string) []string {
@@ -351,11 +360,9 @@ func TestSessionsOfAPaneNotShown(t *testing.T) {
 // A terminal that shows a pane's session has that session's title in its row, or its folder's name,
 // and never the title of the session of the terminal's own, which is there all the while.
 func TestAFollowedPanesRowHasItsOwnTitle(t *testing.T) {
-	parallel(t)
-	e := newEnv(t)
-	e.m.cfg.AgentView = func() bool { return true }
-	id := e.createTerminal("one")
-	const pane = "herdr:1.2/p"
+	h := &fakeHerdr{client: oneHerdr, focusAt: oneHerdr, pane: "w1:p2"}
+	e, ids, p := paned(t, h, "one")
+	id, pane := ids[0], paneKey(oneHerdr, "w1:p1")
 	e.agentHere(id)(append([]string{agentBegins("own", "/own")[0], `{"t":"title","title":"The terminal's own"}`}, `{"t":"live"}`)...)
 	say := e.agentHere(pane)
 	say(agentBegins("paned", "/barn")...)
@@ -363,13 +370,6 @@ func TestAFollowedPanesRowHasItsOwnTitle(t *testing.T) {
 		if time.Now().After(end) {
 			t.Fatal("no sessions")
 		}
-	}
-	// A pane is followed for a terminal that a page reads.
-	sub := e.m.agents.Subscribe(id, "", 0, true)
-	defer sub.Close()
-	p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id))
-	if err != nil {
-		t.Fatal(err)
 	}
 	is := func(what, folder, title string) {
 		t.Helper()
@@ -382,11 +382,11 @@ func TestAFollowedPanesRowHasItsOwnTitle(t *testing.T) {
 		}
 	}
 	is("its own", "/own", "The terminal's own")
-	e.m.agents.Follow(id, pane)
+	h.set(func(h *fakeHerdr) { h.pane = "w1:p1" })
 	is("the pane's, with no title", "/barn", "barn")
 	say(`{"t":"title","title":"The pane's"}`)
 	is("the pane's", "/barn", "The pane's")
-	e.m.agents.Follow(id, "")
+	h.set(func(h *fakeHerdr) { h.pane = "w1:p2" })
 	is("its own again", "/own", "The terminal's own")
 }
 
