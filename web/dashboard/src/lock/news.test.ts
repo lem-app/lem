@@ -542,6 +542,37 @@ describe('the note', () => {
     expect(b.lock.view).toMatchObject({ kept: 'unreadable', news: null });
   });
 
+  it('that cannot be written holds in this page though another tab changes the lock', async () => {
+    const { b, m, phone } = await two();
+    b.storage.setItem = () => {
+      throw new DOMException('full', 'QuotaExceededError');
+    };
+    await stranger([m], phone, withKey(m, await passkey()));
+    await b.hear();
+    await b.press();
+    b.store.wrote();
+    await quiet();
+    expect(b.bar()).toBeNull();
+  });
+
+  it('marks what each look was for, and is looked at no more once that was seen', async () => {
+    const { b, m, phone } = await two();
+    const [one, other] = [await passkey(), await passkey()];
+    for (const p of [one, other]) {
+      await stranger([m], phone, withKey(m, p));
+      await b.hear();
+      const { news } = b.lock.view;
+      if (news === null) throw new Error('no bar');
+      b.lock.review(news);
+      expect(b.lock.view.reviewing).toBe(news);
+      await b.press(true);
+      expect(b.lock.view.reviewing).toBeNull();
+    }
+    expect([...b.lock.view.fresh].sort()).toEqual(
+      [one, other].map((p) => encodeBase64Url(p.credentialId)).sort(),
+    );
+  });
+
   it('marks what the person went to look at until the page goes, and not what they dismissed', async () => {
     const { b, m, phone } = await two();
     const p = await passkey();
