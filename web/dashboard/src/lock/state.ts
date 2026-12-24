@@ -14,7 +14,6 @@ import {
   decodeChange,
   decodeChangeWithPass,
   decodeFirst,
-  decodeTrustState,
   firstState,
   head,
   isChangeWithPass,
@@ -32,9 +31,6 @@ async function state(t: Trust): Promise<State> {
   for (const p of t.passkeys) await importPasskey(p);
   return t as State;
 }
-
-// Only for what this browser stored itself: the encoding carries no signature.
-export const decodeState = (b: Uint8Array): Promise<State> => state(decodeTrustState(new Uint8Array(b)));
 
 const checkSigned = (s: State, signed: Signed) => verifyAssertion(s.passkeys, s.rpId, s.origins, signed);
 

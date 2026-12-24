@@ -2,96 +2,22 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 # needs: 16-
-# needs: 29-
-# Sourced by scripts/test/harness-test.sh; not run alone. It takes 16's fake
-# GitHub (cr_*, proven, unproven) and 29's sv_expand and sv_reuse_jobs.
+# Sourced by scripts/test/harness-test.sh; not run alone.
 
-# Main's push runs, cut to what the merge queue does not prove, and no longer
-# what staging waits for:
-#   - e2e.yml's lanes are reused on main only when the queue ran every lane;
-#     main then runs the full-size tests (E2E_FULL) alone, in its e2e-full
-#     job, else every lane at the full size;
-#   - publish-main.yml records whether the queue's run proved every suite
-#     (scripts/ci-queue-proof.sh), which staging reads (lem-green);
-#   - main-red.yml keeps one issue open while main is red.
+# What runs or reads on main alone: the full sizes, publish-main.yml's word for
+# staging (scripts/ci-queue-proof.sh, read by lem-green), and main-red.yml's
+# issue.
 declare -F not >/dev/null || not() { ! "$@"; }
 MO=/tmp/main-only
 rm -rf "$MO" && mkdir -p "$MO"
 
-# --- What E2E_FULL makes bigger is exactly what the e2e-full job runs.
-mo_full_specs() { # specs dir: the specs that read FULL, by name
-  grep -lE '\bFULL\b' "$1"/*.spec.ts 2>/dev/null | sed 's#.*/##; s/\.spec\.ts$//' | sort | tr '\n' ' '
+mo_size_ok() { # e2e.yml: every lane at the full size, but for a pull request's
+  [ "$(grep -c 'E2E_FULL' "$1")" = 2 ] &&
+    grep -qxF "          E2E_FULL: \${{ github.event_name != 'pull_request' && '1' || '' }}" "$1"
 }
-mo_size_vars() { # e2e.sh: FULL_SIZE_SPECS, sorted
-  sed -n 's/^FULL_SIZE_SPECS="\(.*\)"$/\1/p' "$1" | tr ' ' '\n' | sort | tr '\n' ' '
-}
-mo_probe_full() { # probe dir: each function that reads E2E_FULL, then each Test that calls one
-  awk 'FNR == 1 {fn = ""} /^[[:space:]]*\/\// {next} /^func [A-Za-z0-9_]+\(/ {fn = $2; sub(/\(.*/, "", fn)} /E2E_FULL/ && fn != "" {print fn}' "$1"/*.go | sort -u |
-    while read -r f; do
-      awk -v f="$f" '/^[[:space:]]*\/\// {next} /^func [A-Za-z0-9_]+\(/ {fn = $2; sub(/\(.*/, "", fn)} index($0, f "(") && fn != f && $0 !~ /^func / {print fn}' "$1"/*.go
-    done | sort -u | tr '\n' ' '
-}
-# The one line under tests/lib that may name either: FULL's definition.
-MO_LIB_FULL="export const FULL = process.env.E2E_FULL === '1';"
-mo_job() { awk -v j="  $2:" '$0 == j {p = 1; print; next} p && /^  [A-Za-z0-9_-]+:$/ {p = 0} p' "$1"; }
-mo_scope_ok() { # e2e.sh, e2e dir (its tree), e2e.yml
-  local lanes full
-  [ -n "$(mo_size_vars "$1")" ] && [ "$(mo_full_specs "$2/tests/specs")" = "$(mo_size_vars "$1")" ] || { echo "FULL read by $(mo_full_specs "$2/tests/specs"), FULL_SIZE_SPECS is $(mo_size_vars "$1")" >&2; return 1; }
-  grep -qxF "FULL_SIZE_PROBE='^$(mo_probe_full "$2/probe" | sed 's/ $//')\$'" "$1" || { echo "the probe's full size is read in $(mo_probe_full "$2/probe")" >&2; return 1; }
-  # Nothing else reads it: no helper under tests/lib, no other Go in e2e/.
-  [ "$(grep -rhE '\bFULL\b|E2E_FULL' "$2/tests/lib" | grep -vE '^[[:space:]]*//' | grep -vxF "$MO_LIB_FULL")" = "" ] || { echo "a reader of FULL under e2e/tests/lib" >&2; return 1; }
-  [ "$(grep -rlE 'E2E_FULL' --include='*.go' "$2" | sed "s#^$2/##" | sort | tr '\n' ' ')" = "probe/probe_test.go " ] || { echo "a reader of E2E_FULL in e2e's Go besides the probe's" >&2; return 1; }
-  lanes="$(mo_job "$3" e2e)" full="$(mo_job "$3" e2e-full)"
-  # The lanes at the full size on main's own runs, the short one in the
-  # queue and on a pull request.
-  [ "$(grep -c 'E2E_FULL' <<<"$lanes")" = 1 ] &&
-    grep -qxF "          E2E_FULL: \${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && '1' || '' }}" <<<"$lanes" || { echo "e2e.yml's lanes: E2E_FULL other than main's alone" >&2; return 1; }
-  grep -qxF '          E2E_FULL: "1"' <<<"$full" && grep -qxF '          E2E_FULL_ONLY: "1"' <<<"$full" || { echo "e2e.yml's e2e-full: not the full sizes alone" >&2; return 1; }
-  # Every engine and both probe lanes, each once.
-  [ "$(sed -n '/^        lanes:$/,/^    [a-z]/p' <<<"$full" | sed -n 's/^          - "\(.*\)"$/\1/p' | tr ' ' '\n' | sort | tr '\n' ' ')" = "chromium firefox probe samesite webkit " ] || { echo "e2e.yml's e2e-full: not every engine" >&2; return 1; }
-  # Its tests run exactly when the queue's run proved the lanes, which the
-  # lanes then skip.
-  [ "$(grep -c "^        if: needs.reuse.outputs.proven == 'true'\$" <<<"$full")" = 3 ] &&
-    [ "$(grep -c "^        if: \${{ always() && needs.reuse.outputs.proven == 'true' && steps.live.outcome != 'failure' }}\$" <<<"$full")" = 1 ] &&
-    [ "$(grep -c "^        if: \${{ always() && needs.reuse.outputs.proven == 'true' && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}\$" <<<"$full")" = 2 ] &&
-    [ "$(grep -c "^        if: \${{ failure() && needs.reuse.outputs.proven == 'true' && steps.live.outcome != 'failure' }}\$" <<<"$full")" = 1 ] &&
-    [ "$(grep -c "^        if: needs.reuse.outputs.proven != 'true'\$" <<<"$full")" = 1 ] &&
-    [ "$(grep -c '^      - ' <<<"$full")" = 9 ] || { echo "e2e.yml's e2e-full: its steps not on the proof" >&2; return 1; }
-}
-# The image holds e2e's specs, lib and Go outside the tree (docker/harness-test.Dockerfile).
-MO_SRC=/work/e2e-src
-mo_scope() { mo_scope_ok scripts/e2e.sh "$MO_SRC" .github/workflows/e2e.yml; }
-check "main only: what E2E_FULL enlarges is the e2e-full job's, every engine, read nowhere else; the lanes full on main alone" mo_scope
-mo_copy() { rm -rf "$MO/c" && mkdir -p "$MO/c" && cp -r "$MO_SRC" "$MO/c/e2e" && cp scripts/e2e.sh .github/workflows/e2e.yml "$MO/c/"; }
-mo_cplant() { mo_scope_ok "$MO/c/e2e.sh" "$MO/c/e2e" "$MO/c/e2e.yml" 2>/dev/null; }
-mo_copy
-check "main only guard: the copy passes" mo_cplant
-sed -i 's/^FULL_SIZE_SPECS="long baseline"$/FULL_SIZE_SPECS="long"/' "$MO/c/e2e.sh"
-check "main only guard: baseline dropped from the full-size specs fails" not mo_cplant
-mo_copy
-printf "import { FULL } from '../lib/lem.ts';\nconst n = FULL ? 9 : 1;\n" >"$MO/c/e2e/tests/specs/relay.spec.ts"
-check "main only guard: another spec reading FULL fails" not mo_cplant
-mo_copy
-printf "import { FULL } from './lem.ts';\nexport const bytes = () => (FULL ? 1e8 : 1e7);\n" >"$MO/c/e2e/tests/lib/sizes.ts"
-check "main only guard: a helper under tests/lib reading FULL fails" not mo_cplant
-mo_copy
-printf 'package main\n\nimport "os"\n\nvar big = os.Getenv("E2E_FULL") == "1"\n' >"$MO/c/e2e/testapp/zz.go"
-check "main only guard: other Go in e2e/ reading E2E_FULL fails" not mo_cplant
-mo_copy
-printf 'package probe\n\nfunc TestRelayBig(t *T) {\n\ttestBulk(t, nil, "", "")\n}\n' >"$MO/c/e2e/probe/zz_test.go"
-check "main only guard: another probe test reaching the full-size transfer fails" not mo_cplant
-mo_copy
-sed -i "s/^          E2E_FULL: \${{ github.event_name != 'pull_request' .*/          E2E_FULL: \"1\"/" "$MO/c/e2e.yml"
-check "main only guard: e2e.yml's lanes at the full size in the queue too fails" not mo_cplant
-mo_copy
-sed -i "/^          E2E_FULL: \${{ github.event_name != 'pull_request' .*/d" "$MO/c/e2e.yml"
-check "main only guard: e2e.yml's lanes short on main too fails" not mo_cplant
-mo_copy
-sed -i '/^          - "firefox webkit"$/d' "$MO/c/e2e.yml"
-check "main only guard: Firefox and WebKit dropped from the e2e-full job fails" not mo_cplant
-mo_copy
-sed -i "0,/^        if: needs.reuse.outputs.proven == 'true'\$/s//        if: always()/" "$MO/c/e2e.yml"
-check "main only guard: a step of the e2e-full job off the proof fails" not mo_cplant
+check "main only: e2e's lanes run at the full size anywhere but on a pull request" mo_size_ok .github/workflows/e2e.yml
+sed "s/^          E2E_FULL: .*/          E2E_FULL: ''/" .github/workflows/e2e.yml >"$MO/e2e.yml"
+check "main only guard: ... short on main too fails" not mo_size_ok "$MO/e2e.yml"
 # e2e.sh's switch, without a topology: an unknown lane or a shard is refused.
 mo_e2e_lane() { # lane, the refusal expected
   E2E_FULL=1 E2E_FULL_ONLY=1 bash -c '. <(sed -n "/^lanes_dealt() {\$/,/^}\$/p; /^run_lanes() {\$/,/^}\$/p" "$1"); build_images() { :; }; say() { :; }; pick_subnet() { echo 10.0.0; }; OUT=/tmp; LANES="$2"; run_lanes' _ scripts/e2e.sh "$1" 2>"$MO/lane.err" >/dev/null
@@ -100,146 +26,56 @@ mo_e2e_lane() { # lane, the refusal expected
 check "main only: E2E_FULL_ONLY refuses a shard" mo_e2e_lane "chromium:1/6" "E2E_FULL_ONLY takes E2E_FULL=1 and whole lanes"
 check "main only: E2E_FULL_ONLY refuses a lane with no full-size test" mo_e2e_lane cut "lane cut has no full-size test"
 
-# --- ci-reuse.sh: main reuses e2e only on a queue run of every lane.
-mo_lanes_ok() { # ci-reuse.sh, e2e.yml
-  [ "$(sv_reuse_jobs "$1" e2e | sort)" = "$({ sv_expand "$2" | grep -vE '^(reuse|e2e verdict)$' | grep -v '^e2e full size ' | sed 's#^#e2e / #'; } | sort)" ] &&
-    ! sv_expand "$2" | grep UNREADABLE >/dev/null
-}
-check "main only: ci-reuse.sh's e2e is every lane of e2e.yml, never a full-size job" mo_lanes_ok scripts/ci-reuse.sh .github/workflows/e2e.yml
-sed 's/^      \[ "${CANDIDATE:-0}" = 1 \] ||$/      true ||/' scripts/ci-reuse.sh >"$MO/reuse-nofx.sh"
-check "main only guard: ... which that plants" not cmp -s scripts/ci-reuse.sh "$MO/reuse-nofx.sh"
-check "main only guard: ci-reuse.sh reading e2e without Firefox and WebKit fails" not mo_lanes_ok "$MO/reuse-nofx.sh" .github/workflows/e2e.yml
-MO_LANES="$(sv_expand .github/workflows/e2e.yml | grep '^e2e (' | sed 's#^#e2e / #' | tr '\n' ';')"
-mo_queue_e2e() { # green lanes joined by ';': run 101 of 16-ci-reuse.sh's base, with e2e's jobs
-  cr_base
-  cr_jobs 101 "$CR_FULL;$1" "$CR_FULL;$MO_LANES"
-}
-mo_cand() { PATH="$CR/bin:$PATH" REPO="$CR_REPO" bash scripts/ci-reuse.sh --candidate e2e "$CR_SHA" 2>/dev/null | grep -x 'proven=true' >/dev/null; }
-mo_queue_e2e "$MO_LANES"
-check "main only: the queue ran every e2e lane green: main reuses e2e" proven e2e
-mo_queue_e2e "$(tr ';' '\n' <<<"$MO_LANES" | grep -v 'firefox' | tr '\n' ';')"
-check "main only: the queue ran e2e without Firefox and WebKit (a control-plane change): main runs e2e" unproven e2e
-check "... while a candidate takes the lanes every plan runs, as before" mo_cand
-mo_queue_e2e "$(tr ';' '\n' <<<"$MO_LANES" | grep -v '(cut)' | tr '\n' ';')"
-cr_conclude 'e2e / e2e (cut)' failure
-check "main only: one e2e lane failed in the queue: main runs e2e" unproven e2e
-mo_queue_e2e "$MO_LANES"
-cr_files ahead .github/workflows/e2e.yml
-check "main only: a push that changes CI: main runs e2e" unproven e2e
-
-# --- publish-main.yml's proof for staging (scripts/ci-queue-proof.sh).
-printf '#!/usr/bin/env bash\necho "$*" >>%s/asked\nif [ "$2" = "${MO_NO:-none}" ]; then echo proven=false; else echo proven=true; fi\necho "reason=stub $2"\n' "$MO" >"$MO/reuse-stub.sh"
-mo_qp() { REPO=lem-app/lem REUSE="$MO/reuse-stub.sh" bash scripts/ci-queue-proof.sh "${1:-$CR_SHA}" 2>/dev/null; }
-mo_qp_says() { [ "$(mo_qp | sed -n 's/^proven=//p')" = "$1" ]; }
-: >"$MO/asked"
-check "queue proof: every suite proven: proven=true" mo_qp_says true
-check "... each suite asked with --staging, every one ci-full-green.sh names" \
-  test "$(cut -d' ' -f2 "$MO/asked" | sort -u | tr '\n' ' ')" = "$(bash scripts/ci-full-green.sh --candidate-suites | cut -d'|' -f2 | sort -u | tr '\n' ' ')"
-check "... and only with --staging" test "$(cut -d' ' -f1 "$MO/asked" | sort -u)" = --staging
-for s in $(bash scripts/ci-full-green.sh --candidate-suites | cut -d'|' -f2 | sort -u); do
-  MO_NO="$s" check "queue proof: $s not proven: proven=false" mo_qp_says false
-done
-mo_qp_fgbad() { REPO=lem-app/lem REUSE="$MO/reuse-stub.sh" FULL_GREEN=/bin/false bash scripts/ci-queue-proof.sh "$CR_SHA" 2>/dev/null | grep -x proven=false >/dev/null; }
-check "queue proof: no suites named: proven=false" mo_qp_fgbad
-sed "s/^ci.yml|-|license-headers\$/&\nnew.yml|-|new/" scripts/ci-full-green.sh >"$MO/fg-new.sh"
-mo_qp_new() { # a workflow main must run that no suite of the queue's stands for
-  local o
-  bash "$MO/fg-new.sh" --want | grep -x 'new.yml|-|new' >/dev/null || return 1
-  o="$(REPO=lem-app/lem REUSE="$MO/reuse-stub.sh" FULL_GREEN="$MO/fg-new.sh" bash scripts/ci-queue-proof.sh "$CR_SHA" 2>/dev/null)"
-  [ "$o" = $'reason=ci-full-green.sh did not name every suite\nproven=false' ]
-}
-check "queue proof: a workflow added to ci-full-green.sh's table without its suite: proven=false" mo_qp_new
-printf '#!/usr/bin/env bash\nexit 1\n' >"$MO/reuse-err.sh"
-mo_qp_err() { REPO=lem-app/lem REUSE="$MO/reuse-err.sh" bash scripts/ci-queue-proof.sh "$CR_SHA" 2>/dev/null | grep -x proven=false >/dev/null; }
-check "queue proof: ci-reuse.sh failing: proven=false" mo_qp_err
-mo_qp_usage() { REPO=lem-app/lem bash scripts/ci-queue-proof.sh 1234 >/dev/null 2>&1; [ $? = 2 ]; }
-check "queue proof: a short sha is a usage error" mo_qp_usage
-# The real ci-reuse.sh behind it, on 16-ci-reuse.sh's queue run: the gate run
-# there has no dashboard job, so the proof is refused, and with the jobs of a
-# whole run it is given.
-mo_qp_real() { PATH="$CR/bin:$PATH" REPO="$CR_REPO" bash scripts/ci-queue-proof.sh "$CR_SHA" 2>/dev/null | grep -x "proven=$1" >/dev/null; }
-mo_queue_e2e "$MO_LANES"
-check "queue proof, real: a queue run without the dashboard job: proven=false" mo_qp_real false
-cr_jobs 101 "$CR_FULL;${MO_LANES}dashboard" "$CR_FULL;${MO_LANES}dashboard"
-check "queue proof, real: every suite in the queue's run: proven=true" mo_qp_real true
-# A push that changes CI itself: staging takes it once every suite ran green
-# in the queue; a candidate and main's reuse still do not.
-mo_reuse() { # ci-reuse.sh, its arguments: what it answers for CR_SHA
-  PATH="$CR/bin:$PATH" REPO="$CR_REPO" bash "$1" "${@:2}" "$CR_SHA" 2>/dev/null
-}
-mo_all="$CR_FULL;${MO_LANES}dashboard"
-mo_ci() { # [green jobs]: run 101 of a push that changes CI
-  cr_base
-  cr_files ahead internal/cp/x.go .github/workflows/e2e.yml scripts/e2e.sh
-  cr_jobs 101 "${1:-$mo_all}" "$mo_all"
-}
-mo_green_but() { tr ';' '\n' <<<"$mo_all" | grep -v "$1" | paste -sd';'; }
-mo_not_ci() { # --candidate, or nothing for main's reuse: every suite refused, for the change to CI
-  local s
-  for s in runtime e2e go bundle installer macos macos_installer ${1:+dashboard license-headers}; do
-    [ "$(mo_reuse scripts/ci-reuse.sh $1 "$s")" = $'proven=false\nreason=the push changes CI itself (.github/ or scripts/): main runs everything' ] || { echo "$s: not refused for the change to CI" >&2; return 1; }
-  done
-}
-mo_ci
-check "queue proof, CI changed: every suite green in the queue: proven=true" mo_qp_real true
-check "... a candidate is refused every suite, as before" mo_not_ci --candidate
-check "... and main's reuse too" mo_not_ci ""
-STAGING=1 check "... a candidate too with STAGING=1 in the environment" mo_not_ci --candidate
-STAGING=1 check "... and main's reuse with it" mo_not_ci ""
-fx "repos/$CR_REPO/compare/$CR_B...$CR_SHA" '{"status":"ahead","files":[{"filename":"tools/x.sh","previous_filename":"scripts/x.sh","status":"renamed"}]}'
-check "queue proof, CI changed: a file moved out of scripts/: proven=true" mo_qp_real true
-# One suite at a time from here: the whole proof runs ci-reuse.sh nine times.
-mo_staging() { mo_reuse "${MO_REUSE:-scripts/ci-reuse.sh}" --staging "$1" | grep -x 'proven=true' >/dev/null; }
-mo_staging_no() { mo_reuse scripts/ci-reuse.sh --staging "$1" | grep -x 'proven=false' >/dev/null; }
-while IFS='|' read -r s j; do
-  mo_ci
-  cr_conclude "$j" failure
-  check "queue proof, CI changed: \"$j\" failed: $s not proven" mo_staging_no "$s"
-  mo_ci "$(mo_green_but "^$j\$")"
-  check "queue proof, CI changed: \"$j\" skipped: $s not proven" mo_staging_no "$s"
-done <<'EOF'
-go|go-full / go (harness tests)
-macos|macos / darwin unit tests (macos-15 arm64)
-e2e|e2e / e2e (firefox:1/3 webkit:1/3)
-dashboard|dashboard
-license-headers|license-headers
-go|gate
+# --- publish-main.yml's proof for staging (scripts/ci-queue-proof.sh): the
+# merge queue's own green run of this very commit, which staging follows at once.
+MQ=$MO/queue MQ_SHA="$(printf 'c%.0s' {1..40})"
+mkdir -p "$MQ/bin"
+cat >"$MQ/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+q="${*: -1}"
+case "$*" in
+  *"/actions/workflows/gate.yml/runs?event=merge_group&head_sha=$MQ_SHA&"*) jq -r "$q" "$MQ/runs" ;;
+  *"/actions/runs/7/jobs?filter=all&"*) jq -r "$q" "$MQ/jobs" ;;
+  *) exit 1 ;;
+esac
 EOF
-check "... and with a red gate a candidate is refused every suite for the change to CI, as before" mo_not_ci --candidate
-mo_ci "$CR_GATEONLY"
-check "queue proof, CI changed: the plan left the full tier out: proven=false" mo_qp_real false
-mo_ci
-cr_refs 101 failure "refs/heads/$CR_BRANCH $CR_SHA"
-check "queue proof, CI changed: the queue's run failed: not proven" mo_staging_no go
-mo_ci
-cr_runs "$(cr_run 101 pull_request)"
-check "queue proof, CI changed: a pull request's run, not the queue's: not proven" mo_staging_no go
-mo_ci
-cr_runs "$(cr_run 101 merge_group "$CR_BRANCH" "$CR_REPO" completed "$CR_OTHER")"
-check "queue proof, CI changed: a run of another commit: not proven" mo_staging_no go
-mo_ci
-cr_runs "$(cr_run 101 merge_group "$CR_BRANCH" "$CR_REPO" in_progress)"
-check "queue proof, CI changed: the queue's run still going: not proven" mo_staging_no go
-mo_ci
-cr_files ahead $(seq -f 'scripts/f%g.sh' 1 300)
-check "queue proof, CI changed: a diff cut at 300 files: not proven" mo_staging_no go
-mo_ci
-cr_activity "$(cr_push pr_merge)"
-check "queue proof, CI changed: merged outside the queue: not proven" mo_staging_no go
-mo_ci
-fxdrop "repos/$CR_REPO/compare/$CR_B...$CR_SHA"
-check "queue proof, CI changed: the push's diff unreadable: not proven" mo_staging_no go
-# Firefox and WebKit missing from e2e: every plan of a change to CI has them.
-mo_ci "$(mo_green_but firefox)"
-check "queue proof, CI changed: e2e without Firefox and WebKit: not proven" mo_staging_no e2e
-sed 's/^  mapfile -t want < <(CANDIDATE=0 jobs_of e2e)$/  :/' scripts/ci-reuse.sh >"$MO/reuse-nobrowsers.sh"
-check "queue proof guard: ... and proven without the every-browser rule" eval '! cmp -s scripts/ci-reuse.sh "$MO/reuse-nobrowsers.sh" && MO_REUSE="$MO/reuse-nobrowsers.sh" mo_staging e2e'
-cr_files ahead scripts/ci-paths.sh
-check "queue proof, CI changed: ... nor when only scripts/ changed" mo_staging_no e2e
-cr_files ahead .github/workflows/e2e.yml $(printf 'web/dashboard/src/components/pages/some/long/path/File%s.test.tsx\n' $(seq 298))
-check "queue proof, CI changed: ... nor with 298 more files in the diff" mo_staging_no e2e
-cr_files ahead internal/cp/x.go
-check "queue proof: ... while a control-plane change without them is proven, as before" mo_staging e2e
+chmod +x "$MQ/bin/gh"
+export MQ MQ_SHA
+mq_run() { # [a jq edit of the queue's green run]
+  jq -n --arg s "$MQ_SHA" '{id: 7, event: "merge_group", head_sha: $s, head_repository: {full_name: "o/r"}, status: "completed",
+    conclusion: "success", run_attempt: 1, head_branch: "gh-readonly-queue/main/pr-9-abc"}'" | ${1:-.} | {workflow_runs: [.]}" >"$MQ/runs"
+  echo '{"jobs": [{"name": "static", "conclusion": "success"}, {"name": "gate", "conclusion": "success"}]}' >"$MQ/jobs"
+}
+mq() { [ "$(PATH="$MQ/bin:$PATH" REPO=o/r bash "${MQ_SH:-scripts/ci-queue-proof.sh}" "$MQ_SHA" 2>/dev/null | sed -n 's/^proven=//p')" = "$1" ]; }
+sed 's/sleep \$((i \* 5))/:/' scripts/lib/gh-retry.sh >"$MO/gh-retry.sh"
+mkdir -p "$MO/s/lib" && cp scripts/ci-queue-proof.sh "$MO/s/" && cp "$MO/gh-retry.sh" "$MO/s/lib/gh-retry.sh"
+MQ_SH="$MO/s/ci-queue-proof.sh"
+mq_run
+check "queue proof: the queue's green run of the commit lets staging take it, main's full run not awaited" mq true
+while IFS='|' read -r what edit rule; do
+  mq_run "$edit"
+  check "queue proof: $what: not proven" mq false
+  sed "/$rule/d" "$MQ_SH" >"$MO/s/mutant.sh"
+  check "queue proof plant: ... and proven without that rule" eval '! cmp -s "$MQ_SH" "$MO/s/mutant.sh" && MQ_SH="$MO/s/mutant.sh" mq true'
+done <<'EOF'
+a red run|.conclusion = "failure"|completed success
+a run still going|. + {status: "in_progress", conclusion: null}|completed success
+green on its second attempt|.run_attempt = 2|attempt" = 1
+a pull request's run|.event = "pull_request"|event" = merge_group
+a run of another commit|.head_sha = "d"|event" = merge_group
+another repository's|.head_repository.full_name = "x/r"|event" = merge_group
+a queue into another branch|.head_branch = "gh-readonly-queue/dev/pr-9-abc"|event" = merge_group
+EOF
+mq_run; jq '.jobs |= map(select(.name != "gate"))' "$MQ/jobs" >"$MQ/x" && mv "$MQ/x" "$MQ/jobs"
+check "queue proof: a green run with no gate job: not proven" mq false
+mq_run; echo '{"workflow_runs": []}' >"$MQ/runs"
+check "queue proof: no run of the queue: not proven" mq false
+mq_run; rm "$MQ/jobs"
+check "queue proof: jobs that cannot be read: not proven" mq false
+mq_run; rm "$MQ/runs"
+check "queue proof: runs that cannot be read: not proven" mq false
+mq_usage() { REPO=o/r bash scripts/ci-queue-proof.sh 1234 >/dev/null 2>&1; [ $? = 2 ]; }
+check "queue proof: a short sha is a usage error" mq_usage
 
 # The job staging reads is the one publish-main.yml runs on the proof alone.
 PM=.github/workflows/publish-main.yml
@@ -270,8 +106,8 @@ mo_push_names() { # workflows dir: the name of each workflow a push to main star
     sed -n '/^on:$/,/^[a-z]/p' "$f" | grep -A1 -x '  push:' | grep -xF '    branches: [main]' >/dev/null && sed -n 's/^name: //p' "$f"
   done | sort
 }
-# This repository's main alone: a push run, or the watch's nightly or manual one.
-MO_RED_IF=" github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.path == '.github/workflows/flake-watch.yml' && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch') || github.event.workflow_run.path != '.github/workflows/flake-watch.yml' && github.event.workflow_run.event == 'push') "
+# This repository's main alone: a push run, or a nightly or manual one of full.yml or the watch.
+MO_RED_IF=" github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && ((github.event.workflow_run.path == '.github/workflows/flake-watch.yml' || github.event.workflow_run.path == '.github/workflows/full.yml') && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch') || github.event.workflow_run.path != '.github/workflows/flake-watch.yml' && github.event.workflow_run.event == 'push') "
 mo_red_ok() { # workflows dir
   local f="$1/main-red.yml" b
   [ "$(sed -n '/^    workflows:$/,/^    [a-z]/p' "$f" | sed -n 's/^      - //p' | sort)" = "$({ mo_push_names "$1"; echo 'Flake watch'; } | sort)" ] || { echo "main-red.yml: not every push workflow of main, and the flake watch" >&2; return 1; }
@@ -280,7 +116,7 @@ mo_red_ok() { # workflows dir
   b="$(sed -n '/^    permissions:$/,/^    [a-z]/p' "$f" | grep '^      ' | sort | tr -d ' ' | tr '\n' ' ')"
   [ "$b" = "actions:read contents:read issues:write " ] || { echo "main-red.yml: permissions $b" >&2; return 1; }
   [ "$(sed -n '/^    if: >-$/,/^    runs-on:/p' "$f" | sed '1d;$d' | tr -s ' \n' ' ')" = "$MO_RED_IF" ] || { echo "main-red.yml: another run than a push on main or the watch there counts" >&2; return 1; }
-  grep -qxF "  group: main-red-\${{ github.event.workflow_run.path == '.github/workflows/flake-watch.yml' && 'watch' || github.event.workflow_run.event }}" "$f" && grep -qx '  cancel-in-progress: false' "$f" || { echo "main-red.yml: a push's alert and the watch's can drop each other" >&2; return 1; }
+  grep -qxF "  group: main-red-\${{ github.event.workflow_run.path == '.github/workflows/flake-watch.yml' && 'watch' || github.event.workflow_run.path == '.github/workflows/full.yml' && 'push' || github.event.workflow_run.event }}" "$f" && grep -qx '  cancel-in-progress: false' "$f" || { echo "main-red.yml: a push's alert and the watch's can drop each other" >&2; return 1; }
   # main's own script at main's commit, never the triggering run's head: its
   # commit reaches the script as data, in one environment line.
   ! grep -vxF '          RUN_SHA: ${{ github.event.workflow_run.head_sha }}' "$f" | grep -E 'workflow_run\.head_(sha|commit)|pull_request_target|secrets\.' >/dev/null &&
@@ -290,7 +126,7 @@ mo_red_ok() { # workflows dir
 }
 check "main red: workflow_run on every push workflow of main, an issue to write, main's own script, pinned" mo_red_ok .github/workflows
 mo_rplant() { rm -rf "$MO/wf" && cp -r .github/workflows "$MO/wf" && sed -i "$1" "$MO/wf/main-red.yml" && ! cmp -s "$MR" "$MO/wf/main-red.yml" && ! mo_red_ok "$MO/wf" 2>/dev/null; }
-check "main red guard: a push workflow left out fails" mo_rplant '/^      - Go$/d'
+check "main red guard: a push workflow left out fails" mo_rplant '/^      - Full$/d'
 check "main red guard: contents: write fails" mo_rplant 's/^      contents: read$/      contents: write/'
 check "main red guard: the triggering run's head checked out fails" mo_rplant 's/^          ref: \${{ github.sha }}$/          ref: ${{ github.event.workflow_run.head_sha }}/'
 check "main red guard: the run's commit put into the shell line fails" mo_rplant 's/^        run: scripts\/ci-main-red.sh$/        run: RUN_SHA=${{ github.event.workflow_run.head_sha }} scripts\/ci-main-red.sh/'
@@ -336,7 +172,20 @@ mr_world() { # runs as "name|path|status|conclusion|id" ...: main's newest commi
   rm -rf "$MRF" && mkdir -p "$MRF" && : >"$MRF/writes"
   mrx "repos/lem-app/lem/commits/main" "{\"sha\":\"$MR_H\"}"
   mrx "repos/lem-app/lem/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" '[]'
+  mr_full "10|push|success|$MR_H"
   mr_runs "$MR_H" "$@"
+}
+mr_full() { # runs of full.yml, as "id|event|conclusion|sha[|status|attempt]" ...
+  local r id ev c sha st at rows=()
+  for r in "$@"; do
+    IFS='|' read -r id ev c sha st at <<<"$r"
+    [ "$c" = - ] && c=null || c="\"$c\""
+    rows+=("{\"name\":\"Full\",\"path\":\".github/workflows/full.yml\",\"id\":$id,\"event\":\"$ev\",\"status\":\"${st:-completed}\",\"conclusion\":$c,\"run_attempt\":${at:-1},\"created_at\":\"2026-12-20T00:00:00Z\",\"head_branch\":\"main\",\"head_sha\":\"$sha\",\"head_repository\":{\"full_name\":\"lem-app/lem\"},\"html_url\":\"https://github.test/run/$id\"}")
+  done
+  mrx "repos/lem-app/lem/actions/workflows/full.yml/runs?branch=main&per_page=100" "{\"workflow_runs\":[$(IFS=,; echo "${rows[*]}")]}"
+  # What GitHub answers when it is asked for the ended ones alone.
+  jq '.workflow_runs |= map(select(.status == "completed"))' "$MRF/$(mrp "repos/lem-app/lem/actions/workflows/full.yml/runs?branch=main&per_page=100")" \
+    >"$MRF/$(mrp "repos/lem-app/lem/actions/workflows/full.yml/runs?branch=main&status=completed&per_page=100")"
 }
 mr_runs() { # SHA, runs as mr_world's: that commit's push runs
   local sha="$1" r rows=() n p st c id
@@ -432,3 +281,46 @@ check "main red: an older commit's red run of another branch never counts" mr_no
 mr_world "Go|.github/workflows/go.yml|completed|success|21"
 mr_rs() { PATH="$MO/rbin:$PATH" REPO=lem-app/lem RUN_SHA='$(touch /tmp/main-only/pwned)' bash scripts/ci-main-red.sh >/dev/null 2>&1; [ $? = 2 ] && [ ! -e "$MO/pwned" ]; }
 check "main red: a run commit not of a commit's form is refused, never run" mr_rs
+
+# full.yml, one run of which stands for several merges. In a repository of its
+# own: the last green commit, a merge that touches documents, one that touches
+# the engine.
+MRG="$MO/repo"
+mr_git() { /usr/bin/git -C "$MRG" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
+mkdir -p "$MRG/scripts" "$MRG/docs" "$MRG/internal/engine" && mr_git init -q -b main
+cp scripts/ci-main-red.sh scripts/ci-paths.sh scripts/ci-table.txt "$MRG/scripts/"
+mr_commit() { mr_git add -A && mr_git commit -qm "$1" && mr_git rev-parse HEAD; }
+MR_G="$(mr_commit 'the last green one')"
+echo a >"$MRG/docs/a.md"; mr_commit 'words `alone`' >/dev/null
+echo a >"$MRG/internal/engine/a.go"; MR_R="$(mr_commit 'the engine')"
+mr_in() { (cd "$MRG" && PATH="$MO/rbin:/usr/bin:$PATH" REPO=lem-app/lem RUN_SHA="$MR_R" bash scripts/ci-main-red.sh) >"$MRF/out" 2>&1; }
+mr_full_red() { # full.yml's newest run ends as this, on the engine's commit
+  mr_world "CI|.github/workflows/ci.yml|completed|success|11"
+  mr_runs "$MR_R" "CI|.github/workflows/ci.yml|completed|success|13"
+  mr_full "20|push|$1|$MR_R" "10|${2:-push}|success|$MR_G"
+  mr_job 20 201 "go / go -race (engine, installer)" failure "--- FAIL: TestEngine (0.01s)"
+  mr_job 20 202 "full verdict" failure "1 failed"
+}
+for c in failure timed_out startup_failure; do
+  mr_full_red "$c"; mr_in
+  check "main red: full.yml ended $c: the issue opened" mr_wrote "^POST repos/lem-app/lem/issues title=main is red"
+done
+mr_full_red failure; mr_in
+mr_body() { grep -qF -- "$1" "$MRF/body.POST"; }
+check "... it says the queue is shut and the way in for the revert" eval 'mr_body "The merge queue is shut" && mr_body "gh pr revert" && mr_body "fixes-main"'
+check "... the last green run's commit" mr_body "Merged since the last green full run ($MR_G)"
+mr_reaches() { [ "$(grep -A1 -F "$1" "$MRF/body.POST" | sed -n 's/^    reaches: //p')" = "$2" ]; }
+check "... each merge since with the failed jobs its paths reach" eval 'mr_reaches "the engine" "go / go -race (engine, installer)" && mr_reaches "words alone" "none of the failed jobs"'
+check "... and the job's failing test" mr_body "--- FAIL: TestEngine"
+mr_full_red cancelled; mr_issue; mr_in
+check "main red: a full run that a newer merge replaced says nothing: the green one before it decides" eval '! mr_wrote "body=@"'
+mr_full_red success; mr_issue; mr_in
+check "main red: full.yml green again closes the issue" mr_wrote "^PATCH repos/lem-app/lem/issues/7 state=closed"
+mr_full_red failure; mr_issue; mr_in
+check "main red: while full.yml's newest is red, green pushes of the rest do not close it" eval 'mr_wrote "^PATCH repos/lem-app/lem/issues/7 body=@" && ! mr_wrote "state=closed"'
+mr_full_red failure; mr_full "20|pull_request|failure|$MR_R" "10|schedule|success|$MR_G"; mr_in
+check "main red: a full run of another event never counts" mr_none
+for a in "-|$MR_R|in_progress|2" "cancelled|$MR_R|completed|2"; do
+  mr_full_red failure; mr_full "20|push|$a" "10|push|success|$MR_G"; mr_issue; mr_in
+  check "main red: the red run started again (${a%%|*}) does not close the issue" mr_none
+done

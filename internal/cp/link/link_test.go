@@ -28,7 +28,8 @@ func claimOf(h *Handlers, rid, user string) *httptest.ResponseRecorder {
 // The database write of one rid's claim or start must not hold up another rid's: anyone signed
 // in, or anyone at all for a start, could otherwise stall every machine being added.
 func TestASlowWriteHoldsUpNoOtherRid(t *testing.T) {
-	h := New(time.Now, false, func(auth.Principal) bool { return true })
+	yes := func(auth.Principal) bool { return true }
+	h := New(time.Now, false, yes, yes)
 	entered, release := make(chan struct{}), make(chan struct{})
 	h.SetClaimer(func(_ *http.Request, enrollment string, _ auth.Principal, _ *wire.LinkClaimRequest) (*wire.LinkClaimResponse, error) {
 		if enrollment == "enr_slow" {

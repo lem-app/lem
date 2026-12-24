@@ -28,6 +28,8 @@ func TestOriginRule(t *testing.T) {
 		{http.MethodPost, "/v1/links/AAAAAAAAAAAAAAAAAAAAAA/claim", map[string]string{"tenant_id": tenant, "alias": "box"}},
 		{http.MethodPost, "/v1/links", map[string]any{"rid": "AAAAAAAAAAAAAAAAAAAAAA", "enrol": true}},
 		{http.MethodPost, "/auth/logout", nil},
+		{http.MethodPost, "/v1/session/untrust", nil},
+		{http.MethodPost, "/v1/session/trust", nil},
 	}
 	origins := map[string]http.Header{
 		"app origin":    {"Origin": {cptest.AppOrigin}},

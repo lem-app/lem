@@ -3,8 +3,7 @@
 #
 # Leaves every test that passed only on its retry to somebody: one issue a
 # test (scripts/flake-issues.sh). A run in the merge queue or on main records
-# such a pass and stays green, and main's own run often repeats nothing the
-# queue proved, so the queue's runs are read here too.
+# such a pass and stays green.
 #
 # workflow_run runs this file as main has it, with a token that can write
 # issues, whatever the run that triggered it. The only code checked out is
@@ -21,6 +20,7 @@ on:
       - Bundle
       - E2E
       - Flake watch
+      - Full
       - Gate
       - Go
       - Installer

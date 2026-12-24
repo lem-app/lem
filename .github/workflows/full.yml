@@ -1,0 +1,93 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# Every suite on every engine at the full size, on main after each merge and
+# every night. A candidate, a release and production take only a commit on which
+# this run is green (scripts/ci-full-green.sh, deploy/bin/lem-green); staging does
+# not wait for it. While the newest one on main is red the merge queue is shut
+# (scripts/main-open.sh).
+#
+# One run at a time: a merge that lands meanwhile waits, and a newer one takes
+# its place, so that one run covers all of them. The suites' max-parallel keeps
+# it to about 30 runners, half the account's; the rest are the pull requests'.
+#
+# Nothing here is skipped or taken from an earlier run. Started by hand on a
+# branch it tests that branch, and no release takes such a run.
+#
+# No `continue-on-error`: a red run must be red.
+
+name: Full
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "47 10 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: full-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  static:
+    uses: ./.github/workflows/ci.yml
+
+  dashboard:
+    uses: ./.github/workflows/dashboard.yml
+
+  lock-net:
+    uses: ./.github/workflows/lock-net.yml
+
+  go:
+    uses: ./.github/workflows/go.yml
+
+  runtime:
+    uses: ./.github/workflows/runtime-e2e.yml
+
+  e2e:
+    uses: ./.github/workflows/e2e.yml
+
+  bundle:
+    uses: ./.github/workflows/bundle.yml
+
+  installer:
+    uses: ./.github/workflows/installer.yml
+
+  macos:
+    uses: ./.github/workflows/macos.yml
+
+  macos-installer:
+    uses: ./.github/workflows/macos-installer.yml
+
+  # Every job by its exact name, not only the calls: a shard taken out of a
+  # matrix would leave its call green.
+  verdict:
+    name: full verdict
+    if: ${{ !cancelled() }}
+    needs: [static, dashboard, lock-net, go, runtime, e2e, bundle, installer, macos, macos-installer]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Every suite passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || { echo "::error::not every suite passed"; exit 1; }; done
+      - name: Every job of scripts/ci-table.txt ran and passed (scripts/ci-full-green.sh)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.run_id }}
+        run: scripts/ci-full-green.sh --run "$RUN"

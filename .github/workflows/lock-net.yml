@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# gate.yml and full.yml call it.
+# No `continue-on-error`: a red gate must be red.
+
+name: Lock net
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  lock-net:
+    name: Lock (planted faults, same as its base)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The tests see each fault (scripts/faults.sh)
+        run: ./scripts/faults.sh
+      # A pull request's alone: main has no one base, and each change in it was
+      # held to its own. Fewer than by hand, where all take three times as long.
+      - name: The page does what it did (scripts/lock-same.sh)
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          LEM_LOCK_SAME_SEEDED: 4000
+          LEM_LOCK_SAME_JOURNEYS: 300
+        run: ./scripts/lock-same.sh "$(git rev-parse HEAD^1)"

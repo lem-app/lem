@@ -1,17 +1,17 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# One issue, "main is red", open while a push run on main's newest commit has
-# failed, and closed once a later commit's push runs all ended with none
-# failed (scripts/ci-main-red.sh). Main's runs no longer hold back staging,
-# so a red one has to be seen. Another, "The flake watch is red", from the
-# nightly watch's red run to its next green one.
+# One issue, "main is red", open while main's newest full.yml run, or another
+# push run of its newest commit, has failed, and closed once they are green
+# (scripts/ci-main-red.sh). It only tells: what shuts the merge queue on a red
+# main is scripts/main-open.sh, which asks GitHub itself. Another, "The flake
+# watch is red", from the nightly watch's red run to its next green one.
 #
 # workflow_run runs this file as main has it, with a write token, whatever
 # the run that triggered it: only a push run on main in this repository
-# counts, or the watch's nightly or manual run there. The only code checked
-# out is main's own script, at main's commit (never the triggering run's),
-# which reads the runs, the logs and the watch's report as data.
+# counts, or a nightly or manual run there of full.yml or the watch. The only
+# code checked out is main's own, at main's commit (never the triggering
+# run's), and its script reads the runs, the logs and the watch's report as data.
 #
 # The list is every workflow with a push to main (the harness tests check),
 # and the watch.
@@ -21,24 +21,18 @@ name: Main is red
 on:
   workflow_run:
     workflows:
-      - Bundle
       - CI
       - Dashboard
-      - E2E
       - Flake watch
-      - Go
-      - Installer
-      - macOS
-      - macOS installer
+      - Full
       - Publish main
-      - Runtime E2E
     types: [completed]
     branches: [main]
 
 # A group keeps only its newest waiting run, and an alert sees only its own
 # issue: in one group a push's alert and the watch's would drop each other.
 concurrency:
-  group: main-red-${{ github.event.workflow_run.path == '.github/workflows/flake-watch.yml' && 'watch' || github.event.workflow_run.event }}
+  group: main-red-${{ github.event.workflow_run.path == '.github/workflows/flake-watch.yml' && 'watch' || github.event.workflow_run.path == '.github/workflows/full.yml' && 'push' || github.event.workflow_run.event }}
   cancel-in-progress: false
 
 permissions: {}
@@ -48,7 +42,7 @@ jobs:
     name: main is red?
     if: >-
       github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository &&
-      (github.event.workflow_run.path == '.github/workflows/flake-watch.yml'
+      ((github.event.workflow_run.path == '.github/workflows/flake-watch.yml' || github.event.workflow_run.path == '.github/workflows/full.yml')
       && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')
       || github.event.workflow_run.path != '.github/workflows/flake-watch.yml' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-24.04
@@ -59,13 +53,12 @@ jobs:
       actions: read
       contents: read
     steps:
-      - name: Checkout main's script alone
+      - name: Checkout main, with what merged into it
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-          sparse-checkout: scripts/ci-main-red.sh
-          sparse-checkout-cone-mode: false
+          fetch-depth: 0
 
       - name: Open, update or close the issue (scripts/ci-main-red.sh)
         env:

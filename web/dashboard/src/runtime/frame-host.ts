@@ -437,7 +437,9 @@ export class FrameHost implements FrameHostLike {
   // Starts a coding agent in this terminal, just made for it, once its frame has its init. Never a
   // guest's: this types. A frame loaded again types and sends nothing by itself: the one before may
   // have, and its word of it is lost where it was still on its way.
-  // With null it holds the message and types nothing, until nameAgent() says which agent.
+  // With null it holds the message and types nothing, until nameAgent() says which agent. Named
+  // otherwise after that, the frame says what to type instead and types nothing, and once anything
+  // was typed there it stays as it is.
   startAgent(agent: AgentId | null, how: 'start' | 'resume', text: string): void {
     if (!this.own) return;
     this.starting = { agent, do: how, again: false, text };
@@ -445,7 +447,8 @@ export class FrameHost implements FrameHostLike {
   }
 
   nameAgent(agent: AgentId): void {
-    if (this.starting === null || this.starting.agent !== null) return;
+    if (this.starting === null || this.starting.agent === agent || this.starting.do === 'wait') return;
+    if (this.starting.agent !== null) this.starting.again = true;
     this.starting.agent = agent;
     if (this.inited) this.tellStart();
   }

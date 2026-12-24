@@ -1,28 +1,27 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The one check to require, on a pull request and in the merge queue. The
-# plan (scripts/ci-paths.sh) fails closed: a path no suite claims, or CI
-# itself, runs everything of the tier. `gate` checks each job against the
-# plan: one asked for must have passed, one not asked for must have been
-# skipped, and a missing or malformed plan fails it.
+# The one check to require, on a pull request and in the merge queue.
 #
-# Main's push run of the queue's commit reuses the full-tier suites this run
-# passed (reuse.yml). The proof rests on GitHub's record of the run; the
-# tested-tree artifact only cross-checks it.
+# A pull request runs the suites its paths ask for (scripts/ci-table.txt, read
+# by scripts/ci-paths.sh). The queue runs none of them: it asks what only a
+# merge can break, whether the merged tree still builds and whether main is
+# open (scripts/main-open.sh), and that the pull request's own run held every
+# job its change needs (scripts/queue-entries.sh). Every suite runs on main
+# after it (full.yml), and a release takes only a commit all of them passed on.
+#
+# `gate` holds each job to the plan: one asked for must have passed, one not
+# asked for must have been skipped, and a missing or malformed plan fails it.
 #
 # Only the events that change the code start a run. The ruleset reads the
 # newest Gate run on a head, so every run holds the whole gate; an event that
 # tests nothing new must start none, and a label or an edit starts none. The
-# plan reads the full-ci label and the title when it runs (scripts/pr-now.sh):
-# a title changed later counts from the next push or "Re-run all jobs", the
-# label from "Re-run all jobs" alone, never from a push (a re-run of failed
-# jobs keeps a green plan). The queue checks the
-# message main gets, and refuses an entry whose pull request run was created
-# before its last change of base (scripts/queue-entries.sh); a run created
-# after it, with the old base in its event, fails its plan (pr-now.sh). A
-# newer push's run cancels the older one, whose `gate` then sees its
-# cancelled jobs and is red. Queue runs never cancel one another.
+# title is read when the plan runs (scripts/pr-now.sh): one changed later counts
+# from the next push or "Re-run all jobs". The queue checks the message main
+# gets, and refuses an entry whose pull request run was created before its last
+# change of base; a run created after it, with the old base in its event, fails
+# its plan (pr-now.sh). A newer push's run cancels the older one, whose `gate`
+# then sees its cancelled jobs and is red. Queue runs never cancel one another.
 #
 # No `continue-on-error`: a red gate must be red.
 
@@ -32,166 +31,38 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
-  workflow_dispatch:
 
 concurrency:
-  group: ${{ github.event_name == 'merge_group' && format('gate-queue-{0}', github.run_id) || format('gate-{0}', github.event.pull_request.number || github.ref) }}
+  group: ${{ github.event_name == 'merge_group' && format('gate-queue-{0}', github.run_id) || format('gate-{0}', github.event.pull_request.number) }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  plan:
-    name: plan
+  static:
+    name: static
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    # The labels are read when the plan runs, not from the event: a re-run
-    # keeps its first event, and a label starts no run.
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
       actions: read
-    outputs:
-      go: ${{ steps.paths.outputs.go }}
-      go_race_cp: ${{ steps.paths.outputs.go_race_cp }}
-      harness: ${{ steps.paths.outputs.harness }}
-      dashboard: ${{ steps.paths.outputs.dashboard }}
-      lock_net: ${{ steps.paths.outputs.lock_net }}
-      runtime: ${{ steps.paths.outputs.runtime }}
-      e2e: ${{ steps.paths.outputs.e2e }}
-      e2e_cp: ${{ steps.paths.outputs.e2e_cp }}
-      risky: ${{ steps.paths.outputs.risky }}
-      runtime_full: ${{ steps.paths.outputs.runtime_full }}
-      e2e_full: ${{ steps.paths.outputs.e2e_full }}
-      go_full: ${{ steps.paths.outputs.go_full }}
-      bundle: ${{ steps.paths.outputs.bundle }}
-      installer: ${{ steps.paths.outputs.installer }}
-      macos: ${{ steps.paths.outputs.macos }}
-      macos_installer: ${{ steps.paths.outputs.macos_installer }}
-      full: ${{ steps.paths.outputs.full }}
-      burn_in: ${{ steps.paths.outputs.burn_in }}
-      tier: ${{ steps.paths.outputs.tier }}
-      plan_ok: ${{ steps.paths.outputs.plan_ok }}
-      tree: ${{ steps.tree.outputs.tree }}
-      retried_pass: ${{ steps.retried.outputs.retried_pass }}
-    steps:
-      # A replaced queue group's ref is deleted: its run stops here. Only
-      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
-      - name: This queue group is still live
-        id: live
-        if: github.event_name == 'merge_group'
-        shell: bash
-        working-directory: ${{ github.workspace }}
-        run: |
-          rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # Quoted: a bare 0 is false in an expression, so `&& 0 || 2` gives 2.
-          fetch-depth: ${{ github.event_name == 'merge_group' && '0' || '2' }}
-          persist-credentials: false
-
-      - name: The full-ci label, the title and the base, as they are now (scripts/pr-now.sh)
-        id: now
-        if: github.event_name == 'pull_request'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-          EVENT_BASE: ${{ github.event.pull_request.base.ref }}
-          ATTEMPT: ${{ github.run_attempt }}
-        run: scripts/pr-now.sh | tee -a "$GITHUB_OUTPUT"
-      # What this attempt planned, on the run's page and in the jobs API.
-      - name: The full-ci label is on
-        if: steps.now.outputs.full_label == 'true'
-        run: echo "full-ci is on"
-
-      - name: What this change needs (scripts/ci-paths.sh)
-        id: paths
-        shell: bash
-        env:
-          EVENT: ${{ github.event_name }}
-          FULL_LABEL: ${{ github.event_name == 'pull_request' && steps.now.outputs.full_label == 'true' }}
-          QUEUE_BASE_REF: ${{ github.event.merge_group.base_ref }}
-          QUEUE_HEAD: ${{ github.event.merge_group.head_sha }}
-        run: |
-          set -euo pipefail
-          if [ "$EVENT" = pull_request ] && [ "$FULL_LABEL" != true ]; then
-            CI_TIER=fast scripts/ci-paths.sh HEAD^1 HEAD | tee -a "$GITHUB_OUTPUT"
-          elif [ "$EVENT" = merge_group ]; then
-            # The merge base with the base branch, not the event's base_sha
-            # (the previous entry's head): every earlier entry included.
-            [[ "$QUEUE_HEAD" =~ ^[0-9a-f]{40}$ && "$QUEUE_BASE_REF" =~ ^refs/heads/[A-Za-z0-9._/-]+$ ]]
-            [ "$(git rev-parse HEAD)" = "$QUEUE_HEAD" ]
-            # The checkout fetches the queue's ref alone.
-            b="${QUEUE_BASE_REF#refs/heads/}"
-            git fetch --no-tags origin "+refs/heads/$b:refs/remotes/origin/$b"
-            base="$(git merge-base HEAD "refs/remotes/origin/$b")"
-            [[ "$base" =~ ^[0-9a-f]{40}$ ]]
-            git merge-base --is-ancestor "$base" "$QUEUE_HEAD"
-            CI_TIER=queue scripts/ci-paths.sh "$base" "$QUEUE_HEAD" | tee -a "$GITHUB_OUTPUT"
-          elif [ "$EVENT" = pull_request ]; then
-            CI_FULL=1 scripts/ci-paths.sh HEAD^1 HEAD | tee -a "$GITHUB_OUTPUT"
-          else
-            CI_FULL=1 scripts/ci-paths.sh | tee -a "$GITHUB_OUTPUT"
-          fi
-
-      # The base each entry's pull request run tested, from GitHub's records
-      # (the run's creation and the pull request's base changes), never from
-      # anything the pull request writes. A run on another base never ran its
-      # pull request-only checks (the burn-in) against this one.
-      - name: Each entry's pull request run tested this base (scripts/queue-entries.sh)
-        if: github.event_name == 'merge_group'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          BASE_REF: ${{ github.event.merge_group.base_ref }}
-        run: scripts/queue-entries.sh
-
-      # Decided here alone and passed down to every browser suite.
-      - name: What a pass only on retry does (scripts/retried-pass.sh)
-        id: retried
-        shell: bash
-        env:
-          EVENT: ${{ github.event_name }}
-          REF: ${{ github.ref }}
-        run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"
-
-      # An artifact's name, because the API lists names: reuse.yml and
-      # release-check.yml read it.
-      - name: The tree under test
-        id: tree
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
-        shell: bash
-        run: |
-          t="$(git rev-parse 'HEAD^{tree}')"
-          [[ "$t" =~ ^[0-9a-f]{40}$ ]]
-          echo "tree=$t" >>"$GITHUB_OUTPUT"
-          mkdir -p "$RUNNER_TEMP/tested-tree"
-          printf 'tree %s\ncommit %s\n' "$t" "$(git rev-parse HEAD)" | tee "$RUNNER_TEMP/tested-tree/tested-tree.txt"
-          { echo "### Tested tree"; echo; echo "\`$t\` (commit \`$(git rev-parse HEAD)\`)"; } >>"$GITHUB_STEP_SUMMARY"
-      - name: Record the tree under test
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: gate-tested-tree-${{ steps.tree.outputs.tree }}
-          path: ${{ runner.temp }}/tested-tree
-          retention-days: 90
-          overwrite: true
-          if-no-files-found: error
-
-  license-headers:
-    name: license-headers
-    needs: plan
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
       issues: read
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      dashboard: ${{ steps.plan.outputs.dashboard }}
+      lock_net: ${{ steps.plan.outputs.lock_net }}
+      go: ${{ steps.plan.outputs.go }}
+      runtime: ${{ steps.plan.outputs.runtime }}
+      e2e: ${{ steps.plan.outputs.e2e }}
+      bundle: ${{ steps.plan.outputs.bundle }}
+      installer: ${{ steps.plan.outputs.installer }}
+      macos: ${{ steps.plan.outputs.macos }}
+      macos_installer: ${{ steps.plan.outputs.macos_installer }}
+      burn_in: ${{ steps.plan.outputs.burn_in }}
+      plan_ok: ${{ steps.plan.outputs.plan_ok }}
+      retried_pass: ${{ steps.retried.outputs.retried_pass }}
     steps:
       # A replaced queue group's ref is deleted: its run stops here. Only
       # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
@@ -207,6 +78,64 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      - name: The title and the base, as they are now (scripts/pr-now.sh)
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          EVENT_BASE: ${{ github.event.pull_request.base.ref }}
+        run: scripts/pr-now.sh
+
+      - name: What this change needs (scripts/ci-paths.sh)
+        id: plan
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          QUEUE_BASE_REF: ${{ github.event.merge_group.base_ref }}
+          QUEUE_HEAD: ${{ github.event.merge_group.head_sha }}
+        run: |
+          set -euo pipefail
+          base=HEAD^1
+          if [ "$EVENT" = merge_group ]; then
+            # The merge base with the base branch, not the event's base_sha
+            # (the previous entry's head): every earlier entry included.
+            [[ "$QUEUE_HEAD" =~ ^[0-9a-f]{40}$ && "$QUEUE_BASE_REF" =~ ^refs/heads/[A-Za-z0-9._/-]+$ ]]
+            [ "$(git rev-parse HEAD)" = "$QUEUE_HEAD" ]
+            # The checkout fetches the queue's ref alone.
+            b="${QUEUE_BASE_REF#refs/heads/}"
+            git fetch --no-tags origin "+refs/heads/$b:refs/remotes/origin/$b"
+            base="$(git merge-base HEAD "refs/remotes/origin/$b")"
+          fi
+          scripts/ci-paths.sh "$base" HEAD | tee -a "$GITHUB_OUTPUT"
+
+      - name: Main is open (scripts/main-open.sh)
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: scripts/main-open.sh
+
+      # From GitHub's records (the run's creation and its jobs, the pull
+      # request's base changes), never from anything the pull request writes.
+      - name: Each entry's pull request run tested this base, and all its change needs (scripts/queue-entries.sh)
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE_REF: ${{ github.event.merge_group.base_ref }}
+        run: scripts/queue-entries.sh
+
+      # Decided here alone and passed down to every browser suite.
+      - name: What a pass only on retry does (scripts/retried-pass.sh)
+        id: retried
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"
+
       - name: Check SPDX license headers
         run: ./scripts/check-license-headers.sh
       - name: Migration pins (scripts/check-migration-pins.sh)
@@ -221,11 +150,11 @@ jobs:
         run: ./scripts/check-networks.sh
       - name: No check's status is lost (scripts/check-lost-status.sh)
         env:
-          LEM_RETRIED_PASS: ${{ needs.plan.outputs.retried_pass }}
+          LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
           LEM_RETRIED_OUT: ${{ runner.temp }}/retried
         run: ./scripts/check-lost-status.sh
       - name: Upload what passed only on its retry
-        if: ${{ always() && needs.plan.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
+        if: ${{ always() && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: retried-tests-gate-checks-${{ github.run_attempt }}
@@ -260,451 +189,91 @@ jobs:
       - name: How much prose the tree carries (scripts/prose-report.sh)
         run: ./scripts/prose-report.sh >>"$GITHUB_STEP_SUMMARY"
 
+  # What only the merge can break: two changes that no longer fit together.
+  build:
+    name: build
+    needs: static
+    if: github.event_name == 'merge_group' && needs.static.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      # A replaced queue group's ref is deleted: its run stops here. Only
+      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
+      - name: This queue group is still live
+        id: live
+        if: github.event_name == 'merge_group'
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and type-check the merged tree (scripts/merged-build.sh)
+        run: ./scripts/merged-build.sh
+
   dashboard:
-    name: dashboard
-    needs: plan
-    if: needs.plan.outputs.dashboard == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: web/dashboard
-    steps:
-      # A replaced queue group's ref is deleted: its run stops here. Only
-      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
-      - name: This queue group is still live
-        id: live
-        if: github.event_name == 'merge_group'
-        shell: bash
-        working-directory: ${{ github.workspace }}
-        run: |
-          rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Set up pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          package_json_file: web/dashboard/package.json
-      - name: Set up Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "26"
-          cache: pnpm
-          cache-dependency-path: web/dashboard/pnpm-lock.yaml
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Type check (tsc --build --noEmit)
-        if: ${{ !cancelled() && steps.live.outcome != 'failure' }}
-        run: pnpm exec tsc -b --noEmit
-      - name: Lint (eslint)
-        if: ${{ !cancelled() && steps.live.outcome != 'failure' }}
-        run: pnpm exec eslint .
-      - name: Format (prettier --check)
-        if: ${{ !cancelled() && steps.live.outcome != 'failure' }}
-        run: pnpm exec prettier --check .
-      - name: Tests (vitest)
-        if: ${{ !cancelled() && steps.live.outcome != 'failure' }}
-        run: pnpm exec vitest run
-      - name: Build
-        if: ${{ !cancelled() && steps.live.outcome != 'failure' }}
-        run: pnpm run build
-      # Without dist the origins check would not run; without the runtime
-      # and e2e suites no test import from them would be found.
-      - name: Dashboard rules (scripts/check-rules.mjs)
-        if: ${{ !cancelled() && steps.live.outcome != 'failure' }}
-        run: |
-          test -d dist
-          test -d ../tests-runtime && test -d ../../e2e
-          node scripts/check-rules.mjs --self-test
-          node scripts/check-rules.mjs
-
-  # The harness tests are a job of their own here, so the two run at once.
-  go:
-    name: go (gate)
-    needs: plan
-    if: needs.plan.outputs.go == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      # A replaced queue group's ref is deleted: its run stops here. Only
-      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
-      - name: This queue group is still live
-        id: live
-        if: github.event_name == 'merge_group'
-        shell: bash
-        working-directory: ${{ github.workspace }}
-        run: |
-          rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # The race pass is go-race-cp's and go.yml's. A pull request skips
-      # the darwin cross-build: every Go change's queue run has it.
-      - name: Build, vet and test in Docker (scripts/go-test.sh)
-        env:
-          LEM_GO_TEST_RACE: "0"
-          LEM_GO_TEST_DARWIN: ${{ needs.plan.outputs.tier == 'fast' && '0' || '1' }}
-          LEM_RETRIED_PASS: ${{ needs.plan.outputs.retried_pass }}
-          LEM_RETRIED_OUT: ${{ runner.temp }}/retried
-        run: ./scripts/go-test.sh
-      - name: Upload what passed only on its retry
-        if: ${{ always() && needs.plan.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: retried-tests-gate-go-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/retried
-          retention-days: 14
-          if-no-files-found: ignore
-
-  harness:
-    name: harness tests
-    needs: plan
-    if: needs.plan.outputs.harness == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      # A replaced queue group's ref is deleted: its run stops here. Only
-      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
-      - name: This queue group is still live
-        id: live
-        if: github.event_name == 'merge_group'
-        shell: bash
-        working-directory: ${{ github.workspace }}
-        run: |
-          rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Harness script tests (scripts/harness-test.sh)
-        env:
-          # Well under this job's limit, on a pull request alone: a slow runner
-          # must not put a queue out. 360 s is 1.8 times the 200 s it takes on
-          # most runners; the slowest take 1.3 times.
-          LEM_HARNESS_BUDGET: ${{ github.event_name == 'pull_request' && '360' || '' }}
-          LEM_RETRIED_PASS: ${{ needs.plan.outputs.retried_pass }}
-          LEM_RETRIED_OUT: ${{ runner.temp }}/retried
-        run: ./scripts/harness-test.sh
-      - name: Upload what passed only on its retry
-        if: ${{ always() && needs.plan.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: retried-tests-gate-harness-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/retried
-          retention-days: 14
-          if-no-files-found: ignore
-
-  go-race-cp:
-    name: go -race (control plane, protocol)
-    needs: plan
-    if: needs.plan.outputs.go_race_cp == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      # A replaced queue group's ref is deleted: its run stops here. Only
-      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
-      - name: This queue group is still live
-        id: live
-        if: github.event_name == 'merge_group'
-        shell: bash
-        working-directory: ${{ github.workspace }}
-        run: |
-          rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: go test -race over internal/cp and internal/protocol (scripts/go-test.sh)
-        env:
-          LEM_GO_TEST_RACE: cp
-          LEM_RETRIED_PASS: ${{ needs.plan.outputs.retried_pass }}
-          LEM_RETRIED_OUT: ${{ runner.temp }}/retried
-        run: ./scripts/go-test.sh
-      - name: Upload what passed only on its retry
-        if: ${{ always() && needs.plan.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: retried-tests-gate-go-race-cp-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/retried
-          retention-days: 14
-          if-no-files-found: ignore
+    needs: static
+    if: github.event_name == 'pull_request' && needs.static.outputs.dashboard != '[]'
+    uses: ./.github/workflows/dashboard.yml
 
   lock-net:
-    name: Lock (planted faults, same as its base)
-    needs: plan
-    if: needs.plan.outputs.lock_net == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    steps:
-      # A replaced queue group's ref is deleted: its run stops here. Only
-      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
-      - name: This queue group is still live
-        id: live
-        if: github.event_name == 'merge_group'
-        shell: bash
-        working-directory: ${{ github.workspace }}
-        run: |
-          rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: The tests see each fault (scripts/faults.sh)
-        run: ./scripts/faults.sh
-      # Fewer than by hand, where all of them take three times as long.
-      - name: The page does what it did (scripts/lock-same.sh)
-        if: ${{ !cancelled() && steps.live.outcome != 'failure' }}
-        env:
-          LEM_LOCK_SAME_SEEDED: 4000
-          LEM_LOCK_SAME_JOURNEYS: 300
-          EVENT: ${{ github.event_name }}
-          QUEUE_BASE_REF: ${{ github.event.merge_group.base_ref }}
-        run: |
-          case "$EVENT" in
-            merge_group) base="$(git merge-base HEAD "refs/remotes/origin/${QUEUE_BASE_REF#refs/heads/}")" ;;
-            *) base="$(git rev-parse HEAD^1)" ;;
-          esac
-          ./scripts/lock-same.sh "$base"
+    needs: static
+    if: github.event_name == 'pull_request' && needs.static.outputs.lock_net != '[]'
+    uses: ./.github/workflows/lock-net.yml
 
-  runtime:
-    name: runtime (chromium ${{ matrix.shard }}/8)
-    needs: plan
-    if: needs.plan.outputs.runtime == 'true'
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
-    timeout-minutes: 20
-    steps:
-      # A replaced queue group's ref is deleted: its run stops here. Only
-      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
-      - name: This queue group is still live
-        id: live
-        if: github.event_name == 'merge_group'
-        shell: bash
-        working-directory: ${{ github.workspace }}
-        run: |
-          rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Run the runtime harness (scripts/runtime-e2e.sh)
-        env:
-          RT_OUT: ${{ runner.temp }}/rt-out
-          RT_PROJECT: chromium
-          RT_SHARD: ${{ matrix.shard }}/8
-          # Split by test, not by file: the largest spec files would
-          # otherwise set the wall time. Safe because each test empties the
-          # workspaces and undoes the hooks it set.
-          RT_SPLIT: "2"
-          LEM_RETRIED_PASS: ${{ needs.plan.outputs.retried_pass }}
-          LEM_RETRIED_OUT: ${{ runner.temp }}/retried
-        run: ./scripts/runtime-e2e.sh --fully-parallel
-      - name: Retried tests to the job summary
-        if: ${{ always() && steps.live.outcome != 'failure' }}
-        env:
-          RT_OUT: ${{ runner.temp }}/rt-out
-          WHAT: chromium ${{ matrix.shard }}/8
-          LEM_RETRIED_PASS: ${{ needs.plan.outputs.retried_pass }}
-        run: |
-          f="$RT_OUT/playwright/retried.txt"
-          if [ -s "$f" ] && [ "$LEM_RETRIED_PASS" = report ]; then
-            { echo "### Runtime E2E ($WHAT): passed only on retry, reported (not fatal in the queue)"; echo; sed 's/^/- /' "$f"; } >>"$GITHUB_STEP_SUMMARY"
-            while IFS= read -r l; do echo "::warning title=passed only on retry ($WHAT)::$l"; done <"$f"
-          elif [ -s "$f" ]; then
-            { echo "### Runtime E2E ($WHAT): passed only on retry, the run fails"; echo; sed 's/^/- /' "$f"; } >>"$GITHUB_STEP_SUMMARY"
-            while IFS= read -r l; do echo "::error title=passed only on retry ($WHAT)::$l"; done <"$f"
-          else
-            echo "no test needed a retry"
-          fi
-      - name: Upload the retried tests' record
-        if: ${{ always() && needs.plan.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: retried-tests-runtime-chromium-${{ matrix.shard }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/rt-out/playwright*/retried.json
-            ${{ runner.temp }}/retried
-          retention-days: 14
-          if-no-files-found: ignore
-      - name: Upload the retried tests' first attempts
-        if: ${{ always() && needs.plan.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: retried-traces-runtime-chromium-${{ matrix.shard }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/rt-out/playwright*/retried/
-          retention-days: 14
-          if-no-files-found: ignore
-      - name: Quarantined tests to the job summary
-        if: ${{ always() && steps.live.outcome != 'failure' }}
-        env:
-          RT_OUT: ${{ runner.temp }}/rt-out
-          WHAT: chromium ${{ matrix.shard }}/8
-        run: scripts/quarantine-report.sh "$WHAT" "$RT_OUT"/playwright*/quarantine.json
-      - name: Upload the quarantined tests' record
-        if: ${{ always() && steps.live.outcome != 'failure' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: quarantine-runtime-chromium-${{ matrix.shard }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/rt-out/playwright*/quarantine.json
-          retention-days: 30
-          if-no-files-found: ignore
-      - name: Upload logs and Playwright traces
-        if: ${{ failure() && steps.live.outcome != 'failure' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: gate-runtime-chromium-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/rt-out
-          retention-days: 14
-          if-no-files-found: warn
-
-  e2e-smoke:
-    name: e2e (smoke)
-    needs: plan
-    if: needs.plan.outputs.e2e == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      # A replaced queue group's ref is deleted: its run stops here. Only
-      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
-      - name: This queue group is still live
-        id: live
-        if: github.event_name == 'merge_group'
-        shell: bash
-        working-directory: ${{ github.workspace }}
-        run: |
-          rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: The smoke lane (scripts/e2e.sh, E2E_LANES=smoke)
-        env:
-          E2E_OUT: ${{ runner.temp }}/e2e-out
-          E2E_LANES: smoke
-          LEM_RETRIED_PASS: ${{ needs.plan.outputs.retried_pass }}
-          LEM_RETRIED_OUT: ${{ runner.temp }}/retried
-        run: ./scripts/e2e.sh
-      - name: Retried tests to the job summary
-        if: ${{ always() && steps.live.outcome != 'failure' }}
-        env:
-          E2E_OUT: ${{ runner.temp }}/e2e-out
-          LEM_RETRIED_PASS: ${{ needs.plan.outputs.retried_pass }}
-        run: |
-          found=0 level=error verdict="the run fails"
-          [ "$LEM_RETRIED_PASS" != report ] || { level=warning verdict="reported (not fatal in the queue)"; }
-          for f in "$E2E_OUT"/*/playwright-*/retried.txt; do
-            [ -s "$f" ] || continue
-            [ "$found" = 1 ] || { echo "### E2E smoke: passed only on retry, $verdict"; echo; } >>"$GITHUB_STEP_SUMMARY"
-            found=1
-            sed "s/^/- /" "$f" >>"$GITHUB_STEP_SUMMARY"
-            while IFS= read -r l; do echo "::$level title=passed only on retry (smoke)::$l"; done <"$f"
-          done
-          [ "$found" = 1 ] || echo "no test needed a retry"
-      - name: Upload the retried tests' record
-        if: ${{ always() && needs.plan.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: retried-tests-e2e-smoke-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/e2e-out/*/playwright-*/retried.json
-            ${{ runner.temp }}/retried
-          retention-days: 14
-          if-no-files-found: ignore
-      - name: Upload the retried tests' first attempts
-        if: ${{ always() && needs.plan.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: retried-traces-e2e-smoke-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/e2e-out/*/playwright-*/retried/
-          retention-days: 14
-          if-no-files-found: ignore
-      - name: Upload logs
-        if: ${{ failure() && steps.live.outcome != 'failure' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: gate-e2e-smoke-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/e2e-out
-          retention-days: 14
-          if-no-files-found: warn
-
-  e2e:
-    needs: plan
-    if: needs.plan.outputs.e2e_cp == 'true'
-    permissions:
-      contents: read
-      actions: read
-    uses: ./.github/workflows/e2e.yml
-    with:
-      tier: ${{ needs.plan.outputs.tier }}
-      all_engines: ${{ needs.plan.outputs.e2e_full == 'true' }}
-      retried_pass: ${{ needs.plan.outputs.retried_pass }}
-
-  runtime-full:
-    needs: plan
-    if: needs.plan.outputs.runtime_full == 'true'
-    permissions:
-      contents: read
-      actions: read
-    uses: ./.github/workflows/runtime-e2e.yml
-    with:
-      retried_pass: ${{ needs.plan.outputs.retried_pass }}
-
-  go-full:
-    needs: plan
-    if: needs.plan.outputs.go_full == 'true'
-    permissions:
-      contents: read
-      actions: read
+  go:
+    needs: static
+    if: github.event_name == 'pull_request' && needs.static.outputs.go != '[]'
     uses: ./.github/workflows/go.yml
     with:
-      retried_pass: ${{ needs.plan.outputs.retried_pass }}
+      only: ${{ needs.static.outputs.go }}
+      retried_pass: ${{ needs.static.outputs.retried_pass }}
+
+  runtime:
+    needs: static
+    if: github.event_name == 'pull_request' && needs.static.outputs.runtime != '[]'
+    uses: ./.github/workflows/runtime-e2e.yml
+    with:
+      parts: ${{ needs.static.outputs.runtime }}
+      retried_pass: ${{ needs.static.outputs.retried_pass }}
+
+  e2e:
+    needs: static
+    if: github.event_name == 'pull_request' && needs.static.outputs.e2e != '[]'
+    uses: ./.github/workflows/e2e.yml
+    with:
+      lanes: ${{ needs.static.outputs.e2e }}
+      retried_pass: ${{ needs.static.outputs.retried_pass }}
 
   bundle:
-    needs: plan
-    if: needs.plan.outputs.bundle == 'true'
-    permissions:
-      contents: read
-      actions: read
+    needs: static
+    if: github.event_name == 'pull_request' && needs.static.outputs.bundle != '[]'
     uses: ./.github/workflows/bundle.yml
     with:
-      retried_pass: ${{ needs.plan.outputs.retried_pass }}
+      retried_pass: ${{ needs.static.outputs.retried_pass }}
 
   installer:
-    needs: plan
-    if: needs.plan.outputs.installer == 'true'
-    permissions:
-      contents: read
-      actions: read
+    needs: static
+    if: github.event_name == 'pull_request' && needs.static.outputs.installer != '[]'
     uses: ./.github/workflows/installer.yml
     with:
-      retried_pass: ${{ needs.plan.outputs.retried_pass }}
+      retried_pass: ${{ needs.static.outputs.retried_pass }}
 
   macos:
-    needs: plan
-    if: needs.plan.outputs.macos == 'true'
-    permissions:
-      contents: read
-      actions: read
+    needs: static
+    if: github.event_name == 'pull_request' && needs.static.outputs.macos != '[]'
     uses: ./.github/workflows/macos.yml
 
   macos-installer:
-    needs: plan
-    if: needs.plan.outputs.macos_installer == 'true'
-    permissions:
-      contents: read
-      actions: read
+    needs: static
+    if: github.event_name == 'pull_request' && needs.static.outputs.macos_installer != '[]'
     uses: ./.github/workflows/macos-installer.yml
 
   burn-in:
-    needs: plan
-    if: needs.plan.outputs.burn_in == 'true'
+    needs: static
+    if: github.event_name == 'pull_request' && needs.static.outputs.burn_in != '[]'
     uses: ./.github/workflows/burn-in.yml
 
   # `always()`, not `!cancelled()`: a skipped required check counts as
@@ -712,7 +281,7 @@ jobs:
   gate:
     name: gate
     if: always()
-    needs: [plan, license-headers, dashboard, lock-net, go, harness, go-race-cp, runtime, e2e-smoke, e2e, runtime-full, go-full, bundle, installer, macos, macos-installer, burn-in]
+    needs: [static, build, dashboard, lock-net, go, runtime, e2e, bundle, installer, macos, macos-installer, burn-in]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -722,59 +291,61 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}
         run: |
-          # Read once. What is not there is "missing", which is red below, and so
-          # is all of it when it cannot be read.
-          declare -A needs
-          while IFS=$'\t' read -r kind name value; do needs["$kind $name"]="$value"; done < <(jq -r '
-            (to_entries[] | ["result", .key, .value.result // "missing"], ["jobs", .key, .value.outputs.jobs // ""]),
-            (.plan.outputs // {} | to_entries[] | ["out", .key, .value // "missing"]) | @tsv' <<<"$NEEDS")
-          result() { echo "${needs["result $1"]-missing}"; }
-          out() { echo "${needs["out $1"]-missing}"; }
           fail=0
           no() { echo "gate: $*" >&2; fail=1; }
-          [ "$(result plan)" = success ] || no "plan: $(result plan)"
-          [ "$(out plan_ok)" = true ] || no "plan: no plan_ok=true (an empty or cut-short plan)"
-          [ "$(result license-headers)" = success ] || no "license-headers: $(result license-headers)"
-          for k in risky e2e_full full; do
-            case "$(out "$k")" in true | false) ;; *) no "plan output $k is '$(out "$k")', not true or false" ;; esac
-          done
-          # job:plan output
-          for p in dashboard:dashboard lock-net:lock_net go:go harness:harness go-race-cp:go_race_cp runtime:runtime e2e-smoke:e2e e2e:e2e_cp runtime-full:runtime_full \
-            go-full:go_full bundle:bundle installer:installer macos:macos macos-installer:macos_installer burn-in:burn_in; do
-            j="${p%%:*}" k="${p#*:}" want="$(out "${p#*:}")" got="$(result "${p%%:*}")"
-            echo "$j: plan $k=$want, $got"
-            case "$want" in
-              true) [ "$got" = success ] || no "$j: the plan asked for it ($k), and it ended $got" ;;
-              false) [ "$got" = skipped ] || no "$j: the plan did not ask for it ($k), and it ended $got" ;;
-              *) no "plan output $k is '$want', not true or false" ;;
-            esac
-          done
-          # What a call ended as leaves out a job that was skipped: in a cancelled
-          # run the rest of a suite may be called a success. So each job counts,
-          # as the suite's workflow hands them over (id=result ...). It is held to
-          # the ids here: a list that lacks one is no word on it. None ran a reuse
-          # job; e2e's full size runs only when Gate is started by hand.
-          case "$EVENT" in pull_request | merge_group) full_size=skipped ;; *) full_size=success ;; esac
-          for j in e2e runtime-full go-full bundle installer macos-installer; do
-            [ "$(result "$j")" = skipped ] && continue
-            jobs="${needs["jobs $j"]-}"
-            echo "$j: ${jobs:-no jobs}"
+          # Every job's result and outputs, and which of the plan's are lists of
+          # names. What is not there is missing, and passes nothing below.
+          declare -A is
+          while IFS=$'\t' read -r k v; do is["$k"]="$v"; done < <(jq -r '
+            to_entries[] | .key as $j | [$j, .value.result // "missing"], (.value.outputs // {} | to_entries[]
+              | [$j + "." + .key, .value // "missing"], [$j + "." + .key + ":list", (.value | try fromjson catch null | type == "array" and all(.[]; type == "string"))])
+            | @tsv' <<<"$NEEDS")
+          result() { echo "${is["$1"]:-missing}"; }
+          out() { echo "${is["static.$1"]:-missing}"; }
+          [ "$(result static)" = success ] || no "static: $(result static)"
+          [ "$(out plan_ok)" = true ] || no "static: no plan_ok=true (an empty or cut-short plan)"
+          case "$EVENT:$(out build)" in
+            merge_group:true) want=success ;;
+            merge_group:false | pull_request:true | pull_request:false) want=skipped ;;
+            *) want="" ;;
+          esac
+          echo "build: $(result build)"
+          [ "$(result build)" = "$want" ] || no "build: the plan says build=$(out build) in a $EVENT run, and it ended $(result build)"
+          for j in dashboard lock-net go runtime e2e bundle installer macos macos-installer burn-in; do
+            plan="$(out "${j//-/_}")" got="$(result "$j")" want=success
+            echo "$j: plan $plan, $got"
+            [ "${is["static.${j//-/_}:list"]:-}" = true ] || { no "plan output ${j//-/_} is '$plan', not a list of jobs"; continue; }
+            if [ "$EVENT" != pull_request ] || [ "$plan" = '[]' ]; then want=skipped; fi
+            [ "$got" = "$want" ] || no "$j: the plan asks for $plan in a $EVENT run, and it ended $got"
+            # What a call ended as leaves out a job that was skipped: in a
+            # cancelled run the rest of a suite may be called a success. So
+            # each job counts, as the suite's workflow hands them over, held to
+            # the ids here: a list that lacks one is no word on it.
+            [ "$got" != skipped ] || continue
             case "$j" in
-              e2e) ids="e2e e2e-full" ;;
-              runtime-full) ids="runtime-e2e" ;;
-              go-full) ids="go go-race-cp go-race-engine go-race-holder go-harness" ;;
-              bundle) ids="bundle" ;;
+              go) ids="go go-race-cp go-race-engine go-race-holder go-harness" ;;
+              runtime) ids=runtime-e2e ;;
+              e2e | bundle) ids="$j" ;;
               installer) ids="installer release" ;;
               macos-installer) ids="release macos shipped" ;;
+              *) continue ;;
             esac
-            [ "$(for r in $jobs; do echo "${r%%=*}"; done | sort)" = "$(printf '%s\n' reuse $ids | sort)" ] || no "$j: its list of jobs is not reuse $ids"
+            jobs="${is["$j.jobs"]:-missing}"
+            echo "$j: $jobs"
+            [ "$(for r in $jobs; do echo "${r%%=*}"; done | sort)" = "$(printf '%s\n' $ids | sort)" ] || no "$j: its list of jobs is not $ids"
             for r in $jobs; do
-              case "$r" in
-                reuse=skipped | "e2e-full=$full_size") ;;
-                reuse=* | e2e-full=*) no "$j: $r" ;;
-                *=success) ;;
-                *) no "$j: $r" ;;
-              esac
+              want=success
+              if [ "$j" = go ]; then
+                case "${r%%=*}" in
+                  go) n="go" ;;
+                  go-race-cp) n="go -race (control plane, protocol)" ;;
+                  go-race-engine) n="go -race (engine, installer)" ;;
+                  go-race-holder) n="go -race (terminal holder, screen)" ;;
+                  *) n="go (harness tests)" ;;
+                esac
+                [[ "$plan" == *"\"$n\""* ]] || want=skipped
+              fi
+              [ "${r#*=}" = "$want" ] || no "$j: $r, and the plan wants it $want"
             done
           done
           [ "$fail" = 0 ] && echo "gate: green"

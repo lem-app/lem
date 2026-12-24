@@ -139,7 +139,7 @@ check "flake issues guard: a record that cannot be read is red" not fi_run
 fi_wf_ok() {
   local f="$1" b
   [ "$(sed -n '/^on:$/,/^[a-z]/p' "$f" | grep -E '^  [a-z_]+:' | tr -d ' ')" = "workflow_run:" ] && grep -qx 'permissions: {}' "$f" || return 1
-  [ "$(sed -n '/^    workflows:$/,/^    [a-z]/p' "$f" | sed -n 's/^      - //p' | paste -sd,)" = "Bundle,E2E,Flake watch,Gate,Go,Installer,Runtime E2E" ] || return 1
+  [ "$(sed -n '/^    workflows:$/,/^    [a-z]/p' "$f" | sed -n 's/^      - //p' | paste -sd,)" = "Bundle,E2E,Flake watch,Full,Gate,Go,Installer,Runtime E2E" ] || return 1
   b="$(sed -n '/^    permissions:$/,/^    [a-z]/p' "$f" | grep '^      ' | sort | tr -d ' ' | paste -sd,)"
   [ "$b" = "actions:read,contents:read,issues:write" ] && [ "$(grep -c 'permissions:' "$f")" = 2 ] || return 1
   grep -qxF "      github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.event == 'merge_group' ||" "$f" &&

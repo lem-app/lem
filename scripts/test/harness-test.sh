@@ -21,7 +21,7 @@ HARNESS="$(cd "$(dirname "$0")" && pwd)/harness"
 
 # Measured seconds of each section on CI's runner, to deal the parts by; one
 # not listed counts 3.
-SECONDS_OF="20-staging=108 73-quarantine=80 38-candidate-green=94 16-ci-reuse=92 54-host-limit=45 29-suite-verdicts=42 64-cores=40 55-suite-results=38 30-deps-images=37 62-clean-ups=28 36-go-test-bounds=23 28-retried-pass=45 76-one-retry=22 77-flake-issues=54 57-queue-covers=16 48-main-only=14 59-harness-parts=9 49-undone-work=8 47-check-pr-diff=7 17-gate-yml=6 45-queue-rules=6 23-subnet-reservations=5 33-check-doc-refs=5"
+SECONDS_OF="20-staging=130 38-candidate-green=119 16-ci-reuse=109 73-quarantine=104 77-flake-issues=76 55-suite-results=60 64-cores=51 61-queue-reviewed=45 54-host-limit=45 28-retried-pass=40 29-suite-verdicts=30 62-clean-ups=28 13-ci-paths=26 75-full-run=24 23-subnet-reservations=20 60-queue-again=19 76-one-retry=18 49-undone-work=16 48-main-only=16 30-deps-images=12 47-check-pr-diff=11 59-harness-parts=10 43-pr-events=10 32-check-docs=8 75-quarantine-stable=8 45-queue-rules=8 78-suite-exits=7 33-check-doc-refs=6 27-go-test-loop=6 39-full-yml=6 63-prose-into-checks=6 72-lost-status=6 36-go-test-bounds=6 17-gate-yml=6 44-pipeline-guard=6 40-security-first=30"
 
 # parts N: each section in exactly one, the longest first to the lightest part.
 parts() {

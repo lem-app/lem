@@ -153,6 +153,7 @@ func init() {
 		{"auth.logout.request", LogoutRequest{}}, {"machine.revoke.request", MachineRevokeRequest{}}, {"problem", Problem{}},
 		{"machine.rename.request", MachineRenameRequest{}},
 		{"auth.logout_all.request", LogoutAllRequest{}}, {"auth.logout_others.request", LogoutOthersRequest{}},
+		{"session.trust.request", SessionTrustRequest{}}, {"session.untrust.request", SessionUntrustRequest{}},
 		{"session.list.response", SessionListResponse{}},
 		{"identity.disconnect.request", IdentityDisconnectRequest{}},
 		{"relay.usage.response", RelayUsageResponse{}}, {"notice.ack.request", NoticeAckRequest{}},
@@ -377,6 +378,8 @@ func (*MeResponse) UnmarshalJSON([]byte) error                 { return ErrUseDe
 func (*LogoutRequest) UnmarshalJSON([]byte) error              { return ErrUseDecode }
 func (*LogoutAllRequest) UnmarshalJSON([]byte) error           { return ErrUseDecode }
 func (*LogoutOthersRequest) UnmarshalJSON([]byte) error        { return ErrUseDecode }
+func (*SessionTrustRequest) UnmarshalJSON([]byte) error        { return ErrUseDecode }
+func (*SessionUntrustRequest) UnmarshalJSON([]byte) error      { return ErrUseDecode }
 func (*IdentityDisconnectRequest) UnmarshalJSON([]byte) error  { return ErrUseDecode }
 func (*NoticeAckRequest) UnmarshalJSON([]byte) error           { return ErrUseDecode }
 func (*WorkspaceResponse) UnmarshalJSON([]byte) error          { return ErrUseDecode }
