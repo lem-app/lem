@@ -242,13 +242,13 @@
       }
     },
     {
-      "id": "wanted-joining",
+      "id": "wanted-not-joining",
       "file": "lock/core.ts",
-      "find": "({ where }) => where === 'behind');",
-      "put": "({ where }) => where === 'behind' || where === 'joining');",
+      "find": "({ where }) =>\n            ['behind', 'joining'].includes(where),",
+      "put": "({ where }) =>\n            ['behind'].includes(where),",
       "test": {
         "file": "lock/every-machine.test.ts",
-        "name": "by itself a page > known accident A5: does not go back to a machine added with the lock whose hand-over failed"
+        "name": "by itself a page > brings the lock to a machine added with it whose hand-over failed, once that is there"
       }
     },
     {
@@ -1608,7 +1608,7 @@
       "put": "!== null && m.state !== 'off';",
       "test": {
         "file": "lock/every-machine.test.ts",
-        "name": "by itself a page > known accident A5: does not go back to a machine added with the lock whose hand-over failed"
+        "name": "the key to the names > goes to no machine that lacks a Change and does not take it"
       }
     },
     {
