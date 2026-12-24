@@ -3,6 +3,7 @@
 
 import { ProblemError, type Api } from '@/api/client';
 import type { MeResponse } from '@/api/types';
+import { forget, keep, read } from './waiting';
 
 // endsAt: when the sign-in here is over at the latest, in Unix milliseconds.
 export type Trust = { trusted: true } | { trusted: false; endsAt: number };
@@ -13,24 +14,10 @@ export function trustOf(session: Pick<MeResponse, 'short_session'>): Trust {
   return short === undefined ? { trusted: true } : { trusted: false, endsAt: short.ends_at };
 }
 
-const ASK_KEY = 'lem.trust-ask.v1';
-
 // This tab is on its way to a sign-in that is to end in the question. left: the session it goes from, if
-// any: back in that one, the person did not sign in.
+// any: back in that one, the person did not sign in. Not kept, it is not asked, and the session stays short.
 export function askOnReturn(tab: Storage | null, left = ''): void {
-  try {
-    tab?.setItem(ASK_KEY, left);
-  } catch {
-    // Not asked then, and the session stays short.
-  }
-}
-
-export function forgetAsk(tab: Storage | null): void {
-  try {
-    tab?.removeItem(ASK_KEY);
-  } catch {
-    // Nothing kept.
-  }
+  keep(tab, 'ask', left);
 }
 
 // Only in the tab that went to sign in, until it is answered.
@@ -38,16 +25,9 @@ export function toAsk(
   tab: Storage | null,
   session: Pick<MeResponse, 'session_id' | 'short_session'>,
 ): boolean {
-  if (tab === null || trustOf(session).trusted) return false;
-  try {
-    const left = tab.getItem(ASK_KEY);
-    return left !== null && left !== session.session_id;
-  } catch {
-    return false;
-  }
+  const left = read(tab, 'ask');
+  return !trustOf(session).trusted && left !== null && left !== session.session_id;
 }
-
-const OWED_KEY = 'lem.trust-no.v1';
 
 type Asked = Pick<MeResponse, 'session_id' | 'short_session' | 'step_up_fresh'>;
 
@@ -66,18 +46,10 @@ function stands(no: No, session: Asked | null): boolean {
 
 export function owesNo(tab: Storage | null, session: Asked): boolean {
   try {
-    const no = JSON.parse(tab?.getItem(OWED_KEY) ?? 'null') as No | null;
+    const no = JSON.parse(read(tab, 'no') ?? 'null') as No | null;
     return no !== null && stands(no, session);
   } catch {
     return false;
-  }
-}
-
-export function forgetNo(tab: Storage | null): void {
-  try {
-    tab?.removeItem(OWED_KEY);
-  } catch {
-    // Nothing kept.
   }
 }
 
@@ -94,15 +66,10 @@ export async function sayNo(
   heardLate: () => void,
 ): Promise<void> {
   const no: No = { session: session.session_id, steppedUp: session.step_up_fresh };
-  let kept = false;
-  try {
-    tab?.setItem(OWED_KEY, JSON.stringify(no));
-    kept = tab !== null;
-  } catch {
-    // Sent again by this page alone.
-  }
+  // Else it is sent again by this page alone.
+  const kept = keep(tab, 'no', JSON.stringify(no));
   // By a later page of this tab, where the person pressed Trust since: Back brings this one to life again.
-  const dropped = () => kept && tab?.getItem(OWED_KEY) === null;
+  const dropped = () => kept && read(tab, 'no') === null;
   const settled = () => api.me().then((me) => !stands(no, me));
   const send = async (): Promise<boolean> => {
     try {
@@ -118,7 +85,7 @@ export async function sayNo(
     const heard = await send()
       .then((ok) => ok || send())
       .catch(() => false);
-    if (heard) forgetNo(tab);
+    if (heard) forget(tab, 'no');
     return heard;
   };
   if (await say()) return;
@@ -128,7 +95,7 @@ export async function sayNo(
       if (dropped()) return;
       const over = await settled().catch(() => null);
       if (over === null) continue;
-      if (over) return forgetNo(tab);
+      if (over) return forget(tab, 'no');
       if (await say()) return heardLate();
     }
   })();

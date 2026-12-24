@@ -63,10 +63,11 @@ import {
   type SessionProbe,
   type SignOutDeps,
 } from '@/session/signout';
-import { askOnReturn, forgetAsk, forgetNo, owesNo, sayNo, toAsk, trustOf } from '@/session/trust';
-import { forgetTrip, takeTrip, type PressedFor, type Trip } from '@/session/step-up';
+import { askOnReturn, owesNo, sayNo, toAsk, trustOf } from '@/session/trust';
+import { takeTrip, type PressedFor, type Trip } from '@/session/step-up';
 import { pressHolds, pressTrust } from '@/session/trust-press';
 import { forgetBrowser, markTrusted, markUntrusted, pendOrigins, untrustedUser } from '@/session/untrusted';
+import { forget } from '@/session/waiting';
 
 // How a browser that is not trusted was signed out.
 type Left = { by: 'limit'; at: number } | { by: 'person'; provider: Provider | null };
@@ -351,8 +352,8 @@ export function App({
     const forgetSharing = () => {
       forgetOnSignOut(tabStorage(), false);
       restartAnswered(tabStorage());
-      forgetNo(tabStorage());
-      forgetTrip(tabStorage());
+      forget(tabStorage(), 'no');
+      forget(tabStorage(), 'trip');
       pressedFor.current = null;
     };
     const pastEnd = (): Left | undefined => {
@@ -418,28 +419,28 @@ export function App({
           () => true,
         );
         const no = () => {
-          forgetTrip(tabStorage());
+          forget(tabStorage(), 'trip');
           return sayNo(tabStorage(), session, asked, () => void lookAgain.current(true));
         };
         if (loaded) {
           // Before a Not now still to be heard: the press is the later word.
           if (trip !== null && pressHolds(trip, session)) {
-            forgetNo(tabStorage());
+            forget(tabStorage(), 'no');
             pressed = true;
             // Refused, or its answer lost: the next look says which.
             await asked.trustBrowser().catch(() => {});
             continue;
           }
           if (owesNo(tabStorage(), session)) {
-            forgetAsk(tabStorage());
+            forget(tabStorage(), 'ask');
             await no();
             channel.postMessage('trust');
             continue;
           }
-          forgetNo(tabStorage());
+          forget(tabStorage(), 'no');
         }
         if (trustOf(session).trusted || !(pressed || toAsk(tabStorage(), session))) {
-          forgetAsk(tabStorage());
+          forget(tabStorage(), 'ask');
           if (pressed) channel.postMessage('trust');
           if (trustOf(session).trusted && trip?.trust === session.session_id)
             pressedFor.current = trip?.what ?? null;
@@ -458,7 +459,7 @@ export function App({
         });
         answer = null;
         pressed = false;
-        forgetAsk(tabStorage());
+        forget(tabStorage(), 'ask');
       }
     };
     // Pending clears run once D is interactive, never ahead of it: an origin that cannot clear
@@ -467,8 +468,8 @@ export function App({
       setTimeout(() => void clearOnLoad(deps(channel), userId).catch(() => {}), 0);
     };
     const signedOut = () => {
-      forgetAsk(tabStorage());
-      forgetNo(tabStorage());
+      forget(tabStorage(), 'ask');
+      forget(tabStorage(), 'no');
       forgetEnded(localStorage);
       // An invitation's token or a machine's link stays only if this load brought it, on its
       // page: one kept from before may be someone else's.
@@ -590,8 +591,8 @@ export function App({
         : pastEnd();
       forgetOnSignOut(tabStorage(), then === INVITATION_PATH);
       restartAnswered(tabStorage());
-      forgetNo(tabStorage());
-      forgetTrip(tabStorage());
+      forget(tabStorage(), 'no');
+      forget(tabStorage(), 'trip');
       void signOut(deps(channel), sessionId.current)
         .catch((): LogoutOutcome => ({ kind: 'pending', status: null }))
         .then((o) => {

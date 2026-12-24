@@ -4,7 +4,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError } from '@/api/client';
 import type { MeResponse, ProblemCode } from '@/api/types';
-import { askOnReturn, forgetAsk, forgetNo, owesNo, sayNo, toAsk, trustOf } from './trust';
+import { askOnReturn, owesNo, sayNo, toAsk, trustOf } from './trust';
+import { forget } from './waiting';
 
 const SHORT = { short_session: { ends_at: 1_800_000_000_000 } };
 
@@ -28,7 +29,7 @@ describe('whether to ask', () => {
     askOnReturn(sessionStorage);
     expect(toAsk(sessionStorage, HERE)).toBe(true);
     expect(toAsk(sessionStorage, HERE), 'a reload asks again').toBe(true);
-    forgetAsk(sessionStorage);
+    forget(sessionStorage, 'ask');
     expect(toAsk(sessionStorage, HERE)).toBe(false);
   });
 
@@ -173,7 +174,7 @@ describe('Not now', () => {
     const w = world(offline, null);
     await w.say(sessionStorage, STEPPED_UP);
     w.session = LONG;
-    forgetNo(sessionStorage);
+    forget(sessionStorage, 'no');
     await wait(20);
     expect(w.sent).toBe(1);
   });

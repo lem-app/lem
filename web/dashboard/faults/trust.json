@@ -340,8 +340,8 @@
     {
       "id": "press-counts-twice",
       "file": "session/step-up.ts",
-      "find": "    forgetTrip(tab);\n    if (trip === null",
-      "put": "    if (trip === null",
+      "find": "take(tab, 'trip')",
+      "put": "(tab?.getItem('lem.step-up.v1') ?? null)",
       "test": {
         "file": "App.trust.test.tsx",
         "name": "Trust this browser? > a press counts once"
@@ -359,9 +359,9 @@
     },
     {
       "id": "trip-that-makes-no-sense-stays",
-      "file": "session/step-up.ts",
-      "find": "  } catch {\n    forgetTrip(tab);\n    return null;",
-      "put": "  } catch {\n    return null;",
+      "file": "session/waiting.ts",
+      "find": "  forget(tab, what);\n  return text;",
+      "put": "  if (text !== '{') forget(tab, what);\n  return text;",
       "test": {
         "file": "session/step-up.test.ts",
         "name": "a step-up > is nothing where what is kept makes no sense, leads elsewhere, or was forgotten"
@@ -370,8 +370,8 @@
     {
       "id": "leaves-though-nothing-is-kept",
       "file": "session/step-up.ts",
-      "find": "  } catch {\n    return false;",
-      "put": "  } catch {\n    void 0;",
+      "find": "if (!keep(tab, 'trip', JSON.stringify(trip))) return false;",
+      "put": "keep(tab, 'trip', JSON.stringify(trip));",
       "test": {
         "file": "session/step-up.test.ts",
         "name": "a step-up > where the tab keeps nothing: comes back to the address itself, or does not leave"
@@ -380,7 +380,7 @@
     {
       "id": "press-survives-a-no",
       "file": "App.tsx",
-      "find": "          forgetTrip(tabStorage());\n          return sayNo(",
+      "find": "          forget(tabStorage(), 'trip');\n          return sayNo(",
       "put": "          return sayNo(",
       "test": {
         "file": "App.trust.test.tsx",
@@ -390,7 +390,7 @@
     {
       "id": "press-survives-a-sign-out",
       "file": "App.tsx",
-      "find": "      forgetTrip(tabStorage());\n      void signOut(",
+      "find": "      forget(tabStorage(), 'trip');\n      void signOut(",
       "put": "      void signOut(",
       "test": {
         "file": "App.trust.test.tsx",
@@ -400,7 +400,7 @@
     {
       "id": "no-survives-a-press",
       "file": "App.tsx",
-      "find": "            forgetNo(tabStorage());\n            pressed = true;",
+      "find": "            forget(tabStorage(), 'no');\n            pressed = true;",
       "put": "            pressed = true;",
       "test": {
         "file": "App.trust.test.tsx",
@@ -410,7 +410,7 @@
     {
       "id": "press-survives-another-tabs-sign-out",
       "file": "App.tsx",
-      "find": "      forgetTrip(tabStorage());\n      pressedFor.current = null;",
+      "find": "      forget(tabStorage(), 'trip');\n      pressedFor.current = null;",
       "put": "      pressedFor.current = null;",
       "test": {
         "file": "App.trust.test.tsx",
@@ -440,8 +440,8 @@
     {
       "id": "no-not-kept",
       "file": "session/trust.ts",
-      "find": "tab?.setItem(OWED_KEY, JSON.stringify(no));",
-      "put": "",
+      "find": "const kept = keep(tab, 'no', JSON.stringify(no));",
+      "put": "const kept = false;",
       "test": {
         "file": "session/trust.test.ts",
         "name": "Not now > said after a step-up it is about that one: sent, and once heard never again"
@@ -450,7 +450,7 @@
     {
       "id": "no-kept-though-heard",
       "file": "session/trust.ts",
-      "find": "if (heard) forgetNo(tab);",
+      "find": "if (heard) forget(tab, 'no');",
       "put": "",
       "test": {
         "file": "session/trust.test.ts",
@@ -470,8 +470,8 @@
     {
       "id": "no-dropped-where-nothing-is-kept",
       "file": "session/trust.ts",
-      "find": "() => kept && tab?.getItem",
-      "put": "() => tab?.getItem",
+      "find": "() => kept && read(",
+      "put": "() => read(",
       "test": {
         "file": "session/trust.test.ts",
         "name": "Not now > is sent for as long as a yes would be taken, where the tab can keep no more too"
@@ -490,8 +490,8 @@
     {
       "id": "asked-where-trusted",
       "file": "session/trust.ts",
-      "find": "tab === null || trustOf(session).trusted",
-      "put": "tab === null",
+      "find": "!trustOf(session).trusted && left !== null",
+      "put": "left !== null",
       "test": {
         "file": "session/trust.test.ts",
         "name": "whether to ask > never in a browser that is trusted already"
@@ -499,12 +499,52 @@
     },
     {
       "id": "asked-though-answered",
-      "file": "session/trust.ts",
-      "find": "tab?.removeItem(ASK_KEY);",
-      "put": "",
+      "file": "session/waiting.ts",
+      "find": "tab?.removeItem(KEYS[what]);",
+      "put": "if (what !== 'ask') tab?.removeItem(KEYS[what]);",
       "test": {
         "file": "session/trust.test.ts",
         "name": "whether to ask > only in the tab that went to sign in, until it is answered"
+      }
+    },
+    {
+      "id": "waits-under-another-name-ask",
+      "file": "session/waiting.ts",
+      "find": "'lem.trust-ask.v1'",
+      "put": "'lem.trust-ask.v2'",
+      "test": {
+        "file": "session/waiting.test.ts",
+        "name": "ask is under the name an earlier page of the tab gave it, and is taken once"
+      }
+    },
+    {
+      "id": "waits-under-another-name-no",
+      "file": "session/waiting.ts",
+      "find": "'lem.trust-no.v1'",
+      "put": "'lem.trust-no.v2'",
+      "test": {
+        "file": "session/waiting.test.ts",
+        "name": "no is under the name an earlier page of the tab gave it, and is taken once"
+      }
+    },
+    {
+      "id": "waits-under-another-name-trip",
+      "file": "session/waiting.ts",
+      "find": "'lem.step-up.v1'",
+      "put": "'lem.step-up.v2'",
+      "test": {
+        "file": "session/waiting.test.ts",
+        "name": "trip is under the name an earlier page of the tab gave it, and is taken once"
+      }
+    },
+    {
+      "id": "kept-though-refused",
+      "file": "session/waiting.ts",
+      "find": "  } catch {\n    return false;",
+      "put": "  } catch {\n    return true;",
+      "test": {
+        "file": "session/waiting.test.ts",
+        "name": "a tab that refuses its storage keeps nothing, and says so"
       }
     }
   ]
