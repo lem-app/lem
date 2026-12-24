@@ -43,9 +43,9 @@
     },
     {
       "id": "spent-empty-list",
-      "file": "lock/core.ts",
-      "find": "chain !== null && this.listed?.size && this.everyone",
-      "put": "chain !== null && this.listed !== null && this.everyone",
+      "file": "lock/questions.ts",
+      "find": "export const REMOVED: Question = {\n  of: 'known or listed',\n  by: 'now',\n  silent: 'no',\n  tooOld: 'no',\n  nobody: false,\n  list: 'not empty',",
+      "put": "export const REMOVED: Question = {\n  of: 'known or listed',\n  by: 'now',\n  silent: 'no',\n  tooOld: 'no',\n  nobody: true,\n  list: 'read',",
       "test": {
         "file": "lock/core.test.ts",
         "name": "the password manager is told of a passkey > that was removed, on a later page not by what is remembered of a machine that is silent"
@@ -53,9 +53,9 @@
     },
     {
       "id": "spent-no-list",
-      "file": "lock/core.ts",
-      "find": "chain !== null && this.listed?.size && this.everyone.every(past)",
-      "put": "chain !== null && this.everyone.every(past)",
+      "file": "lock/questions.ts",
+      "find": "export const REMOVED: Question = {\n  of: 'known or listed',\n  by: 'now',\n  silent: 'no',\n  tooOld: 'no',\n  nobody: false,\n  list: 'not empty',",
+      "put": "export const REMOVED: Question = {\n  of: 'known or listed',\n  by: 'now',\n  silent: 'no',\n  tooOld: 'no',\n  nobody: true,\n  list: 'not needed',",
       "test": {
         "file": "lock/core.test.ts",
         "name": "the password manager is told of a passkey > that was removed, on a later page not by what is remembered of a machine that is silent"
@@ -64,8 +64,8 @@
     {
       "id": "spent-nobody-asked",
       "file": "lock/core.ts",
-      "find": "chain !== null && this.listed?.size && this.everyone.every(past)",
-      "put": "chain !== null && this.listed?.size",
+      "find": "if (chain !== null && this.machines.all(REMOVED, past))",
+      "put": "if (chain !== null && this.machines.hasList)",
       "test": {
         "file": "lock/core.test.ts",
         "name": "the password manager is told of a passkey > that was removed, once every machine has signed for that"
@@ -73,9 +73,9 @@
     },
     {
       "id": "made-needs-machines",
-      "file": "lock/core.ts",
-      "find": "made !== null && this.listed !== null",
-      "put": "made !== null && this.listed?.size",
+      "file": "lock/questions.ts",
+      "find": "export const MADE_AND_LEFT: Question = {\n  of: 'known or listed',\n  by: 'now',\n  silent: 'no',\n  tooOld: 'no',\n  nobody: true,\n  list: 'read',",
+      "put": "export const MADE_AND_LEFT: Question = {\n  of: 'known or listed',\n  by: 'now',\n  silent: 'no',\n  tooOld: 'no',\n  nobody: true,\n  list: 'not empty',",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "a passkey that was made here and left > known accident A4: is settled by an empty list where nothing was given out"
@@ -83,9 +83,9 @@
     },
     {
       "id": "made-no-list",
-      "file": "lock/core.ts",
-      "find": "else if (made !== null && this.listed !== null)",
-      "put": "else if (made !== null)",
+      "file": "lock/questions.ts",
+      "find": "export const maybeGiven = (ids: Ids): Question => ({\n  of: ids,\n  by: 'now',\n  silent: 'no',\n  tooOld: 'no',\n  nobody: true,\n  list: 'read',\n});",
+      "put": "MADE_AND_LEFT.list = 'not needed';\nexport const maybeGiven = (ids: Ids): Question => ({\n  of: ids,\n  by: 'now',\n  silent: 'no',\n  tooOld: 'no',\n  nobody: true,\n  list: 'not needed',\n});",
       "test": {
         "file": "lock/made.test.ts",
         "name": "made to be added > and was signed for > nor before a list of the machines was read, for one may have joined since the note"
@@ -314,8 +314,8 @@
     {
       "id": "past-any-key",
       "file": "lock/core.ts",
-      "find": "without && itself &&",
-      "put": "without &&",
+      "find": "(m) => past(m) && itself(m))",
+      "put": "(m) => past(m))",
       "test": {
         "file": "lock/made.test.ts",
         "name": "made to be added > and was signed for > nor where another answers for the machine that took it, and says that it is off"
@@ -323,9 +323,9 @@
     },
     {
       "id": "past-silent",
-      "file": "lock/core.ts",
-      "find": "without && itself && this.answers.get(machineId) === true",
-      "put": "without && itself",
+      "file": "lock/questions.ts",
+      "find": "export const REMOVED: Question = {\n  of: 'known or listed',\n  by: 'now',\n  ",
+      "put": "export const REMOVED: Question = {\n  of: 'known or listed',\n  by: 'held',\n  ",
       "test": {
         "file": "lock/core.test.ts",
         "name": "the password manager is told of a passkey > that was removed, on a later page not by what is remembered of a machine that is silent"
@@ -334,8 +334,8 @@
     {
       "id": "past-fork",
       "file": "lock/core.ts",
-      "find": "where === 'never' || where === 'unlocked' || where === 'locked';",
-      "put": "where !== 'unknown';",
+      "find": "({ where }: Said) => where === 'never' || where === 'unlocked' || where === 'locked';",
+      "put": "({ where }: Said) => where !== 'unknown';",
       "test": {
         "file": "lock/made.test.ts",
         "name": "made to be added > and was signed for > nor once another Change won, while one machine may have taken this one"
@@ -574,7 +574,7 @@
     {
       "id": "sign-not-noted",
       "file": "lock/core.ts",
-      "find": "    if (m.noted) this.noteFor(id, b64(m.lockId), this.everyone);\n",
+      "find": "    if (m.noted) this.noteFor(id, b64(m.lockId), this.ids('known or listed'));\n",
       "put": "",
       "test": {
         "file": "lock/made.test.ts",

@@ -80,7 +80,7 @@ import {
   type News,
   type Note,
 } from './news';
-import { Machines, type Seen, type Where } from './machines';
+import { Machines, type Of, type Said, type Seen, type Where } from './machines';
 import { mayOffer, type Place } from './offer';
 import { createdPasskey, createOptions, decodeSigned } from './passkey';
 import { staysPut } from './passkey-kind';
@@ -113,12 +113,16 @@ import {
 } from './store';
 import {
   ANSWERED_FOR,
+  everyOne,
   haveNoNames,
   IN_FORCE,
+  MADE_AND_LEFT,
   MAY_HAVE_NAMES,
   MAY_RETIRE,
+  maybeGiven,
   NOWHERE,
   OVER,
+  REMOVED,
   REPLACED,
   underLock,
   WAITS_FOR,
@@ -606,6 +610,10 @@ export class LockKeeper implements Lock {
       ({ where, pin }) => where === 'locked' && pin !== null && readsNames(pin) && !pin.named,
     );
     return none ? 'none' : 'offline';
+  }
+
+  private ids(of: Of): string[] {
+    return this.machines.which(everyOne(of), () => true);
   }
 
   private get answeredFor(): [string, Seen][] {
@@ -1821,7 +1829,7 @@ export class LockKeeper implements Lock {
       void letGo();
       throw new LockStop('storage');
     }
-    this.noteFor(id, b64(lockId), this.everyone);
+    this.noteFor(id, b64(lockId), this.ids('known or listed'));
     this.making.set(id, { lockId, here, noted: madeFor(accountId, id) !== null, signed: 0, letGo });
   }
 
@@ -1839,10 +1847,6 @@ export class LockKeeper implements Lock {
     }
   }
 
-  private get everyone(): string[] {
-    return [...this.known.keys(), ...(this.listed ?? [])];
-  }
-
   // False where the person gave it up, or another page told the password manager that it opens nothing: it
   // must be in no lock now.
   private sign(credentialId: Uint8Array): boolean {
@@ -1851,7 +1855,7 @@ export class LockKeeper implements Lock {
     const m = this.making.get(id);
     if (m === undefined) return true;
     if (m.noted && madeFor(this.d.accountId, id) === null) return false;
-    if (m.noted) this.noteFor(id, b64(m.lockId), this.everyone);
+    if (m.noted) this.noteFor(id, b64(m.lockId), this.ids('known or listed'));
     m.signed++;
     return true;
   }
@@ -1934,23 +1938,24 @@ export class LockKeeper implements Lock {
         const mine = chain && { lockId: chain.state.lockId, changes: chain.changes };
         if (this.over || pending !== null) return;
         if (mine === null ? kept !== null : !sameHistory(kept, mine)) return;
-        const past = (name: string) => {
-          const { machineId, key } = nameOf(name);
-          const where = this.where(machineId);
-          const without = where === 'never' || where === 'unlocked' || where === 'locked';
-          const seen = this.seen.get(machineId);
-          const itself = key === undefined || (seen !== undefined && b64(seen.machineKey) === key);
-          return without && itself && this.answers.get(machineId) === true;
-        };
+        const past = ({ where }: Said) => where === 'never' || where === 'unlocked' || where === 'locked';
         for (const id of allMade(accountId)) {
           const [credentialId, made] = [decodeBase64Url(id), madeFor(accountId, id)];
           if (this.isKnown(credentialId)) dropMade(accountId, id);
-          else if (made !== null && this.listed !== null) {
-            const all = [...this.everyone, ...made.machines];
-            if (all.every(past)) this.tell(credentialId, decodeBase64Url(made.lockId));
+          else if (made !== null) {
+            const given = made.machines.map(nameOf);
+            const itself = ({ id: machineId, heard }: Said) =>
+              given
+                .filter((g) => g.machineId === machineId && g.key !== undefined)
+                .every((g) => heard !== null && b64(heard.machineKey) === g.key);
+            if (
+              this.machines.all(MADE_AND_LEFT, past) &&
+              this.machines.all(maybeGiven(given.map((g) => g.machineId)), (m) => past(m) && itself(m))
+            )
+              this.tell(credentialId, decodeBase64Url(made.lockId));
           }
         }
-        if (chain !== null && this.listed?.size && this.everyone.every(past))
+        if (chain !== null && this.machines.all(REMOVED, past))
           for (const { credentialId } of this.spent) this.tell(credentialId, chain.state.lockId);
       }),
     );
