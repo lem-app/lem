@@ -79,9 +79,10 @@ test('each page opens at its address, beside the list on a computer and by itsel
     for (const name of PAGES) {
       await page.goto(address(name));
       await expect(title(page, name)).toBeVisible();
-      await expect(title(page, name)).toBeFocused({ focused: width === 390 });
       await expect(page).toHaveURL(address(name));
       await expect(list(page)).toHaveCount(width === 1280 ? 1 : 0);
+      if (width === 390) await expect(title(page, name)).toBeFocused();
+      else await expect(title(page, name)).not.toBeFocused();
     }
   }
 });
