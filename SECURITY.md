@@ -106,8 +106,9 @@ screen. A frame never receives your session cookie or a permit.
 After each sign-in Lem asks whether you trust the browser. Until you say so, the session ends when the
 browser closes and after 12 hours at most; a browser that reopens its last tabs may keep it until then.
 In a browser you trust, it ends after 7 days without use and after 30 days at most. **Sign out** in a
-browser you do not trust also removes what Lem kept there, except for what Lock keeps and the data of
-apps opened in their own tab. It does not sign you out of your sign-in provider.
+browser you do not trust also removes what Lem kept there, what Lock kept included. Two things stay: a
+change to your lock that no machine has confirmed yet, with the lock's history and the machines' keys, and
+the data of apps opened in their own tab. It does not sign you out of your sign-in provider.
 
 Trusting a browser needs a step-up, a trip back to your sign-in provider, within the last 10 minutes. The
 dashboard makes one for every Trust; the control plane also takes one made for something else, such as
