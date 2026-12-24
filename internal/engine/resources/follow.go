@@ -205,25 +205,9 @@ func (m *Manager) watch(ctx context.Context, f *follower, id string, front int, 
 		return
 	}
 	var asked time.Time
+	ask := time.NewTimer(0)
+	defer ask.Stop()
 	for {
-		if wait := focusFloor - time.Since(asked); wait > 0 {
-			select {
-			case <-wctx.Done():
-				return
-			case <-time.After(wait):
-			}
-		}
-		asked = time.Now()
-		key := ""
-		if at, pane, ok := focusOf(wctx, front, home); ok && at == srv {
-			key = paneKey(srv, pane)
-		}
-		if !m.setFollowed(f, id, srv, key, asked) {
-			continue
-		}
-		if key == "" {
-			return
-		}
 		select {
 		case <-wctx.Done():
 			return
@@ -232,9 +216,21 @@ func (m *Manager) watch(ctx context.Context, f *follower, id string, front int, 
 				m.setNone(f, id)
 				return
 			}
+			ask.Reset(time.Until(asked.Add(focusFloor)))
 		case <-tick:
 			if now, _ := m.front(wctx, id); now != front {
 				m.setNone(f, id)
+				return
+			}
+		case <-ask.C:
+			asked = time.Now()
+			key := ""
+			if at, pane, ok := focusOf(wctx, front, home); ok && at == srv {
+				key = paneKey(srv, pane)
+			}
+			if !m.setFollowed(f, id, srv, key, asked) {
+				ask.Reset(time.Until(asked.Add(focusFloor)))
+			} else if key == "" {
 				return
 			}
 		}

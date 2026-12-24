@@ -486,7 +486,9 @@ func TestAServersFocusMovesItsOwnTerminalsAlone(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(a.Close)
+		mu.Lock()
 		shown[id] = map[string]bool{}
+		mu.Unlock()
 		go a.starts(func(session string) {
 			mu.Lock()
 			defer mu.Unlock()
@@ -600,5 +602,38 @@ func TestTwoFollowersMoveATerminalAtMostSoOften(t *testing.T) {
 				t.Fatalf("%s after %v: follows %q, not %q", c.pane, c.after, key, c.follows)
 			}
 		}
+	}
+}
+
+// Planted: a server's focus that moved just before every answer, so that each is refused, and the
+// shell in front again. The terminal lets go of the pane all the same, at the next followTick.
+func TestARefusedFollowerStillAsksWhatIsInFront(t *testing.T) {
+	h := &fakeHerdr{client: oneHerdr, focusAt: oneHerdr, pane: "w1:p1"}
+	e, ids, _ := paned(t, h, "one")
+	id := ids[0]
+	fake := focusOf
+	var asked atomic.Int64
+	focusOf = func(ctx context.Context, front int, home string) (herdr.Server, string, bool) {
+		asked.Add(1)
+		return fake(ctx, front, home)
+	}
+	_, stop := e.m.followFocus(id)
+	defer stop()
+	e.follows(t, id, paneKey(oneHerdr, "w1:p1"))
+	e.m.followMu.Lock()
+	e.m.follows[id].moved = time.Now().Add(time.Hour)
+	e.m.followMu.Unlock()
+	h.set(func(h *fakeHerdr) { h.pane = "w1:p2" })
+	// The second question from here on is asked because the first one's answer was refused.
+	before := asked.Load()
+	if !eventually(10*time.Second, func() bool { return asked.Load() >= before+2 }) {
+		t.Fatal("a refused follower does not ask again")
+	}
+	if key := e.followed(id); key != paneKey(oneHerdr, "w1:p1") {
+		t.Fatalf("the answer was not refused: follows %q", key)
+	}
+	e.m.terminals.(*fronts).of.Store(id, 0)
+	if !eventually(2*followTick, func() bool { return e.followed(id) == "" }) {
+		t.Fatalf("follows %q, %v after the shell came back in front", e.followed(id), 2*followTick)
 	}
 }
