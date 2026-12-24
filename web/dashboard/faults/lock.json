@@ -394,7 +394,7 @@
     {
       "id": "give-gap-ends-it",
       "file": "lock/handover.ts",
-      "find": "if (isGap && end > from && end < whole.changes.length)",
+      "find": "if (isGap && end < whole.changes.length)",
       "put": "if (isGap && from < -1)",
       "test": {
         "file": "lock/core.test.ts",
@@ -2109,6 +2109,16 @@
       "test": {
         "file": "lock/core.test.ts",
         "name": "a machine that gets the lock late > is not started on a lock that another took the place of on the way"
+      }
+    },
+    {
+      "id": "give-first-alone-ends-it",
+      "file": "lock/handover.ts",
+      "find": "if (isGap && end < whole.changes.length)",
+      "put": "if (isGap && end > from && end < whole.changes.length)",
+      "test": {
+        "file": "lock/handover.test.ts",
+        "name": "a chain that is handed over > goes on where the lock itself fills the first part, also to a machine that was added with it"
       }
     }
   ]

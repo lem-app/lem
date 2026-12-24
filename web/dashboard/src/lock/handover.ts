@@ -197,7 +197,7 @@ export class Handover {
         if (refused !== undefined || head === b64(to.head ?? NONE)) return 'stopped';
       } else if (to.state === 'joining') {
         // It says so to each part before the one with the head it was added with.
-        if (isGap && end > from && end < whole.changes.length) given = end;
+        if (isGap && end < whole.changes.length) given = end;
         else if (refused !== undefined || seq === undefined) return 'stopped';
       } else {
         // It keeps what it was given in memory only, and has lost it: once more from the start.

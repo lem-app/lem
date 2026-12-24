@@ -92,6 +92,19 @@ describe('a chain that is handed over', () => {
     expect(parts).toHaveLength(LONGEST + 1);
   }, 60_000);
 
+  it('goes on where the lock itself fills the first part, also to a machine that was added with it', async () => {
+    const whole = chainOf(2, LARGEST, LARGEST);
+    let n = 0;
+    const lacking = () => (++n > 3 ? null : { to: to('joining', whole.heads[2]), whole, at: null });
+    const added = await handed('joining', lacking, (k) => (k < 3 ? { refused: 'gap' } : { seq: 3 }));
+    for (const { parts } of [added, await offered(whole)])
+      expect(parts.map((p) => [p.first !== undefined, p.changes.length])).toEqual([
+        [true, 0],
+        [false, 1],
+        [false, 1],
+      ]);
+  });
+
   it('is what the machine lacks by then, asked before each part', async () => {
     const short = chainOf(1, 10);
     const long = chainOf(2, 10);
@@ -150,15 +163,6 @@ describe('a machine is handed no more', () => {
   it('once it says that the lock was taken off it', async () => {
     const { end, parts } = await offered(whole, () => ({ refused: 'ended' }));
     expect([end, parts.length]).toEqual(['ended', 1]);
-  });
-
-  it('known fault F2: where it was added with a lock that fills the first part alone, with no Change beside it', async () => {
-    const large = chainOf(2, LARGEST, LARGEST);
-    const lacks = () => ({ to: to('joining', large.heads[2]), whole: large, at: null });
-    const { end, parts } = await handed('joining', lacks, () => ({ refused: 'gap' }));
-    expect([end, parts.length]).toEqual(['stopped', 1]);
-    // One that is off goes on from there.
-    expect(await offered(large)).toMatchObject({ end: 'done', parts: [{ changes: [] }, {}, {}] });
   });
 });
 
