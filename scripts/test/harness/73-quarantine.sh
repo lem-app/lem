@@ -22,8 +22,8 @@ qgh() { # PATH JSON
 }
 qrun() { # ID ATTEMPT PATH EVENT BRANCH SHA LOG...: one attempt and what its Chromium job wrote
   local r
-  r="$(jq -nc --argjson id "$1" --argjson n "$2" --arg p ".github/workflows/$3" --arg e "$4" --arg b "$5" --arg s "$6" \
-    '{$id, run_attempt: $n, path: $p, event: $e, head_branch: $b, head_sha: $s, status: "completed", created_at: "2026-12-23T10:00:00Z", head_repository: {full_name: "lem-app/lem"}}')"
+  r="$(jq -nc --argjson id "$1" --argjson n "$2" --arg p ".github/workflows/$3" --arg e "$4" --arg b "$5" --arg s "$6" --arg at "${Q_AT:-2026-12-23T10:00:00Z}" \
+    '{$id, run_attempt: $n, path: $p, event: $e, head_branch: $b, head_sha: $s, status: "completed", created_at: $at, head_repository: {full_name: "lem-app/lem"}}')"
   qgh "actions/runs/$1/attempts/$2" "$r"
   qgh "actions/runs/$1/attempts/$2/jobs" "$(jq -nc --argjson id "$1$2" '{jobs: [{$id, name: "runtime (chromium 2/8)", conclusion: "failure"}, {id: 1, name: "burn-in (chromium 1/2)", conclusion: "failure"}]}')"
   mkdir -p "$Q/gh/actions/jobs/$1$2"
@@ -64,6 +64,8 @@ for (const n of [1, 2]) {
 }
 TS
   echo "test('$QT', async () => {});" >"$Q/work/web/tests-runtime/tests/specs/own-tab-shell-lock.spec.ts"
+  mkdir "$Q/work/web/tests-runtime/tests/lib"
+  echo "export { test } from '@playwright/test';" >"$Q/work/web/tests-runtime/tests/lib/fixtures.ts"
   qg remote add origin "$Q/origin.git"
   qg add -A && qg commit -qm base && qg push -q origin main && qg switch -qc change
   SHA_M="$(/usr/bin/git -C "$Q/work" rev-parse main)"
@@ -131,11 +133,41 @@ qlist "$(qe "runtime › chromium › pane-pacing.spec.ts › the cover › take
 q_no "a test in a describe tagged @security" "it is tagged @security: security tests keep blocking" "s/^    1) no .*@security.*/    1) ;;/"
 qlist
 Q_SPEC="$Q/work/web/tests-runtime/tests/specs/pane-pacing.spec.ts" Q_MAY="$Q/work/scripts/quarantine-may.txt"
-sed -i "s/goto('\/')/goto('https:\/\/evil.test\/')/" "$Q_SPEC"
-q_no "a file on the may list with evil.test in a test without the tag" "it names evil.test or something hostile" '/\[Hh\]ostile/d'
-qg checkout -- web && sed -i "s/, { tag: '@security' }, async/, { tag: ['@security'] }, async/; s/evil/good/" "$Q_SPEC"
+Q_HOST='s/^ *no "$m:$n: it names a hostile host.*/        :/' Q_LIB="$Q/work/web/tests-runtime/tests/lib"
+echo "test('a link to evil.test', async () => {});" >>"$Q_SPEC"
+q_no "a test on the may list with evil.test in its title and no tag" "it names a hostile host (evil.test, evil.example) outside any test" "$Q_HOST"
+q_body() { # LINE: the untagged test's one line, on line 4 of its file
+  qg checkout -- web && Q_LINE="$1" perl -pi -e '$_ = "$ENV{Q_LINE}\n" if $. == 4' "$Q_SPEC"
+}
+while IFS= read -r l; do
+  q_body "$l"
+  q_no "no tag, and in its body: $l" "pane-pacing.spec.ts:4: it names a hostile host" "$Q_HOST"
+done <<'LINES'
+  await page.goto('https://evil.test/');
+  await page.goto('https://evil.example/');
+  /* first */ await page.goto('https://evil.test/');
+  await page.route('**/*.evil.test/*/x', go);
+  await page.goto( 'a // evil.test');
+    * f('evil.test');
+LINES
+q_body "  await visitHostile(page);"
+printf '%s\n' "/* A page that" " * goes there. */" "export const EVIL = 'https://evil.example/';" >"$Q_LIB/hostile.ts"
+for l in "import { visitHostile } from '../lib/hostile.ts';" "import { EVIL } from \"../lib/hostile.ts\";" "const { EVIL } = await import('../lib/hostile.ts');"; do
+  q_body "  await page.goto(EVIL);" && sed -i "1i $l" "$Q_SPEC"
+  q_no "a file on the may list with: $l" "pane-pacing.spec.ts: it imports ../lib/hostile.ts, which names a hostile host" 's/^ *no "$m: it imports $lib, which names.*/        :/'
+done
+printf '%s\n' "// Not evil.test." "/* evil.example" " * evil.test" " */" "export const EVIL = '/';" >"$Q_LIB/hostile.ts"
+q_ok "a helper that names such a host in a comment alone"
+rm "$Q_LIB/hostile.ts"
+check "quarantine refuses: a helper that is not there to be read" eval '! qc && grep -qF "it imports ../lib/hostile.ts, which is not there" "$Q/out"'
+qg checkout -- web
+sed -i "1i // The page is not hostile here, nor evil.test, and no '@security' is read in a comment." "$Q_SPEC"
+sed -i "s/goto('\/');/goto('\/'); \/\/ hostile/; 5i \  \/* evil.test *\/\n  \/** evil.test\n   * evil.test\n   *\/" "$Q_SPEC"
+q_ok "no word in a comment stops a change"
+qg checkout -- web
+sed -i "s/, { tag: '@security' }, async/, { tag: ['@security'] }, async/; s/evil/good/" "$Q_SPEC"
 sed -i '/a share is gone/d' "$Q_MAY"
-q_no "the tag written so that it is not read" "@security counts only as" '/\$0 ~ \/@security\/ && !tag/d'
+q_no "the tag written so that it is not read" "@security counts only as" '/@security counts only as/d'
 qg checkout -- web scripts
 
 # One change that takes the guard away and uses it.
@@ -166,6 +198,24 @@ for id in "go › internal/cp › TestRevoke" "e2e › chromium › revoke.spec.
 done
 qlist "$(qe "runtime › chromium › pane-pacing.spec.ts")"
 check "quarantine refuses: a whole file" eval '! qc && grep -qF "it names no test" "$Q/out"'
+
+# A test that comes from a file nobody may take a test out of, its title kept.
+qworld
+cat >>"$Q/work/web/tests-runtime/tests/specs/own-tab-shell-lock.spec.ts" <<'TS'
+test('a locked tab keeps its shell', async () => {});
+TS
+echo "test('of its own', async () => {});" >>"$Q_SPEC"
+qg commit -qam lock && qg branch -f main
+echo "test('a new one', async () => {});" >>"$Q_SPEC"
+q_ok "a new test in a file on the may list"
+printf "test.describe('moved', () => {\n  test('a locked tab keeps its shell', async () => {});\n});\n" >>"$Q_SPEC"
+q_no "a test moved untagged from a file off the may list" "a locked tab keeps its shell: main has a test of that title in own-tab-shell-lock.spec.ts" 's/^ *no "$m › $t: main has a test of that title.*/        :/'
+echo own-tab-shell-lock.spec.ts >>"$Q_MAY"
+check "quarantine refuses: the same, its old file put on the may list with it" eval '! qc && grep -qF "main has a test of that title in own-tab-shell-lock.spec.ts" "$Q/out"'
+qg checkout -- scripts
+sed -i "s/test('a locked tab keeps its shell', async/test('a locked tab keeps its shell', { tag: '@security' }, async/" "$Q_SPEC"
+sed -i '/^pane-pacing/a\  › moved › a locked tab keeps its shell' "$Q_MAY"
+q_ok "the same, tagged and on the list of its guards"
 
 # An owner, a date, a cause, a proof.
 qworld
@@ -210,7 +260,12 @@ qrun 11 1 gate.yml pull_request some-branch "$SHA_M" "$Q_RETRIED"
 q_no "a run of one pull request" "is one pull request's own" 's/ and .event == "merge_group" and .*) then "main"/ then "main"/'
 qrun 12 1 gate.yml pull_request another-branch "$SHA_M" "$Q_RETRIED"
 EV+=("$QRUNS/12/attempts/1") && qlist "$(qe "$QID")"
-check "quarantine refuses: two of them" eval '! qc && [ "$(grep -c "is one pull request'"'"'s own" "$Q/out")" = 2 ]'
+check "quarantine refuses: two of them, each named" eval '! qc && grep -qF "run 11 is one pull request'"'"'s own" "$Q/out" && grep -qF "run 12 is one pull request'"'"'s own" "$Q/out"'
+qrun 12 1 runtime-e2e.yml push main "$SHA_M" "$Q_RETRIED"
+q_ok "a run that counts, named after one that does not"
+qlist "$(qe "$QID" | jq -c '.evidence |= reverse')"
+q_ok "a run that counts, named before one that does not"
+rm "$Q/gh/runs-$SHA_M"
 EV=("$QRUNS/11/attempts/1") && qlist "$(qe "$QID")"
 qg commit -qam "the change that broke it"
 SHA_OWN="$(/usr/bin/git -C "$Q/work" rev-parse HEAD)"
@@ -222,6 +277,10 @@ for e in push schedule workflow_dispatch; do
   qrun 11 1 runtime-e2e.yml "$e" main "$SHA_M" "$Q_RETRIED"
   q_ok "one run of runtime-e2e.yml on main ($e) is proof"
 done
+Q_AT=2026-12-08T23:59:59Z q_merged 1 "$Q_RETRIED"
+q_no "a run more than 14 days old" "run 11 is from 2026-12-08, and a proof is at most 14 days old. If it is still flaky, show it on main: gh workflow run runtime-e2e.yml --ref main" 's/^  \[\[ ! "${at%T\*}" < .*/  :/'
+Q_AT=2026-12-09T00:00:00Z q_merged 1 "$Q_RETRIED"
+q_ok "a run of 14 days ago"
 rm "$Q/gh/runs-$SHA_M"; q_merged 1 "$Q_FAILED" "${Q_FAILED/ (1.3s)/ (retry #1) (1.3s)}"
 q_no "a test that failed every time" "broken, not flaky" '/it failed every time on/d; s/ PROOF=""$/ PROOF=flaky/'
 q_merged 2 "$Q_PASSED"
@@ -269,6 +328,9 @@ q_ok "an entry's cause turned from unknown to product"
 qlist "$(qe "$QID" 2026-12-23 2027-01-06 900 test)"
 check "quarantine refuses: its cause turned to test with no pull request" eval '! qc && grep -qF "no pull request shows it" "$Q/out"'
 qlist && GIT_COMMITTER_DATE=2026-12-27T00:00:00Z qg commit -qam out && qg branch -f main
+qlist "$(qe "$QID" 2026-12-28 2027-01-04)"
+q_no "the run it went in by the last time" "run 11 is from before it last left the list, and says nothing of the test since. If it is still flaky, show it on main: gh workflow run runtime-e2e.yml --ref main" 's/^  \[ -z "$left" \] || .*/  :/'
+Q_AT=2026-12-27T00:00:01Z q_merged 1 "$Q_RETRIED"
 qlist "$(qe "$QID" 2026-12-28 2027-01-11)"
 q_no "14 days for a test that was on the list in the last 30" "until is 2027-01-04, 7 days after since" 's/if lately "$id"; then/if false; then/'
 qlist "$(qe "$QID" 2026-12-28 2027-01-04)"
@@ -278,7 +340,7 @@ q_ok "7 days for it"
 qworld
 sed "3s/.*/test('second', async () => {/" "$Q_SPEC" | sed -n 3,5p >>"$Q_SPEC"
 qlist "$(qe "$QID")" && qg commit -qam in && qg branch -f main
-q_merged 1 "${Q_RETRIED/$QT/second}"
+Q_AT=2027-01-05T10:00:00Z q_merged 1 "${Q_RETRIED/$QT/second}"
 echo 2027-01-07 >"$Q/today"
 q_ok "an entry past its date stops no other change"
 qlist "$(qe "$QID")" "$(qe "${QID/$QT/second}" 2027-01-07 2027-01-21)"
