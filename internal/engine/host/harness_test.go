@@ -946,7 +946,7 @@ type harnessOpts struct {
 	logToStderr bool
 	logTo       io.Writer // capture the engine's log (log.Logger serialises writes)
 	res         func(*fakeResources)
-	lockChanged func(what, head string)
+	lockChanged func(what, head string, n int, done func())
 	// The resource side is the real one, over a holder of its own, with these controls of
 	// it taken away.
 	real   bool

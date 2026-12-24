@@ -193,6 +193,10 @@ func (g *Gate) Start(a wire.LockStartArgs, o protocol.OpenedOperation, sealed st
 		if g.endorsedUntil(b.state, endorsement) != 0 {
 			next.Endorsement = endorsement
 		}
+		if g.heard == nil {
+			// So that the engine, if it stops right after, finds this lock new.
+			g.begin(toldTo{})
+		}
 		if err := g.commit(next); err != nil {
 			return err
 		}

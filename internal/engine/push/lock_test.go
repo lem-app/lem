@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -67,7 +68,11 @@ func (w *lockWorld) reached() []sent {
 }
 
 func (w *lockWorld) changed(why, change string) []sent {
-	w.s.LockChanged(why, change)
+	return w.changes(why, change, 1, func() {})
+}
+
+func (w *lockWorld) changes(why, change string, n int, done func()) []sent {
+	w.s.LockChanged(why, change, n, done)
 	return w.reached()
 }
 
@@ -130,7 +135,7 @@ func TestATagIsOfOneChange(t *testing.T) {
 	if two := b.reads(q, b.changed(LockAdded, "HEAD1")[0]).Tag; two != one {
 		t.Errorf("one change at two machines: %s and %s", one, two)
 	}
-	b.pass(LockWindow)
+	b.pass(PerLockKindWindow)
 	if other := b.reads(q, b.changed(LockAdded, "HEAD2")[0]).Tag; other == one {
 		t.Error("two changes with one tag")
 	}
@@ -147,26 +152,83 @@ func TestNoBrowserToTell(t *testing.T) {
 	}
 }
 
-func TestAFloodOfChangesIsOnePushAnHour(t *testing.T) {
+func TestAFloodOfChangesIsThreePushesAnHourAndThenACount(t *testing.T) {
 	w := newLockWorld(t)
 	p := w.phone("phone")
 	n := 0
 	for i := range 1000 {
 		n += len(w.changed(LockAdded, fmt.Sprint(i)))
 	}
-	if n != 1 {
+	if n != 3 {
 		t.Fatalf("%d pushes for 1000 changes", n)
 	}
-	if got := w.pass(LockWindow - time.Second); len(got) != 0 {
+	if got := w.pass(PerLockKindWindow - time.Second); len(got) != 0 {
 		t.Fatalf("%d within the hour", len(got))
 	}
-	// The one the owner has not heard of is told, late.
 	got := w.pass(time.Second)
-	if len(got) != 1 || w.reads(p, got[0]).Tag != lockTag(LockAdded, "999") {
+	if len(got) != 1 {
 		t.Fatalf("at the end of the hour: %d pushes", len(got))
 	}
-	if got := w.pass(5 * LockWindow); len(got) != 0 {
+	if n := w.reads(p, got[0]); n.Body != "997 passkeys were added to Lock" || n.Tag != lockTag(LockAdded, "999") {
+		t.Fatalf("at the end of the hour: %+v", n)
+	}
+	if got := w.pass(5 * PerLockKindWindow); len(got) != 0 {
 		t.Fatalf("%d with nothing new", len(got))
+	}
+}
+
+// The owner adds a passkey, and ten minutes later somebody else adds theirs.
+func TestASecondAddWithinTheHourIsToldAtOnce(t *testing.T) {
+	w := newLockWorld(t)
+	w.phone("phone")
+	w.changed(LockAdded, "OWNERS")
+	w.pass(10 * time.Minute)
+	if got := w.changed(LockAdded, "THIEFS"); len(got) != 1 {
+		t.Fatalf("%d pushes", len(got))
+	}
+}
+
+func TestSeveralAtOnceAreCounted(t *testing.T) {
+	w := newLockWorld(t)
+	p := w.phone("phone")
+	for why, want := range map[string]string{LockAdded: "2 passkeys were added to Lock", LockRemoved: "2 passkeys were removed from Lock",
+		LockOff: "Lock was turned off"} {
+		got := w.changes(why, "1", 2, func() {})
+		if len(got) != 1 || w.reads(p, got[0]).Body != want {
+			t.Errorf("%s: %d pushes, want %q", why, len(got), want)
+		}
+	}
+}
+
+// Until then a restart has the machine tell it again.
+func TestDoneOnceEveryPhoneHasItOrNoneIsLeftToTry(t *testing.T) {
+	w := newLockWorld(t)
+	done := 0
+	count := func() { done++ }
+	if w.changes(LockAdded, "1", 1, count); done != 1 {
+		t.Errorf("with no phone: %d", done)
+	}
+	w.phone("one")
+	w.phone("two")
+	if w.changes(LockAdded, "2", 1, count); done != 2 {
+		t.Errorf("with both told: %d", done)
+	}
+	w.apple.status = http.StatusServiceUnavailable
+	if w.changes(LockAdded, "3", 1, count); done != 2 {
+		t.Errorf("with none told: %d", done)
+	}
+	w.apple.status = 0
+	if w.pass(lockRetries[0]); done != 3 {
+		t.Errorf("told later: %d", done)
+	}
+	w.changes(LockAdded, "4", 1, count)
+	w.changes(LockAdded, "5", 1, count)
+	w.changes(LockAdded, "6", 1, count)
+	if done != 4 {
+		t.Errorf("with two past the limit: %d", done)
+	}
+	if w.pass(PerLockKindWindow); done != 6 {
+		t.Errorf("once they went: %d", done)
 	}
 }
 
@@ -203,19 +265,42 @@ func TestALockPushNotTakenIsSentAgain(t *testing.T) {
 		t.Fatalf("%d", len(got))
 	}
 	w.s.Unsubscribe(two.endpoint)
+	// Away for longer than the first few tries.
+	for range 4 {
+		w.pass(5 * time.Minute)
+	}
 	w.apple.status = 0
-	if got := urls(w.pass(lockRetry)); len(got) != 1 || got[0] == two.endpoint {
+	if got := urls(w.pass(lockRetries[1])); len(got) != 1 || got[0] == two.endpoint {
 		t.Fatalf("again: %v", got)
 	}
-	if got := w.pass(lockRetry); len(got) != 0 {
+	if got := w.pass(24 * time.Hour); len(got) != 0 {
 		t.Fatalf("again though it was taken: %d", len(got))
 	}
 	w.apple.status = http.StatusServiceUnavailable
-	n := len(w.changed(LockOff, "2"))
-	for range 3 * lockTries {
-		n += len(w.pass(lockRetry))
+	w.changed(LockOff, "2")
+	for _, after := range []time.Duration{5 * time.Minute, 30 * time.Minute, 2 * time.Hour, 12 * time.Hour} {
+		if got := w.pass(after - time.Second); len(got) != 0 {
+			t.Errorf("tried before %v", after)
+		}
+		if got := w.pass(time.Second); len(got) != 1 {
+			t.Errorf("after %v: %d tries", after, len(got))
+		}
 	}
-	if n != lockTries {
-		t.Fatalf("%d tries, want %d", n, lockTries)
+	if got := w.pass(7 * 24 * time.Hour); len(got) != 0 {
+		t.Errorf("%d tries after the last", len(got))
+	}
+}
+
+func TestAPhoneThatWorksOutlastsAddressesNothingReached(t *testing.T) {
+	w := newLockWorld(t)
+	phone := w.phone("phone")
+	w.changed(LockAdded, "1")
+	for i := range 2 * MaxSubscriptions {
+		w.pass(time.Hour)
+		w.phone(fmt.Sprintf("new%d", i))
+	}
+	got := urls(w.changed(LockAdded, "2"))
+	if len(got) != MaxSubscriptions || !slices.Contains(got, phone.endpoint) {
+		t.Errorf("told %v", got)
 	}
 }

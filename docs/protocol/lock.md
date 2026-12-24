@@ -517,19 +517,22 @@ for the Agent view, and whether the Agent view is on now or not. Without one tur
 | The machine took              | The notification                  |
 | ----------------------------- | --------------------------------- |
 | a `lock.start`                | "Lock was turned on"              |
-| a Change that adds a passkey  | "A passkey was added to Lock"     |
-| a Change that removes one     | "A passkey was removed from Lock" |
+| a passkey added               | "A passkey was added to Lock"     |
+| a passkey removed             | "A passkey was removed from Lock" |
 | a Change that turns Lock off  | "Lock was turned off"             |
 
 - It goes from the machine to the push service, sealed to the phone. The control plane is told nothing
   of it, and no answer to a browser says that it was sent. The push service learns that this phone was
   sent a message, and when. The message has the size and headers of an agent's.
-- It names no passkey, person or machine. A tap opens Settings.
+- It names no passkey, person or machine. Several passkeys added or removed at once, by one Change or
+  more, are counted: "2 passkeys were added to Lock". A tap opens Settings.
 - A Change the machine had, one it refuses, and what was in the lock a machine was added with send none.
 - Each machine sends its own. Those for one change have one `tag`, a hash of the kind and the head, for
   the browser to show them as one.
-- Each kind goes out once an hour at most, and one that comes within the hour goes out at its end. One
-  the push service does not take is sent four times in all, five minutes apart.
+- The first three of a kind in an hour go out at once. What comes after waits until the limit allows,
+  and goes out as one, with its count.
+- One the push service does not take is sent again after 5 minutes, then 30 minutes, 2 hours and 12
+  hours. What has not reached the owner when the engine stops is told again at its next start.
 
 A passkey's name there is a hash of `lem-lock-passkey-name-v1`, a zero byte, `bytes` the credential
 ID, `u32` the algorithm and `bytes` the public key: the first 100 bits, in base32, as in a machine
@@ -549,8 +552,9 @@ and keeps the chain, for the owner's other machines.
 | `lock.json`      | the lock ID, First, Changes, head and when it came on; every lock ID turned off; the least epoch of the secret; the lock a machine was added with; the shares in force; the endorsement |
 | `lock.exists`    | nothing: it is there once `lock.json` was, so that a file gone missing admits nobody                |
 | `lock-used.json` | the key of each operation that ran, until 30 seconds past its end, and the latest end it has forgotten |
+| `lock-told.json` | the lock ID and the head up to which the owner was told what changed. Without it, the news begins with the next Change |
 
-The two JSON files hold a SHA-256 of their content and are written whole, with `fsync`, before
+`lock.json` and `lock-used.json` hold a SHA-256 of their content and are written whole, with `fsync`, before
 anything acts on them. The state is made anew from the passkeys' signatures at each start. The new
 secret's epoch is written with the Change that calls for it, so a crash before the secret is
 replaced is made good at the next start. When `lock-used.json` is lost the machine makes a new
@@ -581,9 +585,10 @@ aside. Once `lock.json` exists the installer goes back to no engine that cannot 
   on a branch of it, at a machine that has Lock off. That lets nobody in whom the control plane could
   not let in there already, and the machine's report shows that it is behind or on a fork.
 - `lem lock off` does not keep it off: the control plane can turn Lock on again with another lock.
-- A push for the lock is not certain to arrive. Whoever has a terminal on the machine, or a browser with a
-  pass, can make the machine forget the phone. The push service keeps a message for an hour, for a phone
-  that is off. One that waits for its hour or its next try is lost when the engine stops.
+- Lock cannot keep someone with a pass from silencing the push: a pass opens a terminal, and from there they
+  can delete the phone's address or stop the engine. What they cannot erase is the signed history,
+  which the owner's other browsers show.
+- The push service keeps a message for an hour, so a phone that is off for longer does not get it.
 - A machine learns of a Change from whoever brings it. The control plane can keep the removal of a
   passkey from a machine until a browser that has the Change opens that machine.
 - An older copy of `lock.json`, put back from a backup, is a good lock. A passkey removed since is in

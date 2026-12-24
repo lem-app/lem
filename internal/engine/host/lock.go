@@ -239,17 +239,40 @@ func (a *Engine) lockShares() []wire.LockShare {
 func (a *Engine) lockNews() {
 	a.newsMu.Lock()
 	defer a.newsMu.Unlock()
+	a.telling()
+	defer a.told()
 	news := a.gate.News()
+	count := map[string]int{}
 	for i, e := range news {
 		if e.What == gate.TurnedOn {
 			a.logf("lock: on, %s; to turn it off for this machine: lem lock off", e)
 		} else {
 			a.logf("lock: %s", e)
 		}
+		count[e.What]++
 		later := slices.ContainsFunc(news[i+1:], func(l gate.Event) bool { return l.What == e.What })
 		if a.cfg.LockChanged != nil && !later {
-			a.cfg.LockChanged(e.What, e.Head)
+			a.telling()
+			a.cfg.LockChanged(e.What, e.Head, count[e.What], a.told)
 		}
+	}
+}
+
+func (a *Engine) telling() {
+	a.untoldMu.Lock()
+	defer a.untoldMu.Unlock()
+	a.untold++
+}
+
+// told ends one telling. After the last the gate need not give that news again.
+func (a *Engine) told() {
+	a.untoldMu.Lock()
+	defer a.untoldMu.Unlock()
+	if a.untold--; a.untold > 0 {
+		return
+	}
+	if err := a.gate.Settle(); err != nil {
+		a.logf("lock: %v", err)
 	}
 }
 

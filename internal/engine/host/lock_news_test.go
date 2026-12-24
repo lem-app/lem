@@ -18,6 +18,7 @@ import (
 
 	"github.com/lem-app/lem/internal/engine/gate"
 	"github.com/lem-app/lem/internal/engine/push"
+	"github.com/lem-app/lem/internal/protocol/lock"
 	"github.com/lem-app/lem/internal/protocol/lock/locktest"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
@@ -88,6 +89,7 @@ func TestLockNewsNeedsNoLockRequest(t *testing.T) {
 		}
 	}
 }
+
 // pushService stands where Apple's does, and keeps where each message went.
 type pushService struct {
 	mu  sync.Mutex
@@ -136,16 +138,19 @@ func TestAPushForTheLockTellsTheControlPlaneNothing(t *testing.T) {
 	for _, told := range []bool{true, false} {
 		apple := &pushService{}
 		var pushes *push.Service
-		r := newLockRig(t, harnessOpts{lockChanged: func(what, head string) {
-			if pushes != nil {
-				pushes.LockChanged(what, head)
+		r := newLockRig(t, harnessOpts{lockChanged: func(what, head string, n int, done func()) {
+			if pushes == nil {
+				done()
+				return
 			}
+			pushes.LockChanged(what, head, n, done)
 		}})
 		if told {
 			pushes = subscribed(t, r, apple)
 		}
 		pushed := func(what string, want int) {
 			t.Helper()
+			r.newsTold()
 			if pushes == nil {
 				want = 0
 			} else {
@@ -202,12 +207,52 @@ func TestAPushForTheLockTellsTheControlPlaneNothing(t *testing.T) {
 	}
 }
 
-// A machine that was away takes several changes at once, and says each kind once.
-func TestChangesTakenTogetherArePushedOncePerKind(t *testing.T) {
+// tellings is what the engine had told, and whether it hears that the owner has it.
+type tellings struct {
+	mu      sync.Mutex
+	got     []string
+	reached bool
+}
+
+func (w *tellings) hear(what, head string, n int, done func()) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.got = append(w.got, fmt.Sprintf("%d %s %s", n, what, head))
+	if w.reached {
+		done()
+	}
+}
+
+func (r *lockRig) told(w *tellings) []string {
+	r.newsTold()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	got := w.got
+	w.got = nil
+	return got
+}
+
+// The owner's new passkey and a thief's in one Change, which one touch signs.
+func TestTwoPasskeysInOneChangeAreToldAsTwo(t *testing.T) {
 	parallel(t)
-	var told []string
-	r := newLockRig(t, harnessOpts{lockChanged: func(what, head string) { told = append(told, what+" "+head) }})
+	w := &tellings{reached: true}
+	r := newLockRig(t, harnessOpts{lockChanged: w.hear})
 	r.turnOn()
+	r.told(w)
+	r.change(r.passkey, func(s *lock.Trust) { locktest.Add(locktest.NewPasskey())(s); locktest.Add(locktest.NewPasskey())(s) })
+	head := locktest.Take(r.lock.Head()).Head
+	if got := r.told(w); !slices.Equal(got, []string{"2 lock_added " + head}) {
+		t.Errorf("told %v", got)
+	}
+}
+
+// A machine that was away takes several Changes at once, and tells each kind with its count.
+func TestChangesTakenTogetherAreCounted(t *testing.T) {
+	parallel(t)
+	w := &tellings{reached: true}
+	r := newLockRig(t, harnessOpts{lockChanged: w.hear})
+	r.turnOn()
+	r.told(w)
 	for range 3 {
 		r.lock.Change(r.passkey, locktest.Add(locktest.NewPasskey()))
 	}
@@ -217,7 +262,35 @@ func TestChangesTakenTogetherArePushedOncePerKind(t *testing.T) {
 	if rep := r.ask(1, &take); rep.Refused != "" {
 		t.Fatalf("%+v", rep)
 	}
-	if len(told) != 3 || told[1] != "lock_added "+last || told[2] != "lock_off "+take.Head {
-		t.Errorf("told %v", told)
+	if got := r.told(w); !slices.Equal(got, []string{"3 lock_added " + last, "1 lock_off " + take.Head}) {
+		t.Errorf("told %v", got)
+	}
+}
+
+// The engine stops while a push waits for its next try, or for the limit.
+func TestNewsNoPhoneHasIsToldAgainAfterARestart(t *testing.T) {
+	parallel(t)
+	w := &tellings{reached: true}
+	r := newLockRig(t, harnessOpts{lockChanged: w.hear})
+	r.turnOn()
+	r.told(w)
+	w.mu.Lock()
+	w.reached = false
+	w.mu.Unlock()
+	r.change(r.passkey, locktest.Add(locktest.NewPasskey()))
+	want := []string{"1 lock_added " + locktest.Take(r.lock.Head()).Head}
+	if got := r.told(w); !slices.Equal(got, want) {
+		t.Fatalf("told %v", got)
+	}
+	w.mu.Lock()
+	w.reached = true
+	w.mu.Unlock()
+	r.restart()
+	if got := r.told(w); !slices.Equal(got, want) {
+		t.Errorf("after a restart, told %v, want %v again", got, want)
+	}
+	r.restart()
+	if got := r.told(w); len(got) != 0 {
+		t.Errorf("the owner had it, and is told again: %v", got)
 	}
 }

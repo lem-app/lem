@@ -5,9 +5,11 @@ package gate
 
 import (
 	"bytes"
+	"encoding/json"
 	"slices"
 	"time"
 
+	"github.com/lem-app/lem/internal/engine/devstate"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/lock"
 )
@@ -60,36 +62,106 @@ func (g *Gate) tell(news []Event) {
 	}
 }
 
-// News is what happened to the lock since it was last asked for, while the engine ran.
+// News is what happened to the lock since it was last asked for. It comes again at the next start
+// unless Settle says before that it need not.
 func (g *Gate) News() []Event {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	n := g.news
-	g.news = nil
+	g.news, g.given = nil, g.heard
 	return n
 }
 
-// since is what c has that was had not. What a machine finds in the lock it was added with is no
-// news; what came after that is.
-func since(was content, had built, c content, b built) []Event {
-	if c.Chain == nil {
+// Settle is for when all that News gave has reached the owner, or never will.
+func (g *Gate) Settle() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.given == nil || g.told != nil && *g.given == *g.told {
 		return nil
 	}
-	from := -1
-	switch {
-	case was.Joining != nil:
-		if want, err := hash32(was.Joining.Head); err == nil {
-			from = slices.Index(b.heads, want)
+	return g.note(*g.given)
+}
+
+// toldFile is apart from the lock's own, which an older engine reads strictly.
+const toldFile = "lock-told.json"
+
+// toldTo is how far into a lock its owner has been told.
+type toldTo struct {
+	LockID string `json:"lock_id"`
+	Head   string `json:"head"`
+	// That this lock is on is still to be told.
+	New bool `json:"new,omitempty"`
+}
+
+// readTold has none for a file that is not there or cannot be read: the news then begins with what is
+// signed from now on.
+func readTold(d *devstate.Dir) *toldTo {
+	raw, err := d.ReadFile(toldFile, 4<<10)
+	if err != nil {
+		return nil
+	}
+	var m toldTo
+	if json.Unmarshal(raw, &m) != nil {
+		return nil
+	}
+	return &m
+}
+
+func (g *Gate) note(m toldTo) error {
+	raw, err := json.Marshal(m)
+	if err == nil {
+		err = g.cfg.Dir.WriteFile(toldFile, raw)
+	}
+	if err == nil {
+		g.told = &m
+	}
+	return err
+}
+
+// begin has the news go on from m. A disk that does not take it now has the next Settle.
+func (g *Gate) begin(m toldTo) {
+	heard := m
+	g.heard = &heard
+	_ = g.note(m)
+}
+
+// hear finds what the lock just read has that its owner has not been told of. What was in the lock a
+// machine was added with is no news; what came after that is.
+func (g *Gate) hear(c content, b built) {
+	if j := c.Joining; j != nil {
+		if at := (toldTo{LockID: j.LockID, Head: j.Head}); g.heard == nil || *g.heard != at {
+			g.begin(at)
 		}
-	case was.Chain != nil && was.Chain.LockID == c.Chain.LockID:
-		from = len(had.heads) - 1
-	case b.state.Locked():
-		return []Event{{What: TurnedOn, By: c.Chain.starter(), Head: c.Chain.Head}}
+		return
 	}
-	if from < 0 {
-		return nil
+	if c.Chain == nil {
+		return
 	}
-	return c.Chain.events(b, from)
+	now := toldTo{LockID: c.Chain.LockID, Head: c.Chain.Head}
+	on := Event{What: TurnedOn, By: c.Chain.starter(), Head: now.Head}
+	if g.heard == nil || g.heard.LockID != now.LockID {
+		first := g.heard == nil || !b.state.Locked()
+		now.New = !first
+		g.begin(now)
+		g.heard.New = false
+		if !first {
+			g.tell([]Event{on})
+		}
+		return
+	}
+	var news []Event
+	if g.heard.New {
+		on.Head = g.heard.Head
+		news = append(news, on)
+	}
+	head, err := hash32(g.heard.Head)
+	from := slices.Index(b.heads, head)
+	if err != nil || from < 0 {
+		// An older copy of the file was put back, and what it lacks will be news again.
+		from = len(b.heads) - 1
+	}
+	g.heard = &now
+	g.tell(append(news, c.Chain.events(b, from)...))
 }
 
 // events is what the Changes after the first from did. b is this chain, verified.
