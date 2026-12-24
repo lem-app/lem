@@ -50,9 +50,14 @@ export function canOpenShared(s: ShareItem): boolean {
   return s.state === 'active' && (!isAppShare(s) || s.upstream !== undefined);
 }
 
-export async function openShared(workspace: Pick<Workspaces, 'openShared'>, s: ShareItem): Promise<void> {
+export async function openShared(
+  workspace: Pick<Workspaces, 'openShared'>,
+  s: ShareItem,
+  here = false,
+): Promise<void> {
   navigate('/workspace');
-  await workspace.openShared(s, { label: resourceName(s), machine: ownersMachine(s), owner: ownerName(s) });
+  const names = { label: resourceName(s), machine: ownersMachine(s), owner: ownerName(s) };
+  await workspace.openShared(s, names, here);
 }
 
 export function GuestOriginTidy() {

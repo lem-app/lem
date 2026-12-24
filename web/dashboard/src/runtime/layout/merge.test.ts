@@ -7,7 +7,9 @@ import { checkRule, encode, panesOf, split, type Layout } from './model';
 import { mergeLayouts } from './merge';
 import { normalise } from './normalise';
 import {
+  bringPane,
   closePane,
+  closePaneIn,
   closeWorkspace,
   movePane,
   openPane,
@@ -106,13 +108,52 @@ describe('mergeLayouts', () => {
     expect(m.layout.panes.map((p) => p.id)).toEqual([pid(1), pid(5)]);
   });
 
+  it('a pane brought to another workspace here stands beside a resize of the one it left there', () => {
+    const base = normal(row(L(1), L(2)), row(L(3), L(null)));
+    const here = ok(bringPane(base, pid(2), wid(1)));
+    const there = ok(resizeSplit(base, wid(0), [], [7000, 3000]));
+    const m = mergeLayouts(base, here, there).layout;
+    expect(m.workspaces).toEqual([there.workspaces[0], here.workspaces[1]]);
+    expect(m.panes.find((p) => p.id === pid(2))?.homes).toEqual([wid(1), wid(0)]);
+  });
+
+  it('a pane brought to a workspace on each of two devices is live once, where the later write has it', () => {
+    const base = normal(row(L(1), L(2)), row(L(3), L(null)), row(L(4), L(null)));
+    const here = ok(bringPane(base, pid(2), wid(1)));
+    const there = ok(bringPane(base, pid(2), wid(2)));
+    const m = mergeLayouts(base, here, there).layout;
+    expect(m.panes.find((p) => p.id === pid(2))?.homes).toEqual([wid(1), wid(2), wid(0)]);
+    expect(passes(m)).toBe(true);
+  });
+
+  it('a pane closed where it is away here, and brought to another workspace there, is live there', () => {
+    const base = ok(
+      bringPane(normal(row(L(1), L(2)), row(L(3), L(null)), row(L(4), L(null))), pid(2), wid(1)),
+    );
+    const here = ok(closePaneIn(base, pid(2), wid(0)));
+    const there = ok(bringPane(base, pid(2), wid(2)));
+    const m = mergeLayouts(base, here, there).layout;
+    expect(m.panes.find((p) => p.id === pid(2))?.homes).toEqual([wid(2), wid(1)]);
+    expect(passes(m)).toBe(true);
+  });
+
+  it('a leaf closed on one device stays closed when another brings the pane elsewhere', () => {
+    const base = ok(bringPane(normal(row(L(1), L(2)), row(L(3), L(null))), pid(2), wid(1)));
+    const here = ok(bringPane(base, pid(2), wid(0)));
+    const there = ok(closePaneIn(base, pid(2), wid(1)));
+    const m = mergeLayouts(base, here, there).layout;
+    expect(shape(m)).toEqual([[pid(1), pid(2)], [pid(3)]]);
+    expect(m.panes.find((p) => p.id === pid(2))?.homes).toBeUndefined();
+  });
+
   it('merges of random edits of one base on two sides always pass the checks', () => {
     for (let seed = 1; seed <= 300; seed++) {
       const r = rng(seed);
-      const base = randomLayout(r);
+      const n = { next: 2000 };
+      let base = randomLayout(r);
+      for (let i = 0, k = r.int(8); i < k; i++) base = randomEdit(r, base, n);
       let a = base;
       let b = base;
-      const n = { next: 2000 };
       for (let i = 0, k = r.int(8); i < k; i++) a = randomEdit(r, a, n);
       for (let i = 0, k = r.int(8); i < k; i++) b = randomEdit(r, b, n);
       const m = mergeLayouts(base, a, b);

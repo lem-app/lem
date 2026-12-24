@@ -18,6 +18,7 @@ import {
   encode,
   leaf,
   leaves as leavesOf,
+  panesOf,
   split,
   type Item,
   type Layout,
@@ -26,8 +27,10 @@ import {
 } from '@/runtime/layout/model';
 import { normalise } from '@/runtime/layout/normalise';
 import {
+  bringPane,
   closeEmpty,
   closePane,
+  closePaneIn,
   closeWorkspace,
   createWorkspace,
   evenSizes,
@@ -211,6 +214,7 @@ export function randomState(r: R, deep = false): WorkspaceStateV2 {
       ...(kind < 3 ? { split: r.pick(['row', 'column'] as const) } : {}),
       ...(kind >= 3 && kind < 9 && np > 0 ? { pane: pid(r.int(np + 2)) } : {}),
       ...(kind === 2 && r.chance(0.3) && np > 0 ? { pane: pid(r.int(np)) } : {}),
+      ...(r.chance(0.2) ? { away: 1 + r.int(19) } : {}),
     };
     cells.push(c);
   }
@@ -248,6 +252,7 @@ function deepCells(r: R, np: number): WorkspaceCellDoc[] {
       ...(parent !== undefined ? { parent } : {}),
       ...(split ? { split: r.pick(['row', 'column'] as const) } : {}),
       ...(!split && np > 0 && r.chance(0.9) ? { pane: pid(r.int(np + 2)) } : {}),
+      ...(!split && r.chance(0.2) ? { away: 1 + r.int(19) } : {}),
     });
     if (split) splits.push(pos);
     pos++;
@@ -268,7 +273,7 @@ export function randomEdit(r: R, l: Layout, n: { next: number }): Layout {
   const anyPane = () => r.pick(panes);
   const sides: Side[] = ['left', 'right', 'top', 'bottom'];
   let e: Edit;
-  switch (r.int(15)) {
+  switch (r.int(18)) {
     case 0:
       e = createWorkspace(l, wid(n.next++), ws.id);
       break;
@@ -342,6 +347,15 @@ export function randomEdit(r: R, l: Layout, n: { next: number }): Layout {
     case 13:
       e = panes.length > 0 ? fillEmpty(l, anyPane(), ws.id) : { ok: false, why: 'missing' };
       break;
+    case 14:
+    case 15:
+      e = panes.length > 0 ? bringPane(l, anyPane(), ws.id) : { ok: false, why: 'missing' };
+      break;
+    case 16: {
+      const here = panesOf(ws.root);
+      e = here.length > 0 ? closePaneIn(l, r.pick(here), ws.id) : { ok: false, why: 'missing' };
+      break;
+    }
     default: {
       const id = n.next++;
       const p = r.chance(0.5) ? tpane(id, 1 + r.int(2)) : apane(id, r.int(5));
@@ -349,9 +363,8 @@ export function randomEdit(r: R, l: Layout, n: { next: number }): Layout {
       e = insertPane(
         l,
         p,
-        r.chance(0.5)
-          ? { beside: r.pick(keys), side: r.pick(sides) }
-          : { edge: r.pick(sides), workspace: ws.id },
+        ws.id,
+        r.chance(0.5) ? { beside: r.pick(keys), side: r.pick(sides) } : { edge: r.pick(sides) },
       );
     }
   }
