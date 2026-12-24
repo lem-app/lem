@@ -173,10 +173,10 @@ export const upToDate = (ids: Ids): Question => ({
   list: 'not needed',
 });
 
-// One reads statements with names, or nobody answers. Accident A7: also under another key, or silent since.
+// One reads statements with names, silent since or not, or none was heard: whether one is there is for the look.
 export const newEnough = (ids: Ids): Question => ({
   of: ids,
-  by: 'anyone',
+  by: 'visit',
   silent: 'left out',
   tooOld: 'left out',
   nobody: true,

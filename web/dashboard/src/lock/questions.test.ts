@@ -96,7 +96,7 @@ const TABLE: [string, Which, ...As[]][] = [
   ['CHECKED', q.CHECKED, 'asked', 'asked', '-', '-', '-', '-', '-'],
   ['STILL_OURS', q.STILL_OURS, 'asked', 'asked', 'asked', 'asked', '-', '-', 'asked'],
   ['upToDate', q.upToDate(['m']), 'asked', 'no', 'no', 'no', 'no', 'no', 'no'],
-  ['newEnough (A7)', q.newEnough(['m']), 'asked', 'asked', '-', 'asked', '-', '-', '-'],
+  ['newEnough', q.newEnough(['m']), 'asked', 'asked', '-', '-', '-', '-', '-'],
   ['everyOne', q.everyOne('known'), 'asked', 'asked', 'asked', 'asked', 'yes', 'yes', 'asked'],
   ['ANSWERED_FOR', q.ANSWERED_FOR, 'asked', 'asked', '-', 'asked', '-', '-', '-'],
 ];
@@ -120,7 +120,7 @@ describe('where another key answers for a machine', () => {
     expect(where(q.HAS_LOCK)).toEqual(['identity', null]);
   });
   it('what was answered for it is that key’s', () => {
-    expect(where(q.newEnough(['m']))).toEqual(['identity', seen(LIAR)]);
+    expect(where(q.ANSWERED_FOR)).toEqual(['identity', seen(LIAR)]);
   });
 });
 

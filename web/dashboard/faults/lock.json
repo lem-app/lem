@@ -252,13 +252,13 @@
       }
     },
     {
-      "id": "new-enough-trusted",
+      "id": "new-enough-any-key",
       "file": "lock/questions.ts",
-      "find": "  of: ids,\n  by: 'anyone',",
-      "put": "  of: ids,\n  by: 'visit',",
+      "find": "  of: ids,\n  by: 'visit',",
+      "put": "  of: ids,\n  by: 'anyone',",
       "test": {
         "file": "lock/every-machine.test.ts",
-        "name": "turning Lock on again > known accident A7: is stopped as too old by what answers under another key than the machine has"
+        "name": "turning Lock on again > is stopped as too old where the one machine that answers is, whatever another key says for a second"
       }
     },
     {
