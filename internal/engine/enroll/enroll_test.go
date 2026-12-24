@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -257,6 +258,7 @@ func TestALineEnrolls(t *testing.T) {
 		t.Fatalf("a browser list was written: %v", err)
 	}
 	want := []string{"Added to Lem by Firefox on Linux, account alice@example.com, as the service reports it.",
+		"Lock is not on for this machine.",
 		"Not you? Take this machine back at once: lem uninstall --purge-state"}
 	if strings.Join(res.Lines(), "\n") != strings.Join(want, "\n") {
 		t.Fatalf("lines %q", res.Lines())
@@ -546,7 +548,10 @@ func TestAnEnrollmentWithALock(t *testing.T) {
 		f := newFakeCP(t)
 		token, rid, s := line(t)
 		f.answer = browser(func() protocol.LinkSecret { k, _ := protocol.NewLinkSecret(rid, s); return k }, enrol)
-		_, err := Run(context.Background(), f.config(d, &bytes.Buffer{}, token))
+		res, err := Run(context.Background(), f.config(d, &bytes.Buffer{}, token))
+		if err == nil && !slices.Contains(res.Lines(), "Lock is on for this machine.") {
+			t.Errorf("the terminal says %q", res.Lines())
+		}
 		return err
 	}
 	d := testDir(t)

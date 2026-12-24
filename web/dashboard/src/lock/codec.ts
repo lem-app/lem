@@ -8,6 +8,8 @@ export type Refusal =
   | 'size'
   | 'encoding'
   | 'kind'
+  // The browser's own: a kind it knows, in a version from after this page.
+  | 'newer'
   | 'lock-id'
   | 'account-id'
   | 'number'
@@ -18,6 +20,7 @@ export type Refusal =
   | 'algorithm'
   | 'public-key'
   | 'browser-key'
+  | 'names-key'
   | 'binding'
   | 'client-data'
   | 'type'
@@ -36,6 +39,7 @@ export type Refusal =
   | 'genesis'
   | 'head'
   | 'chain-full'
+  | 'labels'
   | 'rp-id-changed'
   | 'epoch'
   | 'sequence'
@@ -45,6 +49,7 @@ export type Refusal =
   // The browser's own: this machine had another key when this browser last knew it.
   // Also: the passkey touched is of another lock, such as one that was turned off.
   | 'other-passkey'
+  | 'unsaid'
   // Also: the edit leaves none of the present passkeys, so nobody could sign it and stay.
   | 'no-passkey-stays';
 
@@ -53,6 +58,13 @@ export class LockError extends Error {
   constructor(readonly code: Refusal) {
     super(`lock: refused: ${code}`);
   }
+}
+
+// A statement begins with its kind and version, as in lem-lock-change-v1, and a zero byte.
+function versionOf(b: Uint8Array): { kind: string; version: number } {
+  const tag = String.fromCharCode(...b.subarray(0, Math.max(b.subarray(0, 64).indexOf(0), 0)));
+  const at = tag.lastIndexOf('-v');
+  return { kind: tag.slice(0, at), version: Number(tag.slice(at + 2)) };
 }
 
 export function concat(...parts: readonly Uint8Array[]): Uint8Array {
@@ -116,7 +128,9 @@ export class Reader {
   }
 
   tag(domain: Uint8Array): void {
-    if (!this.isTag(domain)) throw new LockError('kind');
+    if (this.isTag(domain)) return;
+    const [want, got] = [versionOf(domain), versionOf(this.b.subarray(this.at))];
+    throw new LockError(got.kind === want.kind && got.version > want.version ? 'newer' : 'kind');
   }
 
   u8 = (): number => this.take(1)[0] ?? 0;

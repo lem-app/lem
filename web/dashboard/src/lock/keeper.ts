@@ -7,29 +7,36 @@
 // knows has signed changes anything.
 
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
-import type { OperationOutcome } from '@/api/operations';
+import type { HeldSecret, OperationOutcome } from '@/api/operations';
 import type { HostKey, LockCode, MachineSummary, OperationDoc } from '@/api/types';
 import type { AskDeps } from './ask';
+import type { News } from './news';
 import type { Created } from './passkey';
-import type { KnownMachine, LockStore } from './store';
+import type { NamesKeyStore } from './passkey-names';
+import type { KnownMachine, LockStore, Offer } from './store';
 import type { Passkey } from './statements';
 import type { ConnectionAsk, ConnectionLock } from './tab';
 import type { Touch } from './touch';
 
-import { LockStop, type Stop } from './stop';
+import { LockStop, STOP_TEXT, type Stop } from './stop';
+import { keepTransports, transportBits } from './transports';
 
+export type { News } from './news';
+export type { Offer } from './store';
 export { cardStop, LockStop, STOP_TEXT, type CardStop, type Stop } from './stop';
 
 // What a person is told of a machine. Locked and not locked are its own signed word, under the key this
-// browser knows it by; before it was asked on this visit, its last. offline: it is not there, did not
-// answer, answered under another key, or was never heard. One too old for Lock can sign nothing: it is
-// called not locked by the control plane's word, and nothing but the row goes by that.
-export type Standing = 'locked' | 'unlocked' | 'offline';
+// browser knows it by; before it was asked on this visit, its last. changed: it last answered under another
+// key, which nothing here goes by. offline: it is not there, did not answer, or was never heard. One too
+// old for Lock can sign nothing: it is called not locked by the control plane's word, and nothing but the
+// row goes by that.
+export type Standing = 'locked' | 'unlocked' | 'offline' | 'changed';
 
 export const STANDING_TEXT: Record<Standing, string> = {
   locked: 'Locked',
   unlocked: 'Not locked',
   offline: 'Offline',
+  changed: 'Machine key changed',
 };
 
 // A share as the machine holds and signs it. Only IDs: whose name and which label go with them is the
@@ -53,9 +60,22 @@ export interface MachineView {
   // The last thing it signed was that it is off, also while it is offline: another browser may have locked it
   // since. That it stands open now is stands, and only that.
   off: boolean;
+  // The last thing it signed was that it has a lock, also while it is offline. Neither: it was never heard.
+  on: boolean;
   // It was last heard on a lock, and has not signed for the newest there is here: whom that shut out may
   // still get in. For the passkeys' rows, and never a word for the machine.
   behind: boolean;
+  // Nothing from here brings it along: it took other Changes, refused these, or cannot read or write its own.
+  stuck: boolean;
+  // Stuck, for it took other Changes of this very lock: its own signed history says so.
+  split: boolean;
+  // Stuck, for it signed that it has this lock in a state this browser does not know, and no history that
+  // leads there has come. Whoever answers in a machine's name can bring that about.
+  unread: boolean;
+  // Stuck, for it cannot write what it is handed.
+  unwritable: boolean;
+  // Of a split one: the same for all machines in that state, and the passkeys that open them.
+  branch: { id: string; passkeys: readonly Passkey[] } | null;
   // It has another lock than this browser: unlock(k, machineId) goes over to it.
   other: boolean;
   // What it told on this visit; another array with each report, and only then. Null is never "none": it has
@@ -66,14 +86,29 @@ export interface MachineView {
 }
 
 export interface PasskeyView extends Passkey {
-  // adding, removing: signed here, and no machine has shown that it took it. removed: gone from the
+  // What the owner calls it, or nothing: it has no name, or this browser cannot read it now. was: what it was
+  // called first, where that is something else.
+  name: string;
+  was: string;
+  // adding, removing, renaming: signed here, and no machine has shown that it took it. removed: gone from the
   // lock, and still listed for as long as a machine in acceptedBy may let it in: each that has not signed
   // for the removal, also one that was never heard here.
-  state: 'in' | 'adding' | 'removing' | 'removed';
+  // apart: it was never in the lock as this browser has it, and is on the branch of a split machine.
+  state: 'in' | 'adding' | 'removing' | 'renaming' | 'removed' | 'apart';
   acceptedBy: readonly string[];
+  // The pass this browser holds was signed with it. Of its use anywhere else nothing is known.
+  usedHere: boolean;
 }
 
-export type Change = { add: Passkey } | { remove: Uint8Array } | { signOut: true } | { off: true };
+// name: one that isLabel takes. An empty one for an added passkey is none.
+export type Change =
+  | { add: Passkey; name: string }
+  | { rename: Uint8Array; name: string }
+  | { remove: Uint8Array }
+  | { signOut: true }
+  | { off: true };
+
+export type ChangeKind = 'add' | 'rename' | 'remove' | 'signOut' | 'off';
 
 // How a press ended. All but 'done' and 'lost' left everything as it was, with nothing signed sent.
 export type Outcome =
@@ -81,9 +116,17 @@ export type Outcome =
   | 'done'
   // The dialog was closed, or ran out of time, or the signal ended it.
   | 'declined'
+  // The same, while a passkey was being made.
+  | 'not-made'
+  // The device has no fingerprint, face, PIN or password to ask for.
+  | 'no-screen-lock'
   // A passkey of another lock answered, or one that is no longer in this lock.
   | 'other-passkey'
   | 'removed'
+  // As declined, and each passkey of the lock is one that only the browser or computer it was made in has.
+  | 'elsewhere'
+  // The passkey did not show which lock it is of. The next press makes it.
+  | 'again'
   // This browser can make or use no passkey.
   | 'unsupported'
   // Another Change was made in this one's place meanwhile: look at what there is now and press again.
@@ -96,6 +139,8 @@ export type Outcome =
   | 'locked'
   // This browser has no pass that is good now.
   | 'needs-unlock'
+  // No name can be given now: LockView.names says why.
+  | 'no-names'
   // The only passkey that could sign is the one to be removed.
   | 'no-passkey-stays';
 
@@ -120,6 +165,8 @@ export type Kept =
 
 export interface LockView {
   kept: Kept;
+  // What to say where it cannot be read.
+  unread: Extract<Stop, 'storage' | 'newer'>;
   // off: no lock is known here, or the one that was is over. locked: there is one, and this browser has no
   // pass that is good now, also where the one kept here is over and a machine has another. open: it has.
   state: 'off' | 'locked' | 'open';
@@ -132,10 +179,16 @@ export interface LockView {
   // Empty until this browser holds the chain itself.
   passkeys: readonly PasskeyView[];
   // A Change of this browser's that no machine has shown it took.
-  pending: 'add' | 'remove' | 'signOut' | 'off' | null;
+  pending: ChangeKind | null;
   // What this browser's last Change was, where another took its place: nothing of it happened. Until the
   // next change().
-  lost: 'add' | 'remove' | 'signOut' | 'off' | null;
+  lost: ChangeKind | null;
+  // What stands in the way of giving a passkey a name. waitsFor: machines of a lock without names that have
+  // not said that they read one with them; handed it, they would let nobody in. away: the lock has names, and
+  // no machine that knows them has told this browser.
+  names: { waitsFor: readonly string[]; away: 'offline' | 'none' | null };
+  // A passkey worth adding, that the person has not answered for yet. One at a time.
+  offer: Offer | null;
   // This browser knows the lock of another account, and the person has not said that this one is meant.
   account: boolean;
   // The lock kept here may be one nobody can use any more: a machine it was on has signed that it has it
@@ -150,7 +203,16 @@ export interface LockView {
   offered: boolean;
   // Every machine this browser knows, by ID, whether or not the control plane lists it.
   machines: ReadonlyMap<string, MachineView>;
+  // What became of the lock since the person last looked at it in this browser, by the history it checked.
+  news: News | null;
+  // The passkeys in that news, and those the person went to look at since this page opened, by ID as text.
+  fresh: readonly string[];
+  // The news the person asked to see, until Lock in Settings has shown it.
+  reviewing: News | null;
 }
+
+// The most passkeys a lock can have.
+export const MOST = 8;
 
 // navigator.credentials.create({ publicKey }).
 export type Create = (options: PublicKeyCredentialCreationOptions) => Promise<Created>;
@@ -177,9 +239,17 @@ export interface KeeperDeps extends AskDeps {
   store: LockStore;
   // Runs one operation, proven like any other.
   run: (machineId: string, doc: OperationDoc) => Promise<OperationOutcome>;
-  // A passkey this browser removed is gone from the lock, by a machine's word: the password manager may
-  // hide it.
+  // What opens the names of a lock's passkeys, for as long as this browser is signed in.
+  names: NamesKeyStore;
+  // The machine's operation secret, asked for where this page has none yet.
+  secret: (machineId: string) => Promise<HeldSecret>;
+  // A passkey opens nothing any more: the password manager may drop it.
   gone?: (credentialId: Uint8Array) => void;
+  // One of its passkeys turned this lock off, and no machine has it any more. at: when, in Unix seconds, where
+  // this browser did it.
+  old?: (lockId: Uint8Array, at: number | null) => void;
+  // Whether this device can make a passkey of its own.
+  makesHere?: () => Promise<boolean>;
   // The machine has another secret than when it was last heard, so what this page kept of the old one opens
   // nothing there, and the machine cannot say so: it would only stay silent. Seen by the lock key in its
   // report, a public key made from the secret, which is 32 random bytes: whoever reads it can test no
@@ -217,13 +287,13 @@ export interface Lock {
   unlock(k: Pick<Passkeys, 'touch'>, machineId?: string): Promise<Outcome>;
   // Two touches: a new passkey, and its first use. Nothing is locked before the second. name: what the
   // password manager shows beside the passkey. created: the passkey is there, and the second touch
-  // waits for a press of its own, which calls again. A lock that was made is no machine locked: each is
+  // waits for a press of its own, which calls again with what it is to be called. A lock that was made is no machine locked: each is
   // named in the answer, and shows in the view as soon as it is locked.
   turnOn(
     k: Passkeys,
     name: string,
     machines: readonly MachineSummary[],
-    created: (again: () => void) => void,
+    created: (again: (name?: string) => void, passkey: Passkey) => void,
   ): Promise<Exclude<Outcome, 'done'> | TurnedOn>;
   // One Change, one touch, handed to every machine that is there. It is made on the newest state, which
   // a machine is asked for first. The screen that offers it calls look() when it opens: those that said
@@ -241,7 +311,19 @@ export interface Lock {
   // For another passkey of this lock: what to create it with. It is in the set once change() has added
   // it. Not async, for a press must lead to the browser's dialog at once: await look() when the dialog
   // that offers it opens, or a passkey added elsewhere may be overwritten.
-  newPasskey(name: string): PublicKeyCredentialCreationOptions;
+  // here: on this device only.
+  newPasskey(name: string, here?: boolean): PublicKeyCredentialCreationOptions;
+  // It is there. Await this before change(): from here until leave() no other page takes it for a leftover.
+  // here: this device has it, which answers the offer once it is added.
+  made(credentialId: Uint8Array, here: boolean): Promise<void>;
+  // The person is done with it, added or not. True where nothing signed has it in: the password manager is
+  // told that it opens nothing. False: a machine may have it, now or later, and what the machines sign for
+  // decides.
+  leave(credentialId: Uint8Array): boolean;
+  // The same for the one turnOn() made. Until then another turnOn() goes on with it.
+  leaveNew(): void;
+  // The person wants to hear no more of this offer.
+  answered(o: Offer): void;
   // What a tab of its own is given so that it opens one resource exactly when a pane here would. It lets
   // the tab's key, uncompressed P-256, in where the machine is locked, and says only which key to hold
   // the machine to where it is not. 'off': the lock is over, and this machine has signed that it is off:
@@ -262,12 +344,14 @@ export interface Lock {
   // one that says "off" is what turning Lock on for the first time has to rest on. Not at page load. Throws
   // 'old' where every machine that is there is too old for Lock, and 'busy' where the control plane takes no
   // more for now, as every method here that asks a machine may: no machine stands otherwise for that.
-  look(machines: readonly MachineSummary[]): Promise<'none' | 'locked' | 'silent'>;
+  // each: 'none' only where every one of them that is there said so, under the key it is held to.
+  look(machines: readonly MachineSummary[], each?: boolean): Promise<'none' | 'locked' | 'silent'>;
   // The page's machine list, each time it is read. While machines lack something this browser holds signed,
   // it is sent to those that are there, without a touch. While this browser is locked and none has
   // answered, those that are there are asked, so that a press can go straight to the dialog. While Lock is
-  // on, so is a machine nothing was heard from yet. Otherwise nobody is asked anything: a screen that has
-  // to notice a change on a machine asks by look().
+  // on, so is a machine nothing was heard from yet, and each that has the lock and was not heard itself for
+  // an hour, for what other browsers did meanwhile. Otherwise nobody is asked anything: a screen that has to
+  // notice a change on a machine asks by look().
   online(machines: readonly MachineSummary[]): void;
   // What a machine being added is told of the lock; null where none is known. Throws the 'unlock' stop
   // while this browser has not made sure that the lock is the owner's.
@@ -283,6 +367,10 @@ export interface Lock {
   forget(machineId: string): Promise<void>;
   // After the 'account' stop.
   accept(): Promise<void>;
+  // The person pressed on this news, here and for this browser alone. marked: they went to look at it.
+  saw(news: News, marked?: boolean): Promise<void>;
+  // They want to see it: Lock in Settings says saw() once it is on screen there.
+  review(news: News): void;
 
   // Signed out, or the page is another user's: nothing is shown, signed or stored any more.
   close(): void;
@@ -290,6 +378,7 @@ export interface Lock {
 
 export const OFF: LockView = {
   kept: 'none',
+  unread: 'storage',
   state: 'off',
   until: null,
   checked: false,
@@ -297,11 +386,16 @@ export const OFF: LockView = {
   passkeys: [],
   pending: null,
   lost: null,
+  names: { waitsFor: [], away: null },
+  offer: null,
   account: false,
   mayRetire: false,
   awaits: false,
   offered: false,
   machines: new Map(),
+  news: null,
+  fresh: [],
+  reviewing: null,
 };
 
 const AT_MACHINE: readonly Stop[] = ['unlock', 'stuck', 'ended', 'old'];
@@ -336,8 +430,12 @@ export const forMachine = (lock: Lock, machineId: string, guest = false): Connec
     await lock.heed(machineId, code);
   },
   changed: (was, fn) => {
+    const stands = () => lock.view.machines.get(machineId)?.stands;
+    let changed = stands() === 'changed';
     const off = lock.subscribe(() => {
-      if (!righted(lock.view, machineId, was)) return;
+      changed ||= stands() === 'changed';
+      const verified = was === 'identity' && changed && (stands() === 'locked' || stands() === 'unlocked');
+      if (!verified && !righted(lock.view, machineId, was)) return;
       off();
       fn();
     });
@@ -345,25 +443,86 @@ export const forMachine = (lock: Lock, machineId: string, guest = false): Connec
   },
 });
 
+// A browser that has none of this answers null, or has nobody to ask.
+const noAnswer = (what: string) =>
+  new DOMException(
+    what,
+    globalThis.PublicKeyCredential === undefined ? 'NotSupportedError' : 'NotAllowedError',
+  );
+function credentials(): CredentialsContainer {
+  const c = navigator.credentials as CredentialsContainer | undefined;
+  if (c === undefined) throw noAnswer('no passkeys here');
+  return c;
+}
+
+// Which side of a split is the owner's no browser can tell, so nothing here says what to do with the machine.
+export function stopText(what: Stop, view: Pick<LockView, 'machines'>, machineId: string): string {
+  const m = view.machines.get(machineId);
+  if (what !== 'stuck' || m === undefined) return STOP_TEXT[what];
+  if (m.split) return 'This machine has different passkeys than this browser. Compare them in Settings.';
+  if (m.unread) return "This machine's passkeys could not be checked.";
+  if (m.unwritable) return 'This machine cannot save changes. Check its disk.';
+  return STOP_TEXT.stuck;
+}
+
 // The browser's own dialogs. signal closes them.
 export const passkeys = (signal?: AbortSignal): Passkeys => ({
   touch: async (publicKey) => {
-    const c = await navigator.credentials.get({ publicKey, signal });
-    if (c === null) throw new DOMException('no passkey answered', 'NotAllowedError');
+    const c = await credentials().get({ publicKey, signal });
+    if (c === null) throw noAnswer('no passkey answered');
     return c as unknown as Awaited<ReturnType<Touch>>;
   },
   create: async (publicKey) => {
-    const c = await navigator.credentials.create({ publicKey, signal });
-    if (c === null) throw new DOMException('no passkey was made', 'NotAllowedError');
-    return c as unknown as Created;
+    const c = await credentials().create({ publicKey, signal });
+    if (c === null) throw noAnswer('no passkey was made');
+    const made = c as unknown as Created;
+    keepTransports({
+      credentialId: new Uint8Array(made.rawId),
+      transports: transportBits(made.response.getTransports?.() ?? []),
+    });
+    return made;
   },
 });
 
-// Tells the password manager, where the browser can. Nothing waits for it or hangs on it.
+// By the capability that means this device alone: passkeyPlatformAuthenticator is also true where only a
+// phone can be reached. Only a plain yes counts.
+export async function makesHere(): Promise<boolean> {
+  try {
+    const all = await PublicKeyCredential.getClientCapabilities();
+    return all['userVerifyingPlatformAuthenticator'] === true;
+  } catch {
+    return false;
+  }
+}
+
+// Tells the password manager, where that is safe. Nothing waits for it or hangs on it. Apple's may delete a
+// passkey of another lock with the one named, on every device of the account (WebKit bugs 302624 and 322267),
+// and each browser may reach it but Chromium's own, which alone have userAgentData.
 export const signalGone =
   (rpId: string) =>
   (credentialId: Uint8Array): void => {
+    if (!('userAgentData' in navigator)) return;
     const c = globalThis.PublicKeyCredential as
       { signalUnknownCredential?: (o: { rpId: string; credentialId: string }) => Promise<void> } | undefined;
     c?.signalUnknownCredential?.({ rpId, credentialId: encodeBase64Url(credentialId) }).catch(() => {});
+  };
+
+// Changes what the password manager calls the passkeys of one lock, whose ID is their user ID. It deletes
+// nothing.
+export const signalName =
+  (rpId: string) =>
+  (lockId: Uint8Array, name: string): void => {
+    const c = globalThis.PublicKeyCredential as
+      | {
+          signalCurrentUserDetails?: (o: {
+            rpId: string;
+            userId: string;
+            name: string;
+            displayName: string;
+          }) => Promise<void>;
+        }
+      | undefined;
+    c?.signalCurrentUserDetails?.({ rpId, userId: encodeBase64Url(lockId), name, displayName: name }).catch(
+      () => {},
+    );
   };

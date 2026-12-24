@@ -163,7 +163,7 @@ for (const at of ['/workspaces', 'its own address'] as const)
     expect(await writes()).toBe(before);
   });
 
-test('a first read refused as signed out: Try again leads to sign-in', async ({ page }) => {
+test('a first read refused as signed out, of a session that is still there: Try again reads it', async ({ page }) => {
   await signIn(page);
   await page.route('**/v1/workspace', (r) =>
     r.fulfill({
@@ -174,9 +174,9 @@ test('a first read refused as signed out: Try again leads to sign-in', async ({ 
   );
   await page.goto(`${D}/workspaces`);
   await expect(workspace(page).getByText('Failed to load.')).toBeVisible();
-  await page.context().clearCookies();
+  await page.unroute('**/v1/workspace');
   await workspace(page).getByRole('button', { name: 'Try again' }).click();
-  await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible();
+  await expect(workspace(page).getByText('No workspaces')).toBeVisible();
   await expect(page).toHaveURL(`${D}/workspaces`);
 });
 

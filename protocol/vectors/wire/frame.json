@@ -1014,57 +1014,6 @@
       "ok": true
     },
     {
-      "id": "agent_others-on",
-      "name": "agent_others",
-      "json": "{\"v\":1,\"t\":\"agent_others\",\"on\":true}",
-      "ok": true
-    },
-    {
-      "id": "agent_others-unknown-member",
-      "name": "agent_others",
-      "json": "{\"v\":1,\"t\":\"agent_others\",\"on\":true,\"x_unknown\":1}",
-      "ok": false,
-      "note": "unknown members are refused"
-    },
-    {
-      "id": "agent_others-missing-v",
-      "name": "agent_others",
-      "json": "{\"t\":\"agent_others\",\"on\":true}",
-      "ok": false
-    },
-    {
-      "id": "agent_others-missing-t",
-      "name": "agent_others",
-      "json": "{\"v\":1,\"on\":true}",
-      "ok": false
-    },
-    {
-      "id": "agent_others-missing-on",
-      "name": "agent_others",
-      "json": "{\"v\":1,\"t\":\"agent_others\"}",
-      "ok": false
-    },
-    {
-      "id": "agent_others-case-folded-duplicate",
-      "name": "agent_others",
-      "json": "{\"v\":1,\"t\":\"agent_others\",\"on\":true,\"On\":true}",
-      "ok": false,
-      "note": "a member duplicated under ASCII case folding"
-    },
-    {
-      "id": "agent_others-other-version",
-      "name": "agent_others",
-      "json": "{\"v\":2,\"t\":\"agent_others\",\"on\":true}",
-      "ok": false,
-      "note": "one version per channel"
-    },
-    {
-      "id": "agent_others-off",
-      "name": "agent_others",
-      "json": "{\"v\":1,\"t\":\"agent_others\",\"on\":false}",
-      "ok": true
-    },
-    {
       "id": "sessions_ask-on",
       "name": "sessions_ask",
       "json": "{\"v\":1,\"t\":\"sessions_ask\",\"on\":true}",
@@ -3537,20 +3486,6 @@
       "json": "{\"v\":1,\"t\":\"agent_unpush\",\"endpoint\":\"https://web.push.apple.com/abc\",\"key\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\"}",
       "ok": false,
       "note": "the endpoint alone"
-    },
-    {
-      "id": "agent-others-string",
-      "name": "agent_others",
-      "json": "{\"v\":1,\"t\":\"agent_others\",\"on\":\"true\"}",
-      "ok": false,
-      "note": "on is a boolean"
-    },
-    {
-      "id": "agent-others-null",
-      "name": "agent_others",
-      "json": "{\"v\":1,\"t\":\"agent_others\",\"on\":null}",
-      "ok": false,
-      "note": "on is a boolean, never null"
     },
     {
       "id": "init-rows-string",

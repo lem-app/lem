@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { FingerprintIcon, LockIcon } from '@phosphor-icons/react';
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useState, type ReactNode, type Ref } from 'react';
 import { useLem, useLock } from '@/app-context';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils';
 import { passkeys, type Outcome } from '@/lock/keeper';
 import { AllLost } from './AllLost';
 import { failure, useAttempt, type Ended } from './attempt';
-import { useLost } from './lost';
+import { useBack, useLost } from './lost';
 import { Names } from './Names';
 import { PhoneHelp } from './PhoneHelp';
 
@@ -30,6 +30,10 @@ function Frame({
   testid: string;
 }) {
   const id = useId();
+  // It takes the place of a pane and leaves the focus alone, so a screen reader has to be told. Only what
+  // comes into a region that is there already is read out.
+  const [said, setSaid] = useState('');
+  useEffect(() => setSaid(title), [title]);
   return (
     <Card
       aria-labelledby={id}
@@ -49,6 +53,9 @@ function Frame({
       <h2 id={id} className="text-lg font-semibold leading-tight tracking-tight">
         {title}
       </h2>
+      <p role="status" className="sr-only">
+        {said}
+      </p>
       {children}
     </Card>
   );
@@ -75,6 +82,8 @@ export interface UnlockCardProps {
   last?: Ended;
   // Shows the way back in the card's place, for a parent that outlives the card.
   onLost?: () => void;
+  // Its button, for that parent to give the focus to.
+  button?: Ref<HTMLButtonElement>;
   // Inside something that has a border of its own.
   bare?: boolean;
   className?: string;
@@ -82,13 +91,23 @@ export interface UnlockCardProps {
 
 // The ends that say something about the person's passkeys. Any other can be brought about by whoever
 // withholds the machines' answers, and must not lead to the command that takes Lock off.
-const PASSKEY_FAILED: readonly (Outcome | null)[] = ['declined', 'other-passkey', 'removed'];
+const PASSKEY_FAILED: readonly (Outcome | null)[] = ['declined', 'elsewhere', 'other-passkey', 'removed'];
 
-export function UnlockCard({ opens, machineId, onUnlocked, last, onLost, bare, className }: UnlockCardProps) {
+export function UnlockCard({
+  opens,
+  machineId,
+  onUnlocked,
+  last,
+  onLost,
+  button,
+  bare,
+  className,
+}: UnlockCardProps) {
   const { lock } = useLem();
   const view = useLock();
   const { busy, failed, outcome, run } = useAttempt(last);
   const [lost, setLost] = useLost();
+  const back = useBack(lost);
   // Said only where this browser is unlocked for a lock of its own: to one that never had any, every locked
   // machine has another.
   const other =
@@ -130,6 +149,7 @@ export function UnlockCard({ opens, machineId, onUnlocked, last, onLost, bare, c
       )}
       {outcome === 'declined' && <PhoneHelp />}
       <Button
+        ref={button ?? back}
         size="lg"
         className="w-full"
         data-arm="unlock"

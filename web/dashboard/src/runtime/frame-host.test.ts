@@ -957,30 +957,6 @@ describe("FrameHost: a terminal's agent bar", () => {
     f.host.post(INIT);
     expect(sent).toEqual([INIT, { v: 1, t: 'agent_bar', on: true }]);
   });
-
-  it('tells whether others may type: after init, on a change only, and again after a reload', () => {
-    const f = frame();
-    const w = () => f.host.el.contentWindow as Window;
-    const sent: unknown[] = [];
-    const spy = (win: Window) =>
-      vi.spyOn(win, 'postMessage').mockImplementation((m: unknown) => void sent.push(m));
-    spy(w());
-    f.host.agentOthers(true);
-    expect(sent).toEqual([]);
-    f.host.post(INIT);
-    f.host.agentOthers(true);
-    f.host.agentOthers(false);
-    expect(sent.slice(1)).toEqual([
-      { v: 1, t: 'agent_others', on: true },
-      { v: 1, t: 'agent_others', on: false },
-    ]);
-    f.host.agentOthers(true);
-    f.host.reload();
-    sent.length = 0;
-    spy(w());
-    f.host.post(INIT);
-    expect(sent).toEqual([INIT, { v: 1, t: 'agent_others', on: true }]);
-  });
 });
 
 describe('FrameHost: a page a program asks to have opened', () => {

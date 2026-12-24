@@ -7,6 +7,8 @@
 package locktest
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -47,6 +49,12 @@ type Passkey struct {
 }
 
 func NewPasskey() *Passkey { return &Passkey{id: random(16), key: newKey()} }
+
+// Credential is its ID and its private key, for an authenticator that is to hold it.
+func (p *Passkey) Credential() (id, pkcs8 []byte, err error) {
+	pkcs8, err = x509.MarshalPKCS8PrivateKey(p.key)
+	return p.id, pkcs8, err
+}
 
 // Impostor is another key that goes by the same credential ID.
 func (p *Passkey) Impostor() *Passkey { return &Passkey{id: p.id, key: newKey()} }
@@ -174,6 +182,19 @@ func Remove(i int) func(*lock.Trust) {
 	return func(t *lock.Trust) {
 		NewEpoch(t)
 		t.Passkeys = append(t.Passkeys[:i:i], t.Passkeys[i+1:]...)
+	}
+}
+
+// Name names passkey i under the lock's names key, and gives a lock from before names that key.
+func Name(key [32]byte, i int, name string) func(*lock.Trust) {
+	return func(t *lock.Trust) {
+		t.NamesKeyID = lock.NamesKeyID(t.LockID, key)
+		padded, nonce := make([]byte, 64), random(12)
+		copy(padded, name)
+		p := &t.Passkeys[i]
+		data := binary.BigEndian.AppendUint32(lp(append(append([]byte(lock.DomainLabel), 0), t.LockID[:]...), string(p.CredentialID)), uint32(p.Algorithm))
+		g := must(cipher.NewGCM(must(aes.NewCipher(key[:]))))
+		p.SealedName = g.Seal(nonce, nonce, padded, lp(data, string(p.PublicKey)))
 	}
 }
 

@@ -37,6 +37,8 @@ type corpusPasskey struct {
 	AddedAt      uint64 `json:"added_at"`
 	AAGUID       text   `json:"aaguid"`
 	Syncable     bool   `json:"syncable"`
+	Transports   uint8  `json:"transports"`
+	SealedName   text   `json:"sealed_name"`
 }
 
 type corpusFields struct {
@@ -53,12 +55,13 @@ type corpusFields struct {
 	RPID       string          `json:"rp_id"`
 	Origins    []string        `json:"origins"`
 	Passkeys   []corpusPasskey `json:"passkeys"`
+	NamesKeyID text            `json:"names_key_id"`
 }
 
 func (f corpusFields) passkeys() (out []Passkey) {
 	for _, p := range f.Passkeys {
 		out = append(out, Passkey{CredentialID: p.CredentialID, Algorithm: Algorithm(p.Algorithm), PublicKey: p.PublicKey, AddedAt: p.AddedAt,
-			AAGUID: [16]byte(p.AAGUID), Syncable: p.Syncable})
+			AAGUID: [16]byte(p.AAGUID), Syncable: p.Syncable, Transports: p.Transports, SealedName: p.SealedName})
 	}
 	return out
 }
@@ -68,15 +71,17 @@ func (f corpusFields) statement(t *testing.T, kind string) interface{ Encode() (
 	if kind == "pass" {
 		return Pass{LockID: lockID, AccountID: f.AccountID, BrowserKey: f.BrowserKey, IssuedAt: f.IssuedAt, NotAfter: f.NotAfter, Epoch: [32]byte(f.Epoch)}
 	}
+	var keyID [32]byte
+	copy(keyID[:], f.NamesKeyID)
 	trust := Trust{LockID: lockID, AccountID: f.AccountID, Seq: f.Seq, Epoch: [32]byte(f.Epoch), Prev: [32]byte(f.Prev), Locked: f.Locked,
-		RPID: f.RPID, Origins: f.Origins, Passkeys: f.passkeys()}
+		RPID: f.RPID, Origins: f.Origins, Passkeys: f.passkeys(), NamesKeyID: keyID}
 	switch kind {
 	case "change-with-pass":
 		return ChangeWithPass{Change{trust}, f.Pass.statement(t, "pass").(Pass)}
 	case "change":
 		return Change{trust}
 	case "first":
-		return First{LockID: lockID, AccountID: f.AccountID, RPID: f.RPID, Origins: f.Origins, Passkeys: f.passkeys(), Pass: f.Pass.statement(t, "pass").(Pass)}
+		return First{LockID: lockID, AccountID: f.AccountID, RPID: f.RPID, Origins: f.Origins, Passkeys: f.passkeys(), NamesKeyID: keyID, Pass: f.Pass.statement(t, "pass").(Pass)}
 	case "state":
 		return State{trust}
 	}

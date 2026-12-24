@@ -33,6 +33,10 @@ type Config struct {
 	Policy        protocol.PolicyState
 	Resources     Resources
 	EngineVersion string
+	// Told that so many changes of one kind were made to the lock: the gate's word for the kind, and
+	// the head the last of them made. It must not wait, and calls done once, when the owner has been
+	// told or cannot be.
+	LockChanged func(what, head string, n int, done func())
 
 	Clock     protocol.Clock
 	WallClock func() time.Time
@@ -86,6 +90,11 @@ type Engine struct {
 	names    *sealedNames
 	// The answers given, for a browser that asks again.
 	replies *replyLog
+	// Held from asking for the lock's news to having told all of it, so that it is told in order.
+	newsMu sync.Mutex
+	// Tellings of the lock's news that have not ended.
+	untoldMu sync.Mutex
+	untold   int
 
 	addresses *addressList
 
@@ -202,7 +211,7 @@ func New(cfg Config) (*Engine, error) {
 	if cfg.hooks.listAddresses != nil {
 		list = cfg.hooks.listAddresses
 	}
-	return &Engine{
+	a := &Engine{
 		cfg:       cfg,
 		addresses: &addressList{list: list, late: addressesLate, logf: cfg.Logger.Printf},
 		replies:   replies,
@@ -216,7 +225,9 @@ func New(cfg Config) (*Engine, error) {
 		guests:    guestBudget(cfg, "engine"),
 		resources: map[string]*resourceEntry{},
 		opSlots:   make(chan struct{}, ops),
-	}, nil
+	}
+	g.OnNews(a.lockNews)
+	return a, nil
 }
 
 func (a *Engine) Run(ctx context.Context) error {

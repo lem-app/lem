@@ -13,15 +13,15 @@ function v1Rule(st) {
     return st.layout !== 'single' || (st.panes[1] === '' && st.focus === 0) ? 0 : 1;
 }
 
-// One workspace's cells: rules 3 to 5, and rule 6's leaves into named.
-function treeRule(cells, panes, named) {
+// One workspace's cells: rules 3 to 5, and rule 6's leaves into shown.
+function treeRule(cells, panes, shown) {
     const kids = cells.map(() => 0);
     const sums = cells.map(() => 0);
     const path = [];
     let leaves = 0;
     let empty = 0;
     for (const [k, c] of cells.entries()) {
-        if (c.split !== undefined && c.pane !== undefined) return 4;
+        if (c.split !== undefined && (c.pane !== undefined || c.away !== undefined)) return 4;
         if (k === 0) {
             if (c.parent !== undefined || c.weight !== 10000) return 3;
         } else {
@@ -37,17 +37,24 @@ function treeRule(cells, panes, named) {
         if (c.split !== undefined) continue;
         leaves += 1;
         if (c.pane === undefined) {
+            if (c.away !== undefined) return 6;
             empty += 1;
             continue;
         }
         if (!panes.has(c.pane)) return 6;
-        named.set(c.pane, (named.get(c.pane) ?? 0) + 1);
+        shown.set(c.pane, [...(shown.get(c.pane) ?? []), c]);
     }
     for (const [k, c] of cells.entries()) {
         if (c.split === undefined) continue;
         if (kids[k] < 2 || kids[k] > 8 || sums[k] !== 10000) return 4;
     }
     return leaves > 8 || empty > 1 ? 5 : 0;
+}
+
+// Live in one leaf, away 1, 2 and on in the others, each in a workspace of its own.
+function placesHold(leaves) {
+    const order = leaves.map((c) => c.away ?? 0).sort((a, b) => a - b);
+    return leaves.length > 0 && order.every((away, i) => away === i) && new Set(leaves.map((c) => c.workspace)).size === leaves.length;
 }
 
 function v2Rule(st) {
@@ -63,12 +70,13 @@ function v2Rule(st) {
         if (c.workspace === starts.length) starts.push(i);
     }
     if (starts.length !== n) return 2;
-    const named = new Map();
+    const shown = new Map();
     for (const [w, s] of starts.entries()) {
-        const r = treeRule(st.cells.slice(s, starts[w + 1] ?? st.cells.length), panes, named);
+        const r = treeRule(st.cells.slice(s, starts[w + 1] ?? st.cells.length), panes, shown);
         if (r !== 0) return r;
     }
-    for (const p of st.panes) if (named.get(p.id) !== 1) return 6;
+    for (const p of st.panes) if (!placesHold(shown.get(p.id) ?? [])) return 6;
+    if ([...shown.values()].flat().length > 50) return 6;
     const resources = new Set();
     const shares = new Set();
     for (const p of st.panes) {

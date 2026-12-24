@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -17,6 +19,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/gate"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/lock"
+	"github.com/lem-app/lem/internal/protocol/lock/locktest"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -74,6 +77,53 @@ func TestNamesNeverReachTheControlPlane(t *testing.T) {
 		if got := h.namesIn(s); proto >= wire.VersionNames != slices.Equal(got, []string{renamed, app}) {
 			t.Errorf("at version %d the owner reads %q", proto, got)
 		}
+	}
+}
+
+// What the owner calls a passkey is in nothing the control plane carries, and in nothing it can have by
+// asking the machine itself, which it may: with a permit and a key of its own it reads the report.
+func TestPasskeyNamesNeverReachTheControlPlane(t *testing.T) {
+	parallel(t)
+	const first, second = `canary-payroll-7731 "ü"`, "canary-berlin-90e2"
+	var logs syncBuffer
+	r := newLockRig(t, harnessOpts{logTo: &logs})
+	r.names = true
+	r.turnOn()
+	key := [32]byte{}
+	copy(key[:], "canary-names-key-5f1c-0123456789")
+	for i, name := range []string{first, second} {
+		c := r.lock.Change(r.passkey, locktest.Name(key, i, name))
+		take := locktest.Take(r.lock.Head(), c)
+		take.NamesKey = protocol.EncodeBase64URL(key[:])
+		if rep := r.ask(1, &take); rep.Refused != "" || rep.Reads != lock.Version || rep.NamesKey == "" {
+			t.Fatalf("a rename: %+v", rep)
+		}
+	}
+	rep, err := json.Marshal(r.ask(0, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string][]byte{"its report": rep}
+	for i, c := range append([]lock.Signed{r.lock.First}, r.lock.Changes...) {
+		seen[fmt.Sprintf("statement %d", i)] = c.Statement
+	}
+	r.stop()
+	r.cp.mu.Lock()
+	seen["what the engine sent"] = bytes.Join(r.cp.received, []byte("\n"))
+	r.cp.mu.Unlock()
+	seen["the engine's log"] = []byte(logs.String())
+	for _, c := range []string{first, second, string(key[:])} {
+		if in := canary.In(seen, c); len(in) != 0 {
+			t.Errorf("%q is in %v", c, in)
+		}
+	}
+	// The search itself finds them where they are.
+	file, err := os.ReadFile(filepath.Join(r.dir.Path(), gate.File))
+	if err != nil || len(canary.In(map[string][]byte{gate.File: file}, string(key[:]))) != 1 {
+		t.Errorf("the names key is not in the machine's own file: %v", err)
+	}
+	if st, err := gate.Inspect(r.dir, r.cp.owner.Subject); err != nil || st.Called(st.Trust.Passkeys[1]) != second {
+		t.Errorf("the machine cannot read the name, so the test looks for nothing: %v", err)
 	}
 }
 
@@ -249,6 +299,69 @@ func TestNamesGoBeforeTheirKey(t *testing.T) {
 	}
 	m, _ = r.secretRequest(nil)
 	asks("with Lock turned off at the machine", m)
+}
+
+// A machine whose secret was lost makes another, of the same epoch.
+func TestNamesOfAnotherSecretWithTheSameEpoch(t *testing.T) {
+	s := newSealedNames("https://lem.test", "u_owner", testMachine, 1)
+	under := func(b byte) *protocol.Names {
+		t.Helper()
+		if err := s.setSecret(protocol.MachineSecret{b}, 1); err != nil {
+			t.Fatal(err)
+		}
+		if s.seal([]wire.InventoryItem{terminalItem(trmA, "build")}) != s.current() {
+			t.Fatal("not sealed under the secret now")
+		}
+		return s.current()
+	}
+	if under(1) == under(2) {
+		t.Error("the names sealed under one secret pass for those of the other")
+	}
+}
+
+// Whoever is refused the secret has the machine report nothing, though its names are due.
+func TestNoNamesForWhoeverIsRefusedTheSecret(t *testing.T) {
+	parallel(t)
+	r := newLockRig(t, harnessOpts{})
+	r.report(terminalItem(trmA, "build"))
+	r.turnOn()
+	r.find(func(v any) bool {
+		s, ok := v.(*wire.InventorySnapshot)
+		return ok && slices.Equal(r.namesIn(s), []string{"build"})
+	}, "the names once Lock is on")
+	c := r.engine.session()
+	c.snapMu.Lock()
+	c.named = nil
+	c.snapMu.Unlock()
+	reports := func() (n int) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		for _, v := range r.log {
+			if _, ok := v.(*wire.InventorySnapshot); ok {
+				n++
+			}
+		}
+		return n
+	}
+	before := reports()
+	noPass, _ := r.secretRequest(nil)
+	guest, _ := r.secretRequest(func(c *protocol.OperationClaims) { c.Subject = guestSub })
+	for what, m := range map[string]*wire.SecretRequestMsg{"no pass": noPass, "a guest": guest} {
+		r.session().send(m)
+		if a := r.secretResult(m.ID); a.Sealed != "" || a.Reason == "" {
+			t.Errorf("%s: %+v", what, a)
+		}
+		if n := reports(); n != before {
+			t.Errorf("%s: refused, with %d reports", what, n-before)
+		}
+	}
+	m, priv := r.secretRequest(nil)
+	m.Lock = r.shown(r.lock.Secret(r.browser, lock.SecretProof{Machine: r.machine(), Head: r.lock.Head(),
+		RequestHash: protocol.SecretRequestHash(priv.PublicKey().Bytes())}))
+	r.session().send(m)
+	if a := r.secretResult(m.ID); a.Sealed == "" || reports() != before+1 {
+		t.Errorf("with its proof: %+v and %d reports, want one", a, reports()-before)
+	}
 }
 
 func TestNamesFitTheReport(t *testing.T) {

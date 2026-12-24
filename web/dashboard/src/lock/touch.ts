@@ -2,20 +2,23 @@
 // Copyright (c) 2025 Lem
 
 // Asking a passkey, in the one order that is safe: check the history, touch, and see from the
-// passkey itself that the history is its own lock's. Until then nothing may be stored, sent or
-// trusted: the control plane can show a lock of its own with the owner's real passkey in the set,
-// and a touch signs for that one as readily.
+// passkey itself, or from what it signed before, that the history is its own lock's. Until then
+// nothing may be stored, sent or trusted: the control plane can show a lock of its own with the
+// owner's real passkey in the set, and a touch signs for that one as readily.
 
+import { verifyAssertion } from './assertion';
 import { edited, extend, openChain, type Chain, type Edit, type History, type OwnChain } from './chain';
 import { LockError, same } from './codec';
-import { decodeSigned, getOptions, lockOf, signedStatement, type Asserted } from './passkey';
+import { decodeSigned, getOptions, lockOf, MAX_STATEMENT, signedStatement, type Asserted } from './passkey';
 import { keepsAll, MAX_LIFE, verifyPass, type State } from './state';
 import {
   challenge,
   decodeFirst,
   encodeChange,
   encodeChangeWithPass,
+  encodeFirst,
   encodePass,
+  type First,
   type Pass,
   type Passkey,
 } from './statements';
@@ -25,29 +28,32 @@ export type Touch = (
   options: PublicKeyCredentialRequestOptions,
 ) => Promise<Asserted & Parameters<typeof lockOf>[0]>;
 
-// A statement signed by one of this lock's passkeys. Any may answer, and it must say which lock it is
-// of. other-passkey: the person chose one of another lock, such as one they turned off, and may try
-// again with another.
-export const sign = (lockId: Uint8Array, rpId: string, statement: Uint8Array, touch: Touch) =>
-  ask(lockId, rpId, statement, touch, []);
+interface Answer {
+  signed: Uint8Array;
+  // Whether the passkey said that it is of this lock. WebAuthn lets an authenticator keep that to itself
+  // when it is asked for passkeys by name. Under a lock that may not be the owner's, silence proves nothing.
+  said: boolean;
+}
 
-// only: the passkeys that will do, when some of the lock would not. WebAuthn leaves it to the
-// authenticator whether it hands back the user handle once it is asked for credentials by name, so a
-// silent one is believed then. That is sound only under a chain that is known to be the owner's, whose
-// passkeys the signature is checked against afterwards. Hence not exported.
+// only: the passkeys asked for by name, so that a device offers no other. None: any of this account's.
+// other-passkey: one of another lock answered, such as one that was turned off.
 async function ask(
-  lockId: Uint8Array,
-  rpId: string,
+  { lockId, rpId }: Pick<State, 'lockId' | 'rpId'>,
   statement: Uint8Array,
   touch: Touch,
   only: readonly Passkey[],
-): Promise<Uint8Array> {
+): Promise<Answer> {
+  if (statement.length > MAX_STATEMENT) throw new LockError('size');
   const a = await touch(getOptions(rpId, await challenge(statement), only));
   // Silence may also come as a handle of no bytes.
-  const silent = only.length > 0 && !a.response.userHandle?.byteLength;
-  if (!silent && !same(lockOf(a), lockId)) throw new LockError('other-passkey');
-  return signedStatement(statement, a);
+  const said = only.length === 0 || Boolean(a.response.userHandle?.byteLength);
+  if (said && !same(lockOf(a), lockId)) throw new LockError('other-passkey');
+  return { signed: signedStatement(statement, a), said };
 }
+
+// The first state of a lock this page has just made, signed by the passkey it was made with.
+export const begin = async (f: First, touch: Touch): Promise<Uint8Array> =>
+  (await ask(f, encodeFirst(f), touch, f.passkeys)).signed;
 
 export interface Holder {
   // Who is signed in here.
@@ -73,15 +79,19 @@ function checkHolder(s: State, who: Holder) {
 // The first pass of a browser that holds this chain, or its next one. from is in whole Unix seconds.
 // A machine refuses a pass from more than two minutes ahead of its own clock, so give a time a few
 // minutes ago: a browser whose clock is that much fast is then not refused everywhere.
-export const newPass = (c: OwnChain, who: Holder, from: number, touch: Touch): Promise<Uint8Array> =>
-  passOn(c, who, from, touch);
+export const newPass = async (c: OwnChain, who: Holder, from: number, touch: Touch): Promise<Uint8Array> =>
+  (await passOn(c, who, from, touch, c.state.passkeys)).signed;
 
-// Also for a chain that this very touch is to show the owner's.
-async function passOn(c: Chain, who: Holder, from: number, touch: Touch): Promise<Uint8Array> {
+async function passOn(
+  c: Chain,
+  who: Holder,
+  from: number,
+  touch: Touch,
+  only: readonly Passkey[],
+): Promise<Answer> {
   checkHolder(c.state, who);
-  const { lockId, rpId } = c.state;
-  const pass = await sign(lockId, rpId, encodePass(passFor(c.state, who, from)), touch);
-  await verifyPass(c.state, pass, from);
+  const pass = await ask(c.state, encodePass(passFor(c.state, who, from)), touch, only);
+  await verifyPass(c.state, pass.signed, from);
   return pass;
 }
 
@@ -104,20 +114,51 @@ export async function newChange(
   // Always by name: any other of this lock would be offered too, such as one that was removed or that
   // this Change adds, and no machine takes it.
   const statement = next.locked ? encodeChangeWithPass(next, passFor(next, who, from)) : encodeChange(next);
-  const signed = await ask(next.lockId, next.rpId, statement, touch, stay);
+  const { signed } = await ask(next, statement, touch, stay);
   await extend(c, [signed]);
   return signed;
 }
 
+// A browser signs a First or a Change only for a lock it has just made or knows for the owner's, and each
+// names its lock. So a lock whose history the passkey that signed this pass has signed too is the owner's.
+// By its key: a made-up lock can list the owner's passkey under another key, and put the right one in later.
+// By this page's origin: a page on another host of the same domain can have the passkey sign anything.
+async function hasSigned(c: Chain, pass: Uint8Array, origin: string): Promise<boolean> {
+  const { credentialId } = decodeSigned(pass);
+  const signer = c.state.passkeys.filter((p) => same(p.credentialId, credentialId));
+  for (const statement of [c.first, ...c.changes]) {
+    const signed = decodeSigned(statement);
+    if (!same(signed.credentialId, credentialId)) continue;
+    const proof = verifyAssertion(signer, c.state.rpId, [origin], signed);
+    if (
+      await proof.then(
+        () => true,
+        () => false,
+      )
+    )
+      return true;
+  }
+  return false;
+}
+
+export interface Newcomer extends Holder {
+  // This page's own.
+  origin: string;
+}
+
 // For a browser that knows no lock. The history says whose it is, and only the touch shows that this
 // is true, so the chain is handed out after it. A browser that holds a chain extends that one.
+// unsaid: the passkey neither said which lock it is of nor signed for this one before. Asked for any, it
+// has to say.
 export async function join(
   h: History,
-  who: Holder,
+  who: Newcomer,
   from: number,
   touch: Touch,
+  any = false,
 ): Promise<{ chain: OwnChain; pass: Uint8Array }> {
   const chain = await openChain(decodeFirst(decodeSigned(h.first).statement).lockId, h);
-  const pass = await passOn(chain, who, from, touch);
-  return { chain: chain as OwnChain, pass };
+  const { signed, said } = await passOn(chain, who, from, touch, any ? [] : chain.state.passkeys);
+  if (!said && !(await hasSigned(chain, signed, who.origin))) throw new LockError('unsaid');
+  return { chain: chain as OwnChain, pass: signed };
 }

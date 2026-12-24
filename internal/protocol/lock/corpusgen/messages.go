@@ -20,6 +20,7 @@ type messages struct {
 	MachineKey string        `json:"machine_key"`
 	Messages   []messageCase `json:"messages"`
 	Chains     []chainCase   `json:"chains"`
+	NamesWrap  namesWrap     `json:"names_wrap"`
 }
 
 type messageCase struct {
@@ -39,10 +40,11 @@ type chainCase struct {
 }
 
 type takeMessage struct {
-	Head    string   `json:"head"`
-	First   string   `json:"first,omitempty"`
-	Genesis string   `json:"genesis,omitempty"`
-	Changes []string `json:"changes"`
+	Head     string   `json:"head"`
+	First    string   `json:"first,omitempty"`
+	Genesis  string   `json:"genesis,omitempty"`
+	Changes  []string `json:"changes"`
+	NamesKey string   `json:"names_key,omitempty"`
 }
 
 type reportMessage struct {
@@ -58,6 +60,8 @@ type reportMessage struct {
 	Refused   string         `json:"refused,omitempty"`
 	Shares    []shareMessage `json:"shares,omitzero"`
 	SharesCut bool           `json:"shares_cut,omitempty"`
+	Reads     int            `json:"reads,omitempty"`
+	NamesKey  string         `json:"names_key,omitempty"`
 }
 
 type shareMessage struct {
@@ -165,5 +169,11 @@ func buildMessages() messages {
 		{ID: "reported-with-shares-cut", Parts: []string{"report-shares-cut"}, Shares: "cut"},
 		{ID: "reported-with-shares-unread", Parts: []string{"report-shares-unread"}, Shares: "unread"},
 	}
+	c.NamesWrap = wrapNames(at)
+	good("take-names-key", "lock_take", takeMessage{Head: three.head(), Changes: []string{}, NamesKey: b64(namesKey)})
+	named := good("report-names", "lock_report", report(func(r *reportMessage) { r.Reads, r.NamesKey = 2, c.NamesWrap.Wrapped }))
+	good("report-reads-names-and-has-none", "lock_report", reportMessage{State: "off", Key: lockKey, Shares: []shareMessage{}, Reads: 2})
+	bad("report-reads-the-first-version", "lock_report", named, `"reads":2`, `"reads":1`)
+	bad("report-names-key-bare", "lock_report", named, c.NamesWrap.Wrapped, b64(namesKey))
 	return c
 }

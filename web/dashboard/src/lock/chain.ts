@@ -76,6 +76,8 @@ export async function extend<C extends Chain>(c: C, changes: readonly Uint8Array
 
 export interface Edit {
   passkeys?: Trust['passkeys'];
+  // For a lock whose passkeys have no names yet.
+  namesKeyId?: Uint8Array;
   origins?: Trust['origins'];
   // Turns Lock off.
   off?: boolean;
@@ -88,6 +90,7 @@ export interface Edit {
 // The Change that makes this edit, to be shown and signed.
 export async function edited(s: State, e: Edit): Promise<Trust> {
   const passkeys = e.passkeys ?? s.passkeys;
+  const namesKeyId = s.namesKeyId ?? e.namesKeyId;
   const signOut = e.signOut || !keepsAll(s, passkeys);
   return {
     lockId: s.lockId,
@@ -99,6 +102,7 @@ export async function edited(s: State, e: Edit): Promise<Trust> {
     rpId: s.rpId,
     origins: e.origins ?? s.origins,
     passkeys,
+    ...(namesKeyId === undefined ? {} : { namesKeyId }),
   };
 }
 

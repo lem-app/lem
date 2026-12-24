@@ -33,7 +33,7 @@ const (
 // Only the versions this engine serves: it runs no operation that is not sealed but the control
 // plane's share.grant, which every version from 2 carries, and below 10 no sealed one can come.
 // 1 is listed because hello must hold it; the frozen hello also takes at most 8 entries.
-var supportedProto = []int{wire.Version, wire.VersionSealed, wire.VersionLock, wire.VersionNames}
+var supportedProto = []int{wire.Version, wire.VersionSealed, wire.VersionLock, wire.VersionNames, wire.VersionLockNames}
 
 // 4009 (superseded) backs off like a failure, or a clone and its original would take turns at
 // the minimum delay.
@@ -73,8 +73,9 @@ type ctrl struct {
 	snapMu sync.Mutex
 	// The names it went without.
 	unnamed int
-	// The epoch of the secret its names were sealed under.
-	named uint32
+	// What its names were sealed with. Not the secret's epoch: a machine that lost its secret makes another
+	// of the same one.
+	named *protocol.Names
 }
 
 func (c *ctrl) version() int {
@@ -485,12 +486,12 @@ func (c *ctrl) sendSnapshot() {
 	c.snapshot()
 }
 
-// sendNames has the names sealed under a secret on their way before anything sent after it. The control
+// sendNames has the names sealed under the secret now on their way before anything sent after it. The control
 // plane takes this machine's messages in turn, so whoever is given the secret then finds names it opens.
-func (c *ctrl) sendNames(epoch uint32) {
+func (c *ctrl) sendNames() {
 	c.snapMu.Lock()
 	defer c.snapMu.Unlock()
-	if c.version() >= wire.VersionNames && c.named != epoch {
+	if c.version() >= wire.VersionNames && c.named != c.a.names.current() {
 		c.snapshot()
 	}
 }
@@ -511,7 +512,7 @@ func (c *ctrl) snapshot() {
 	if c.version() >= wire.VersionSharing && c.version() < wire.VersionAppSharing {
 		snap.Grants, snap.AttachedBy = belowAppSharing(inv.Grants, inv.AttachedBy)
 	}
-	var named uint32
+	var named *protocol.Names
 	if c.version() >= wire.VersionNames {
 		named = c.a.names.seal(items)
 	}
