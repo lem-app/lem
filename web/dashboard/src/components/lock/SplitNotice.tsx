@@ -44,30 +44,39 @@ export function SplitNotice() {
 function SideRow({ side, others }: { side: Side; others: readonly Side[] }) {
   const { lock } = useLem();
   const active = new Set(useActive().map((m) => m.machine_id));
+  const listed = side.machines.filter((m) => active.has(m.id));
+  const gone = side.machines.filter((m) => !active.has(m.id));
   const shared = (p: Passkey) => others.some((o) => o.passkeys.some((q) => sameKey(p, q)));
   return (
-    <li className="flex min-w-0 flex-col gap-1">
+    <li className="flex min-w-0 flex-col gap-1 rounded-md border border-current/20 p-3">
       {side.id === null && <p className="text-xs">{SPLIT_TEXT.here}</p>}
-      <ul aria-label="Machines" className="flex flex-col gap-1">
-        {side.machines.map((m) => (
-          <li key={m.id} className="flex min-w-0 flex-wrap items-center gap-x-2">
-            <Text wrap value={m.name} className="font-medium" />
-            {!active.has(m.id) && (
-              <>
-                <span>{SPLIT_TEXT.gone}</span>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  aria-label={`Forget ${m.name}`}
-                  onClick={() => void lock.forget(m.id).catch(() => {})}
-                >
-                  Forget
-                </Button>
-              </>
-            )}
-          </li>
-        ))}
-      </ul>
+      {listed.length > 0 && (
+        <ul aria-label="Machines">
+          {listed.map((m) => (
+            <li key={m.id} className="inline after:content-[',_'] last:after:content-none">
+              <Text wrap value={m.name} className="font-medium" />
+            </li>
+          ))}
+        </ul>
+      )}
+      {gone.length > 0 && (
+        <ul aria-label={SPLIT_TEXT.gone} className="flex flex-col gap-1">
+          {gone.map((m) => (
+            <li key={m.id} className="flex min-w-0 flex-wrap items-center gap-x-2">
+              <Text wrap value={m.name} className="font-medium" />
+              <span>{SPLIT_TEXT.gone}</span>
+              <Button
+                size="xs"
+                variant="outline"
+                aria-label={`Forget ${m.name}`}
+                onClick={() => void lock.forget(m.id).catch(() => {})}
+              >
+                Forget
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
       <ul aria-label="Passkeys" className="list-disc pl-5">
         {side.passkeys.map((p, i) => (
           <li key={i}>
