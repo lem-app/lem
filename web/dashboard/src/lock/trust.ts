@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// How long a pass may last here, and which one may be used, by whether the person trusts this browser.
-// That one is short is also noted in this browser: for its other pages, and so that the next sign-in here
-// finds what this one could not clear.
+// How long a pass may last here, by whether the person trusts this browser. That one is short is also noted
+// in this browser: for its other pages, and so that the next sign-in here finds what this one could not clear.
 
-import { decodeSigned } from './passkey';
 import { MAX_LIFE } from './state';
-import { passIn, SHORT_LIFE } from './statements';
-import type { Me } from './store';
+import { SHORT_LIFE } from './statements';
 
 // session: this sign-in's own, which no other has.
 export type BrowserTrust = { session: string } & (
@@ -34,13 +31,6 @@ export const passEnd = (t: BrowserTrust, from: number): number =>
 
 export const boundTo = (term: Term, t: BrowserTrust): string | null =>
   term.until - term.from > SHORT_LIFE ? null : t.session;
-
-type Held = Pick<Me, 'pass' | 'session'>;
-
-export function mayUse(me: Held, t: BrowserTrust): boolean {
-  if (t.is === 'trusted') return me.session == null || me.session === t.session;
-  return me.session === t.session && passIn(decodeSigned(me.pass).statement).notAfter <= t.endsAt;
-}
 
 const SHORT = 'lem.lock-short.v1:';
 const LEFT = 'lem.lock-left.v1:';

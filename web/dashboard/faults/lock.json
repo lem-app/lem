@@ -754,8 +754,8 @@
     {
       "id": "pending-pass-of-another-key",
       "file": "lock/core.ts",
-      "find": "return same(browserKey, mine.browserKey) && mayUse(me, this.browser) ? me : null;",
-      "put": "return mayUse(me, this.browser) ? me : null;",
+      "find": "return same(browserKey, mine.browserKey) && mayUse(me, this.signIn) ? me : null;",
+      "put": "return mayUse(me, this.signIn) ? me : null;",
       "test": {
         "file": "lock/core.test.ts",
         "name": "two tabs > never keep the pass of one key beside the other key"
@@ -784,7 +784,7 @@
     {
       "id": "pass-not-read-back",
       "file": "lock/core.ts",
-      "find": "      this.me = await this.usable(await store.me(accountId));\n",
+      "find": "      await this.use(await store.me(accountId));\n",
       "put": "",
       "test": {
         "file": "lock/core.test.ts",
@@ -1313,9 +1313,9 @@
     },
     {
       "id": "pass-over-sign-out-read",
-      "file": "lock/core.ts",
-      "find": "if (me === null || me.outs !== this.outs) return null;",
-      "put": "if (me === null) return null;",
+      "file": "lock/pass.ts",
+      "find": "  if (me.outs !== outs) return false;\n",
+      "put": "",
       "test": {
         "file": "lock/core.test.ts",
         "name": "what this browser kept > is asked for a touch again after signing out, and a touch under way then leaves nothing"
@@ -2684,7 +2684,7 @@
     {
       "id": "start-by-a-pass-of-ended-trust",
       "file": "lock/core.ts",
-      "find": "    if (!mayUse(mine, this.browser)) return NOTHING;\n",
+      "find": "    if (!mayUse(mine, this.signIn)) return NOTHING;\n",
       "put": "",
       "test": {
         "file": "lock/trust.test.ts",
@@ -2693,9 +2693,9 @@
     },
     {
       "id": "pass-long-in-a-short-sign-in",
-      "file": "lock/trust.ts",
-      "find": "  return me.session === t.session && passIn(decodeSigned(me.pass).statement).notAfter <= t.endsAt;\n",
-      "put": "  return me.session == null || me.session === t.session;\n",
+      "file": "lock/pass.ts",
+      "find": "  return me.session === browser.session && passIn(decodeSigned(me.pass).statement).notAfter <= browser.endsAt;\n",
+      "put": "  return me.session == null || me.session === browser.session;\n",
       "test": {
         "file": "lock/trust.test.ts",
         "name": "an unlock of 30 days > is deleted by the next page, where the person stopped trusting the browser with none open"
@@ -2703,9 +2703,9 @@
     },
     {
       "id": "pass-of-no-sign-in-in-a-short-one",
-      "file": "lock/trust.ts",
-      "find": "return me.session === t.session && passIn",
-      "put": "return (me.session ?? t.session) === t.session && passIn",
+      "file": "lock/pass.ts",
+      "find": "return me.session === browser.session &&",
+      "put": "return (me.session ?? browser.session) === browser.session &&",
       "test": {
         "file": "lock/trust.test.ts",
         "name": "an unlock of 30 days > from before a pass named its sign-in opens nothing where they do not, though it ends before that does"
@@ -2713,8 +2713,8 @@
     },
     {
       "id": "pass-short-of-another-short-sign-in",
-      "file": "lock/trust.ts",
-      "find": "return me.session === t.session && passIn",
+      "file": "lock/pass.ts",
+      "find": "return me.session === browser.session && passIn",
       "put": "return passIn",
       "test": {
         "file": "lock/trust.test.ts",
@@ -2723,8 +2723,8 @@
     },
     {
       "id": "pass-past-the-sign-in",
-      "file": "lock/trust.ts",
-      "find": " && passIn(decodeSigned(me.pass).statement).notAfter <= t.endsAt;",
+      "file": "lock/pass.ts",
+      "find": " && passIn(decodeSigned(me.pass).statement).notAfter <= browser.endsAt;",
       "put": ";",
       "test": {
         "file": "lock/trust.test.ts",
@@ -2733,8 +2733,8 @@
     },
     {
       "id": "pass-short-in-a-later-trusted-sign-in",
-      "file": "lock/trust.ts",
-      "find": "return me.session == null || me.session === t.session;",
+      "file": "lock/pass.ts",
+      "find": "return me.session == null || me.session === browser.session;",
       "put": "return true;",
       "test": {
         "file": "lock/trust.test.ts",
@@ -2784,7 +2784,7 @@
     {
       "id": "pass-of-ended-trust-not-dropped",
       "file": "lock/core.ts",
-      "find": "    await this.d.store.dropMe(this.d.accountId, me).catch(() => {});\n",
+      "find": "    if (!may && kept?.outs === this.outs) await this.d.store.dropMe(this.d.accountId, kept).catch(() => {});\n",
       "put": "",
       "test": {
         "file": "lock/trust.test.ts",
@@ -2794,8 +2794,8 @@
     {
       "id": "pass-of-ended-trust-read",
       "file": "lock/core.ts",
-      "find": "    if (mayUse(me, this.browser)) return me;\n",
-      "put": "    if (me) return me;\n",
+      "find": "const may = kept !== null && mayUse(kept, this.signIn);",
+      "put": "const may = kept?.outs === this.outs;",
       "test": {
         "file": "lock/trust.test.ts",
         "name": "an unlock of 30 days > is deleted where they do not"
@@ -2804,7 +2804,7 @@
     {
       "id": "pass-of-ended-trust-live",
       "file": "lock/core.ts",
-      "find": "this.now() < until && mayUse(me, this.browser);",
+      "find": "this.now() < until && mayUse(me, this.signIn);",
       "put": "this.now() < until;",
       "test": {
         "file": "lock/trust.test.ts",
@@ -2814,7 +2814,7 @@
     {
       "id": "pass-kept-though-trust-ended",
       "file": "lock/core.ts",
-      "find": "if (chain === null || !mayUse(me, this.browser)) return;",
+      "find": "if (chain === null || !mayUse({ ...me, outs: this.outs }, this.signIn)) return;",
       "put": "if (chain === null) return;",
       "test": {
         "file": "lock/trust.test.ts",
@@ -2824,7 +2824,7 @@
     {
       "id": "pending-pass-though-trust-ended",
       "file": "lock/core.ts",
-      "find": "same(browserKey, mine.browserKey) && mayUse(me, this.browser) ? me",
+      "find": "same(browserKey, mine.browserKey) && mayUse(me, this.signIn) ? me",
       "put": "same(browserKey, mine.browserKey) ? me",
       "test": {
         "file": "lock/trust.test.ts",
@@ -2834,7 +2834,7 @@
     {
       "id": "settled-pass-though-trust-ended",
       "file": "lock/core.ts",
-      "find": "same(browserKey, mine.browserKey) && mayUse(me, this.browser) ? me",
+      "find": "same(browserKey, mine.browserKey) && mayUse(me, this.signIn) ? me",
       "put": "same(browserKey, mine.browserKey) ? me",
       "test": {
         "file": "lock/trust.test.ts",
@@ -2844,7 +2844,7 @@
     {
       "id": "key-of-a-pass-of-ended-trust",
       "file": "lock/core.ts",
-      "find": "if (this.me !== null && mayUse(this.me, this.browser)) return",
+      "find": "if (this.me !== null && mayUse(this.me, this.signIn)) return",
       "put": "if (this.me !== null) return",
       "test": {
         "file": "lock/trust.test.ts",
