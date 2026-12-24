@@ -477,14 +477,14 @@ describe('looking', () => {
     },
   );
 
-  it('known accident A8: a machine that is forgotten leaves the lock it showed, until a reload', async () => {
-    const { cp, all } = await locked('mch_1');
+  it('no lock is left of a machine that is forgotten, unless another showed it too', async () => {
+    const { cp, all } = await locked('mch_1', 'mch_2');
     const c = new Browser(cp);
     await hear(c.lock, all);
-    expect(c.lock.view.state).toBe('locked');
     await c.lock.forget('mch_1');
-    expect([...c.lock.view.machines.keys()]).toEqual([]);
     expect(c.lock.view).toMatchObject({ state: 'locked', kept: 'known' });
+    await c.lock.forget('mch_2');
+    expect(c.lock.view).toMatchObject({ state: 'off', kept: 'none' });
     expect(c.page().view).toMatchObject({ state: 'off', kept: 'none' });
   });
 });
