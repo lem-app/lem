@@ -81,11 +81,29 @@ export async function apply(s: State, change: Uint8Array): Promise<State> {
   // What was given out under a passkey must not outlast it, nor come back with it.
   if (same(c.epoch, s.epoch) && !keepsAll(s, c.passkeys)) throw new LockError('epoch');
   if (c.rpId !== s.rpId) throw new LockError('rp-id-changed');
+  checkNames(s, c);
   if (!roomFor(s, c)) throw new LockError('chain-full');
   const next = await state(c);
   // Its times are left out: a change is still wanted once the pass signed with it is over.
   if (both) await passOf(next, signed);
   return next;
+}
+
+// A lock never goes back to statements without names, under another names key no passkey keeps the
+// sealed name it had, and what a person tells a passkey by besides its name does not change with it.
+function checkNames(s: Trust, next: Trust) {
+  if (!next.namesKeyId) {
+    if (s.namesKeyId) throw new LockError('kind');
+    return;
+  }
+  const another = !same(next.namesKeyId, s.namesKeyId ?? NONE);
+  for (const p of s.passkeys) {
+    const q = next.passkeys.find((x) => sameKey(p, x));
+    if (q === undefined) continue;
+    if (!sameFacts(p, q)) throw new LockError('labels');
+    if (another && q.sealedName?.length && same(q.sealedName, p.sealedName ?? NONE))
+      throw new LockError('names-key');
+  }
 }
 
 const FULL = 1 + 1024;
@@ -96,6 +114,7 @@ function roomFor(s: Trust, next: Trust): boolean {
   if (next.seq <= FULL) return true;
   if (next.seq === LAST) return !next.locked;
   if (next.locked && same(next.epoch, s.epoch)) return false;
+  if (!same(next.namesKeyId ?? NONE, s.namesKeyId ?? NONE)) return false;
   if (next.origins.length !== s.origins.length || next.origins.some((o, i) => o !== s.origins[i]))
     return false;
   return next.passkeys.every((p) => s.passkeys.some((q) => samePasskey(p, q)));
@@ -108,8 +127,16 @@ export const keepsAll = (s: Pick<Trust, 'passkeys'>, next: readonly Passkey[]): 
 const sameKey = (p: Passkey, q: Passkey) =>
   same(p.credentialId, q.credentialId) && p.algorithm === q.algorithm && same(p.publicKey, q.publicKey);
 
+const sameFacts = (p: Passkey, q: Passkey) =>
+  p.addedAt === q.addedAt && same(p.aaguid, q.aaguid) && p.syncable === q.syncable;
+
+const NONE = new Uint8Array(0);
+
 const samePasskey = (p: Passkey, q: Passkey) =>
-  sameKey(p, q) && p.addedAt === q.addedAt && same(p.aaguid, q.aaguid) && p.syncable === q.syncable;
+  sameKey(p, q) &&
+  sameFacts(p, q) &&
+  (p.transports ?? 0) === (q.transports ?? 0) &&
+  same(p.sealedName ?? NONE, q.sealedName ?? NONE);
 
 export const MAX_LIFE = 30 * 24 * 60 * 60;
 const MAX_AHEAD = 2 * 60;

@@ -27,13 +27,19 @@ of the whole encoding, tag included.
 | Change with pass | `lem-lock-change-with-pass-v1` | `bytes` a Change, `bytes` a Pass                                                                                     |
 | State            | `lem-lock-state-v1`            | as a Change                                                                                                          |
 
+First, Change and State have a second version, `lem-lock-first-v2`, `lem-lock-change-v2` and
+`lem-lock-state-v2`, which also says [what the owner calls each passkey](#names). A Change of either
+version stands in a Change with pass.
+
 A passkey signs all but the State, which is what a machine keeps. The head of a state is the SHA-256
 of `lem-lock-head-v1`, a zero byte and the state's encoding. As each state holds the head of the one
 before, a head names its whole history.
 
 The trusted set is `text` RP ID; `u8` count and that many `text` origins; `u8` count and that many
 passkeys. A passkey is `bytes` credential ID, `i32` COSE algorithm, `bytes` public key, `u64` added
-at, 16 bytes AAGUID and `u8` can be synced (0 or 1).
+at, 16 bytes AAGUID and `u8` can be synced (0 or 1). In the second version each passkey goes on with
+`u8` transports and `bytes` sealed name, and after the whole set, in a First before the Pass, comes
+`hash` names key ID.
 
 - A lock ID is 32 bytes, not all zero, and new each time Lock is turned on.
   [The lock ID](#the-lock-id) says what it is the hash of.
@@ -55,6 +61,82 @@ the authenticator data (1 KiB), the client data JSON (4 KiB) and the signature (
 
 Added at, AAGUID and can be synced are labels, for the owner to tell passkeys apart. The browser
 reports them, nothing proves them, and nothing is decided on them.
+
+## Names
+
+The owner names each passkey. The names are in the signed history, so every browser shows the same ones
+and only a passkey of the lock can change them. They are sealed, because that history passes through
+the control plane, to each machine and to every tab the owner opens.
+
+One key seals the names of a lock: the names key, 32 random bytes, made by the browser that writes the
+lock's first statement of the second version. The state holds its ID, the SHA-256 of
+`lem-lock-names-key-id-v1`, a zero byte, the lock ID and the key.
+
+A sealed name is empty, for a passkey without one, or 92 bytes: a random nonce of 12, then AES-256-GCM
+under the names key of the name padded with zeros to 64 bytes, with its tag of 16. The associated data
+is `lem-lock-passkey-label-v1`, a zero byte, the lock ID, `bytes` credential ID, `i32` algorithm and
+`bytes` public key. So a sealed name opens beside its own passkey and no other. A Change that leaves a
+name alone copies its 92 bytes.
+
+A name is 1 to 64 bytes of UTF-8, with no control, direction or zero-width character and no `#`. It
+has at least one character that shows, no space at either end and no two together, in any of the
+characters that look like a space. The browser brings what is typed to Unicode form C first. **A
+machine takes a sealed name unread**, for it must judge a Change the same whether it holds the names
+key or not. Whoever opens one checks it then, and shows a name that breaks these rules as none.
+
+Transports say how a browser may reach the passkey, as the browser that made it was told: 1 `usb`,
+2 `nfc`, 4 `ble`, 8 `smart-card`, 16 `hybrid`, 32 `internal`, added up, and 0 for not known. The two
+high bits are zero, so a new kind of transport needs a third version of the statements. Like the other
+labels they are never decided on.
+
+### The names key
+
+Each machine of the lock keeps the key, and gives it only to a browser that unlocked:
+
+- A `lock.request` with `names` asks for it. The control plane passes that on to an engine that knows it,
+  and nothing hangs on it: left out, the browser shows no names and offers no rename.
+- The `lock_report` then has `reads`, the newest version of Lock's statements the engine reads, whatever
+  its lock is. While Lock is on it also has `names_key`, if the machine has the key: AES-256-GCM with a
+  random nonce of 12 before it, under HKDF-SHA-256 of the operation secret with no salt and the info
+  `lem-lock-names-wrap-v1`, a zero byte, `text` control plane origin, `text` machine ID, `u32` key version
+  and `u32` the secret's epoch, and with the lock ID as associated data. With Lock on the machine gives
+  that secret only for a pass.
+- A `lock_take` with `names_key`, 32 bytes, brings it. The machine keeps the key whose ID its state has,
+  whoever brings it, and says nothing of any other.
+- When Lock goes off, by a Change or by `lem lock off`, the machine removes the key in the same write. From
+  then on it gives its secret to whomever the control plane sends.
+
+A browser takes a key only if its ID is the state's, and keeps it until sign-out under a key that nothing can
+export. It keeps the key of a statement of its own before that statement leaves, since until a machine has it
+there is no other copy. It hands the key to a machine:
+
+- alone, after a report signed by that machine that it is on, at the head this browser holds. Never with
+  `lock.start`: that is sealed to a secret from before, which the control plane may have been given.
+- only if a person vouched for the machine in this browser: added it here, locked it from here or compared its
+  key; or if this browser gave the lock its first name, and the machine was in the person's list when they
+  pressed, held to its key under this lock. That holds for this names key alone: not for that of a browser
+  whose first name was taken instead. Any other machine is one that the control plane named, and could be its
+  own.
+
+The first statement of the second version goes only to a lock whose machines have each said that they read it,
+one that is away included. An engine from before names refuses it, stays behind, and lets nobody in until it
+is updated at the machine. Until all have said so the browser makes no rename, and an added passkey, a removal,
+a new epoch and turning Lock off are statements of the first version. A new lock has names from its First,
+and is started at no machine that does not say that it reads them.
+
+**The names can be lost for good**, and nothing else with them: where no machine and no browser has the key
+any more. That is so when the browser that gave the first name signs out before a machine was given the
+key, when the only machine that had it is gone, and when the control plane drops each hand-over until then.
+The passkeys go on as before without names, and none can be given one. The format allows a remedy, a Change
+with another names key ID, which no page offers yet.
+
+What the names are not hidden from: a browser that had the names key and was shut out can read later
+names, if it also comes by a later history. The history itself shows that a passkey has a name and
+when that changed, never how long it is.
+
+**[The first-key risk](#machines-a-browser-may-trust) is wider for names than for access.** A machine that the
+control plane plants before the lock has its first name, or before the person turns Lock on, gets no pass and
+no access to a real machine. But it does get the key to every passkey name of the lock, for the lock's life.
 
 ## The lock ID
 
@@ -139,6 +221,15 @@ A Change names the whole new state. It is taken when a passkey in the _current_ 
 - its previous head is the head of the current state, and
 - its sequence number is exactly one more.
 
+Once a state is of the second version, so is every Change after it, for one of the first would drop
+every name. A Change may have another names key ID, for names begun again once nobody has the key to the
+old ones: each passkey that stays then has no name, or a sealed name of other bytes than before. Whether
+a name opens under the new key no machine can tell, and one that does not is shown as none. A machine
+drops the old key in the same write. No page makes such a Change yet. A Change of the second version
+leaves added at, AAGUID and can be synced as they were for each passkey that stays, so that a person has
+something to hold a name against. It may follow a state of the first version, and that is how a lock made before there were
+names gets them: what it signed before stays as it is, byte for byte, and so do its heads.
+
 Its epoch is the one before, or a new one, which ends every pass there is. Epochs are random and not
 counted because the control plane can drop a Change. Two browsers may sign the others out from the
 same state, in the same way, and only one of the two Changes is taken. The other browser has a pass
@@ -150,7 +241,8 @@ like any other of that epoch, until the next new one.
 A Change that takes a passkey out of the set, or gives its credential ID another key, is refused
 unless it takes a new epoch. So nothing that was given out under the lock and epoch outlasts the
 removal, and nothing comes back when the same passkey is added again. The browser's library makes the
-new epoch for such a Change by itself. Labels and order may change in the same epoch.
+new epoch for such a Change by itself. Names, transports and order may change in the same epoch, and in
+the first version every label may.
 
 A new epoch, and so each removal, ends every pass but the one signed with it, and all that stands
 under a pass: every delegation and every live session. Every other browser needs
@@ -176,7 +268,7 @@ Turning Lock off is a Change, and the last one: nothing follows it. Turning Lock
 another lock, with a new lock ID and a new chain.
 
 At most 1,024 Changes follow a First. There is room for 256 more that only take away: they remove
-passkeys, take a new epoch or turn Lock off, and add or alter nothing. The last of those can only
+passkeys, take a new epoch or turn Lock off, and add or alter nothing, names and version included. The last of those can only
 turn Lock off. Each signed statement is at most 23,049 bytes, so a whole chain is below 30 MB.
 
 ## A browser's proofs
@@ -439,7 +531,8 @@ is cut from the shares, `shares_cut` says so, and the shares that let somebody i
 with `more` therefore says nothing of the shares; only in the last does a missing `shares` mean that the
 machine could not read them.
 
-Nothing in the report is secret from the control plane, which can ask with a permit and a key of its own.
+Nothing in the report is secret from the control plane, which can ask with a permit and a key of its own. The
+passkeys' names and the [names key](#the-names-key) are in it only as sealed.
 What the report is worth is that the control plane cannot make one.
 
 ### A machine that was off when Lock was turned on
@@ -508,7 +601,8 @@ where the owner who turns Lock on is usually not. It is shown there instead: the
 `lem lock status` say when Lock came on, by the machine's own clock, and with which passkey, and
 `lem lock off` turns it off with no network.
 
-A passkey's name there is a hash of `lem-lock-passkey-name-v1`, a zero byte, `bytes` the credential
+`lem lock status` gives each passkey's name, where the machine has the names key, and its code. The code is a
+hash of `lem-lock-passkey-name-v1`, a zero byte, `bytes` the credential
 ID, `u32` the algorithm and `bytes` the public key: the first 100 bits, in base32, as in a machine
 key's fingerprint. A lock ID and a head are shown by their own first 100 bits. The dashboard shows
 the same (`protocol/lock-names-v1.json`).
@@ -523,9 +617,12 @@ and keeps the chain, for the owner's other machines.
 
 | File             | Holds                                                                                               |
 | ---------------- | --------------------------------------------------------------------------------------------------- |
-| `lock.json`      | the lock ID, First, Changes, head and when it came on; every lock ID turned off; the least epoch of the secret; the lock a machine was added with; the shares in force |
+| `lock.json`      | the lock ID, First, Changes, head and when it came on; every lock ID turned off; the least epoch of the secret; the lock a machine was added with; the shares in force; the names key |
 | `lock.exists`    | nothing: it is there once `lock.json` was, so that a file gone missing admits nobody                |
 | `lock-used.json` | the key of each operation that ran, until 30 seconds past its end, and the latest end it has forgotten |
+
+`lock.json` is in format 2 from the first statement with names on, and in format 1 before. An engine from
+before names reads only the first, so a lock that has none can still go back to one.
 
 The two JSON files hold a SHA-256 of their content and are written whole, with `fsync`, before
 anything acts on them. The state is made anew from the passkeys' signatures at each start. The new

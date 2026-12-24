@@ -33,7 +33,7 @@ const (
 // Only the versions this engine serves: it runs no operation that is not sealed but the control
 // plane's share.grant, which every version from 2 carries, and below 10 no sealed one can come.
 // 1 is listed because hello must hold it; the frozen hello also takes at most 8 entries.
-var supportedProto = []int{wire.Version, wire.VersionSealed, wire.VersionLock, wire.VersionNames}
+var supportedProto = []int{wire.Version, wire.VersionSealed, wire.VersionLock, wire.VersionNames, wire.VersionLockNames}
 
 // 4009 (superseded) backs off like a failure, or a clone and its original would take turns at
 // the minimum delay.

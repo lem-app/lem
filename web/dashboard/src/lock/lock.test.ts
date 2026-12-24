@@ -52,7 +52,10 @@ interface Fields {
     added_at: number;
     aaguid: string;
     syncable: boolean;
+    transports?: number;
+    sealed_name?: string;
   }[];
+  names_key_id?: string;
   pass?: Fields;
 }
 
@@ -137,7 +140,10 @@ const trust = (f: Fields): Trust => ({
     addedAt: p.added_at,
     aaguid: bytes(p.aaguid),
     syncable: p.syncable,
+    ...(p.transports !== undefined ? { transports: p.transports } : {}),
+    ...(p.sealed_name !== undefined ? { sealedName: bytes(p.sealed_name) } : {}),
   })),
+  ...(f.names_key_id !== undefined ? { namesKeyId: bytes(f.names_key_id) } : {}),
 });
 
 function refusal(f: () => unknown): string {
@@ -186,6 +192,24 @@ describe('statements (protocol/lock-corpus-v1.json)', () => {
     if (!f?.pass) throw new Error('the corpus has no first state');
     expect(firstState(trust(f))).toEqual(trust(f));
   });
+
+  it('names the state a first one with names makes', () => {
+    const f = corpus.statements.find((c) => c.id === 'named-first')?.fields;
+    if (!f?.pass) throw new Error('the corpus has no first state with names');
+    expect(firstState(trust(f))).toEqual(trust(f));
+  });
+
+  // The names would be lost.
+  it.each([{ transports: 1 }, { sealedName: new Uint8Array(92) }])(
+    'refuses %o without a names key',
+    (extra) => {
+      const f = corpus.statements.find((c) => c.id === 'state')?.fields;
+      if (!f) throw new Error('the corpus has no state');
+      const t = trust(f);
+      const passkeys = t.passkeys.map((p) => ({ ...p, ...extra }));
+      expect(refusal(() => encodeState({ ...t, passkeys }))).toBe('names-key');
+    },
+  );
 
   it('refuses a label of another length', () => {
     const f = corpus.statements.find((c) => c.id === 'state')?.fields;
