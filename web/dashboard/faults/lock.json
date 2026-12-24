@@ -2120,6 +2120,16 @@
         "file": "lock/handover.test.ts",
         "name": "a chain that is handed over > goes on where the lock itself fills the first part, also to a machine that was added with it"
       }
+    },
+    {
+      "id": "start-though-freed",
+      "file": "lock/core.ts",
+      "find": "    if (chain === null || this.phase() !== 'held')\n      return this.d.offered",
+      "put": "    if (chain === null || (this.phase() !== 'held' && by === undefined))\n      return this.d.offered",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a machine that gets the lock late > is not started, nor shown a pass, once the lock was taken off by hand everywhere else on the way"
+      }
     }
   ]
 }

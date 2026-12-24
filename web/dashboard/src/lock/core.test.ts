@@ -1370,7 +1370,8 @@ describe('a Change', () => {
       return refused;
     };
     await b.lock.look(listed('mch_2'));
-    await vi.waitFor(() => expect(added.state).toBe('on'));
+    await quiet();
+    expect(added.state).toBe('on');
     expect(added.chain?.heads.at(-1)).toEqual(head);
     expect(answers[0]).toEqual([true, true, 'gap']);
     expect(answers.at(-1)).toEqual([false, false, undefined]);
@@ -3039,6 +3040,20 @@ describe('a machine that gets the lock late', () => {
     expect(await stop(b.lock.lockMachine('mch_2'))).toBe('refused');
     expect(m.state).toBe('off');
     expect(await stop(b.lock.lockMachine('mch_2'))).toBe('unlock');
+  }, 60_000);
+
+  it('is not started, nor shown a pass, once the lock was taken off by hand everywhere else on the way', async () => {
+    const { b, cp, m } = await late(8);
+    const shown = vi.spyOn(m, 'shown');
+    const said = meanwhile(m, async () => {
+      await must(cp.machines.get('mch_1')).unlock();
+      await b.lock.look(listed('mch_1'));
+      expect(b.lock.view.state).toBe('off');
+    });
+    expect(await stop(b.lock.lockMachine('mch_2'))).not.toBe('none');
+    expect(m.state).toBe('off');
+    expect(said).toEqual([]);
+    for (const r of shown.mock.results) expect(await r.value).toBeNull();
   }, 60_000);
 
   it('is not started on a lock that another took the place of on the way', async () => {
