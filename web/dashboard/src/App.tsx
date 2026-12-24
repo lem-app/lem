@@ -29,6 +29,7 @@ import { navigate } from '@/lib/router';
 import type { Lock } from '@/lock/keeper';
 import { knewAny } from '@/lock/store';
 import { ADD_PATH } from '@/lib/add-link';
+import { clock } from '@/lib/utils';
 import { forgetWorkspaces } from '@/runtime/persist';
 import { AccountStore, forgetAccounts } from '@/machine/names-store';
 import type { Names } from '@/machine/open-names';
@@ -60,15 +61,15 @@ import {
   type SessionProbe,
   type SignOutDeps,
 } from '@/session/signout';
-import { askOnReturn, forgetAsk, toAsk, trustOf } from '@/session/trust';
-import { forgetBrowser, markTrusted, markUntrusted, untrustedUser } from '@/session/untrusted';
+import { askOnReturn, forgetAsk, forgetNo, owesNo, sayNo, toAsk, trustOf } from '@/session/trust';
+import { forgetBrowser, markTrusted, markUntrusted, pendOrigins, untrustedUser } from '@/session/untrusted';
 
 // How a browser that is not trusted was signed out.
-type Left = { by: 'limit' } | { by: 'person'; provider: Provider | null };
+type Left = { by: 'limit'; at: number } | { by: 'person'; provider: Provider | null };
 
 type Boot =
   | { state: 'loading' }
-  | { state: 'asking'; api: Api; answered: () => void }
+  | { state: 'asking'; api: Api; session: MeResponse; answered: () => void }
   | { state: 'signed-out'; notice?: string; left?: Left }
   | { state: 'error'; message: string }
   | {
@@ -228,7 +229,7 @@ function LeftLines({ how, cleared }: { how: Left; cleared: boolean }) {
   if (how.by === 'limit')
     return (
       <p role="status" className="text-sm text-muted-foreground">
-        You were signed out after 12 hours.
+        You were signed out at {clock(how.at)}.
       </p>
     );
   const { provider } = how;
@@ -344,10 +345,13 @@ export function App({
     const forgetSharing = () => {
       forgetOnSignOut(tabStorage(), false);
       restartAnswered(tabStorage());
+      forgetNo(tabStorage());
     };
-    const pastEnd = () => {
+    const pastEnd = (): Left | undefined => {
       const trust = page.current?.trust;
-      return trust?.trusted === false && Date.now() >= trust.endsAt;
+      return trust?.trusted === false && Date.now() >= trust.endsAt
+        ? { by: 'limit', at: trust.endsAt }
+        : undefined;
     };
     channel.onmessage = (e: MessageEvent) => {
       if (e.data === 'trust') {
@@ -357,7 +361,7 @@ export function App({
       }
       // Another tab signed out: this tab's frames go first.
       if (e.data !== 'signout') return;
-      const left: Left | undefined = pastEnd() ? { by: 'limit' } : undefined;
+      const left = pastEnd();
       forgetSharing();
       page.current?.end();
       workspace.current?.closeAll();
@@ -400,7 +404,7 @@ export function App({
     };
     // The session this page goes by, once the question that follows a sign-in is out of the way.
     const signedIn = async (): Promise<MeResponse | null> => {
-      for (;;) {
+      for (let loaded = true; ; loaded = false) {
         let me = await api.me();
         if (me === null && untrustedUser(localStorage) !== null) {
           await new Promise((r) => setTimeout(r, COOKIE_MS));
@@ -409,17 +413,24 @@ export function App({
         if (me === null) return null;
         // The labels and every signature use this origin; the CP must agree.
         assertOwnOrigin(me, cfg.cpOrigin);
-        if (!toAsk(tabStorage(), me)) {
-          forgetAsk(tabStorage());
-          return me;
-        }
+        const session = me;
         const asked = api.forUser(
-          me.user.id,
+          session.user.id,
           () => {
             if (live) setBoot({ state: 'signed-out', notice: ANOTHER_USER });
           },
           () => true,
         );
+        if (loaded && owesNo(tabStorage(), session)) {
+          forgetAsk(tabStorage());
+          await sayNo(tabStorage(), session, () => asked.untrustBrowser());
+          channel.postMessage('trust');
+          continue;
+        }
+        if (!toAsk(tabStorage(), session)) {
+          forgetAsk(tabStorage());
+          return session;
+        }
         await new Promise<void>((resolve) => {
           answer = resolve;
           const answered = () => {
@@ -427,7 +438,7 @@ export function App({
             channel.postMessage('trust');
             resolve();
           };
-          if (live) setBoot({ state: 'asking', api: asked, answered });
+          if (live) setBoot({ state: 'asking', api: asked, session, answered });
         });
         answer = null;
       }
@@ -450,6 +461,7 @@ export function App({
       const session = await signedIn();
       if (session === null) {
         forgetAsk(tabStorage());
+        forgetNo(tabStorage());
         forgetEnded(localStorage);
         // An invitation's token or a machine's link stays only if this load brought it, on its
         // page: one kept from before may be someone else's.
@@ -470,7 +482,10 @@ export function App({
         await clearRecorded(deps(channel), (o) => o.user_id !== session.user.id);
       }
       const before = untrustedUser(localStorage);
-      if (before !== null && before !== session.user.id) forgetBrowser(localStorage);
+      if (before !== null && before !== session.user.id) {
+        pendOrigins(localStorage);
+        forgetBrowser(localStorage);
+      }
       forgetWorkspaces(localStorage, session.user.id);
       // Unmounted meanwhile: no workspace (nor its sync) outlives this run.
       if (!live) return;
@@ -536,11 +551,10 @@ export function App({
         ? page.current?.trust.trusted === false
           ? { by: 'person', provider: provider.current }
           : undefined
-        : pastEnd()
-          ? { by: 'limit' }
-          : undefined;
+        : pastEnd();
       forgetOnSignOut(tabStorage(), then === INVITATION_PATH);
       restartAnswered(tabStorage());
+      forgetNo(tabStorage());
       void signOut(deps(channel), sessionId.current)
         .catch((): LogoutOutcome => ({ kind: 'pending', status: null }))
         .then((o) => {
@@ -614,7 +628,8 @@ export function App({
       </Splash>
     );
   const retryLogout = () => sendPendingLogout({ storage: localStorage, logout: sendLogout, session: probe });
-  if (boot.state === 'asking') return <TrustQuestion api={boot.api} answered={boot.answered} />;
+  if (boot.state === 'asking')
+    return <TrustQuestion api={boot.api} session={boot.session} answered={boot.answered} />;
   if (boot.state === 'signed-out')
     return (
       <SignedOut

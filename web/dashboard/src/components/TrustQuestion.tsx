@@ -4,39 +4,48 @@
 import { CircleNotchIcon } from '@phosphor-icons/react';
 import { useId, useState } from 'react';
 import { ProblemError, stepUpUrl, type Api } from '@/api/client';
+import type { MeResponse } from '@/api/types';
 import { LemLogo } from '@/components/brand';
 import { Button } from '@/components/ui/button';
 import { Alert, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Viewport } from '@/components/Viewport';
 import { signInReturn } from '@/lib/own-tab';
-import { leavePage } from '@/lib/sharing';
-import { sayNo } from '@/session/trust';
+import { leavePage, tabStorage } from '@/lib/sharing';
+import { sayNo, trustOf } from '@/session/trust';
 
 // Neither button is focused in advance: a key still held from the sign-in must not answer.
 export function TrustQuestion({
   api,
+  session,
   answered,
 }: {
-  api: Pick<Api, 'trustBrowser' | 'untrustBrowser'>;
+  api: Pick<Api, 'me' | 'trustBrowser' | 'untrustBrowser'>;
+  session: Pick<MeResponse, 'session_id'>;
   answered: () => void;
 }) {
   const title = useId();
   const [busy, setBusy] = useState<'trust' | 'no' | null>(null);
   const [failed, setFailed] = useState<'again' | 'late' | null>(null);
 
-  const trust = () => {
+  const trust = async () => {
     setBusy('trust');
     setFailed(null);
-    api.trustBrowser().then(answered, (e: unknown) => {
-      const code = e instanceof ProblemError ? e.problem.code : null;
-      if (code === 'unauthenticated') return answered();
-      setBusy(null);
-      setFailed(code === 'reauth_required' ? 'late' : 'again');
-    });
+    try {
+      await api.trustBrowser();
+    } catch (e) {
+      // The browser may be trusted all the same: only the answer was lost.
+      const me = await api.me().catch(() => undefined);
+      if (me === undefined || (me !== null && !trustOf(me).trusted)) {
+        setBusy(null);
+        setFailed(e instanceof ProblemError && e.problem.code === 'reauth_required' ? 'late' : 'again');
+        return;
+      }
+    }
+    answered();
   };
   const notNow = () => {
     setBusy('no');
-    void sayNo(() => api.untrustBrowser()).then(answered);
+    void sayNo(tabStorage(), session, () => api.untrustBrowser()).then(answered);
   };
 
   return (
@@ -68,7 +77,12 @@ export function TrustQuestion({
                   Sign in again
                 </Button>
               ) : (
-                <Button size="lg" disabled={busy !== null} aria-busy={busy === 'trust'} onClick={trust}>
+                <Button
+                  size="lg"
+                  disabled={busy !== null}
+                  aria-busy={busy === 'trust'}
+                  onClick={() => void trust()}
+                >
                   {busy === 'trust' && <CircleNotchIcon className="animate-spin" aria-hidden="true" />}
                   Trust
                 </Button>

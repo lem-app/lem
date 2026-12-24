@@ -8,10 +8,8 @@ import { useLem, useTrust } from '@/app-context';
 import { Button } from '@/components/ui/button';
 import { Alert } from '@/components/ui/card';
 import { tabStorage } from '@/lib/sharing';
-import { cn } from '@/lib/utils';
+import { clock, cn } from '@/lib/utils';
 import { askOnReturn } from '@/session/trust';
-
-const clock = (at: number) => new Date(at).toLocaleTimeString(undefined, { timeStyle: 'short' });
 
 // Trusting goes through the provider and comes back to the question: the press alone trusts nothing.
 export function BrowserTrust() {
@@ -79,7 +77,7 @@ export function EndingSoon() {
   return (
     <Alert icon={null} className="mb-4 py-2" data-testid="ending-soon">
       <div className="flex items-center gap-3">
-        <p className="min-w-0 flex-1 text-balance">You&apos;ll be signed out here at {clock(endsAt)}.</p>
+        <p className="min-w-0 flex-1">Signs out at {clock(endsAt)}</p>
         <Button size="xs" className="shrink-0" onClick={signInAgain}>
           Sign in again
         </Button>

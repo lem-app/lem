@@ -112,6 +112,6 @@ test('the last ten minutes, and the end', async ({ page }) => {
   await signIn(page);
   await expect(page.getByTestId('ending-soon')).toBeVisible();
   await shots(page, 'ending');
-  await expect(page.getByText('You were signed out after 12 hours.')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(/^You were signed out at /)).toBeVisible({ timeout: 60_000 });
   await shots(page, 'ended');
 });

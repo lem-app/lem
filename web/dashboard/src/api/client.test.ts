@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { HttpApi, ProblemError, USER_HEADER, signInUrl, stepUpUrl, type Api, type Fetch } from './client';
 import type { WorkspaceState } from './types';
 import { reportTokenField, SCHEMA, WireError } from './wire';
@@ -412,5 +412,15 @@ describe('HttpApi: the cookie changed as another tab trusted this browser', () =
     const { f, seen } = answers([401, problem(401, 'reauth_required')]);
     await expect(short(f).trustBrowser()).rejects.toMatchObject({ problem: { code: 'reauth_required' } });
     expect(seen).toHaveLength(1);
+  });
+});
+
+describe('HttpApi: Not now', () => {
+  it('outlives the page that sends it', async () => {
+    const f = vi.fn<Fetch>(async () => new Response(null, { status: 204 }));
+    await bound(f).untrustBrowser();
+    expect(f.mock.calls.map(([url, init]) => [url, init?.keepalive])).toEqual([
+      ['/v1/session/untrust', true],
+    ]);
   });
 });

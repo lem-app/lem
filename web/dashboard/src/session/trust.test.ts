@@ -3,7 +3,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError } from '@/api/client';
-import { askOnReturn, forgetAsk, sayNo, toAsk, trustOf } from './trust';
+import type { ProblemCode } from '@/api/types';
+import { askOnReturn, forgetAsk, forgetNo, owesNo, sayNo, toAsk, trustOf } from './trust';
 
 const SHORT = { short_session: { ends_at: 1_800_000_000_000 } };
 
@@ -48,25 +49,51 @@ describe('whether to ask', () => {
 });
 
 describe('Not now', () => {
+  const HERE = { session_id: 'sd_a' };
+  const refused = (status: number, code: ProblemCode) =>
+    new ProblemError({ type: 'about:blank', title: code, status, code });
   beforeEach(() => void vi.useFakeTimers());
   afterEach(() => void vi.useRealTimers());
 
-  it('one that does not get through holds nobody up, and is sent until it is heard', async () => {
+  it.each([
+    ['is lost', new TypeError('offline')],
+    ['is refused for the moment', refused(429, 'rate_limited')],
+    ['meets a control plane that fails', refused(503, 'unavailable')],
+  ])('one that %s holds nobody up, and is sent until it is heard', async (_, why) => {
     let calls = 0;
-    await sayNo(async () => {
-      if (++calls < 3) throw new TypeError('offline');
+    await sayNo(sessionStorage, HERE, async () => {
+      if (++calls < 6) throw why;
     });
     expect(calls).toBe(1);
-    await vi.advanceTimersByTimeAsync(10 * 60_000);
-    expect(calls).toBe(3);
+    expect(owesNo(sessionStorage, HERE)).toBe(true);
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    expect(calls).toBe(6);
+    expect(owesNo(sessionStorage, HERE)).toBe(false);
   });
 
-  it('a refusal is an answer: nothing is sent again', async () => {
-    const untrust = vi.fn(async () => {
-      throw new ProblemError({ type: 'about:blank', title: 'no', status: 401, code: 'unauthenticated' });
-    });
-    await sayNo(untrust);
-    await vi.advanceTimersByTimeAsync(10 * 60_000);
+  it('is sent for as long as a yes would be taken, where the tab can keep nothing too', async () => {
+    const untrust = vi.fn(() => Promise.reject(new TypeError('offline')));
+    await sayNo(null, HERE, untrust);
+    await vi.advanceTimersByTimeAsync(9 * 60_000);
+    const sent = untrust.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(untrust.mock.calls.length).toBeGreaterThan(sent);
+  });
+
+  it('signed out is an answer: nothing is sent again, now or as the tab loads', async () => {
+    const untrust = vi.fn(() => Promise.reject(refused(401, 'unauthenticated')));
+    await sayNo(sessionStorage, HERE, untrust);
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    expect(untrust).toHaveBeenCalledTimes(1);
+    expect(owesNo(sessionStorage, HERE)).toBe(false);
+  });
+
+  it('is never sent to a later sign-in', async () => {
+    const untrust = vi.fn(() => Promise.reject(new TypeError('offline')));
+    await sayNo(sessionStorage, HERE, untrust);
+    expect(owesNo(sessionStorage, { session_id: 'sd_b' })).toBe(false);
+    forgetNo(sessionStorage);
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
     expect(untrust).toHaveBeenCalledTimes(1);
   });
 });

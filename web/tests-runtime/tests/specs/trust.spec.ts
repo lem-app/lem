@@ -23,6 +23,7 @@ async function signInByHand(page: Page, path = '/'): Promise<void> {
 }
 
 const inside = (page: Page) => expect(accountMenu(page)).toBeVisible();
+const trustByHand = (page: Page) => page.request.post(`${D}/v1/session/trust`, { headers: { Origin: D } });
 const isShort = async (page: Page) => 'short_session' in ((await (await page.request.get(`${D}/v1/me`)).json()) as object);
 
 test('the question comes before a deep link, by keyboard, and Trust goes on to it', async ({ page, context }) => {
@@ -59,8 +60,7 @@ test('Not now is the last word until the person signs in again', async ({ page, 
   await page.reload();
   await inside(page);
   await expect(card(page)).toHaveCount(0);
-  const refused = await page.request.post(`${D}/v1/session/trust`, { headers: { Origin: D } });
-  expect(refused.status()).toBe(401);
+  expect((await trustByHand(page)).status()).toBe(401);
   // Even where this tab is made to believe that it is to ask.
   await page.evaluate(() => sessionStorage.setItem('lem.trust-ask.v1', '1'));
   await page.reload();
@@ -71,6 +71,22 @@ test('Not now is the last word until the person signs in again', async ({ page, 
   await page.getByRole('link', { name: 'Trust this browser' }).click();
   await answer(page, 'Trust').click();
   await expect(page.getByText('You trust this browser.')).toBeVisible();
+});
+
+test('Not now that did not get through is the last word once the page loads again', async ({ page, context }) => {
+  await shortFor(context);
+  await signInByHand(page);
+  await page.route('**/v1/session/untrust', (r) => r.abort());
+  await answer(page, 'Not now').click();
+  await inside(page);
+  // The page's own timers end with it: from here only the next load can send it.
+  await page.goto('about:blank');
+  await page.unroute('**/v1/session/untrust');
+  await page.goto(D);
+  await inside(page);
+  await expect(card(page)).toHaveCount(0);
+  expect((await trustByHand(page)).status(), 'Trust was taken after Not now').toBe(401);
+  expect(await isShort(page)).toBe(true);
 });
 
 test('a sign-in to confirm something else does not ask', async ({ page, context }) => {
@@ -93,6 +109,25 @@ for (const width of [320, 390]) {
     expect(no.y).toBe(yes.y);
     expect(Math.min(yes.height, no.height)).toBeGreaterThanOrEqual(36);
     expect(no.x + no.width).toBeLessThanOrEqual(width);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  });
+}
+
+for (const width of [320, 390]) {
+  test(`at ${width} px the bar of the last ten minutes is one line, with its button beside it`, async ({ page, context }) => {
+    await page.setViewportSize({ width, height: 640 });
+    await shortFor(context, 5 * 60_000);
+    await signIn(page);
+    const bar = page.getByTestId('ending-soon');
+    const line = bar.locator('p');
+    await expect(line).toBeVisible();
+    // The longest time there is to show.
+    await line.evaluate((e) => (e.textContent = (e.textContent ?? '').replace(/ at .*[^.]/, ' at 12:58 PM')));
+    const lines = await line.evaluate((e) => e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight));
+    expect(Math.round(lines)).toBe(1);
+    const [text, button] = await Promise.all([line.boundingBox(), bar.getByRole('button', { name: 'Sign in again' }).boundingBox()]);
+    if (text === null || button === null) throw new Error('no bar');
+    expect(button.x).toBeGreaterThanOrEqual(text.x + text.width);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   });
 }
@@ -143,16 +178,9 @@ test('Sign out leaves nothing of the account that Lem can clear', async ({ page,
 test('the server ends the session under an open terminal: the signed-out page, and nothing is asked after', async ({ page, context }) => {
   await shortFor(context, 20_000);
   await signIn(page);
-  const bar = page.getByTestId('ending-soon');
-  await expect(bar).toBeVisible();
-  const size = page.viewportSize();
-  await page.setViewportSize({ width: 320, height: 640 });
-  const [line, button] = await Promise.all([bar.getByText(/^You'll be signed out here at/).boundingBox(), bar.getByRole('button', { name: 'Sign in again' }).boundingBox()]);
-  if (line === null || button === null || size === null) throw new Error('no bar');
-  expect(button.x, 'the bar is not one row on a phone').toBeGreaterThanOrEqual(line.x + line.width);
-  await page.setViewportSize(size);
+  await expect(page.getByTestId('ending-soon')).toBeVisible();
   await open(page, RES.termA);
-  await expect(page.getByText('You were signed out after 12 hours.')).toBeVisible({ timeout: 40_000 });
+  await expect(page.getByText(/^You were signed out at .*\d.*\.$/)).toBeVisible({ timeout: 40_000 });
   await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible();
   expect(page.frames().filter((f) => f.url().includes('.u.lem.test')), 'a terminal stayed').toEqual([]);
   const before = (await cpState()).requests.length;

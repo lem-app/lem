@@ -6,8 +6,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { DashboardConfig, Provider } from './lib/config';
 import { notifyKey } from './runtime/notify';
+import {
+  Pusher,
+  forgetPush,
+  pushEnv,
+  type PushDeps,
+  type PushKey,
+  type PushSubscriptionLike,
+} from './runtime/push';
+import { recordOrigin, pendingClears } from './session/origins';
 import { SESSION_CHANNEL } from './session/signout';
-import { askOnReturn, toAsk } from './session/trust';
+import { askOnReturn, owesNo, toAsk } from './session/trust';
+import { markUntrusted } from './session/untrusted';
 import { FakeIdb } from './test-idb';
 
 const GOOGLE: Provider = { slug: 'google', name: 'Google', mark: 'google' };
@@ -23,6 +33,8 @@ const CFG: DashboardConfig = {
   staging: false,
 };
 const USER = 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U1';
+const OTHER = 'u_01JDX5Q0Z8K3M4N5P6R7S8T9ZZ';
+const SESSION = `sd_${'A'.repeat(20)}`;
 const HOUR = 60 * 60_000;
 
 const json = (v: object, status = 200) =>
@@ -63,7 +75,7 @@ function server({ short = true, open = true, endsIn = 12 * HOUR } = {}) {
             tenant: { id: 't_01JDX5Q0Z8K3M4N5P6R7S8T9U1', name: 'Ada' },
             step_up_fresh: true,
             cp_origin: CFG.cpOrigin,
-            session_id: `sd_${'A'.repeat(20)}`,
+            session_id: SESSION,
             ...(s.short ? { short_session: { ends_at: s.endsAt } } : {}),
             ...(s.short && s.open ? { can_trust: true } : {}),
           });
@@ -86,6 +98,18 @@ function server({ short = true, open = true, endsIn = 12 * HOUR } = {}) {
     }),
   );
   return s;
+}
+
+// The next request to a path has its answer replaced, or lost. `heard`: the control plane acts on it.
+function spoil(path: string, answer: Response | null, heard = false) {
+  const was = globalThis.fetch;
+  vi.stubGlobal('fetch', async (i: RequestInfo | URL, init?: RequestInit) => {
+    if (!String(i).endsWith(path)) return was(i, init);
+    vi.stubGlobal('fetch', was);
+    if (heard) await was(i, init);
+    if (answer === null) throw new TypeError('offline');
+    return answer;
+  });
 }
 
 const question = () => screen.findByRole('heading', { name: 'Trust this browser?' });
@@ -165,6 +189,79 @@ describe('Trust this browser?', () => {
     expect(s.open).toBe(true);
     vi.stubGlobal('fetch', was);
     await waitFor(() => expect(s.open).toBe(false), { timeout: 3000 });
+  });
+
+  it.each([429, 500, 503])('Not now answered with %s was not heard, and is sent again', async (status) => {
+    const s = server();
+    askOnReturn(sessionStorage);
+    render(<App cfg={CFG} />);
+    await question();
+    spoil('/v1/session/untrust', problem(status, 'unavailable'));
+    press('Not now');
+    await inside();
+    expect(s.open).toBe(true);
+    await waitFor(() => expect(s.open).toBe(false), { timeout: 3000 });
+  });
+
+  it('Not now that was not heard is sent as the page loads again, before anything is shown', async () => {
+    const s = server();
+    askOnReturn(sessionStorage);
+    render(<App cfg={CFG} />);
+    await question();
+    spoil('/v1/session/untrust', null);
+    press('Not now');
+    await inside();
+    expect(s.open).toBe(true);
+    cleanup();
+    // Gone to sign in for a new question, and back without having done so.
+    askOnReturn(sessionStorage);
+    render(<App cfg={CFG} />);
+    await inside();
+    expect(s.open).toBe(false);
+    expect(asked()).toBe(false);
+  });
+
+  it('Not now is not asked again while it is still to be heard, whatever the tab was to ask', async () => {
+    const s = server();
+    askOnReturn(sessionStorage);
+    render(<App cfg={CFG} />);
+    await question();
+    spoil('/v1/session/untrust', null);
+    press('Not now');
+    await inside();
+    cleanup();
+    askOnReturn(sessionStorage);
+    spoil('/v1/session/untrust', null);
+    render(<App cfg={CFG} />);
+    await inside();
+    expect(s.open).toBe(true);
+    expect(asked()).toBe(false);
+  });
+
+  it('Not now still to be heard is dropped with the sign-in it was for', async () => {
+    const s = server();
+    askOnReturn(sessionStorage);
+    render(<App cfg={CFG} />);
+    await question();
+    spoil('/v1/session/untrust', null);
+    press('Not now');
+    fireEvent.click(await inside());
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Sign out' }));
+    expect(s.open).toBe(true);
+    expect(owesNo(sessionStorage, { session_id: SESSION })).toBe(false);
+    await screen.findByRole('link', { name: 'Sign in with Google' }, { timeout: 5000 });
+    expect(s.seen).not.toContain('/v1/session/untrust');
+  });
+
+  it('a Trust whose answer was lost: the browser is trusted, and the page goes on', async () => {
+    const s = server();
+    askOnReturn(sessionStorage);
+    render(<App cfg={CFG} />);
+    await question();
+    spoil('/v1/session/trust', null, true);
+    press('Trust');
+    await inside();
+    expect(s.short).toBe(false);
   });
 
   it('is not shown where the browser is trusted, nor in a tab that did not sign in', async () => {
@@ -287,9 +384,10 @@ describe('a browser that is not trusted', () => {
     const s = server({ open: false, endsIn: 1500 });
     render(<App cfg={CFG} />);
     await inside();
-    await screen.findByText(/^You'll be signed out here at /);
+    const at = new Date(s.endsAt).toLocaleTimeString(undefined, { timeStyle: 'short' });
+    await screen.findByText(`Signs out at ${at}`);
     s.out = true;
-    await screen.findByText('You were signed out after 12 hours.', {}, { timeout: 5000 });
+    await screen.findByText(`You were signed out at ${at}.`, {}, { timeout: 5000 });
     expect(location.pathname).toBe('/apps');
     const calls = s.seen.length;
     await new Promise((r) => setTimeout(r, 1500));
@@ -308,5 +406,99 @@ describe('a browser that is not trusted', () => {
     other.postMessage('trust');
     await screen.findByText(/^You're signed in here until /);
     other.close();
+  });
+});
+
+describe('what another user left in a browser they did not trust', () => {
+  it('goes, but for the list of apps still to be cleared', async () => {
+    markUntrusted(localStorage, OTHER);
+    localStorage.setItem('lem.look.v1', '{}');
+    const app = { user_id: OTHER, core: 'a'.repeat(20) };
+    recordOrigin(localStorage, app);
+    server({ short: false });
+    render(<App cfg={CFG} />);
+    // No frame loads here, so clearing the app fails as it does where it takes too long.
+    await screen.findAllByRole('button', { name: /^Account menu/ }, { timeout: 9000 });
+    expect(localStorage.getItem('lem.look.v1')).toBeNull();
+    expect(pendingClears(localStorage)).toEqual([app]);
+  }, 15_000);
+});
+
+describe('push notifications an earlier sign-in turned on', () => {
+  const deps = pushEnv.deps;
+  afterEach(() => {
+    forgetPush();
+    pushEnv.deps = deps;
+  });
+
+  async function subscribed() {
+    forgetPush();
+    let sub: PushSubscriptionLike | null = null;
+    let key: PushKey | null = null;
+    const given: string[] = [];
+    const ended: string[] = [];
+    const d: PushDeps = {
+      manager: {
+        getSubscription: async () => sub,
+        subscribe: async (o) => {
+          sub = {
+            endpoint: 'https://web.push.apple.com/1',
+            options: { applicationServerKey: o.applicationServerKey.slice().buffer },
+            getKey: (name) => new Uint8Array(name === 'auth' ? 16 : 65).fill(4).buffer,
+            unsubscribe: async () => {
+              sub = null;
+              return true;
+            },
+          };
+          return sub;
+        },
+      },
+      notification: { permission: 'granted', requestPermission: async () => 'granted' },
+      subtle: crypto.subtle,
+      store: {
+        get: async () => key,
+        put: async (k) => void (key = k),
+        clear: async () => void (key = null),
+      },
+      standalone: undefined,
+      give: (p) => void given.push(p.endpoint),
+      end: (e) => void ended.push(e),
+      nudge: () => {},
+      onNudge: () => {},
+    };
+    expect(await new Pusher(USER, d).turnOn()).toBe('on');
+    given.length = 0;
+    pushEnv.deps = () => d;
+    return { given, ended, kept: () => sub !== null || key !== null };
+  }
+
+  it('are handed to the terminals where the browser is trusted', async () => {
+    const push = await subscribed();
+    server({ short: false });
+    render(<App cfg={CFG} />);
+    await inside();
+    await waitFor(() => expect(push.given).toEqual(['https://web.push.apple.com/1']));
+    expect(push.kept()).toBe(true);
+  });
+
+  it('are ended, and handed to nobody, where it is not', async () => {
+    const push = await subscribed();
+    server({ open: false });
+    render(<App cfg={CFG} />);
+    await inside();
+    await waitFor(() => expect(push.kept()).toBe(false));
+    expect(push.given).toEqual([]);
+  });
+
+  it('are ended, and the machines told, as the person stops trusting it', async () => {
+    const push = await subscribed();
+    server({ short: false });
+    history.replaceState(null, '', '/settings');
+    render(<App cfg={CFG} />);
+    await waitFor(() => expect(push.given).toHaveLength(1));
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop trusting' }));
+    await screen.findByText(/^You're signed in here until /);
+    await waitFor(() => expect(push.kept()).toBe(false));
+    expect(push.ended).toEqual(['https://web.push.apple.com/1']);
   });
 });

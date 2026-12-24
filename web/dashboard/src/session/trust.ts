@@ -45,20 +45,57 @@ export function toAsk(
   }
 }
 
-const NO_RETRIES_MS = [1_000, 4_000, 15_000, 60_000];
+const OWED_KEY = 'lem.trust-no.v1';
+
+// This tab said Not now to this session, and the control plane has not been heard to take it.
+export function owesNo(tab: Storage | null, session: Pick<MeResponse, 'session_id'>): boolean {
+  try {
+    return session.session_id !== undefined && tab?.getItem(OWED_KEY) === session.session_id;
+  } catch {
+    return false;
+  }
+}
+
+export function forgetNo(tab: Storage | null): void {
+  try {
+    tab?.removeItem(OWED_KEY);
+  } catch {
+    // Nothing kept.
+  }
+}
+
+const MINUTE = 60_000;
+// Past the ten minutes in which a yes is taken.
+const NO_RETRIES_MS = [1_000, 4_000, 15_000, ...Array.from({ length: 10 }, () => MINUTE)];
 
 // Not now. The server hears it at once if it can: until then it would still take a yes. One that does
-// not get through holds nobody up, and is sent again for as long as the page is there.
-export async function sayNo(untrust: () => Promise<void>): Promise<void> {
-  const send = (): Promise<boolean> =>
-    untrust().then(
-      () => true,
-      (e: unknown) => e instanceof ProblemError,
-    );
+// not get through holds nobody up: it is sent again while the page is there, and as the tab loads again.
+export async function sayNo(
+  tab: Storage | null,
+  session: Pick<MeResponse, 'session_id'>,
+  untrust: () => Promise<void>,
+): Promise<void> {
+  try {
+    tab?.setItem(OWED_KEY, session.session_id ?? '');
+  } catch {
+    // Sent again by this page alone.
+  }
+  const kept = owesNo(tab, session);
+  const send = async (): Promise<boolean> => {
+    try {
+      await untrust();
+    } catch (e) {
+      if (!(e instanceof ProblemError && e.problem.status === 401)) return false;
+    }
+    forgetNo(tab);
+    return true;
+  };
   if (await send()) return;
   void (async () => {
     for (const ms of NO_RETRIES_MS) {
       await new Promise((r) => setTimeout(r, ms));
+      // Signed out meanwhile: the cookie may be a newer sign-in's.
+      if (kept && !owesNo(tab, session)) return;
       if (await send()) return;
     }
   })();
