@@ -371,7 +371,7 @@ test.describe('the screens', () => {
 
     await damageLock('b');
     await openSettings(me.page, 'Lock');
-    await expect(lockRow(me.page, 'b')).toContainText('Cannot use your lock.', { timeout: 90_000 });
+    await expect(lockRow(me.page, 'b')).toContainText('cannot use your lock. Run lem lock off', { timeout: 90_000 });
     await picture(me.page, 'settings-stuck', { tall: true });
     expect((await lockOffAt('b')).code).toBe(0);
 

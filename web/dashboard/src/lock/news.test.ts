@@ -4,7 +4,7 @@
 // @vitest-environment node
 
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MachineSummary } from '@/api/types';
 import { noticeText } from '@/components/lock/LockNotice';
 import {
@@ -33,8 +33,15 @@ const listed = (...ids: string[]) =>
   ids.map((machine_id) => ({ machine_id, online: true }) as unknown as MachineSummary);
 const go = (again: () => void) => again();
 
+const pages: LockKeeper[] = [];
+
 beforeEach(() => {
   now = 1_800_000_000;
+});
+
+// One that still works when its test is over would write its note into the next one's storage.
+afterEach(() => {
+  for (const p of pages.splice(0)) p.close();
 });
 
 class Browser {
@@ -54,6 +61,7 @@ class Browser {
   page(o: Partial<KeeperDeps> = {}): LockKeeper {
     this.here();
     this.lock = lockPage(this.cp, { store: this.store, clock, ...o });
+    pages.push(this.lock);
     return this.lock;
   }
 
