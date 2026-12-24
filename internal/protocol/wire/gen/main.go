@@ -1658,6 +1658,9 @@ func examples() map[string][]example {
 				Tenant: wire.Tenant{ID: tenantID, Name: "Personal"}, StepUpFresh: true, CPOrigin: cpOrigin, AgentView: true}),
 			ex("panes", wire.MeResponse{User: wire.MeUser{ID: userID, Issuer: "https://accounts.google.com", Name: "Ada"},
 				Tenant: wire.Tenant{ID: tenantID, Name: "Personal"}, StepUpFresh: true, CPOrigin: cpOrigin, Panes: true}),
+			ex("short-session", wire.MeResponse{User: wire.MeUser{ID: userID, Issuer: "https://accounts.google.com", Name: "Ada"},
+				Tenant: wire.Tenant{ID: tenantID, Name: "Personal"}, StepUpFresh: true, CPOrigin: cpOrigin,
+				ShortSession: &wire.ShortSession{EndsAt: now + 43200000}, CanTrust: true}),
 		},
 		"http/session.list.response": {ex("ok", wire.SessionListResponse{Provider: "Google", Sessions: []wire.SessionInfo{
 			{SessionID: "sd_9sKq2mVbX1rT0aYpL3nW", SignedInAt: now, Network: "203.0.113.0/24", Agent: "Firefox on Linux", Current: true},
@@ -1670,7 +1673,9 @@ func examples() map[string][]example {
 			{Seq: 977, Kind: "added", MachineID: "m_01JDX5Q0Z8K3M4N5P6R7S8T9MD", Alias: "old laptop", At: now - 30*86400000},
 		}}), ex("connected", wire.SessionListResponse{Provider: "GitHub", Sessions: []wire.SessionInfo{
 			{SessionID: "sd_9sKq2mVbX1rT0aYpL3nW", SignedInAt: now, Current: true},
-		}, Connected: []string{"google", "github"}})},
+		}, Connected: []string{"google", "github"}}), ex("short", wire.SessionListResponse{Provider: "Google", Sessions: []wire.SessionInfo{
+			{SessionID: "sd_9sKq2mVbX1rT0aYpL3nW", SignedInAt: now, Current: true, Short: true},
+		}})},
 		"http/notice.ack.request": {ex("ok", wire.NoticeAckRequest{Seq: 1042})},
 		"http/workspace.response": {
 			ex("none", wire.WorkspaceResponse{UserID: userID, Revision: 0, State: emptyWorkspace}),
@@ -1705,6 +1710,8 @@ func examples() map[string][]example {
 			ex("none", sealedConflict(nil, nil, ""))},
 		"http/auth.logout_all.request":    {ex("ok", wire.LogoutAllRequest{})},
 		"http/auth.logout_others.request": {ex("ok", wire.LogoutOthersRequest{})},
+		"http/session.trust.request":      {ex("ok", wire.SessionTrustRequest{})},
+		"http/session.untrust.request":    {ex("ok", wire.SessionUntrustRequest{})},
 		"http/auth.logout.request":        {ex("ok", wire.LogoutRequest{})},
 		"http/machine.revoke.request":     {ex("ok", wire.MachineRevokeRequest{})},
 		"http/machine.rename.request":     {ex("ok", wire.MachineRenameRequest{Alias: "workstation"}), ex("unicode", wire.MachineRenameRequest{Alias: "Ada’s laptop"})},
@@ -2002,6 +2009,8 @@ func handRejects(channel string) []Case {
 			rj("logout-with-body", "auth.logout.request", `{}`, "the logout body is empty"),
 			rj("logout-all-with-body", "auth.logout_all.request", `{"session_id":"sd_9sKq2mVbX1rT0aYpL3nW"}`, "sign out everywhere names no session; the body is empty"),
 			rj("logout-others-with-body", "auth.logout_others.request", `{"session_id":"sd_9sKq2mVbX1rT0aYpL3nW"}`, "it spares the session that asks and no other; the body is empty"),
+			rj("trust-with-body", "session.trust.request", `{"days":30}`, "how long a trusted browser stays signed in is the CP's; the body is empty"),
+			rj("untrust-with-body", "session.untrust.request", `{"session_id":"sd_9sKq2mVbX1rT0aYpL3nW"}`, "only the session that asks; the body is empty"),
 			rj("sessions-with-sid", "session.list.response", `{"provider":"G","sessions":[{"session_id":"sd_9sKq2mVbX1rT0aYpL3nW","signed_in_at":1,"current":true,"sid":"AAAAAAAAAAAAAAAAAAAAAA"}]}`, "the list never carries the sid permits carry"),
 			rj("connected-bad-slug", "session.list.response", `{"provider":"G","sessions":[],"connected":["Google"]}`, "a provider is named by its slug"),
 			rj("session-raw-id", "session.list.response", `{"provider":"G","sessions":[{"session_id":"AAAAAAAAAAAAAAAAAAAAAA","signed_in_at":1,"current":true}]}`, "a session is named by its sd_ discriminator only"),

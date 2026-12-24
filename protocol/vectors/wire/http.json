@@ -1003,6 +1003,12 @@
       "ok": true
     },
     {
+      "id": "me.response-short-session",
+      "name": "me.response",
+      "json": "{\"user\":{\"id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"issuer\":\"https://accounts.google.com\",\"name\":\"Ada\"},\"tenant\":{\"id\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"name\":\"Personal\"},\"step_up_fresh\":true,\"cp_origin\":\"https://app.lem.example\",\"short_session\":{\"ends_at\":1795843210000},\"can_trust\":true}",
+      "ok": true
+    },
+    {
       "id": "machine.revoke.request-ok",
       "name": "machine.revoke.request",
       "json": "",
@@ -1059,6 +1065,18 @@
       "ok": true
     },
     {
+      "id": "session.trust.request-ok",
+      "name": "session.trust.request",
+      "json": "",
+      "ok": true
+    },
+    {
+      "id": "session.untrust.request-ok",
+      "name": "session.untrust.request",
+      "json": "",
+      "ok": true
+    },
+    {
       "id": "session.list.response-ok",
       "name": "session.list.response",
       "json": "{\"provider\":\"Google\",\"sessions\":[{\"session_id\":\"sd_9sKq2mVbX1rT0aYpL3nW\",\"signed_in_at\":1795800010000,\"network\":\"203.0.113.0/24\",\"agent\":\"Firefox on Linux\",\"current\":true},{\"session_id\":\"sd_AAAAAAAAAAAAAAAAAAAA\",\"signed_in_at\":1795796410000,\"current\":false}]}",
@@ -1100,6 +1118,12 @@
       "id": "session.list.response-connected",
       "name": "session.list.response",
       "json": "{\"provider\":\"GitHub\",\"sessions\":[{\"session_id\":\"sd_9sKq2mVbX1rT0aYpL3nW\",\"signed_in_at\":1795800010000,\"current\":true}],\"connected\":[\"google\",\"github\"]}",
+      "ok": true
+    },
+    {
+      "id": "session.list.response-short",
+      "name": "session.list.response",
+      "json": "{\"provider\":\"Google\",\"sessions\":[{\"session_id\":\"sd_9sKq2mVbX1rT0aYpL3nW\",\"signed_in_at\":1795800010000,\"current\":true,\"short\":true}]}",
       "ok": true
     },
     {
@@ -2759,6 +2783,20 @@
       "json": "{\"session_id\":\"sd_9sKq2mVbX1rT0aYpL3nW\"}",
       "ok": false,
       "note": "it spares the session that asks and no other; the body is empty"
+    },
+    {
+      "id": "trust-with-body",
+      "name": "session.trust.request",
+      "json": "{\"days\":30}",
+      "ok": false,
+      "note": "how long a trusted browser stays signed in is the CP's; the body is empty"
+    },
+    {
+      "id": "untrust-with-body",
+      "name": "session.untrust.request",
+      "json": "{\"session_id\":\"sd_9sKq2mVbX1rT0aYpL3nW\"}",
+      "ok": false,
+      "note": "only the session that asks; the body is empty"
     },
     {
       "id": "sessions-with-sid",

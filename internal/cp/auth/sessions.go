@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"github.com/lem-app/lem/internal/cp/audit"
+	"github.com/lem-app/lem/internal/cp/config"
 	"github.com/lem-app/lem/internal/cp/httpx"
 	"github.com/lem-app/lem/internal/cp/store"
+	"github.com/lem-app/lem/internal/cp/token"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -32,7 +34,7 @@ func (s *Service) LogoutAll(w http.ResponseWriter, r *http.Request, p Principal)
 }
 
 // LogoutOthers ends every session of the user but the one that asks. A copy of its cookie is that same
-// session, and lasts until the next step-up.
+// session, and lasts until the next step-up or Trust.
 func (s *Service) LogoutOthers(w http.ResponseWriter, r *http.Request, p Principal) {
 	// It spares whoever asks: a stolen cookie alone could keep ending the owner's sign-ins, the one that
 	// would end it included.
@@ -73,6 +75,70 @@ func (s *Service) endSessions(w http.ResponseWriter, r *http.Request, p Principa
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (s *Service) shortAbsolute() time.Duration {
+	return min(s.cfg.SessionAbsolute, s.cfg.ShortSessionAbsolute)
+}
+
+func (s *Service) trustUntil(steppedUp time.Time) time.Time {
+	return steppedUp.Add(min(s.cfg.ReauthWindow, config.TrustWindow))
+}
+
+// Trust makes the session that asks a long one: once after each step-up, and only soon after it. The
+// sign-in does not count, however recent: its person may have left the question open and gone.
+func (s *Service) Trust(w http.ResponseWriter, r *http.Request, _ Principal) {
+	value := token.Secret()
+	s.answerTrust(w, r, "reauth_required", value, func(old []byte, now time.Time, ip string) (store.Session, error) {
+		return s.db.TrustSession(r.Context(), old, token.HashString(value), now, s.cfg.SessionIdle, s.cfg.SessionAbsolute,
+			audit.Event{Type: audit.SessionTrusted, ClientIP: ip})
+	})
+}
+
+// Untrust is both a no and a change of mind. It needs no step-up: it only takes away.
+func (s *Service) Untrust(w http.ResponseWriter, r *http.Request, p Principal) {
+	if s.onUntrust != nil {
+		s.onUntrust(p.Session.SID)
+	}
+	value, _ := cookieValue(r, SessionCookie)
+	s.answerTrust(w, r, "unauthenticated", value, func(old []byte, now time.Time, ip string) (store.Session, error) {
+		sess, tabs, err := s.db.UntrustSession(r.Context(), old, now, s.shortAbsolute(),
+			audit.Event{Type: audit.SessionUntrusted, ClientIP: ip})
+		if s.onTabsEnded != nil {
+			s.onTabsEnded(tabs)
+		}
+		return sess, err
+	})
+}
+
+func (s *Service) answerTrust(w http.ResponseWriter, r *http.Request, refusal, value string,
+	answer func(old []byte, now time.Time, ip string) (store.Session, error)) {
+	old, _ := cookieValue(r, SessionCookie)
+	ip, _ := httpx.ClientAddr(r, s.cfg.TrustProxyHeaders)
+	now := s.now()
+	sess, err := answer(token.HashString(old), now, ip)
+	if errors.Is(err, store.ErrNotFound) {
+		httpx.Problem(w, refusal)
+		return
+	}
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
+	setSessionCookie(w, value, sess, now)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// What the page may offer. TrustSession decides.
+func canTrust(sess store.Session, now time.Time) bool {
+	return sess.Short && sess.TrustUntil != nil && now.Unix() < sess.TrustUntil.Unix() && sess.LastAuthAt.Unix() <= now.Unix()
+}
+
+func shortSession(sess store.Session) *wire.ShortSession {
+	if !sess.Short {
+		return nil
+	}
+	return &wire.ShortSession{EndsAt: sess.AbsoluteExpireAt.UnixMilli()}
+}
+
 func (s *Service) Sessions(w http.ResponseWriter, r *http.Request, p Principal) {
 	list, err := s.db.LiveSessionsOfUser(r.Context(), p.User.ID, s.now(), MaxSessionsListed)
 	if err != nil {
@@ -98,6 +164,7 @@ func (s *Service) Sessions(w http.ResponseWriter, r *http.Request, p Principal) 
 			Network:    sess.CreatedNetwork,
 			Agent:      sess.CreatedAgent,
 			Current:    sess.SID == p.Session.SID,
+			Short:      sess.Short,
 		})
 	}
 	httpx.Reply(w, r, http.StatusOK, "session.list.response", out)

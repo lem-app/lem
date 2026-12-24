@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/lem-app/lem/internal/cp/audit"
+	"github.com/lem-app/lem/internal/cp/config"
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/cp/live"
 	"github.com/lem-app/lem/internal/cp/token"
@@ -1031,6 +1032,84 @@ func TestTabUseDoesNotExtendTheParentSession(t *testing.T) {
 	w.h.Clock.Advance(idle.Sub(w.h.Clock.Now()) + time.Second)
 	if st := c.state(); st != wire.TabExpired {
 		t.Fatalf("the tab, used daily, past its parent's idle expiry: %q, want %q", st, wire.TabExpired)
+	}
+}
+
+// The next person at the browser has the tab's own address, and the browser its key.
+func TestUntrustEndsTheSignInsTabs(t *testing.T) {
+	parallel(t)
+	w := tabWorld(t)
+	own := w.h.NewBrowser()
+	own.Login("idp", cptest.Alice.Subject)
+	kept := land(t, w.h, mint(t, own, w.aliceID, w.m.ID, trm, "", ""))
+	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
+	s := c.socket()
+	_, jti := tabConnect(t, w, c, s)
+	untrust := func() {
+		t.Helper()
+		if r := w.alice.Do(http.MethodPost, "/v1/session/untrust", nil); r.Status != http.StatusNoContent {
+			t.Fatalf("untrust: %d %s", r.Status, r.Body)
+		}
+	}
+	untrust()
+	if st, _, err := w.h.Core.DB.TabByKey(t.Context(), c.host, c.key.jkt); err != nil ||
+		st.EndedAt == nil || st.EndReason != wire.TabSignedOut {
+		t.Fatalf("the row after Untrust %+v %v", st.TabSession, err)
+	}
+	revokedPermit(t, w.ctl, jti)
+	if code := s.CloseCode(wait); code != wire.SignalingSessionEnded {
+		t.Fatalf("tab socket close %d", code)
+	}
+	if r := c.do(http.MethodGet, "/__lem/tab/me", nil, nil); r.Error() != "unauthenticated" {
+		t.Fatalf("the read token outlived Untrust: %d", r.Status)
+	}
+	if st := c.state(); st != wire.TabSignedOut {
+		t.Fatalf("the tab's address, opened again: %q", st)
+	}
+	if r := c.connectReq("auto"); r.Error() != "not_found" {
+		t.Fatalf("a connection after Untrust: %d", r.Status)
+	}
+	if st := kept.state(); st != wire.TabLive {
+		t.Fatalf("a tab of her other sign-in: %q", st)
+	}
+
+	later := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
+	untrust()
+	if st := later.state(); st != wire.TabSignedOut {
+		t.Fatalf("a tab opened since, after another Untrust: %q", st)
+	}
+
+	w.h.Clock.Advance(time.Second)
+	w.alice.StepUp(cptest.Alice.Subject)
+	again := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
+	if r := w.alice.Do(http.MethodPost, "/v1/session/trust", nil); r.Status != http.StatusNoContent {
+		t.Fatalf("trust: %d %s", r.Status, r.Body)
+	}
+	if st := again.state(); st != wire.TabLive {
+		t.Fatalf("a tab after Trust: %q", st)
+	}
+}
+
+// A tab opened from a short session ends with it, however much both are used.
+func TestTabOfAShortSession(t *testing.T) {
+	parallel(t)
+	w := tabWorld(t)
+	if r := w.alice.Do(http.MethodPost, "/v1/session/untrust", nil); r.Status != http.StatusNoContent {
+		t.Fatalf("untrust: %d %s", r.Status, r.Body)
+	}
+	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
+	for range 3 {
+		w.h.Clock.Advance(config.DefaultShortSessionAbsolute / 4)
+		if st, _, _ := w.alice.Me(); st != http.StatusOK {
+			t.Fatalf("the dashboard before the end: %d", st)
+		}
+		if st := c.state(); st != wire.TabLive {
+			t.Fatalf("before the short session's end: %q", st)
+		}
+	}
+	w.h.Clock.Advance(config.DefaultShortSessionAbsolute / 4)
+	if st := c.state(); st != wire.TabExpired {
+		t.Fatalf("at the short session's end: %q, want %q", st, wire.TabExpired)
 	}
 }
 

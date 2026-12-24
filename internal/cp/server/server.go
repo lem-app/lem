@@ -181,9 +181,12 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 	}
 	a = auth.New(auth.Options{
 		Config: cfg, DB: db, HTTPClient: o.HTTPClient, ProviderTimeout: o.ProviderTimeout, Now: now, OnSessionRevoked: listener,
+		OnUntrust:           hub.WithdrawTabCodes,
+		OnTabsEnded:         hub.TabsEnded,
 		LatestEngineVersion: EngineRelease(cfg, o.Version), AgentView: ents.AgentView, Fonts: srv.Fonts(),
 	})
-	links := link.New(now, cfg.TrustProxyHeaders, func(p auth.Principal) bool { return a.StepUpFresh(p.Session) })
+	links := link.New(now, cfg.TrustProxyHeaders, func(p auth.Principal) bool { return a.StepUpFresh(p.Session) },
+		func(p auth.Principal) bool { return auth.VouchedFor(p.Session) })
 	c := &Core{
 		Config: cfg, DB: db, Auth: a, Authz: az, Signer: signer,
 		Enroll:       enroll.New(cfg, db, az, a, signer, links, now, o.Enroll),
@@ -323,6 +326,16 @@ func (c *Core) routes() {
 		}
 	})
 	c.HandleCookie("GET /v1/sessions", c.Auth.Sessions)
+	c.HandleCookie("POST /v1/session/trust", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+		if httpx.EmptyBody(w, r, "session.trust.request") {
+			c.Auth.Trust(w, r, p)
+		}
+	})
+	c.HandleCookie("POST /v1/session/untrust", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+		if httpx.EmptyBody(w, r, "session.untrust.request") {
+			c.Auth.Untrust(w, r, p)
+		}
+	})
 	c.HandleCookie("POST /v1/identities/{provider}/disconnect", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 		if httpx.EmptyBody(w, r, "identity.disconnect.request") {
 			c.Auth.Disconnect(w, r, p)
