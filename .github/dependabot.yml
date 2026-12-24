@@ -30,7 +30,9 @@ updates:
 
   # e2e/testapp is its own module but has no requirements.
   - package-ecosystem: gomod
-    directory: /
+    directories:
+      - /
+      - /scripts/lost-status
     schedule:
       interval: weekly
       day: monday

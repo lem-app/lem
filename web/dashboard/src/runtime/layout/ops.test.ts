@@ -65,14 +65,32 @@ describe('workspaces: create, rename, close, reorder', () => {
     expect(ok(renameWorkspace(named, wid(0), '')).workspaces[0]).toEqual({ id: wid(0), root: leaf(pid(1)) });
   });
 
-  it('closes a workspace and its panes; the only one keeps the empty pane', () => {
+  it('closes a workspace and its panes; the last one leaves none', () => {
     const l = layoutOf(row(L(1), L(2)), L(3));
     const out = ok(closeWorkspace(l, wid(0)));
     expect(shape(out)).toEqual([[pid(3)]]);
     expect(out.panes.map((p) => p.id)).toEqual([pid(3)]);
     const last = ok(closeWorkspace(out, wid(1)));
-    expect(last.workspaces).toEqual([{ id: wid(1), root: leaf(null) }]);
-    expect(last.panes).toEqual([]);
+    expect(last).toEqual({ workspaces: [], panes: [] });
+    expect(passes(last)).toBe(true);
+  });
+
+  it('the last pane closed takes its workspace with it, the last workspace’s too; so does its empty pane', () => {
+    const l = layoutOf(L(1), row(L(2), L(null)));
+    const one = ok(closePane(l, pid(1)));
+    expect(one.workspaces.map((w) => w.id)).toEqual([wid(1)]);
+    const blank = ok(closePane(one, pid(2)));
+    expect(blank.workspaces).toEqual([{ id: wid(1), root: leaf(null) }]);
+    expect(ok(closeEmpty(blank, wid(1)))).toEqual({ workspaces: [], panes: [] });
+    expect(ok(closePane(layoutOf(L(3)), pid(3)))).toEqual({ workspaces: [], panes: [] });
+  });
+
+  it('from none, a workspace can be made, and opening a pane makes one', () => {
+    const none: Layout = { workspaces: [], panes: [] };
+    expect(ok(createWorkspace(none, wid(1), '')).workspaces).toEqual([{ id: wid(1), root: leaf(null) }]);
+    const opened = openPane(none, tpane(5), '', wid(9));
+    expect(opened).toMatchObject({ ok: true, pane: pid(5), workspace: wid(9) });
+    if (opened.ok) expect(shape(opened.layout)).toEqual([[pid(5)]]);
   });
 });
 
@@ -187,17 +205,24 @@ describe('panes: open, duplicate, split, close, move, swap, resize', () => {
 });
 
 describe('random edit sequences', () => {
-  it('always give a document the control plane takes, already normal', () => {
+  it('always give a document the control plane takes, already normal, down to no workspace and up again', () => {
+    let emptied = 0;
+    let begun = 0;
     for (let seed = 1; seed <= 200; seed++) {
       const r = rng(seed);
       let l = randomLayout(r);
       const n = { next: 1000 };
       for (let step = 0; step < 40; step++) {
+        const had = l.workspaces.length;
         l = randomEdit(r, l, n);
+        if (had > 0 && l.workspaces.length === 0) emptied++;
+        if (had === 0 && l.workspaces.length > 0) begun++;
         expect(passes(l), `seed ${seed} step ${step}`).toBe(true);
         for (const w of l.workspaces) expect(leaves(w.root).length).toBeLessThanOrEqual(8);
       }
     }
+    expect(emptied).toBeGreaterThan(10);
+    expect(begun).toBeGreaterThan(10);
   });
 });
 

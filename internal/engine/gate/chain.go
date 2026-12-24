@@ -52,10 +52,9 @@ const offerLife = 10 * time.Minute
 // machine is as it was until a browser with a pass starts it at this very head, so whoever holds a
 // part of the chain back holds the start back and gets no machine on an earlier state.
 type offer struct {
-	chain       *chain
-	built       built
-	endorsement string
-	at          time.Time
+	chain *chain
+	built built
+	at    time.Time
 }
 
 // goesOn is whether t is the next part of this offer.
@@ -122,14 +121,6 @@ func (g *Gate) takeOffer(t wire.LockTake, refused *string) error {
 		}
 	}
 	g.offer.at = g.cfg.Now()
-	if t.Endorsement == "" {
-		return nil
-	}
-	if g.endorsedUntil(g.offer.built.state, t.Endorsement) == 0 {
-		*refused = refusedEndorsement
-		return nil
-	}
-	g.offer.endorsement = t.Endorsement
 	return nil
 }
 
@@ -155,9 +146,9 @@ func (g *Gate) Start(a wire.LockStartArgs, o protocol.OpenedOperation, sealed st
 		if err != nil {
 			return err
 		}
-		c, endorsement := &chain{LockID: a.LockID, Genesis: a.Genesis, Changes: []string{}, Head: a.Head, Since: g.cfg.Now().Unix()}, ""
+		c := &chain{LockID: a.LockID, Genesis: a.Genesis, Changes: []string{}, Head: a.Head, Since: g.cfg.Now().Unix()}
 		if kept := g.offer; kept != nil && kept.chain.LockID == a.LockID && kept.chain.Head == a.Head {
-			c.First, c.Changes, endorsement = kept.chain.First, kept.chain.Changes, kept.endorsement
+			c.First, c.Changes = kept.chain.First, kept.chain.Changes
 		} else if _, err := lock.DecodeFirst(s.pass.Statement); err == nil {
 			first, err := s.pass.Encode()
 			if err != nil {
@@ -189,10 +180,6 @@ func (g *Gate) Start(a wire.LockStartArgs, o protocol.OpenedOperation, sealed st
 		}
 		next := content{Ended: g.content.Ended, SecretEpoch: g.epoch + 1, Chain: c}
 		next.endShares()
-		// It may have been good when it was offered and be over now, which is no reason not to start.
-		if g.endorsedUntil(b.state, endorsement) != 0 {
-			next.Endorsement = endorsement
-		}
 		if err := g.commit(next); err != nil {
 			return err
 		}
@@ -208,8 +195,6 @@ const (
 	refusedBad  = "refused"
 	// This lock was turned off here, or taken off at the machine, and does not start again.
 	refusedEnded = "ended"
-	// The Changes were taken, if any came with it.
-	refusedEndorsement = "endorsement"
 )
 
 // Take takes Changes the machine missed, all or none, and says why not. Each counts by the passkey
@@ -232,10 +217,7 @@ func (g *Gate) Take(t wire.LockTake) (refused string) {
 			refused = refusedGap
 			return nil
 		}
-		if err := g.takeChanges(t, &refused); err != nil || refused != "" {
-			return err
-		}
-		return g.endorse(t.Endorsement, &refused)
+		return g.takeChanges(t, &refused)
 	})
 	if errors.Is(err, errWrite) {
 		refused = string(Unwritable)
@@ -340,52 +322,11 @@ func (g *Gate) takeChanges(t wire.LockTake, refused *string) error {
 		c.end(next.LockID)
 		c.SecretEpoch = g.epoch + 1
 	} else if after.state.Trust().Epoch != was {
-		c.SecretEpoch, c.Endorsement = g.epoch+1, ""
+		c.SecretEpoch = g.epoch + 1
 		c.endShares()
 	}
 	c.arrived(after.heads)
 	return g.commit(c)
-}
-
-// endorse keeps the word of a browser with a pass that this machine has this key: of several, the one
-// that holds the longest. They have no date, so the control plane can bring back an older one that
-// is still good, which must not cut the present one short.
-func (g *Gate) endorse(e string, refused *string) error {
-	if e == "" {
-		return nil
-	}
-	if !g.on || g.shut() != nil {
-		*refused = refusedEndorsement
-		return nil
-	}
-	end := g.endorsedUntil(g.built.state, e)
-	if end == 0 {
-		*refused = refusedEndorsement
-		return nil
-	}
-	if end <= g.endorsedUntil(g.built.state, g.content.Endorsement) {
-		return nil
-	}
-	c := g.content
-	c.Endorsement = e
-	return g.commit(c)
-}
-
-// endorsedUntil is when the pass above an endorsement ends, or 0 if it does not hold now.
-func (g *Gate) endorsedUntil(s lock.State, e string) uint64 {
-	b, err := protocol.DecodeBase64URL(e)
-	if err != nil {
-		return 0
-	}
-	signed, err := lock.VerifyEndorsement(s, b, g.identity(), g.cfg.Now())
-	if err != nil {
-		return 0
-	}
-	pass, err := s.VerifyPass(signed, g.cfg.Now())
-	if err != nil {
-		return 0
-	}
-	return pass.NotAfter
 }
 
 // Shared records that a share is good from now on: proven under the secret of that epoch, or, with
@@ -511,11 +452,6 @@ func (g *Gate) Report(from uint32, refused string, shares []wire.LockShare) ([]b
 // may leave it to the next. One that brings none has no next, or the browser would ask for ever: there
 // the shares are cut and the report says so, the ones that let somebody in first.
 func (g *Gate) lastPart(r *wire.LockReport, size int, shares []wire.LockShare) error {
-	e := g.content.Endorsement
-	if g.shut() != nil || e != "" && g.endorsedUntil(g.built.state, e) == 0 {
-		e = ""
-	}
-	size += len(e)
 	var in, ended []wire.LockShare
 	for _, s := range shares {
 		if s.Ended = g.shut() != nil || !g.shareGood(s.ID); s.Ended {
@@ -543,7 +479,6 @@ func (g *Gate) lastPart(r *wire.LockReport, size int, shares []wire.LockShare) e
 		r.More = true
 		return nil
 	}
-	r.Endorsement = e
 	if shares != nil {
 		r.Shares, r.SharesCut = fit, len(fit) < len(shares)
 	}
@@ -635,7 +570,6 @@ func Forget(d *devstate.Dir) error {
 			_ = json.Unmarshal(raw, &f)
 			_ = json.Unmarshal(f.Content, &c)
 		}
-		c.Endorsement = ""
 		if c.Chain != nil {
 			c.end(c.Chain.LockID)
 			c.Chain = nil

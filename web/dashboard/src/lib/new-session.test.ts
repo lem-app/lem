@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { encodeOperation } from '@/api/wire';
 import { terminalCreate } from '@/api/operations';
-import { firstMessage, folderError, messageTooLong } from './new-session';
+import { agentOf, firstMessage, folderError, messageTooLong } from './new-session';
 
 const onTheWire = (cwd: string) => encodeOperation(terminalCreate('m_1', 'claude', 80, 24, cwd), 1);
 
@@ -43,5 +43,15 @@ describe('a first message', () => {
     expect(firstMessage('\n \x07')).toBe('');
     expect(messageTooLong('a'.repeat(32_768))).toBeNull();
     expect(messageTooLong('é'.repeat(16_385))).not.toBeNull();
+  });
+});
+
+describe('the agent', () => {
+  it('is the one chosen, else the one last used, else Claude Code, of those that are there', () => {
+    expect(agentOf(['claude-code', 'opencode'], 'opencode', 'claude-code')).toBe('opencode');
+    expect(agentOf(['claude-code', 'opencode'], null, 'opencode')).toBe('opencode');
+    expect(agentOf(['opencode', 'claude-code'], null, null)).toBe('claude-code');
+    expect(agentOf(['claude-code'], 'opencode', 'opencode')).toBe('claude-code');
+    expect(agentOf(['opencode'], 'claude-code', 'bash')).toBe('opencode');
   });
 });

@@ -416,11 +416,10 @@ type BrowserLockResult struct {
 
 // The plaintext a browser seals to a machine's lock key.
 type LockTake struct {
-	Head        string   `json:"head"`
-	First       string   `json:"first,omitempty"`
-	Genesis     string   `json:"genesis,omitempty"`
-	Changes     []string `json:"changes"`
-	Endorsement string   `json:"endorsement,omitempty"`
+	Head    string   `json:"head"`
+	First   string   `json:"first,omitempty"`
+	Genesis string   `json:"genesis,omitempty"`
+	Changes []string `json:"changes"`
 }
 
 // The plaintext of a lock.result.
@@ -435,9 +434,7 @@ type LockReport struct {
 	Changes []string `json:"changes,omitempty"`
 	More    bool     `json:"more,omitempty"`
 	Refused string   `json:"refused,omitempty"`
-	// Last, once every Change was given.
-	Endorsement string `json:"endorsement,omitempty"`
-	// Absent, the machine could not read them; empty, it has none.
+	// Last, once every Change was given. Absent, the machine could not read them; empty, it has none.
 	Shares    []LockShare `json:"shares,omitzero"`
 	SharesCut bool        `json:"shares_cut,omitempty"`
 }
@@ -953,8 +950,14 @@ func (s WorkspaceState) MarshalJSON() ([]byte, error) {
 		return nil, errors.New("wire: workspace_state version 2 without its document")
 	}
 	d := *s.V2
+	if d.Workspaces == nil {
+		d.Workspaces = []WorkspaceItem{}
+	}
 	if d.Panes == nil {
 		d.Panes = []WorkspacePane{}
+	}
+	if d.Cells == nil {
+		d.Cells = []WorkspaceCell{}
 	}
 	return json.Marshal(workspaceV2{V: 2, WorkspaceStateV2: d})
 }
@@ -1264,6 +1267,7 @@ type FrameAgentAsk struct{ FrameEnvelope }
 type FrameAgentStart struct {
 	FrameEnvelope
 	Do    string `json:"do"`
+	Agent string `json:"agent,omitempty"`
 	Again bool   `json:"again,omitempty"`
 	Text  string `json:"text,omitempty"`
 }
@@ -1306,6 +1310,7 @@ type FrameSessions struct {
 	// With "list" only; never nil there.
 	Sessions *[]FrameSession `json:"sessions,omitempty"`
 	More     *bool           `json:"more,omitempty"`
+	Agents   []string        `json:"agents,omitempty"`
 }
 
 type FrameSession struct {

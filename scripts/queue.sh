@@ -2,59 +2,58 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# Put pull requests in main's merge queue, each once `gate` is green on its
-# head commit. `gh pr merge` cannot: it needs the repository's auto-merge
+# Land reviewed pull requests through main's merge queue: each goes in once `gate`
+# is green on the commit its review read, and is watched until it is merged or
+# has left the queue. `gh pr merge` cannot: it needs the repository's auto-merge
 # setting, which is off.
 #
-#   scripts/queue.sh N [N...]          # refuses unless gate has passed
-#   scripts/queue.sh --wait N [N...]   # waits for gate first, then until each
-#                                      # is merged or has left the queue
-#   --with-ci-paths                    # queue beside entries of the other kind
-#   LEM_QUEUE_WAIT_MAX=7200            # the whole run's wait, in seconds
+#   scripts/queue.sh N@COMMIT [N@COMMIT...]
+#   LEM_QUEUE_WAIT_MAX=7200                    # the whole run's wait, in seconds
 #
-# A change to CI (.github/ or scripts/, ci-reuse.sh's test) in a queue group
-# makes main run everything again and a release candidate wait for it, so such
-# a pull request is not queued beside one that changes no CI path, nor the
-# reverse. Nor is one queued alone whose Gate left the browser shards to a batch
-# (gate.yml's plan): it would meet them in the queue for the first time, where a
-# test that passes on its retry is not red. It lands as a batch of one or more,
-# scripts/rollup.sh N@COMMIT, whose own Gate runs them. Several numbers are queued in the order that costs least when one
-# fails, since every entry behind a failed one is built again: the two kinds
-# apart, then docs, tests, code, reviewed areas (ci-paths.sh --classify), as
-# given otherwise. One that leaves the queue is reported with its run, job,
-# failing test lines and a hint of where the failure lies, and is not queued
-# again: a red run is for a person to read. The one exception had no run at all.
+# COMMIT is all 40 digits: fewer could be made to match another. That it was
+# reviewed is for whoever runs this to know. Refused: a pull request that is not
+# open, is a draft, has another head than COMMIT, conflicts with main, has a red
+# gate or a green one without the browser shards its change needs, or stands on another's branch. A stack lands from the bottom up: when the
+# lower one has merged, GitHub moves the next onto main, which needs a Gate run
+# of its own there.
+#
+# Several are queued as each turns green, and those green at once in the order
+# that costs least when one fails, since every entry behind a failed one is built
+# again: docs, tests, code, reviewed areas, CI (ci-paths.sh --classify), as given
+# otherwise. One that leaves the queue is reported with its run, job, failing
+# test lines and a hint of where the failure lies, and is not queued again: a red
+# run is for a person to read. The one exception had no run at all.
 # GitHub drops an entry within seconds as `invalid_merge_commit` when it cannot
 # make its merge; seen when the head holds commits of another pull request that
 # was queued or had just merged, and gone with nothing changed once GitHub had
-# worked out the pull request anew. That one is queued once more, at the very
-# commit it was queued at, when GitHub calls it mergeable and with every check of
-# a first time. Of seven such second tries two were dropped the same way again,
-# so a second time is reported with what to do.
+# worked out the pull request anew. That one is queued once more, when GitHub
+# calls it mergeable and with every check of a first time. Of seven such second
+# tries two were dropped the same way again, so a second time is reported with
+# what to do.
 
 set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
+# shellcheck source=lib/base-change.sh
+. "$REPO_ROOT/scripts/lib/base-change.sh"
 SCRATCH="$(mktemp -d)"
 trap 'rm -rf "$SCRATCH"' EXIT
 
-USAGE="usage: scripts/queue.sh [--wait] [--with-ci-paths] <pull request number>..."
-wait="" with_ci=""
+usage() { echo "usage: scripts/queue.sh N@COMMIT [N@COMMIT...], each at the commit its review read, all 40 digits" >&2; exit 2; }
 nums=()
+declare -A want=()
 for a in "$@"; do
-  case "$a" in
-    --wait) wait=1 ;;
-    --with-ci-paths) with_ci=1 ;;
-    '' | *[!0-9]*) echo "$USAGE" >&2; exit 2 ;;
-    *) nums+=("$a") ;;
-  esac
+  [[ "$a" =~ ^([1-9][0-9]*)@([0-9a-f]{40})$ ]] || { echo "queue: $a is not N@COMMIT" >&2; usage; }
+  n="${BASH_REMATCH[1]}"
+  [ -z "${want[$n]:-}" ] || { echo "queue: #$n is named twice" >&2; usage; }
+  nums+=("$n") want[$n]="${BASH_REMATCH[2]}"
 done
-[ "${#nums[@]}" -gt 0 ] || { echo "$USAGE" >&2; exit 2; }
+[ "${#nums[@]}" -gt 0 ] || usage
 WAIT_MAX="${LEM_QUEUE_WAIT_MAX:-7200}"
 POLL="${LEM_QUEUE_POLL:-60}"
 # Never longer than a poll: a test that polls at once backs off at once too.
 BACKOFF="${LEM_QUEUE_BACKOFF:-$((POLL < 5 ? POLL : 5))}"
-[ -z "$wait" ] || echo "queue: waiting at most $((WAIT_MAX / 60)) min in all (LEM_QUEUE_WAIT_MAX=$WAIT_MAX s)"
+echo "queue: waiting at most $((WAIT_MAX / 60)) min in all (LEM_QUEUE_WAIT_MAX=$WAIT_MAX s)"
 time_left() { [ "$SECONDS" -lt "$WAIT_MAX" ]; }
 
 # Runs a gh command, again after a growing pause when GitHub answers with a
@@ -81,53 +80,91 @@ api() {
 # cancelled: a run cancelled for a newer one still ends its `gate` job as
 # failed, and that row is all the checks show until the newer run reaches its
 # own. No such run, a run of the head still going, or no row of that run yet,
-# is a verdict still to come.
-gate() {
-  local out runs live
-  run=""
+# is a verdict still to come. A run from before the pull request last changed
+# its base tested another one, and the queue would throw the entry out for it
+# (queue-entries.sh).
+gate() { # N COMMIT, sets verdict
+  local n="$1" head="$2" out runs live began changed
   out="$(api gh pr checks "$n" --json name,bucket,event,link \
     -q '.[] | select(.name == "gate" and .event == "pull_request")
       | .bucket + " " + ((.link // "") | sub(".*/actions/runs/"; "") | sub("/.*"; ""))' 2>"$SCRATCH/cerr")" || {
     if grep -q "no checks reported" "$SCRATCH/cerr"; then out=""; else cat "$SCRATCH/cerr" >&2; exit 1; fi
   }
   runs="$(api gh run list --workflow gate.yml --event pull_request --commit "$head" --limit 100 \
-    --json databaseId,status,conclusion -q '.[] | "\(.databaseId) \(.status) \(.conclusion)"')" || exit 1
+    --json databaseId,status,conclusion,createdAt -q '.[] | "\(.databaseId) \(.status) \(.conclusion) \(.createdAt)"')" || exit 1
   verdict=pending
   ! awk 'NF && $2 != "completed" {f = 1} END {exit !f}' <<<"$runs" || return 0
-  live="$(awk 'NF && $3 != "cancelled" && $1 + 0 > m {m = $1 + 0; id = $1} END {print id}' <<<"$runs")"
+  read -r live began <<<"$(awk 'NF && $3 != "cancelled" && $1 + 0 > m {m = $1 + 0; id = $1 " " $4} END {print id}' <<<"$runs")"
   [ -n "$live" ] || return 0
-  run="$live"
+  changed="$(api gh api graphql -F o='{owner}' -F r='{repo}' -F n="$n" -f query="$BASE_CHANGE_QUERY" -q "$BASE_CHANGE_TIME")" || exit 1
+  [ "$changed" = never ] || [[ "$changed" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] ||
+    { echo "queue: #$n: GitHub did not say when its base last changed" >&2; exit 1; }
+  if [ "$changed" != never ] && ! [[ "$began" > "$changed" ]]; then
+    verdict=stale
+    return 0
+  fi
   out="$(awk -v r="$live" '$2 == r {print $1}' <<<"$out")"
   if grep -qvxE 'pass|pending|cancel' <<<"${out:-pending}"; then
     verdict=fail
   elif ! grep -qvx pass <<<"${out:-pending}"; then
     verdict=pass
+    whole "$n" "$live" || verdict=partial
   fi
 }
 
-# Sets head and id once the gate of the head is green; returns 1 otherwise, and
-# 3 for "not yet" where the caller asks again itself (ONCE).
-wait_gate() {
-  local pr state
-  while :; do
-    pr="$(api gh pr view "$n" --json state,headRefOid,id -q '.state + " " + .headRefOid + " " + .id')" || exit 1
-    read -r state head id <<<"$pr"
-    [ "$state" = OPEN ] || { echo "queue: #$n is $state" >&2; return 1; }
-    # What is queued again is what was queued: a commit pushed since may have
-    # been read by nobody.
-    [ "${sent[$n]:-$head}" = "$head" ] || { echo "queue: #$n was pushed to since it was queued at ${sent[$n]:0:8}: its head is ${head:0:8}. Queue it by hand if that is what should land" >&2; return 1; }
-    gate
-    case "$verdict" in
-      pass) return 0 ;;
-      pending)
-        [ -z "${ONCE:-}" ] || return 3
-        [ -n "$wait" ] || { echo "queue: #$n: gate has not finished (--wait waits for it)" >&2; return 1; }
-        time_left || { echo "queue: #$n: gate still not finished, giving up" >&2; return 1; }
-        sleep "$POLL"
-        ;;
-      *) echo "queue: #$n: gate failed" >&2; return 1 ;;
-    esac
-  done
+# A browser test that passes only on its retry is red in a pull request's Gate
+# and not in the queue's, so a Gate without the shards the change needs has not
+# shown what the queue would let through.
+whole() { # N RUN
+  local plan ran
+  files_of "$1"
+  plan="$(CI_TIER=fast bash "$REPO_ROOT/scripts/ci-paths.sh" --files "$SCRATCH/files.$1")" || exit 1
+  grep -qE '^(runtime|e2e|e2e_cp)=true$' <<<"$plan" || return 0
+  ran="$(api gh run view "$2" --json jobs -q '.jobs[] | select(.conclusion == "success") | .name')" || exit 1
+  ran_for runtime '^runtime \(chromium ' &&
+    # The full-ci label's run has every Chromium lane in place of the smoke lane.
+    ran_for e2e '^e2e (\(smoke\)|/ e2e \(chromium:)' &&
+    ran_for e2e_cp '^e2e / e2e \(chromium:'
+}
+ran_for() { # PLAN-KEY JOB, over whole's plan and ran
+  ! grep -qx "$1=true" <<<"$plan" || grep -qE "$2" <<<"$ran"
+}
+
+refuse() { echo "queue: $*" >&2; return 1; }
+gate_anew() { # N COMMIT
+  echo "gh pr close $1 && gh pr reopen $1, and once its new Gate has started: scripts/queue.sh $1@$2. Not a Dependabot one, whose branch goes when it is closed: merge main into that, and have it read"
+}
+
+# One look at a pull request that is to be queued: 0 queued, 3 not yet, 1 not to
+# be, the reason said. Run in a shell of its own, so that a read that fails ends
+# this one's try and not the watch of the others.
+enqueue() { # N
+  local n="$1" commit="${want[$1]}" pr state draft base head id mergeable on pos
+  # Reading mergeable is what makes GitHub work it out.
+  pr="$(api gh pr view "$n" --json state,isDraft,baseRefName,headRefOid,id,mergeable \
+    -q '[.state, (.isDraft | tostring), .baseRefName, .headRefOid, .id, .mergeable] | join(" ")')" || return 1
+  read -r state draft base head id mergeable <<<"$pr"
+  [ "$state" = OPEN ] || refuse "#$n is $state" || return
+  [ "$draft" = false ] || refuse "#$n is a draft" || return
+  [ "$head" = "$commit" ] || refuse "#$n's head is $head, not the $commit its review read: have what was pushed since reviewed, and name that commit" || return
+  if [ "$base" != main ]; then
+    on="$(api gh pr list --head "$base" --state open --json number -q '.[0].number // empty')" || return 1
+    refuse "#$n stands on $base${on:+ (#$on)}, not on main. Land that one first; GitHub then moves #$n onto main. Start its Gate there: $(gate_anew "$n" "$commit")" || return
+  fi
+  [ "$mergeable" != CONFLICTING ] || refuse "#$n conflicts with main: merge main into it, and have that read" || return
+  gate "$n" "$commit"
+  case "$verdict" in
+    pass) ;;
+    pending) return 3 ;;
+    stale) refuse "#$n was moved onto main after its Gate began, so that run tested another base. Start one on main: $(gate_anew "$n" "$commit")" || return ;;
+    partial) refuse "#$n's green Gate left out browser shards its change needs. Start one that runs them: $(gate_anew "$n" "$commit")" || return ;;
+    *) refuse "#$n: gate failed" || return ;;
+  esac
+  [ "$mergeable" = MERGEABLE ] || return 3
+  # A push since the head was read is refused.
+  pos="$(gh api graphql -f id="$id" -f oid="$commit" -q .data.enqueuePullRequest.mergeQueueEntry.position \
+    -f query='mutation($id:ID!,$oid:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$oid}){mergeQueueEntry{position}}}')" || return 1
+  echo "queue: #$n queued at position $pos"
 }
 
 # A pull request's paths, a renamed file's old name too: a move out of
@@ -141,8 +178,7 @@ files_of() { # N, into $SCRATCH/files.N
 }
 
 RANK_docs=0 RANK_tests=1 RANK_code=2 RANK_reviewed=3 RANK_ci=4
-# KIND (ci or other) and RANK (its riskiest class) of pull request N.
-kind_of() { # N
+rank_of() { # N, sets RANK: its riskiest class
   local c v
   files_of "$1"
   bash "$REPO_ROOT/scripts/ci-paths.sh" --classify "$SCRATCH/files.$1" >"$SCRATCH/c" ||
@@ -152,28 +188,6 @@ kind_of() { # N
     v="RANK_$c"
     [ "${!v}" -le "$RANK" ] || RANK="${!v}"
   done <"$SCRATCH/c"
-  if [ "$RANK" = 4 ]; then KIND=ci; else KIND=other; fi
-}
-
-# QUEUE: the numbers of the pull requests in main's queue.
-read_queue() {
-  api gh api graphql -F owner='{owner}' -F name='{repo}' \
-    -f query='query($owner:String!,$name:String!){repository(owner:$owner,name:$name){mergeQueue(branch:"main"){entries(first:100){nodes{pullRequest{number}}}}}}' \
-    -q '.data.repository.mergeQueue.entries.nodes[].pullRequest.number' >"$SCRATCH/queue" ||
-    { echo "queue: main's merge queue could not be read" >&2; exit 1; }
-  mapfile -t QUEUE <"$SCRATCH/queue"
-}
-
-# OTHERS: the entries of another kind than KIND, as "#N #M".
-others_in_queue() { # N KIND
-  local e want="$2"
-  OTHERS=""
-  read_queue
-  for e in "${QUEUE[@]+"${QUEUE[@]}"}"; do
-    [ -n "$e" ] && [ "$e" != "$1" ] || continue
-    kind_of "$e"
-    [ "$KIND" = "$want" ] || OTHERS+="${OTHERS:+ }#$e"
-  done
 }
 
 flake_warning() {
@@ -253,28 +267,25 @@ left_why() { # N
   [ "$out" != 0 ] || NO_RUN=1
 }
 
-# One look at a pull request to be queued once more: 0 queued, 3 not yet, 1 not
-# to be, the reason said. Run in a shell of its own, so that a read that fails
-# ends this pull request's second try and not the watch of the others.
-again() { # N
-  local m
-  # Reading mergeable is what makes GitHub work it out.
-  m="$(api gh pr view "$1" --json mergeable -q .mergeable)" || return 1
-  case "$m" in
-    MERGEABLE) ONCE=1 enqueue "$1" ;;
-    CONFLICTING) echo "queue: #$1 conflicts with main" >&2; return 1 ;;
-    *) return 3 ;;
-  esac
-}
-
-# Until each is merged or has left the queue. A read that fails keeps
-# watching; one out of the queue is read once more before it is reported.
-watch() { # N...
+# Queues each once it can be, and stays until it is merged or has left the
+# queue. A read that fails keeps watching; one out of the queue is read once more
+# before it is reported.
+land() { # N...
   local left=("$@") st n2 rest rc=0 r
-  local -A second=() # by number: waiting to be queued again, queued again, or done
+  local -A first=() second=() # by number: queued a first time; waiting to be queued again, queued again, or done
   while [ "${#left[@]}" -gt 0 ]; do
     rest=()
     for n2 in "${left[@]}"; do
+      if [ -z "${first[$n2]:-}" ]; then
+        r=0
+        (enqueue "$n2") || r=$?
+        case "$r" in
+          0) first[$n2]=queued rest+=("$n2") ;;
+          3) rest+=("$n2") ;;
+          *) rc=1 ;;
+        esac
+        continue
+      fi
       st="$(pr_state "$n2")"
       if [ -z "$st" ]; then
         rest+=("$n2")
@@ -283,7 +294,7 @@ watch() { # N...
         # Merged, closed or queued by hand meanwhile: watched like any other.
         if [ "$st" = "OPEN none" ]; then
           r=0
-          (again "$n2") || r=$?
+          (enqueue "$n2") || r=$?
           case "$r" in
             0) second[$n2]=queued rest+=("$n2"); continue ;;
             3) rest+=("$n2"); continue ;;
@@ -318,7 +329,7 @@ watch() { # N...
     if ! time_left; then
       rest=()
       for n2 in "${left[@]}"; do
-        if [ "${second[$n2]:-}" = waiting ]; then echo "queue: #$n2: the wait is over and it is not queued again: GitHub does not call it mergeable yet, its gate is not green, or the queue holds the other kind" >&2
+        if [ -z "${first[$n2]:-}" ] || [ "${second[$n2]:-}" = waiting ]; then echo "queue: #$n2: the wait is over and it is not queued: its gate has not finished, or GitHub does not call it mergeable yet" >&2
         else rest+=("$n2"); fi
       done
       [ "${#rest[@]}" = 0 ] || echo "queue: the wait is over, still in the queue and no longer watched: ${rest[*]}" >&2
@@ -329,93 +340,19 @@ watch() { # N...
   return "$rc"
 }
 
-# Whether the green run of #n was the whole of its pull request's tier, by what
-# that run's own plan says: planned anew here, the two could disagree. A run
-# that does not say has not shown it.
-whole_gate() {
-  local c
-  c="$(api gh api "repos/{owner}/{repo}/actions/runs/$run/jobs?per_page=100" \
-    -q '.jobs[] | select(.name == "plan") | .steps[] | select(.name == "The browser shards are left to a batch") | .conclusion')" || return 1
-  case "$c" in
-    skipped) return 0 ;;
-    success) echo "queue: #$n is not queued alone: this change needs the browser shards, and its gate left them to a batch" >&2 ;;
-    *) echo "queue: #$n is not queued alone: its Gate run $run does not say whether it left the browser shards to a batch" >&2 ;;
-  esac
-  echo "  land it with: scripts/rollup.sh $n@$head   (others can be named beside it)" >&2
-  echo "  a dependency bot's pull request too: read that commit first, and name the new one if the bot has rebased it" >&2
-  return 1
-}
-
-# Queues pull request N once its gate is green and nothing of the other kind is
-# in the queue; returns 1, having said why, when it does not.
-enqueue() { # N
-  local branch="" pos
-  n="$1"
-  while :; do
-    wait_gate || return "$?"
-    # Before any wait for the queue: a refusal is not worth one.
-    [ -n "$branch" ] || branch="$(api gh pr view "$n" --json headRefName -q .headRefName)" || return 1
-    [[ "$branch" == land/rollup-* ]] || whole_gate || return 1
-    [ -z "$with_ci" ] || break
-    others_in_queue "$n" "${kind[$n]}"
-    [ -n "$OTHERS" ] || break
-    [ -z "${ONCE:-}" ] || return 3
-    if [ -n "$wait" ] && time_left; then
-      # The gate is read again after the wait: a push meanwhile is a new head.
-      sleep "$POLL"
-      continue
-    fi
-    if [ "${kind[$n]}" = ci ]; then
-      echo "queue: #$n changes CI (.github/ or scripts/) and the queue holds $OTHERS, which do not: a group with a change to CI makes main run everything again and a release candidate wait for it. --wait queues it once they have left; --with-ci-paths queues it now." >&2
-    else
-      echo "queue: #$n changes no CI path and the queue holds $OTHERS, which change CI (.github/ or scripts/): a group with a change to CI makes main run everything again and a release candidate wait for it. --wait queues it once they have left; --with-ci-paths queues it now." >&2
-    fi
-    return 1
-  done
-  # A batch (scripts/rollup.sh) lands only as that script built it, and while
-  # every member is as it was merged into it: one closed or pushed to since may
-  # have been withdrawn.
-  if [[ "$branch" == land/rollup-* ]]; then
-    bash "$REPO_ROOT/scripts/rollup.sh" --check "$n" "$head" || return 1
-  fi
-  # The head the verdict was read for: a push since then is refused.
-  pos="$(gh api graphql -f id="$id" -f oid="$head" -q .data.enqueuePullRequest.mergeQueueEntry.position \
-    -f query='mutation($id:ID!,$oid:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$oid}){mergeQueueEntry{position}}}')" || return 1
-  echo "queue: #$n queued at position $pos"
-  sent[$n]="$head"
-}
-
 flake_warning
 
-# The order: the kind the queue holds now first (none: no CI first), then the
-# other; within each, by rank, then as given.
-declare -A kind=() rank=() sent=()
+declare -A rank=()
 for n in "${nums[@]}"; do
-  kind_of "$n"
-  kind[$n]="$KIND" rank[$n]="$RANK"
+  rank_of "$n"
+  rank[$n]="$RANK"
 done
-first=other
-if [ "${#nums[@]}" -gt 1 ]; then
-  read_queue
-  if [ -n "${QUEUE[0]:-}" ]; then kind_of "${QUEUE[0]}"; first="$KIND"; fi
-fi
 order=()
-for k in "$first" $([ "$first" = ci ] && echo other || echo ci); do
-  for r in 0 1 2 3 4; do
-    for n in "${nums[@]}"; do
-      [ "${kind[$n]}" = "$k" ] && [ "${rank[$n]}" = "$r" ] && [[ " ${order[*]-} " != *" $n "* ]] && order+=("$n")
-    done
+for r in 0 1 2 3 4; do
+  for n in "${nums[@]}"; do
+    [ "${rank[$n]}" != "$r" ] || order+=("$n")
   done
 done
 [ "${#order[@]}" = 1 ] || echo "queue: in this order: $(printf '#%s ' "${order[@]}")"
 
-rc=0
-queued=()
-for n in "${order[@]}"; do
-  if enqueue "$n"; then queued+=("$n"); else rc=1; fi
-done
-
-if [ -n "$wait" ] && [ "${#queued[@]}" -gt 0 ]; then
-  watch "${queued[@]}" || rc=1
-fi
-exit "$rc"
+land "${order[@]}"

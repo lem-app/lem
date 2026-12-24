@@ -19,6 +19,7 @@ import { ctrlByte, mountKeyBar } from './keybar.js';
 import { appHashError, appPathError, LOOPBACK, sanitizeText } from './lem-wire.js';
 import { childOf, folderNote, homeShort, otherKind, parentOf, seenEntries, sortedEntries } from './folder.js';
 import { nameFrom, quotePath } from './paths.js';
+import { agentNames } from './agent-names.js';
 import { READ, byteSize, createFileView, downloadName, sizeText, viewParts } from './viewer.js';
 
 const TAG_STDIN = 0;
@@ -183,7 +184,7 @@ export class KeyGate {
     }
 }
 
-// WebKit refuses the grid's focus() for up to about 600 ms after a tab opens, so it is retried, but
+// WebKit can refuse the grid's focus() until the user acts in this frame, so it is retried, but
 // only
 // while this frame keeps the keys and nothing in it took them: a late retry stole the keys from a
 // dashboard
@@ -203,6 +204,8 @@ export function gridFocuser(env) {
         go(false);
     };
 }
+
+const MODIFIERS = ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'];
 
 // A key that brought the user to this terminal, and is still held when the terminal gets the keys:
 // only its repeats come here, and they are no typing of the user's. An Enter or Space chose it in
@@ -4361,6 +4364,7 @@ function terminal(frame, trip, early) {
 
     // A new session the dashboard asked for in this terminal (agent-start.js), null for none.
     let agentStart = null;
+    let startOver = false;
     let startShow = null;
     // Words in an input method, and not in the terminal yet.
     let composing = false;
@@ -4384,8 +4388,9 @@ function terminal(frame, trip, early) {
         if (agentStart === null) agentView?.begin(null);
         else agentView?.begin({ text: agentStart.text, sends: () => agentStart?.sends === true, taken: () => agentStart?.end() });
     }
-    function startAgent(what, text, again) {
+    function startAgent(agent, what, text, again) {
         import('./agent-start.js').then((m) => {
+            if (startOver) return;
             startShow ??= m.startStrip({
                 start: () => {
                     agentStart?.press();
@@ -4400,7 +4405,7 @@ function terminal(frame, trip, early) {
                     keysIn();
                 },
             });
-            agentStart = new m.AgentStart({ what, text, again, touched: personTyped, host: {
+            agentStart = new m.AgentStart({ agent, name: agentNames(agent).short, what, text, again, touched: personTyped, host: {
                 opened: () => stream !== null && stream.opened,
                 asks: () => stream?.agentSetup === true,
                 ask: () => agentAsk,
@@ -4414,6 +4419,7 @@ function terminal(frame, trip, early) {
                     frame.post({ v: 1, t: 'agent_started', is });
                     if (is !== 'done') return;
                     agentStart = null;
+                    startOver = true;
                     firstMessage();
                 },
             } });
@@ -5096,7 +5102,7 @@ function terminal(frame, trip, early) {
     }, true);
     pasteField.addEventListener('paste', pasteIn);
     for (const field of [pasteField, pasteLayer]) field.addEventListener('keydown', (e) => {
-        if (e.isComposing || ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) return;
+        if (e.isComposing || MODIFIERS.includes(e.key)) return;
         // Android's IME keys (229, Unidentified): the text comes after, and the field must keep the
         // focus until
         // then or the first character is lost.
@@ -5568,7 +5574,7 @@ function terminal(frame, trip, early) {
         return sel.toString();
     }
     document.addEventListener('keydown', (e) => {
-        if (hist === null || ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) return;
+        if (hist === null || MODIFIERS.includes(e.key)) return;
         // A key at nobody (the body, the view not clicked) is nobody's: what was typed for find
         // must not reach the shell.
         if (findBar.contains(e.target) || agentView?.owns(e.target) || holdsKeys() || askKeys()) return;
@@ -5832,11 +5838,17 @@ function terminal(frame, trip, early) {
         else if (document.activeElement !== findInput) findInput.focus();
     });
 
+    const keysElsewhere = () => !findBar.hidden || viewerOpen() || filesKeys() || agentKeys() || askKeys();
+    // The grid was refused the focus, and the user has done nothing in this frame since.
+    let refused = false;
     const focusGrid = gridFocuser({
-        focusGrid: () => term.focus(),
+        focusGrid: () => {
+            term.focus();
+            refused = document.activeElement === document.body;
+        },
         hasFocus: () => document.hasFocus(),
-        idle: () => document.activeElement === document.body,
-        findOpen: () => !findBar.hidden || viewerOpen() || filesKeys() || agentKeys() || askKeys(),
+        idle: () => refused,
+        findOpen: keysElsewhere,
         now: () => performance.now(),
         setTimeout: (fn, ms, ...a) => setTimeout(fn, ms, ...a),
         clearTimeout: (t) => clearTimeout(t),
@@ -5849,6 +5861,18 @@ function terminal(frame, trip, early) {
         else if (findBar.hidden) focusGrid();
         else findInput.focus();
     }
+    for (const type of ['focusin', 'blur', 'pointerdown', 'mousedown', 'touchstart']) {
+        window.addEventListener(type, (e) => {
+            if (e.isTrusted) refused = false;
+        }, { capture: true, passive: true });
+    }
+    window.addEventListener('keydown', (e) => {
+        if (!refused || !e.isTrusted || keysElsewhere()) return;
+        focusGrid();
+        if (document.activeElement !== term.textarea) return;
+        e.stopImmediatePropagation();
+        if (!term.textarea.dispatchEvent(new KeyboardEvent('keydown', e))) e.preventDefault();
+    }, true);
 
     tellKeys = (has) => frame.post({ v: 1, t: 'keys', has });
     tellFocusOut = () => frame.post({ v: 1, t: 'focus_out' });
@@ -6272,7 +6296,7 @@ function terminal(frame, trip, early) {
             agentOthers = on;
             agentView?.othersType(on);
         },
-        onAgentStart(what, text, again) { startAgent(what, text, again); },
+        onAgentStart(agent, what, text, again) { startAgent(agent, what, text, again); },
         onAgentPush(sub) {
             agentPush = sub;
             agentView?.push(sub);
