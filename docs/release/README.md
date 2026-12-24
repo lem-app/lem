@@ -96,7 +96,8 @@ Both log that reason (the check as a warning on its run); `release-build.sh` rec
 one, `release-build.sh` refuses the stable tag and names the promotion instead.
 
 1. **Tag and let CI rebuild it.** For a stable release, first see that no quarantined test holds
-   it back, as a pushed tag cannot be moved:
+   it back, as a pushed tag cannot be moved. Run it from a checkout of main, whatever `SHA` is: a
+   tag runs its own commit's scripts, and a commit from before this check has none:
 
    ```sh
    scripts/release/quarantine.sh vX.Y.Z SHA

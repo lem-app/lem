@@ -106,8 +106,6 @@ if [ -e "$DIR/PROMOTED" ]; then
   command -v minisign >/dev/null 2>&1 || die "minisign is required to check the promotion against the candidate"
   # shellcheck source=release/promoted.sh
   . "$REPO_ROOT/scripts/release/promoted.sh"
-  # shellcheck source=release/quarantine.sh
-  . "$REPO_ROOT/scripts/release/quarantine.sh"
   pubtmp="$(mktemp)"
   printf '%s\n' "$pubfile" >"$pubtmp"
   release_promoted_check "$TAG" "$SHA" "$DIR/lem-release.txt" "$pubtmp" || { rm -f "$pubtmp"; die "$DIR is not $TAG's candidate promoted: nothing was published"; }
@@ -115,12 +113,14 @@ if [ -e "$DIR/PROMOTED" ]; then
   [ -n "$RELEASE_CANDIDATE_SUM" ] || die "$TAG has no candidate to have been promoted from: nothing was published"
   grep -qx "candidate $RELEASE_CANDIDATE_SUM" "$DIR/PROMOTED" ||
     die "$DIR was promoted from another manifest of $RELEASE_CANDIDATE than the one GitHub serves: nothing was published"
-  release_quarantine_check "$TAG" "$SHA" || die "a quarantined test may be telling of the product (docs/release/README.md, step 1): nothing was published"
   PROMOTED_FROM="$RELEASE_CANDIDATE"
 else
   release_recorded "$DIR" ||
     die "$DIR has no CI-COMPARED record matching its SHA256SUMS: build it with scripts/release-build.sh $TAG $SHA --ci-hashes DIR (the comparison with CI's build is required), or for a stable release with a candidate, promote it: scripts/release-promote.sh $TAG $SHA"
 fi
+# shellcheck source=release/quarantine.sh
+. "$REPO_ROOT/scripts/release/quarantine.sh"
+release_quarantine_check "$TAG" "$SHA" || die "a quarantined test may be telling of the product (docs/release/README.md, step 1): nothing was published"
 
 if gh release view "$TAG" >/dev/null 2>&1; then
   if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
