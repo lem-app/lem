@@ -22,7 +22,7 @@ import type { InventoryItem, MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
 import { closeMenus, menusSettled } from '@/components/ui/menu';
 import { cn } from '@/lib/utils';
-import { canSplit, keyOf, parentOf, type Side } from '@/runtime/layout/ops';
+import { canSplit, keyOf, parentOf, type LeafAt, type Side } from '@/runtime/layout/ops';
 import { leaves } from '@/runtime/layout/model';
 import {
   bodyOf,
@@ -47,6 +47,7 @@ import {
 import {
   REFUSED,
   WorkspaceFull,
+  drawnTab,
   frameAway,
   type Tab,
   type OpenTiles,
@@ -248,14 +249,16 @@ export function Tiling({
           ? { tiles: [soloTile(tiles.selected, all)], dividers: [] as Divider[] }
           : tile(root, all, gap, hit, FIT);
   const shownTiles = visible ? laid.tiles : [];
+  const drawn = slots.map((t) => drawnTab(t, tiles));
   const cardPane = useCardPane(
-    slots.filter((x) => shownTiles.some((t) => t.key === x.id)),
+    drawn.filter((x) => shownTiles.some((t) => t.key === x.id)),
     tiles.selected,
   );
   const paneMode = usePaneMode({
     workspace,
     tiles,
     slots,
+    drawn,
     visible,
     full: full !== null,
     box,
@@ -265,7 +268,7 @@ export function Tiling({
   const chosen = paneMode === null ? null : tiles.selected;
   const status = (() => {
     if (paneMode === null) return null;
-    const t = chosen === '' ? null : (slots.find((x) => x.id === chosen) ?? undefined);
+    const t = chosen === '' ? null : (drawn.find((x) => x.id === chosen) ?? undefined);
     return {
       text: paneStatus(t, t != null && t.idle === null && !frameAway(t)),
       name: paneName(t),
@@ -541,13 +544,13 @@ export function Tiling({
       return;
     }
     const { machine, item } = src.res;
-    const at =
+    const at: LeafAt | undefined =
       'edge' in t
         ? { edge: t.edge }
         : 'key' in t && t.zone !== 'centre'
           ? { beside: t.key, side: t.zone }
           : undefined;
-    workspace.open(machine.machine_id, machine.alias, item, 'auto', at).catch((e: unknown) => {
+    workspace.openHere(machine.machine_id, machine.alias, item, at).catch((e: unknown) => {
       if (e instanceof WorkspaceFull || (e instanceof DOMException && e.name === 'AbortError')) return;
       throw e;
     });
@@ -555,12 +558,12 @@ export function Tiling({
 
   const giveKeys = (key: string) => {
     workspace.select(key);
-    const tab = slots.find((t) => t.id === key);
+    const tab = drawn.find((t) => t.id === key);
     if (tab?.idle === null) giveTab(tab, onGive);
   };
   useViewKey({
     visible,
-    tab: view.tabs.find((t) => t.id === (view.full ?? tiles.selected)) ?? null,
+    tab: drawn.find((t) => t.id === (view.full ?? tiles.selected)) ?? null,
     giveKeys,
   });
 
@@ -581,6 +584,7 @@ export function Tiling({
   const addRefusal = (canFit: boolean): string | null =>
     keysHere.includes('') ? null : refusal !== null ? REFUSED[refusal] : canFit ? null : NO_ROOM;
   const actionsOf = (key: string, tab: Tab | null): PaneActions => {
+    const away = tab?.liveIn !== undefined;
     const sides: Side[] = ['left', 'right', 'top', 'bottom'];
     const nudge: Partial<Record<Side, () => void>> = {};
     if (tab !== null && !narrow && tiles.zoom === null)
@@ -613,8 +617,8 @@ export function Tiling({
               run: () => void workspace.movePane(key, { workspace: w.id }),
             })),
       moveNew: tab === null || !multi ? null : () => void workspace.movePane(key, { newWorkspace: true }),
-      full: tab === null ? null : () => onFull(tab),
-      beside: tab === null || tab.guest !== undefined ? null : beside(tab),
+      full: tab === null || away ? null : () => onFull(tab),
+      beside: tab === null || away || tab.guest !== undefined ? null : beside(tab),
       longSide,
       add:
         tab === null
@@ -663,7 +667,7 @@ export function Tiling({
       >
         {full === null &&
           shownTiles.map((t) => {
-            const tab = t.key === '' ? null : (view.tabs.find((x) => x.id === t.key) ?? null);
+            const tab = t.key === '' ? null : (drawn.find((x) => x.id === t.key) ?? null);
             return (
               <PaneHeader
                 key={`head-${t.key || 'empty'}`}
@@ -702,8 +706,8 @@ export function Tiling({
               />
             );
           })}
-        {slots.map((tab) => {
-          const t = tileOf.get(tab.id);
+        {slots.map((tab, i) => {
+          const t = drawn[i]?.liveIn === undefined ? tileOf.get(tab.id) : undefined;
           if (t === undefined)
             return (
               <FrameSlot
@@ -779,12 +783,13 @@ export function Tiling({
                     e,
                     { res: { machine, item } },
                     item.label,
-                    () => void workspace.open(machine.machine_id, machine.alias, item).catch(() => undefined),
+                    () =>
+                      void workspace.openHere(machine.machine_id, machine.alias, item).catch(() => undefined),
                   );
                 }}
               />
             );
-          const tab = view.tabs.find((x) => x.id === t.key);
+          const tab = drawn.find((x) => x.id === t.key);
           return tab === undefined ? null : (
             <PaneState
               key={`state-${t.key}`}

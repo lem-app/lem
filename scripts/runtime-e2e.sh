@@ -89,6 +89,7 @@ collect() { # TOPOLOGY RUNNER-EXIT-CODE
   lem_ended 60 logs "$(runner_of "$i")" >"$STATE/$i.log" 2>&1
   lem_ended 120 cp "$(runner_of "$i"):/rt/tests/results" "$(results_of "$i")" >/dev/null 2>&1 || copied=$?
   if [ "$2" = 0 ]; then lem_retried_record_ok "$copied" "$(results_of "$i")" "$STATE/$i.log" || : >"$STATE/failed"; fi
+  if [ "$2" = 0 ]; then lem_quarantine_record_ok "$(results_of "$i")" "$STATE/$i.log" || : >"$STATE/failed"; fi
   lem_teardown_project "$(project_of "$i")" || true
   [ -z "${NETS[$i]:-}" ] || rm -f -- "$LEM_SUBNET_DIR/${NETS[$i]}"
   : >"$STATE/$i.down"
@@ -237,7 +238,7 @@ codes=()
 for i in $TOPOS; do codes+=("$(cat "$STATE/$i.code")"); done
 [ "$((RT_SPLIT * shard_n))" = 1 ] && exit "${codes[0]}"
 ran="$(for i in $TOPOS; do cat "$STATE/$i.log"; done |
-  sed -nE 's/^Running ([0-9]+) tests? using.*/\1/p' | awk '{ n += $1 } END { print n + 0 }')"
+  sed -nE 's/^(Running|deal: quarantined here:) ([0-9]+)( tests? using|, ).*/\2/p' | awk '{ n += $1 } END { print n + 0 }')"
 say "tests run by the $RT_SPLIT runners: $ran"
 if [ "$ran" = 0 ]; then
   echo "runtime-e2e: no runner ran a test (shard $shard_i/$shard_n)" >&2

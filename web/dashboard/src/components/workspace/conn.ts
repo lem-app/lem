@@ -82,13 +82,14 @@ function connSnapshot(tab: Pick<Tab, 'guest'>, s: ConnSnapshot): ConnSnapshot {
 }
 
 export function useConn(
-  tab: Pick<Tab, 'conn' | 'idle' | 'elsewhere' | 'suspended'> & Partial<Pick<Tab, 'guest'>>,
+  tab: Pick<Tab, 'conn' | 'idle' | 'elsewhere' | 'liveIn' | 'suspended'> & Partial<Pick<Tab, 'guest'>>,
 ): TabSnapshot {
-  const { conn, idle, elsewhere } = tab;
+  const { conn, idle } = tab;
+  const elsewhere = tab.elsewhere === true || tab.liveIn !== undefined;
   return useSyncExternalStore(conn === null ? noSubscription : (fn) => conn.subscribe(fn), () =>
     conn !== null
       ? connSnapshot(tab, conn.snapshot)
-      : elsewhere === true
+      : elsewhere
         ? ELSEWHERE
         : idle === 'ready' && tab.suspended !== undefined
           ? SUSPENDED

@@ -150,6 +150,20 @@ jobs:
           path: ${{ runner.temp }}/rt-out/playwright*/retried/
           retention-days: 14
           if-no-files-found: ignore
+      - name: Quarantined tests to the job summary
+        if: ${{ always() && steps.live.outcome != 'failure' }}
+        env:
+          RT_OUT: ${{ runner.temp }}/rt-out
+          WHAT: ${{ matrix.part }}
+        run: scripts/quarantine-report.sh "$WHAT" "$RT_OUT"/playwright*/quarantine.json
+      - name: Upload the quarantined tests' record
+        if: ${{ always() && steps.live.outcome != 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: quarantine-runtime-${{ steps.part.outputs.engine }}-${{ strategy.job-index }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rt-out/playwright*/quarantine.json
+          retention-days: 30
+          if-no-files-found: ignore
 
       - name: Upload logs and Playwright traces
         if: ${{ failure() && steps.live.outcome != 'failure' }}

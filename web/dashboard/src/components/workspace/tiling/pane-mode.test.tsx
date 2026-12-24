@@ -55,6 +55,7 @@ function Harness({ slots, section = true }: { slots: FakeTab[]; section?: boolea
     workspace,
     tiles,
     slots: slots as unknown as Tab[],
+    drawn: slots as unknown as Tab[],
     visible: true,
     full: false,
     box,

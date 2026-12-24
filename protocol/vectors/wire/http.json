@@ -3498,6 +3498,20 @@
       "note": "no parent is no member"
     },
     {
+      "id": "workspace-v2-cell-away-0",
+      "name": "workspace.put.request",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":0,\"state\":{\"v\":2,\"workspaces\":[{\"id\":\"ws_main_01\"}],\"panes\":[{\"id\":\"pn_term_01\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"}],\"cells\":[{\"workspace\":0,\"weight\":10000,\"pane\":\"pn_term_01\",\"away\":0}]}}",
+      "ok": false,
+      "note": "live is no member"
+    },
+    {
+      "id": "workspace-v2-cell-away-20",
+      "name": "workspace.put.request",
+      "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":0,\"state\":{\"v\":2,\"workspaces\":[{\"id\":\"ws_main_01\"}],\"panes\":[{\"id\":\"pn_term_01\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"}],\"cells\":[{\"workspace\":0,\"weight\":10000,\"pane\":\"pn_term_01\",\"away\":20}]}}",
+      "ok": false,
+      "note": "a pane is in at most 20 workspaces"
+    },
+    {
       "id": "workspace-v2-cell-weight-999",
       "name": "workspace.put.request",
       "json": "{\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"revision\":0,\"state\":{\"v\":2,\"workspaces\":[{\"id\":\"ws_main_01\"}],\"panes\":[],\"cells\":[{\"workspace\":0,\"weight\":999}]}}",
