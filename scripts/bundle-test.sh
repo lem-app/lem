@@ -2556,11 +2556,27 @@ still_served() {
   wait_healthz || return 1
   [ "$(serial "$N.20" app.lem.test)" = "$1" ] || { echo "nginx no longer serves the previous certificate"; return 1; }
 }
+# A plant without lem-renew's trap leaves its lego running, and while one
+# holds the fixed address no other lego starts.
+lego_ended() {
+  local i ids
+  for i in $(seq 1 120); do
+    ids="$(docker ps -aq --filter "label=com.docker.compose.project=$CP" \
+      --filter "label=com.docker.compose.service=lego" --filter "label=com.docker.compose.oneoff=True")" || return 1
+    [ -n "$ids" ] || return 0
+    # shellcheck disable=SC2086 # one id a word
+    docker rm -f $ids >/dev/null 2>&1
+    sleep 0.5
+  done
+  echo "a lego container is still there: $ids"
+  return 1
+}
 r_fresh() {
   RENEW=deploy/bin/lem-renew
   setenv "$STAGE/cp.env" LEM_ACME_SERVER "$CA_GOOD"
   docker rm -f "$CP-hang" >/dev/null 2>&1
-  lego_sh 'cd /data && if [ ! -e certificates/cp.crt ] && [ -e certificates.replaced/cp.crt ]; then mv -f certificates.replaced/cp.* certificates/; fi; rm -rf certificates.replaced' >/dev/null 2>&1
+  lego_ended || return 1
+  lego_sh 'cd /data && if [ ! -e certificates/cp.crt ] && [ -e certificates.replaced/cp.crt ]; then mv -f certificates.replaced/cp.* certificates/; fi; rm -rf certificates.replaced' >/dev/null
   cert_present || cp_x deploy/bin/lem-renew >/dev/null 2>&1
   restart_nginx 2>&1
   wait_healthz
