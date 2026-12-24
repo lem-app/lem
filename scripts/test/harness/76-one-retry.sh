@@ -46,7 +46,7 @@ cat >"$OR/bin/go" <<'EOF2'
 echo "$*" >>/tmp/or/calls
 n=$(wc -l </tmp/or/calls)
 cat "/tmp/or/say/$n" 2>/dev/null || exit 1
-! grep '"Action":"\(build-\)\?fail"' "/tmp/or/say/$n" >/dev/null
+grep '"Action":"pass"' "/tmp/or/say/$n" >/dev/null && ! grep '"Action":"\(build-\)\?fail"' "/tmp/or/say/$n" >/dev/null
 EOF2
 chmod +x "$OR/bin/go"
 # or_events PACKAGE WORD...: what go test -json says of a package whose tests
