@@ -70,7 +70,9 @@ export function LockNotice({ count = false }: { count?: boolean }) {
             size="xs"
             variant="outline"
             onClick={() => {
-              lock.review(news);
+              // Settings has no page for a lock that is off where Lock is not offered, so nothing there marks it.
+              if (news.what === 'off') void lock.saw(news).catch(() => {});
+              else lock.review(news);
               navigate(settingsPath('lock'));
             }}
           >

@@ -67,9 +67,9 @@ const CASES: Record<string, Case> = {
 const bar = (page: Page): Locator => page.getByTestId('lock-notice');
 
 /** Signed in, in a browser that last saw the lock as it was before the steps. */
-async function told(page: Page, c: Case): Promise<void> {
+async function told(page: Page, c: Case, life?: number): Promise<void> {
   const start = c.start ?? [passkey(BRAVE, now() - 9 * DAY)];
-  const m = made(start, c.steps(start));
+  const m = made(start, c.steps(start), life);
   const last = { lock: m.lock, head: m.heads[0] ?? '', at: now() - DAY, own: [], say: null, freed: false };
   const over = c.note === undefined ? {} : c.note(m);
   await signIn(page);
@@ -143,6 +143,27 @@ test('on a phone one bar at a time, the lock first; on a desktop the machines ha
   await bar(page).getByRole('button', { name: 'Dismiss' }).click();
   await expect(bar(page)).toHaveCount(0);
   await expect(machines).toBeVisible();
+});
+
+test('on a phone a pass about to end is told below the one bar', async ({ page }) => {
+  await withMachineNews(page);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await told(page, CASES.added as Case, DAY / 2);
+  const ending = page.getByTestId('pass-ending');
+  for (const path of ['/', '/workspaces']) {
+    await page.goto(`${D}${path}`);
+    await expect(bar(page)).toBeVisible();
+    await expect(ending).toBeVisible();
+    await expect(page.getByTestId('machine-notices')).toBeHidden();
+    await drawn(page);
+    const [news, end] = [await bar(page).boundingBox(), await ending.boundingBox()];
+    expect(end?.y, path).toBeGreaterThanOrEqual((news?.y ?? 0) + (news?.height ?? 0));
+    if (process.env.RT_SCREENS === '1')
+      await page.screenshot({
+        path: `./results/screens/preview/lock-notice-and-pass-ending-${path === '/' ? 'home' : 'workspaces'}-390.png`,
+        animations: 'disabled',
+      });
+  }
 });
 
 test('on a phone the machines come before the mere number of passkeys', async ({ page }) => {

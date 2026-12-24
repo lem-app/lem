@@ -83,7 +83,8 @@ export interface Made {
   me: { key: number[]; browserKey: number[]; pass: number[] };
 }
 
-export function made(start: Passkey[], steps: Step[]): Made {
+/** life: how long the browser's pass is good for, in seconds. */
+export function made(start: Passkey[], steps: Step[], life = 30 * DAY): Made {
   const [by] = start;
   if (by === undefined) throw new Error('a lock has a passkey');
   const once = pair();
@@ -97,7 +98,7 @@ export function made(start: Passkey[], steps: Step[]): Made {
     who,
     prefixed(browserKey),
     u64(from),
-    u64(from + 30 * DAY),
+    u64(from + life),
     lockId,
   ]);
   const statement = Buffer.concat([domain('lem-lock-first-v1'), who, set(start), prefixed(pass)]);

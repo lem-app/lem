@@ -78,9 +78,19 @@ it('is there until a press, asks "Not you?" of what somebody did, and never of a
   expect(bar.textContent).toContain('Lock turned off. Not you?');
   fireEvent.click(within(bar).getByRole('button', { name: 'Dismiss' }));
   expect(lock.calls.at(-1)).toEqual({ what: 'saw', args: [off] });
-  fireEvent.click(within(bar).getByRole('button', { name: 'Review' }));
-  expect(lock.calls.at(-1)).toEqual({ what: 'review', args: [off] });
+  const added = news({ added: [passkey(1)] });
+  act(() => lock.show({ news: added }));
+  fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+  expect(lock.calls.at(-1)).toEqual({ what: 'review', args: [added] });
   expect(location.pathname).toBe('/settings/lock');
+});
+
+it('Review of a lock that was turned off counts as seen at the press: Settings may have no page for it', async () => {
+  const off = news({ what: 'off' });
+  const lock = fakeLock({ state: 'off', kept: 'known', offered: false, news: off });
+  await act(async () => void showLocked(<LockNotice />, lock));
+  fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+  expect(lock.calls.filter((c) => c.what === 'saw')).toEqual([{ what: 'saw', args: [off] }]);
 });
 
 it('Review leads to a list where the new one says so and can be removed', async () => {
