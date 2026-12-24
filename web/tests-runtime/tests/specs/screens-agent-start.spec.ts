@@ -68,6 +68,34 @@ for (const w of WIDTHS) {
       await shot(page, 'dialog-path');
     });
 
+    test(`several agents at ${w} px`, async ({ page }) => {
+      const sessions = [{ terminal: RES.termA.id, title: 'Add CSV export', folder: '/home/u/web', state: 'working', since: Date.now() - 720_000 }];
+      await hostSessions(RES.termA, { raw: `${JSON.stringify({ sessions, more: false, agents: ['claude-code', 'opencode'] })}\n` });
+      await home(page);
+      const d = await dialog(page);
+      await expect(d.getByLabel('Agent')).toHaveValue('claude-code');
+      await shot(page, 'dialog-agents');
+      await d.getByLabel('Agent').selectOption('opencode');
+      await d.getByLabel('Message').fill(TEXT);
+      await shot(page, 'dialog-agents-opencode');
+      const t0 = Date.now();
+      await d.getByRole('button', { name: 'Send' }).click();
+      const { f } = await made(page, t0);
+      await expect(strip(f)).toContainText('Waiting for OpenCode');
+      await shot(page, 'opencode');
+    });
+
+    test(`before the machine has said its agents at ${w} px`, async ({ page }) => {
+      await hostSessions(RES.termA, { raw: '' });
+      await signIn(page);
+      await setHooks(page, ['agent-view']);
+      await page.goto(D);
+      const { f } = await start(page);
+      await expect(strip(f)).toContainText('Starting…');
+      await expect(f.locator('.lem-test-rows')).toContainText('$');
+      await shot(page, 'unsaid');
+    });
+
     test(`right after starting at ${w} px`, async ({ page }) => {
       await home(page);
       const { res, f } = await start(page);

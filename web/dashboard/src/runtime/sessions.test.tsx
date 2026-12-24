@@ -137,6 +137,27 @@ describe('SessionsStore', () => {
     expect(x.is(A)).toMatchObject({ state: 'listed', more: true });
   });
 
+  it('the agents of a machine stay as it last said while it is asked again, or runs nothing to ask through', async () => {
+    const x = await asking([[A, [aTerminal('1')]]]);
+    const agents = () => x.store.getSnapshot().machines[0]?.agents;
+    expect(agents()).toBeUndefined();
+    x.link(A).say({ s: 'list', sessions: [], more: false, agents: ['claude-code', 'opencode'] });
+    expect(agents()).toEqual(['claude-code', 'opencode']);
+    x.setMachines([[A, []]]);
+    expect(agents()).toEqual(['claude-code', 'opencode']);
+    x.setMachines([[A, [aTerminal('1')]]]);
+    await later(START_MS);
+    x.link(A).set('open');
+    x.link(A).say({ s: 'list', sessions: [], more: false });
+    expect(agents()).toEqual(['claude-code']);
+  });
+
+  it('a machine that gives no list is taken to have Claude Code alone', async () => {
+    const x = await asking([[A, [aTerminal('1')]]]);
+    x.link(A).say({ s: 'cannot' });
+    expect(x.store.getSnapshot().machines[0]?.agents).toEqual(['claude-code']);
+  });
+
   // Planted: a machine that names a terminal of another machine, one there is not, and an app.
   it('shows a row only by a terminal of the machine that was asked', async () => {
     const x = await asking([
@@ -293,8 +314,11 @@ describe('SessionsStore', () => {
   ] as const)('forgets a machine stopped for %s, %s', async (status, by, why) => {
     const more = by === undefined ? {} : by === 'revoked' ? { revoked: true as const } : { lock: by };
     const x = await listing();
+    const agents = () => x.store.getSnapshot().machines[0]?.agents;
+    expect(agents()).toBeDefined();
     x.link(A).set(status, more);
     expect(x.is(A)).toEqual({ state: 'unavailable', why });
+    expect(agents()).toBeUndefined();
     await later(RETRY_MS);
     expect(x.keys()).toEqual([]);
 

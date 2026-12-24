@@ -197,6 +197,8 @@ func (s *Setup) find() program { return find(s.Programs, minClaude, nil, "@anthr
 
 func (s *Setup) Here() bool { return s.here(s.find()) }
 
+func (s *Setup) Found() bool { return s.find().found }
+
 func (s *Setup) here(c program) bool {
 	_, err := os.Stat(s.ConfigDir)
 	return err == nil || c.found
