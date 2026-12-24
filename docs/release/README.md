@@ -115,22 +115,21 @@ one, `release-build.sh` refuses the stable tag and names the promotion instead.
    git push origin vX.Y.Z
    ```
 
-   The push runs `release-check.yml`, which refuses unless `SHA` is on main and CI's full tier is
-   green on it (`scripts/ci-full-green.sh`). Where the commit has a run of `full.yml` on main, the
-   newest one decides alone, for a candidate too: green on its first attempt, every job of
-   `scripts/ci-full-green.sh --full-want` there and green. Otherwise each suite's own run does. A
-   suite main skipped because the merge queue had passed
-   it counts only while the queue's run exists, which GitHub deletes after 90 days: for an older
-   commit, run each skipped workflow by hand (`gh workflow run <file> --ref vX.Y.Z`). A commit
-   whose message skips CI (`[skip ci]` and its other forms, which the gate refuses in a pull
-   request's title) starts none of main's runs, so a tag on it is refused, a candidate's too. If
-   you tagged before main's runs finished, re-run the failed jobs once they are green (the tag
-   cannot be moved). A release candidate's tag (exactly `vX.Y.Z-rc.N`) need not wait for them to
-   finish: a suite counts once the merge queue's run of `SHA` itself ran it green, unless the
-   queue's push changed `.github/` or `scripts/`, provided main's push started each workflow's run
-   of `SHA` and none has failed so far, finished or not. Main still runs Firefox and WebKit end to
-   end and the full-size transfers after that. A stable tag is also refused unless it is on its
-   latest published candidate's commit, or says why there is none (above).
+   The push runs `release-check.yml`, which refuses unless `SHA` is on main and `full.yml`, main's
+   one run of every suite, is green on that very commit (`scripts/ci-full-green.sh`), a candidate's
+   too: its newest run there, on its first attempt, with every job of
+   `scripts/ci-full-green.sh --full-want` there and green. That run covers all that merged since the
+   one before it, so not every commit has one: tag the newest that does,
+
+   ```sh
+   gh run list --workflow full.yml --branch main --status success --limit 5
+   ```
+
+   or start one for main as it is (`gh workflow run full.yml`). If you tagged before it finished,
+   re-run the failed jobs once it is green (the tag cannot be moved). A run that passed only on a
+   re-run does not count: start a new one. A commit from before `full.yml` is judged by each suite's
+   own run on main, or the merge queue's. A stable tag is also refused unless it is on its latest
+   published candidate's commit, or says why there is none (above).
 
    For a candidate (and a stable release without one) the check rebuilds the commit: wait for it
    to finish, then fetch its hashes:

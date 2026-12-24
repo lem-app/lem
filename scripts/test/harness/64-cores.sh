@@ -348,10 +348,11 @@ co_ci() {
 }
 check "cores: on a CI runner nothing is counted, written or waited for" co_ci
 
-# A whole gate alone never waits: every check of the merge queue's tier at
-# once, on 128 cores, each a run of its own that starts what the check does.
+# A whole gate alone never waits: every check of it at once, on 128 cores, each
+# a run of its own that starts what the check does. The end-to-end lanes on
+# Firefox and WebKit, which security code alone asks for, take their turn.
 # A check gate.sh gets later is to be added here with what it takes.
-CO_QUEUE_LANES="$(bash -c 'eval "$(grep "^E2E_CP_LANES" scripts/gate.sh)"; wc -w <<<"$E2E_CP_LANES_QUEUE"')"
+CO_QUEUE_LANES="$(bash scripts/gate.sh --all --dry-run | sed -n 's/.*(e2e_cp: \([^)]*\)).*/\1/p' | tr ' ' '\n' | grep -vcE '^(firefox|webkit):')"
 CO_128='nproc() { echo 128; }; LEM_CORES=128 LEM_CORES_ALL=$((128 * 5 / 4)) LEM_CORES_KEPT=$((128 / 8));'
 co_gate() {
   local c

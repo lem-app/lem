@@ -172,14 +172,14 @@ for s in TERM HUP; do
   check "harness parts: ... and though many come at once" hp_stopped $s many
 done
 check "harness parts: ... and ends when a removal never answers" hp_stopped TERM never
-# The budget is under the job's limit, and the merge queue has none.
-hp_budget() { # gate.yml
+# The budget is under the job's limit, and main's run has none.
+hp_budget() { # go.yml
   local j b t
-  j="$(awk '/^  [a-z0-9-]+:$/ {p = 0} /^    name: harness tests$/ {p = 1} p' "$1")"
+  j="$(awk '/^  [a-z0-9-]+:$/ {p = 0} /^    name: go \(harness tests\)$/ {p = 1} p' "$1")"
   b="$(sed -nE "s/^          LEM_HARNESS_BUDGET: \\$\\{\\{ github\\.event_name == 'pull_request' \\&\\& '([0-9]+)' \\|\\| '' \\}\\}$/\\1/p" <<<"$j")"
   t="$(sed -nE 's/^    timeout-minutes: ([0-9]+)$/\1/p' <<<"$j")"
   [ -n "$b" ] && [ -n "$t" ] && [ $((b * 10)) -le $((t * 60 * 7)) ]
 }
-check "harness parts: the job's budget is under 70 % of its limit, on a pull request alone" hp_budget .github/workflows/gate.yml
-sed "s/'pull_request' && '360'/'pull_request' \&\& '500'/" .github/workflows/gate.yml >"$HP/gate.yml"
-check "harness parts guard: a budget near the limit fails" eval '! cmp -s .github/workflows/gate.yml "$HP/gate.yml" && ! hp_budget "$HP/gate.yml"'
+check "harness parts: the job's budget is under 70 % of its limit, on a pull request alone" hp_budget .github/workflows/go.yml
+sed "s/'pull_request' && '360'/'pull_request' \&\& '900'/" .github/workflows/go.yml >"$HP/go.yml"
+check "harness parts guard: a budget near the limit fails" eval '! cmp -s .github/workflows/go.yml "$HP/go.yml" && ! hp_budget "$HP/go.yml"'

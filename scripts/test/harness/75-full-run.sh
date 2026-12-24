@@ -19,7 +19,7 @@ echo "gh: Not Found (HTTP 404): ${!#}" >&2
 exit 1
 EOF
 chmod +x "$FR/bin/gh"
-export FRF
+export FRF CI_TABLE=scripts/ci-table.txt
 FR_S=b111111111111111111111111111111111111111
 FR_O=b222222222222222222222222222222222222222
 frx() { cat >"$FRF/$(printf '%s' "$1" | tr '/?&=' '____')"; }
@@ -161,4 +161,45 @@ check "full run: its jobs unreadable on a host: a failed fetch, not a verdict" \
   bash -c '. deploy/bin/lem-green; lem_green_full "$1" "$2" false >/dev/null 2>&1; [ $? = 2 ]' _ "$FR_S" "$FR_RUNS"
 fr_suites_match() { diff <(bash deploy/bin/lem-green full-want | sort) <(bash scripts/ci-full-green.sh --full-want | sed -n 's# / .*##p' | sort -u) >/dev/null; }
 check "full run: the hosts' suites are the release check's" fr_suites_match
+
+# A change to security code reaches a release and production only with its own
+# security suites green on that commit: each of their jobs, taken away or red.
+mapfile -t FR_SECURITY < <(
+  suites=" $(awk '$1 == "class" && $3 == "security" {gsub(",", " ", $4); print $4}' "$CI_TABLE" | paste -sd' ') "
+  awk '$1 == "job" && $2 != "pull" {s = $3; sub(/^job +[a-z]+ +[^ ]+ +/, ""); print s "\t" $0}' "$CI_TABLE" |
+    while IFS=$'\t' read -r s j; do [[ "$suites" != *" $s "* ]] || echo "$j"; done
+)
+fr_security() { # the jobs, one after another: those let by
+  local j
+  [ "${#FR_SECURITY[@]}" -ge 30 ] || { echo "only ${#FR_SECURITY[@]} jobs of security suites" >&2; return 1; }
+  for j in "${FR_SECURITY[@]}"; do
+    fr_base; fr_run; fr_job "$j" -
+    ! fr_release && grep -qF "$j" "$FR/out" || { echo "released without $j" >&2; return 1; }
+    fr_base; fr_run; fr_job "$j" failure
+    ! fr_host || { echo "a host takes a red $j" >&2; return 1; }
+  done
+}
+check "full run: each job of every security class's suites: no release without it, no host takes it red" fr_security
+
+# full.yml's own last job asks the same of its run (--run), of the calls alone:
+# a matrix with a shard taken out leaves its call green.
+fr_own() {
+  FULL_GREEN_WAIT=0 PATH="$FR/bin:$PATH" REPO=lem-app/lem bash "${FR_FG:-scripts/ci-full-green.sh}" --run 700 >"$FR/out" 2>&1
+}
+fr_own_jobs() { # every job but the verdict, which is still running; then NAME CONCLUSION as fr_job takes them
+  fr_base; fr_run; fr_job 'full verdict' ''
+  [ $# = 0 ] || fr_job "$@"
+  fr_release >/dev/null 2>&1 || true
+}
+fr_own_jobs
+check "full verdict: every job of the table there and green: green" fr_own
+for c in - skipped failure cancelled; do
+  fr_own_jobs 'e2e / e2e (samesite:1/3)' "$c"
+  check "full verdict: a job of the table '$c' (-: not there): red" not fr_own
+  check "full verdict: ... and named" grep -qF 'e2e / e2e (samesite:1/3)' "$FR/out"
+  check "full verdict plant: ... and green without the control" eval "fr_mutant scripts/ci-full-green.sh 's/^    \\[ -n \"\\\$bad\" \\] \\|\\| (.*)/    \\1/' && FR_FG=\$FR/mutant.sh fr_own"
+done
+fr_own_jobs; rm -f "$FRF"/*jobs*
+check "full verdict: its jobs unreadable: red" not fr_own
+unset CI_TABLE
 rm -rf "$FR"

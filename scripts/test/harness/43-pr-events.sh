@@ -5,8 +5,7 @@
 
 # Each pull request event, planted: whether a Gate run starts. Only code
 # events start one (the ruleset reads the newest Gate run on a head, so a run
-# for a label or an edit would have to hold a whole gate). The full-ci label
-# counts from the next run's plan, which reads it live; a title edit is
+# for a label or an edit would have to hold a whole gate). A title edit is
 # checked in the queue on the message main gets; a new base, by the queue's
 # run on it.
 declare -F not >/dev/null || not() { ! "$@"; }
@@ -15,23 +14,17 @@ types_of() { sed -n 's/^    types: \[\(.*\)\]$/\1/p' "$1" | tr -d ' ' | tr ',' '
 gate_starts() { types_of "$GY" | grep -x "$1" >/dev/null; }
 check "event: opened starts one Gate run" gate_starts opened
 check "event: opened with a label: the label starts no second run" not gate_starts labeled
-check "event: opened with full-ci: one run, whose plan reads the label live" \
-  bash -c '! grep -qx labeled <<<"$1" && grep -qxF "        run: scripts/pr-now.sh | tee -a \"\$GITHUB_OUTPUT\"" "$2"' _ "$(types_of "$GY")" "$GY"
-check "event: full-ci added later: no run until a push or a re-run" not gate_starts labeled
-check "event: full-ci removed: the same" not gate_starts unlabeled
-check "event: an unrelated label: nothing runs" not gate_starts labeled
+check "event: a label put on or taken off: nothing runs" eval 'not gate_starts labeled && not gate_starts unlabeled'
 check "event: the title or body edited: nothing runs" not gate_starts edited
 check "event: the base changed: nothing runs on the pull request" not gate_starts edited
 check "event: synchronize starts one Gate run" gate_starts synchronize
 check "event: reopened and ready_for_review start a Gate run" bash -c 'grep -qx reopened <<<"$1" && grep -qx ready_for_review <<<"$1"' _ "$(types_of "$GY")"
 check "event: no workflow takes a label or an edit (pull_request_target neither)" \
   bash -c '! grep -lE "^ +types:.*(labeled|edited)|^  pull_request_target:" .github/workflows/*.yml | grep -q .'
-# A re-run of all jobs runs the plan again (it has no condition), so its live
-# read sees the label; a re-run of failed jobs keeps a green plan's outputs.
-check "gate.yml: the plan runs on every attempt (no condition), the label step on every pull request" \
-  bash -c '! sed -n "/^  plan:\$/,/^    steps:\$/p" "$1" | grep -q "^    if:"' _ "$GY"
+check "gate.yml: the plan runs on every attempt (no condition)" \
+  bash -c '! sed -n "/^  static:\$/,/^    steps:\$/p" "$1" | grep -q "^    if:"' _ "$GY"
 
-# A fake gh for pr-now.sh: the pull request's base and labels.
+# A fake gh for pr-now.sh: the pull request's base and title.
 GA=/tmp/ga
 GABIN=/tmp/ga-bin
 mkdir -p "$GABIN"
@@ -40,70 +33,41 @@ cat >"$GABIN/gh" <<'EOF2'
 S="$GA"; shift; p="$1"; shift; jqx=.; [ "${1:-}" = --jq ] && jqx="$2"
 f="$(cat "$S/fail" 2>/dev/null || echo 0)"; [ "$f" = 0 ] || { echo $((f - 1)) >"$S/fail"; exit 1; }
 [ "$p" = repos/o/r/pulls/7 ] || { echo "fake gh: $p" >&2; exit 1; }
-j="$(jq -n --arg b "$(cat "$S/base")" --arg t "$(cat "$S/title")" --argjson f "$(cat "$S/full")" '{base: {ref: $b}, title: $t, labels: ([{name: "bug"}] + (if $f then [{name: "full-ci"}] else [] end))}')"
+j="$(jq -n --arg b "$(cat "$S/base")" --arg t "$(cat "$S/title")" '{base: {ref: $b}, title: $t}')"
 jq -r "$jqx" <<<"$j"
 EOF2
 printf '#!/bin/sh\nexit 0\n' >"$GABIN/sleep"
 chmod +x "$GABIN/gh" "$GABIN/sleep"
-ga_state() { rm -rf "$GA" && mkdir -p "$GA" && echo main >"$GA/base" && echo "$1" >"$GA/full" && echo "engine: a fix" >"$GA/title"; }
+mkdir -p "$GA" && echo main >"$GA/base" && echo "engine: a fix" >"$GA/title"
 
-# pr-now.sh (gate.yml's plan): the label and the base as they are now.
-pn() { GA="$GA" PATH="$GABIN:$PATH" REPO=o/r PR=7 EVENT_BASE="$1" ATTEMPT="${2:-2}" bash scripts/pr-now.sh 2>/dev/null; }
-ga_state true
-check "pr-now: full-ci on, run again: full_label=true" test "$(pn main 2)" = full_label=true
-check "pr-now: full-ci on, a push's own run: full_label=false" test "$(pn main 1)" = full_label=false
-check "pr-now: ... and it says what runs the full tier" eval 'GA="$GA" PATH="$GABIN:$PATH" REPO=o/r PR=7 EVENT_BASE=main ATTEMPT=1 bash scripts/pr-now.sh 2>&1 >/dev/null | grep -F "full-ci is on: \"Re-run all jobs\" runs the full tier" >/dev/null'
-check "pr-now: no attempt named: fails, no plan" not pn main 0
-echo false >"$GA/full"
-check "pr-now: full-ci off: full_label=false" test "$(pn main)" = full_label=false
+# pr-now.sh (gate.yml's plan): the title and the base as they are now.
+pn() { GA="$GA" PATH="$GABIN:$PATH" REPO=o/r PR=7 EVENT_BASE="$1" bash scripts/pr-now.sh >"$GA/out" 2>"$GA/err"; }
+check "pr-now: the base the run began with and a plain title: passes" pn main
 check "pr-now: the base changed since the event: fails, no plan" not pn release
-check "pr-now: the base changed since the event: nothing on stdout" test -z "$(pn release || true)"
-# "Re-run all jobs" runs the plan again: the label added since is read.
-echo true >"$GA/full"
-check "pr-now: read again after full-ci was added: full_label=true" test "$(pn main)" = full_label=true
-echo false >"$GA/full"
-# On a runner the warning goes to stderr: stdout is the step's $GITHUB_OUTPUT.
-check "pr-now: on a runner, a changed base fails with an error annotation, off stdout" bash -c '
-  o="$(GITHUB_ACTIONS=true GA="$1" PATH="$2:$PATH" REPO=o/r PR=7 EVENT_BASE=release ATTEMPT=1 bash scripts/pr-now.sh 2>/tmp/ga-err)" && exit 1
-  [ -z "$o" ] && grep -q "^::error title=The base changed since this run began::" /tmp/ga-err' _ "$GA" "$GABIN"
+check "pr-now: on a runner, a changed base fails with an error annotation" \
+  eval '! GITHUB_ACTIONS=true pn release && cat "$GA/out" "$GA/err" | grep "^::error title=The base changed since this run began::" >/dev/null'
 echo 2 >"$GA/fail"
-check "pr-now: GitHub fails twice, then answers: read on the third try" test "$(pn main)" = full_label=false
+check "pr-now: GitHub fails twice, then answers: read on the third try" pn main
 echo 3 >"$GA/fail"
 check "pr-now: GitHub fails three times: fails, no plan" not pn main
 rm -f "$GA/fail"
 echo "engine: a fix [skip ci]" >"$GA/title"
 check "pr-now: a title that skips CI, read live, refuses" not pn main
 echo "engine: a fix" >"$GA/title"
-check "pr-now: the title fixed and read again passes" test "$(pn main)" = full_label=false
-# The step as gate.yml runs it (shell: bash is -eo pipefail): pr-now.sh's
-# failure fails the plan through the tee.
-plan_step() { # the title file's text
-  local run
-  run="$(awk '/^        id: now$/ {p = 1} p && /^        run: / {sub(/^        run: /, ""); print; exit}' "$GY")"
-  awk '/^        id: now$/ {p = 1} p {print} p && /^        run: / {exit}' "$GY" | grep -xF '        shell: bash' >/dev/null || return 2
-  echo "$1" >"$GA/title"
-  (export GA PATH="$GABIN:$PATH" REPO=o/r PR=7 EVENT_BASE=main ATTEMPT=1 GITHUB_OUTPUT=/tmp/ga-out; : >/tmp/ga-out
-    bash --noprofile --norc -eo pipefail -c "$run" >/dev/null 2>&1)
-}
-plan_fails() { plan_step "$1"; [ $? = 1 ]; }
-check "gate.yml plan step: a title that skips CI fails the plan" plan_fails "engine: a fix [skip ci]"
-check "gate.yml plan step: a plain title passes it" plan_step "engine: a fix"
+check "pr-now: the title fixed and read again passes" pn main
 check "gate.yml: no step reads the title from the event (a re-run would keep it)" not grep -q 'event.pull_request.title' "$GY"
 SLEEPBIN=/tmp/ga-nosleep
 mkdir -p "$SLEEPBIN"
 printf '#!/bin/sh\nexit 1\n' >"$SLEEPBIN/gh"; printf '#!/bin/sh\nexit 0\n' >"$SLEEPBIN/sleep"; chmod +x "$SLEEPBIN/gh" "$SLEEPBIN/sleep"
-check "pr-now: GitHub unreadable: fails after its tries, no plan" not bash -c 'PATH="$1:$PATH" REPO=o/r PR=7 EVENT_BASE=main ATTEMPT=1 bash scripts/pr-now.sh >/dev/null 2>&1' _ "$SLEEPBIN"
-pr_now_step() {
-  awk '/^        id: now$/ {p = 1} p {print} p && /^        run: / {exit}' "$1" >/tmp/ga-step
+check "pr-now: GitHub unreadable: fails after its tries, no plan" not bash -c 'PATH="$1:$PATH" REPO=o/r PR=7 EVENT_BASE=main bash scripts/pr-now.sh >/dev/null 2>&1' _ "$SLEEPBIN"
+pr_now_step() { # its lines, as the plan's job has them, before the plan
+  sed -n '/^      - name: The title and the base/,/^$/p' "$1" >/tmp/ga-step
   grep -qxF "        if: github.event_name == 'pull_request'" /tmp/ga-step &&
     grep -qxF '          EVENT_BASE: ${{ github.event.pull_request.base.ref }}' /tmp/ga-step &&
-    grep -qxF '          ATTEMPT: ${{ github.run_attempt }}' /tmp/ga-step &&
-    grep -qxF '        run: scripts/pr-now.sh | tee -a "$GITHUB_OUTPUT"' /tmp/ga-step &&
-    grep -qxF "          FULL_LABEL: \${{ github.event_name == 'pull_request' && steps.now.outputs.full_label == 'true' }}" "$1" &&
-    grep -qxF "        if: steps.now.outputs.full_label == 'true'" "$1" &&
-    grep -qxF '      - name: The full-ci label is on' "$1"
+    grep -qxF '        run: scripts/pr-now.sh' /tmp/ga-step &&
+    [ "$(grep -n 'run: scripts/pr-now.sh$' "$1" | cut -d: -f1)" -lt "$(grep -n '^        id: plan$' "$1" | cut -d: -f1)" ]
 }
-check "gate.yml: the plan reads the label and base now (pr-now.sh), and marks a full-ci plan with a step" pr_now_step "$GY"
+check "gate.yml: the plan reads the title and base now (pr-now.sh), before it plans" pr_now_step "$GY"
 
 # The queue checks the message main gets: a title edited after the pull
 # request's run, into one that skips CI, is refused there.
@@ -143,11 +107,11 @@ check "queue guard: a multi-line if is caught" not live_block_ifs_file /tmp/lsb.
 check "queue: no step runs after its group's check found the group replaced" live_stops .github/workflows
 LS=/tmp/ls
 lsplant() { rm -rf "$LS" && cp -r .github/workflows "$LS" && sed -i "$2" "$LS/$1" && ! cmp -s ".github/workflows/$1" "$LS/$1" && ! live_stops "$LS" 2>/dev/null; }
-check "queue guard: a dashboard step back on !cancelled() alone fails" lsplant gate.yml "0,/ \&\& steps.live.outcome != 'failure' }}\$/s// }}/"
+check "queue guard: a summary back on always() alone fails" lsplant e2e.yml "0,/ \&\& steps.live.outcome != 'failure' }}\$/s// }}/"
 check "queue guard: an upload on failure() alone fails" lsplant installer.yml "s/if: \${{ failure() \&\& steps.live.outcome != 'failure' }}/if: failure()/"
 check "dashboard.yml: its checkout drops its token" bash -c 'grep -A2 "uses: actions/checkout@" "$1" | grep -qx "          persist-credentials: false"' _ .github/workflows/dashboard.yml
 
-# queue-entries.sh (gate.yml's plan in the queue): each entry's pull request
+# queue-entries.sh (gate.yml, in the queue): each entry's pull request
 # run tested the queue's base. Against a fake gh, in a queue group of two.
 QE=/tmp/qe
 QEBIN=/tmp/qe-bin
@@ -166,7 +130,7 @@ cat >"$QEBIN/gh" <<'EOF2'
 S=/tmp/qe; shift; asked="$*"
 [ -f "$S/down" ] && exit 1
 p="$1"; shift
-case "$p" in graphql) k=graphql ;; */runs*) k=runs ;; *) k=pulls ;; esac
+case "$p" in graphql) k=graphql ;; --paginate) k=jobs ;; */runs*) k=runs ;; *) k=pulls ;; esac
 f="$(cat "$S/fail.$k" 2>/dev/null || echo 0)"; [ "$f" = 0 ] || { echo $((f - 1)) >"$S/fail.$k"; exit 1; }
 if [ "$p" = graphql ]; then
   n=""; jqx=.; while [ $# -gt 0 ]; do case "$1" in -F) [[ "$2" == n=* ]] && n="${2#n=}"; shift 2 ;; --jq) jqx="$2"; shift 2 ;; *) shift 2 ;; esac; done
@@ -174,6 +138,8 @@ if [ "$p" = graphql ]; then
   # "itself TIME": GitHub's own move, given to a query that asks for that event.
   [[ "$c" != "itself "* ]] || { c="${c#itself }"; [[ "$asked" == *AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT* ]] || c=""; }
   j="$(jq -n --arg c "$c" '{data: {repository: {pullRequest: {timelineItems: {nodes: (if $c == "" then [] else [{createdAt: $c}] end)}}}}}')"
+elif [ "$p" = --paginate ]; then
+  jqx="$3" j="$(jq -Rn '{jobs: [inputs | split("|") | {name: .[0], conclusion: .[1]}]}' "$S/jobs" 2>/dev/null || echo '{"jobs": []}')"
 else
   jqx="$2"
   case "$p" in
@@ -192,7 +158,8 @@ printf '#!/bin/sh\nexit 0\n' >"$QEBIN/sleep"
 chmod +x "$QEBIN/gh" "$QEBIN/sleep"
 qe_run() { (cd "$QE/w" && PATH="$QEBIN:/usr/bin:/bin" REPO=o/r BASE_REF=refs/heads/main bash "$REPO_ROOT_QE/scripts/queue-entries.sh" >/dev/null 2>&1); }
 REPO_ROOT_QE="$PWD"
-qe_reset() { rm -f "$QE"/created.* "$QE"/changed.* "$QE"/prbase.* "$QE"/rerun.* "$QE"/fail.* "$QE/down"; echo 2026-12-20T10:00:00Z >"$QE/created.1"; echo 2026-12-20T11:00:00Z >"$QE/created.2"; }
+qe_reset() { rm -f "$QE"/jobs "$QE"/created.* "$QE"/changed.* "$QE"/prbase.* "$QE"/rerun.* "$QE"/fail.* "$QE/down"; echo 2026-12-20T10:00:00Z >"$QE/created.1"; echo 2026-12-20T11:00:00Z >"$QE/created.2"; }
+mkdir -p "$QE/w/scripts" && cp scripts/ci-table.txt "$QE/w/scripts/"
 qe_reset
 check "queue-entries: two entries, each run on its base, never retargeted: passes" qe_run
 echo 2026-12-20T09:00:00Z >"$QE/changed.2"
@@ -235,6 +202,32 @@ check "queue-entries: a merge whose subject names no pull request: refused" not 
 qe reset -q --hard HEAD~1
 qe_reset
 check "queue-entries: the group back as it was: passes" qe_run
+# What an entry changes, its own run must have shown: every job the table asks
+# for, green. One planned by an older table, or before a file was added to the
+# pull request, has not.
+mkdir -p "$QE/w/internal/engine/gate"
+qe checkout -q -b b4 main && echo x >"$QE/w/internal/engine/gate/x.go" && qe add internal && qe commit -q -m "pr 4" && /usr/bin/git -C "$QE/w" rev-parse HEAD >"$QE/head.4"
+qe checkout -q --detach "$QE_HEAD"
+qe merge -q --no-ff -m "$(printf 'Merge pull request #4 from o/b4\n\nlock: four')" b4
+echo internal/engine/gate/x.go >"$QE/files"
+QE_JOBS="$(bash scripts/ci-paths.sh --jobs --files "$QE/files")"
+qe_lock() { # the edit of its run's jobs: "NAME|conclusion" lines
+  qe_reset; echo 2026-12-20T13:00:00Z >"$QE/created.4"
+  sed 's/$/|success/' <<<"$QE_JOBS" | sed "${1:-}" >"$QE/jobs"
+  qe_run
+}
+check "queue-entries: a Lock change whose run holds every job of its class: passes" qe_lock
+check "queue-entries: ... without its Lock lane: refused" not qe_lock '/(lock:2/d'
+check "queue-entries: ... that lane skipped: refused" not qe_lock '/(lock:2/s/success/skipped/'
+check "queue-entries: ... failed: refused" not qe_lock '/(lock:2/s/success/failure/'
+check "queue-entries: ... of a run that ran nothing: refused" not qe_lock d
+qe_lock; echo 3 >"$QE/fail.jobs"
+check "queue-entries: ... whose jobs cannot be read: refused" not qe_run
+sed 's/^  \[ -z "\$lacks" \] || no .*/  :/' scripts/queue-entries.sh >scripts/qe-mutant.sh
+qe_mutant() { ! cmp -s scripts/queue-entries.sh scripts/qe-mutant.sh && qe_lock '/(lock:2/d' || (cd "$QE/w" && PATH="$QEBIN:/usr/bin:/bin" REPO=o/r BASE_REF=refs/heads/main bash "$REPO_ROOT_QE/scripts/qe-mutant.sh" >/dev/null 2>&1); }
+check "queue-entries guard: with that control taken out it would pass" qe_mutant
+rm scripts/qe-mutant.sh
+qe reset -q --hard HEAD~1
 check "gate.yml: the queue's plan runs queue-entries.sh, after the base branch is fetched" bash -c '
   a="$(grep -n "run: scripts/queue-entries.sh$" "$1" | cut -d: -f1)"; b="$(grep -n "git fetch --no-tags origin" "$1" | cut -d: -f1)"
   [ -n "$a" ] && [ -n "$b" ] && [ "$a" -gt "$b" ] && grep -qxF "          BASE_REF: \${{ github.event.merge_group.base_ref }}" "$1"' _ "$GY"

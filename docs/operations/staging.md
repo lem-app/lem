@@ -1,9 +1,10 @@
 # Staging, and promoting to production
 
 Staging is a second control-plane instance that deploys, by itself, within minutes, the newest commit
-of main that the merge queue's run proved on every suite (a change to CI itself included; `publish-main.yml`
-records it) or whose full tier is green on main. Main's own runs do not hold back a commit the queue
-proved; a red one opens the issue "main is red". Production changes only when a person runs
+of main that the merge queue's own run passed (`publish-main.yml` records it): it builds, and each
+change in it passed the suites its paths ask for before it merged. Staging does not wait for every
+suite: `full.yml` runs them on main afterwards, and a red one opens the issue "main is red" and shuts
+the merge queue. Production changes only when a person runs
 `lem-promote` on it, and then takes exactly an image staging ran healthy for its soak.
 
 Staging needs STUN and a relay at its `LEM_TURN_HOST` for any connection across networks. The bundle
@@ -100,8 +101,9 @@ sudo /opt/lem/deploy/bin/lem-promote --newest             # the latest commit th
 
 - it is on main, and later than the commit production runs (`--allow-rollback` takes an earlier one,
   never across a migration; not with `--newest`);
-- its full tier is green on main, in one run of `full.yml` or in each suite's own (the queue's proof alone is staging's, never production's), and its
-  image is signed by `publish-main.yml` on main for it;
+- every suite is green on it on main, in its run of `full.yml` (or, from before that, in each suite's
+  own; what lets staging take a commit is never enough here), and its image is signed by
+  `publish-main.yml` on main for it;
 - staging's record shows that exact image healthy in one run for the soak: 30 minutes, or 5 when every
   path that differs from production's commit is under `web/dashboard/`, `internal/control/web/` or
   `docs/` (a rule on paths: a migration or Go file is outside them). It prints which and why;
