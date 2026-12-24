@@ -241,7 +241,6 @@ export class FrameHost implements FrameHostLike {
   private readonly listener: (e: MessageEvent) => void;
   // What this frame says of its coding agent's bar; null while there is none to show.
   private agentBar: AgentBar | null = null;
-  private others = false;
   // A new session asked for in this terminal, until its frame says it is done with it.
   // agent is null until the machine has said which it has.
   private starting: {
@@ -406,14 +405,6 @@ export class FrameHost implements FrameHostLike {
     return () => this.agentWatchers.delete(fn);
   };
 
-  // Whether someone other than this user may type in the terminal: its Agent view then names a
-  // message by where it was written. Kept, so that a frame loaded again is told it too.
-  agentOthers(on: boolean): void {
-    if (on === this.others) return;
-    this.others = on;
-    if (this.inited) this.post({ v: 1, t: 'agent_others', on });
-  }
-
   // A guest's frame, a shared terminal's and an app's are given nothing: what goes in here is
   // a key to notify this browser, for the user's own machine alone.
   push(sub: PushSub): void {
@@ -529,7 +520,6 @@ export class FrameHost implements FrameHostLike {
     if (this.offered && this.starting !== null) this.starting.again = true;
     this.offered = false;
     this.inited = true;
-    if (this.kind === 'terminal' && this.others) this.post({ v: 1, t: 'agent_others', on: true });
     if (pushNow !== null) this.push(pushNow);
     for (const kind of this.asked.keys()) this.post(MACHINE_ASK[kind](true));
     this.tellStart();

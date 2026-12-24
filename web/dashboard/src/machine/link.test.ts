@@ -559,15 +559,40 @@ describe('EnrolFlow', () => {
       expect(h.flow.snapshot.s).toBe('unsure');
     });
 
-    it('asks where it knew a lock and lost what it kept of it, though a machine says there is none', async () => {
+    it.each([
+      ['Lock is offered', true],
+      ['the control plane leaves out that it offers one', false],
+    ])(
+      'asks where it knew a lock and lost what it kept of it, though a machine says there is none: %s',
+      async (_, offered) => {
+        const { cp } = await beside();
+        setFlag('u_1', 'on');
+        const lock = lockPage(cp, { store: new MemoryLockStore(), clock, offered });
+        await lock.look(both(false));
+        const h = await asked({ lock, machines: both(false) });
+        await waited(h.flow);
+        expect(h.flow.snapshot.s).toBe('unsure');
+        expect(h.calls).toEqual(['hello']);
+      },
+    );
+
+    it('finds a new one where the lock it knew is over and the control plane leaves out that it offers one', async () => {
       const { cp } = await beside();
-      setFlag('u_1', 'on');
-      const lock = lockPage(cp, { store: new MemoryLockStore(), clock });
-      await lock.look(both(false));
-      const h = await asked({ lock, machines: both(false) });
-      await waited(h.flow);
-      expect(h.flow.snapshot.s).toBe('unsure');
+      setFlag('u_1', 'over');
+      const lock = lockPage(cp, { store: new MemoryLockStore(), clock, offered: false });
+      const h = await asked({ lock, machines: both(true) });
+      await h.flow.add();
+      expect(h.flow.snapshot.s).toBe('unlock');
       expect(h.calls).toEqual(['hello']);
+    });
+
+    it('asks nobody where it never knew a lock and none is offered', async () => {
+      const { cp } = await beside();
+      const lock = lockPage(cp, { store: new MemoryLockStore(), clock, offered: false });
+      const h = await asked({ lock, machines: both(true) });
+      await h.flow.add();
+      expect(h.flow.snapshot.s).toBe('added');
+      expect(h.calls).toEqual(['hello', 'claim', 'reply']);
     });
 
     it('adds nothing where the machine list does not come, and can be asked again', async () => {

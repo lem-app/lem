@@ -64,15 +64,6 @@ export const FRAME_CONTRACT = Object.freeze({
           },
           "when": "a terminal's: the user asked for Agent, Terminal or both in the bar over the frame. It changes the layout and nothing more: it gives no keys. On a touch screen the terminal takes none until a press on its grid; elsewhere it may take those a focus after it gives, as a press in the frame would"
         },
-        "agent_others": {
-          "dir": "D→frame",
-          "fields": {
-            "on": {
-              "type": "boolean"
-            }
-          },
-          "when": "a terminal's: whether someone other than this page's user may type in this terminal: true in a guest's tab (a Workspace or its own); in the owner's Workspace while share.list.response has a share of this machine's terminal that may type and is invited, accepted or active; in the owner's own tab while its presence names an active share that may type. Sent when it changes, and again after each init while true. With on true the frame's agent view names a user message by where it was written, and says You only for what this page sent; never told, or false, every user message is the user's own. It carries no name, id or count, and grants nothing"
-        },
         "agent_push": {
           "dir": "D→frame",
           "fields": {
@@ -548,7 +539,7 @@ export const FRAME_CONTRACT = Object.freeze({
           "optional": [
             "path"
           ],
-          "when": "display only; never triggers a reconnect or a restart. path is the selected candidate pair's kind, sent with open (relay when either end of the pair is a relay candidate), and again with open when the connection's ICE is back after disconnected or a restart. disconnected: the open connection's ICE went disconnected; D shows that it is reconnecting and sends a signaling heartbeat, and asks for no restart on it (a hint only, which an app's script can forge)"
+          "when": "display only; never triggers a reconnect or a restart. path is the selected candidate pair's kind, sent with open (relay when either end of the pair is a relay candidate), and again with open when the browser selects another pair and when the connection's ICE is back after disconnected or a restart. disconnected: the open connection's ICE went disconnected; D shows that it is reconnecting and sends a signaling heartbeat, and asks for no restart on it (a hint only, which an app's script can forge)"
         },
         "status": {
           "dir": "frame→D",

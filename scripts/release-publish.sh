@@ -118,6 +118,9 @@ else
   release_recorded "$DIR" ||
     die "$DIR has no CI-COMPARED record matching its SHA256SUMS: build it with scripts/release-build.sh $TAG $SHA --ci-hashes DIR (the comparison with CI's build is required), or for a stable release with a candidate, promote it: scripts/release-promote.sh $TAG $SHA"
 fi
+# shellcheck source=release/quarantine.sh
+. "$REPO_ROOT/scripts/release/quarantine.sh"
+release_quarantine_check "$TAG" "$SHA" || die "a quarantined test may be telling of the product (docs/release/README.md, step 1): nothing was published"
 
 if gh release view "$TAG" >/dev/null 2>&1; then
   if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then

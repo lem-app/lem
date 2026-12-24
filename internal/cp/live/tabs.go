@@ -1033,13 +1033,6 @@ func (h *Hub) tabPresence(w http.ResponseWriter, r *http.Request) {
 			httpx.Internal(w, r, err)
 			return
 		}
-		// The tab's Agent view marks what a guest may have sent by this, as the dashboard does.
-		typed, err := h.db.TypistConnectedOn(r.Context(), st.UserID, st.MachineID, st.ResourceID)
-		if err != nil {
-			httpx.Internal(w, r, err)
-			return
-		}
-		out.TypistConnected = &typed
 	}
 	httpx.Reply(w, r, http.StatusOK, "presence.response", out)
 }
