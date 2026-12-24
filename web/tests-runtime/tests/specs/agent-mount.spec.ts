@@ -444,40 +444,55 @@ test('the agent\'s words are drawn as Markdown, and a link only asks', async ({ 
   expect(csp).toEqual([]);
 });
 
-// Each piece is on the page before the next, as an agent writes. Of all the
-// frames meanwhile the terminal beside it has most.
-const LONG: [string, string, string, number][] = [
-  ['a code block', '```\n', 'const value = await read(stream, { from: epoch, seq });\n'.repeat(6), 330],
-  ['a paragraph', '', 'a *b* `c` [d](https://e.com) \n'.repeat(12), 70],
-  ['a list', '', '- a *b* `c` d\n'.repeat(24), 30],
-  ['a table', '| x | y | z |\n|---|---|---|\n', '| a *b* | `c` | d |\n'.repeat(18), 35],
+const LONG: [string, string, string, string, number][] = [
+  ['a code block', 'pre', '```\n', 'const value = await read(stream, { from: epoch, seq });\n'.repeat(6), 1],
+  ['a paragraph', 'p', '', 'a *b* `c` [d](https://e.com) \n'.repeat(12), 80],
+  ['a list', 'ul', '', '- a *b* `c` d\n'.repeat(24), 30],
+  ['a table', 'table', '| x | y | z |\n|---|---|---|\n', '| a *b* | `c` | d |\n'.repeat(18), 35],
 ];
-for (const [what, head, piece, start] of LONG) {
-  test(`${what} that grows to the most a message shows leaves the terminal its time`, async ({ page }, info) => {
-    const f = await opened(page, says('m', head + piece.repeat(start), false));
-    const slow = info.project.name === 'chromium' ? Number(process.env['RT_AGENT_SLOW'] ?? '1') : 1;
-    if (slow > 1) await (await page.context().newCDPSession(f)).send('Emulation.setCPUThrottlingRate', { rate: slow });
-    await expect(units(f).last()).not.toBeEmpty();
-    await f.evaluate(() => {
-      const w = window as unknown as { __gaps: number[] };
-      w.__gaps = [];
-      let last = performance.now();
-      const go = (t: number) => {
-        w.__gaps.push(t - last);
-        last = t;
-        requestAnimationFrame(go);
-      };
-      requestAnimationFrame(go);
-    });
-    for (let i = 0; i < 80; i++) {
-      await agent.say(delta('m', piece));
-      await f.evaluate(() => new Promise((r) => requestAnimationFrame(r)));
+for (const [what, tag, head, piece, start] of LONG) {
+  test(`${what} that grows to the most a message shows leaves the terminal its time`, async ({ page }) => {
+    const f = await opened(page, says('m', head + piece.repeat(start), false), says('tick', '# at', false));
+    const [grown, tick] = [units(f).first(), units(f).last()];
+    await expect(grown.locator(tag)).toBeVisible();
+    await expect(tick).toHaveText('at');
+    // The view's clock stands still but for what the test adds: a drawing takes `cost`, whatever the machine's load.
+    const cost = 10;
+    const clock = await f.evaluateHandle(([tag, cost]) => {
+      const c = { now: Math.ceil(performance.now()), drawn: [] as number[] };
+      performance.now = () => c.now;
+      let made = false;
+      const create = document.createElement.bind(document);
+      document.createElement = ((name: string) => {
+        if (name === tag) {
+          made = true;
+          c.drawn.push(c.now);
+        }
+        return create(name);
+      }) as typeof document.createElement;
+      const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!;
+      Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+        ...height,
+        get() {
+          if (made) c.now += cost;
+          made = false;
+          return height.get!.call(this) as number;
+        },
+      });
+      return c;
+    }, [tag, cost] as const);
+    const pass = (ms: number) => clock.evaluate((c, ms) => { c.now += ms; }, ms);
+    for (let i = 0; i < 40; i++) {
+      await agent.say(delta('m', piece), delta('tick', ` ${i}`));
+      await expect(tick).toContainText(` ${i}`);
+      await pass(cost);
     }
     await agent.say(delta('m', '\n```\n\nthe end'));
-    await expect(units(f).last()).toContainText(what === 'a code block' ? 'the end' : 'Shortened here. The terminal has all of it.');
-    const g = await f.evaluate(() => (window as unknown as { __gaps: number[] }).__gaps.sort((a, b) => a - b));
-    const nodes = await units(f).last().evaluate((u) => u.querySelectorAll('*').length);
-    console.log(`agent view, ${what} grown, cpu/${slow}: ${JSON.stringify({ frames: g.length, elements: nodes, p50: g[g.length >> 1], p95: g[Math.floor(g.length * 0.95)], worst: g[g.length - 1] })}`);
-    expect(g[g.length >> 1]).toBeLessThan(50);
+    await pass(5 * cost);
+    await expect(grown).toContainText(what === 'a code block' ? 'the end' : 'Shortened here. The terminal has all of it.');
+    const drawn = await clock.evaluate((c) => c.drawn);
+    expect(drawn.length, 'it was drawn as it grew').toBeGreaterThan(5);
+    const apart = drawn.slice(1).map((at, i) => at - drawn[i]!);
+    expect(Math.min(...apart), `drawn ${drawn.length} times: more than a fifth of the time`).toBeGreaterThanOrEqual(5 * cost);
   });
 }
