@@ -22,11 +22,11 @@ import { fullPath } from './paths.js';
 
 // first, more: units drawn at once; few, as a phone draws them between two frames of a scroll.
 // near, far: heights of the view, drawn ahead of what is in sight and taken away again past it.
-// line: characters. room: heights of the view, held above while there is more to draw. still: how
-// long after a scroll nothing moves the view.
+// line: characters. room: heights of the view, held above while there is more to draw. still:
+// frames after a scroll nothing moves the view. Not time: a page held up is told late of the next.
 // lines: of a diff or an output, before "Show all". under: what the ask bar and a phone's key
 // bar take at the end of the grid, and some. copied: how long Copy says that it did.
-export const VIEW = Object.freeze({ more: 20, words: 20000, near: 2, far: 5, line: 80, room: 40, still: 300, lines: 40, label: 200, both: 720, askWait: 300, under: 120, endWait: 1000, copied: 1500 });
+export const VIEW = Object.freeze({ more: 20, words: 20000, near: 2, far: 5, line: 80, room: 40, still: 18, lines: 40, label: 200, both: 720, askWait: 300, under: 120, endWait: 1000, copied: 1500 });
 export const LAYOUTS = Object.freeze(['agent', 'terminal', 'both']);
 const LAYOUT_KEY = 'lem.term.agent.v1';
 const KEPT_KEY = 'lem.term.agent.kept.v1';
@@ -289,7 +289,7 @@ export class AgentView {
         this.pad = 0;
         // Room for what is not drawn above: see above().
         this.room = 0;
-        this.stillTimer = 0;
+        this.stillFrame = 0;
         this.touched = false;
         this.seen = 0;
         this.drawn = false;
@@ -453,6 +453,8 @@ export class AgentView {
         this.drops();
 
         this.scroller.addEventListener('scroll', () => this.scrolled(), { passive: true });
+        // The scroll it makes is told later, how much later is the browser's.
+        for (const type of ['wheel', 'keydown']) this.scroller.addEventListener(type, () => cancelAnimationFrame(this.stillFrame), { passive: true });
         const touch = (e) => {
             this.touched = e.touches.length > 0;
             this.whenStill();
@@ -1200,11 +1202,14 @@ export class AgentView {
     // Only while nothing moves the view, a finger that rests on it included: room that is added
     // carries off a scroll as rows do.
     whenStill() {
-        clearTimeout(this.stillTimer);
+        cancelAnimationFrame(this.stillFrame);
         if (this.touched) return;
-        this.stillTimer = setTimeout(() => {
-            if (this.drawn && this.visible && this.b > this.a) this.refillRoom();
-        }, VIEW.still);
+        let left = VIEW.still;
+        const next = () => {
+            if (left-- > 0) this.stillFrame = requestAnimationFrame(next);
+            else if (this.drawn && this.visible && this.b > this.a) this.refillRoom();
+        };
+        next();
     }
 
     padTo(px) {
