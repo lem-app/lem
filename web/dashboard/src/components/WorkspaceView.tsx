@@ -14,7 +14,7 @@ import { Button } from '@/components/ui/button';
 import { Alert, AlertRow } from '@/components/ui/card';
 import { ExitFull, giveTab, type BesideAction } from '@/components/workspace/Panes';
 import { NoWorkspaces } from '@/components/workspace/NoWorkspaces';
-import { useSyncStatus } from '@/components/workspace/sync-status';
+import { useSyncStatus, type Without } from '@/components/workspace/sync-status';
 import { TabSignalKeeper } from '@/components/workspace/TabSignals';
 import { Tiling } from '@/components/workspace/Tiling';
 import { WorkspaceList } from '@/components/workspace/WorkspaceList';
@@ -189,12 +189,14 @@ export function WorkspaceView({
   visible,
   settled = true,
   typing = false,
+  without = null,
 }: {
   visible: boolean;
   // False while the address names a workspace not found yet: the one kept in its place connects
   // nothing.
   settled?: boolean;
   typing?: boolean;
+  without?: Without | null;
 }) {
   const { workspace } = useLem();
   const view = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot);
@@ -440,7 +442,7 @@ export function WorkspaceView({
         </Alert>
       )}
       {!full && <RefusedWrite flush={flush} />}
-      {status === 'unsaved' && !full && (
+      {status === 'unsaved' && without !== 'failed' && !full && (
         <p
           className={cn(
             'flex shrink-0 items-center gap-1 self-end px-1 text-xs text-muted-foreground',
@@ -459,7 +461,7 @@ export function WorkspaceView({
         <TabSignalKeeper key={`signals-${t.id}`} tab={t} active={visible && isShown(t.id) && keys === t.id} />
       ))}
       {view.tiles.current === null ? (
-        <NoWorkspaces />
+        without !== null && <NoWorkspaces why={without} />
       ) : (
         <Tiling
           view={view}

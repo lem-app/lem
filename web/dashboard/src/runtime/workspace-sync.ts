@@ -34,6 +34,8 @@ export interface SyncedDoc<D> {
 export interface SyncHandle {
   readonly status: SyncStatus;
   readonly refused: boolean;
+  // Signed out, or closed: nothing is read or written any more.
+  readonly over: boolean;
   subscribe(fn: () => void): () => void;
   start(): void;
   useSaved(): void;
@@ -123,6 +125,10 @@ export class WorkspaceSync<D = WorkspaceDoc> implements SyncHandle {
 
   get status(): SyncStatus {
     return this.state;
+  }
+
+  get over(): boolean {
+    return this.stopped;
   }
 
   get refused(): boolean {
@@ -355,8 +361,10 @@ export class WorkspaceSync<D = WorkspaceDoc> implements SyncHandle {
     if (this.stopped) return;
     this.refusedDoc = null;
     this.setBanner(false);
-    if (this.base === null) void this.load();
-    else if (this.pending()) {
+    if (this.base === null) {
+      this.set('loading');
+      void this.load();
+    } else if (this.pending()) {
       this.set('saving');
       void this.write();
     }

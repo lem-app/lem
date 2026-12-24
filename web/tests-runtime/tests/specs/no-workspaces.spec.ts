@@ -15,6 +15,16 @@ async function storedCount(page: Page): Promise<number | undefined> {
   return all.u1?.state.workspaces?.length;
 }
 
+async function holdReads(page: Page): Promise<() => void> {
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  await page.route('**/v1/workspace', async (r) => {
+    if (r.request().method() === 'GET') await held;
+    await r.continue();
+  });
+  return answer;
+}
+
 async function none(page: Page): Promise<void> {
   await expect(make(page)).toBeVisible();
   await expect(page).toHaveURL(`${D}/workspaces`);
@@ -113,12 +123,7 @@ for (const where of ['phone', 'Focus view'] as const)
     else await (await accountItem(page, 'Focus')).click();
     await expect(nav(page)).toBeHidden();
 
-    let answer = () => {};
-    const held = new Promise<void>((done) => (answer = done));
-    await page.route('**/v1/workspace', async (r) => {
-      if (r.request().method() === 'GET') await held;
-      await r.continue();
-    });
+    const answer = await holdReads(page);
     await page.goto(`${D}/workspaces`);
     await expect(workspace(page).getByText('Loading…')).toBeVisible();
     await expect(make(page)).toHaveCount(0);
@@ -147,9 +152,87 @@ for (const at of ['/workspaces', 'its own address'] as const)
     await expect(page).toHaveURL(url);
     await expect(workspace(page).getByText('No workspaces')).toHaveCount(0);
     await expect(make(page)).toHaveCount(0);
+    await expect(workspace(page).getByTestId('workspace-unsaved')).toHaveCount(0);
     await setHooks(page, []);
+    const answer = await holdReads(page);
     await workspace(page).getByRole('button', { name: 'Try again' }).click();
+    await expect(workspace(page).getByText('Loading…')).toBeVisible();
+    answer();
     await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open');
     await expect(entries(page)).toHaveCount(1);
     expect(await writes()).toBe(before);
   });
+
+test('a first read refused as signed out: Try again leads to sign-in', async ({ page }) => {
+  await signIn(page);
+  await page.route('**/v1/workspace', (r) =>
+    r.fulfill({
+      status: 401,
+      contentType: 'application/problem+json',
+      body: JSON.stringify({ type: 'about:blank', title: 'Sign in', status: 401, code: 'unauthenticated' }),
+    }),
+  );
+  await page.goto(`${D}/workspaces`);
+  await expect(workspace(page).getByText('Failed to load.')).toBeVisible();
+  await page.context().clearCookies();
+  await workspace(page).getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible();
+  await expect(page).toHaveURL(`${D}/workspaces`);
+});
+
+type Drawn = { at: number; nav: boolean; area: string | null; pane: boolean };
+
+/** What is drawn of the Workspaces page, frame by frame, from the page's start. */
+async function watchDrawn(page: Page): Promise<() => Promise<Drawn[]>> {
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    const seen: Drawn[] = [];
+    (window as unknown as { __drawn: Drawn[] }).__drawn = seen;
+    const drawn = (e: Element | null) => e !== null && e.getClientRects().length > 0;
+    const look = () => {
+      const area = document.querySelector('section[aria-label="Workspace"]');
+      const r = area?.getBoundingClientRect();
+      seen.push({
+        at: performance.now(),
+        nav: [...document.querySelectorAll('nav[aria-label="Main"]')].some(drawn),
+        area: r !== undefined && drawn(area) ? [r.x, r.y, r.width, r.height].map(Math.round).join() : null,
+        pane: drawn(document.querySelector('[data-testid="pane-head"]')),
+      });
+      if (seen.at(-1)?.pane !== true) requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  return () => page.evaluate(() => (window as unknown as { __drawn: Drawn[] }).__drawn);
+}
+
+for (const where of ['phone', 'Focus view'] as const)
+  for (const ms of [0, 100])
+    test(`${where}: a first read of ${ms} ms draws no bar, and nothing moves when the pane comes`, async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await signIn(page);
+      await open(page, RES.termA);
+      await expect.poll(() => storedCount(page)).toBe(1);
+      if (where === 'phone') await page.setViewportSize({ width: 390, height: 844 });
+      else await (await accountItem(page, 'Focus')).click();
+      await expect(nav(page)).toBeHidden();
+      const url = page.url();
+      const drawn = await watchDrawn(page);
+      if (ms > 0)
+        await page.route('**/v1/workspace', async (r) => {
+          // wait-ok: how long the read takes is what is tested
+          if (r.request().method() === 'GET') await new Promise((done) => setTimeout(done, ms));
+          await r.continue();
+        });
+      let quick: Drawn[] = [];
+      // A machine slow enough to take the bar's whole delay says nothing of a quick read.
+      await expect(async () => {
+        await page.goto(url);
+        await expect(page.getByTestId('pane-head')).toBeVisible();
+        const all = (await drawn()).filter((d) => d.area !== null);
+        expect((all.at(-1)?.at ?? Infinity) - (all[0]?.at ?? 0), 'the read was not quick').toBeLessThan(900);
+        quick = all;
+      }).toPass({ timeout: 60_000 });
+      expect(quick.length, 'the page was watched before its pane came').toBeGreaterThan(ms > 0 ? 1 : 0);
+      expect(quick.filter((d) => d.nav), 'the bar was drawn').toEqual([]);
+      expect([...new Set(quick.map((d) => d.area))], 'the workspace area moved').toHaveLength(1);
+    });

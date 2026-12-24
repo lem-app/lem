@@ -3,6 +3,7 @@
 
 import { useSyncExternalStore } from 'react';
 import { useLem } from '@/app-context';
+import { useHeld } from '@/lib/use-held';
 import type { SyncStatus } from '@/runtime/workspace-sync';
 
 const noSubscribe = () => () => {};
@@ -12,9 +13,12 @@ export function useSyncStatus(): SyncStatus {
   return useSyncExternalStore(sync?.subscribe ?? noSubscribe, () => sync?.status ?? 'saved');
 }
 
+export const FIRST_READ_MS = 1000;
+
 export type Without = 'loading' | 'failed' | 'none';
 
-/** Why no workspace is shown, or null with one. There are none only by a read that succeeded. */
+/** What the page shows for want of a workspace. Null with one, and until the first read has taken
+ * FIRST_READ_MS or failed. */
 export function useWithoutWorkspace(): Without | null {
   const { workspace } = useLem();
   const without = useSyncExternalStore(
@@ -22,8 +26,10 @@ export function useWithoutWorkspace(): Without | null {
     () => workspace.snapshot.tiles?.workspaces.length === 0,
   );
   const loaded = useSyncExternalStore(workspace.subscribe, () => workspace.loaded);
-  const status = useSyncStatus();
+  const failed = useSyncStatus() === 'unsaved';
+  const late = useHeld(!loaded, failed ? 0 : FIRST_READ_MS);
   if (!without) return null;
   if (loaded) return 'none';
-  return status === 'unsaved' ? 'failed' : 'loading';
+  if (failed) return 'failed';
+  return late ? 'loading' : null;
 }

@@ -107,8 +107,9 @@ function Layout() {
   );
   const onWorkspace = route.name === 'workspace';
   // With no pane there is no pane header, which is a phone's bar and the way out of the focus view.
-  const without = useWithoutWorkspace() !== null && onWorkspace;
-  const focusView = onWorkspace && !without && prefs.focus;
+  const without = useWithoutWorkspace();
+  const bare = onWorkspace && without !== null;
+  const focusView = onWorkspace && !bare && prefs.focus;
   const flush = edgeToEdge(prefs);
   const rail = !focusView && !prefs.sidebar;
   const full =
@@ -138,9 +139,7 @@ function Layout() {
     <div
       className={cn(
         'fixed inset-0 flex overflow-hidden pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]',
-        without
-          ? 'md:pt-[env(safe-area-inset-top)]'
-          : (away || onWorkspace) && 'pt-[env(safe-area-inset-top)]',
+        bare ? 'md:pt-[env(safe-area-inset-top)]' : (away || onWorkspace) && 'pt-[env(safe-area-inset-top)]',
       )}
       style={
         onWorkspace && kb !== null
@@ -177,7 +176,7 @@ function Layout() {
         <TopBar
           route={route}
           workspaces={workspaces}
-          className={cn(without ? 'md:hidden' : (full || away || onWorkspace) && 'hidden')}
+          className={cn(bare ? 'md:hidden' : (full || away || onWorkspace) && 'hidden')}
         />
         <main
           ref={scroller}
@@ -209,7 +208,7 @@ function Layout() {
           <div className={cn('mx-auto w-full max-w-6xl', onWorkspace && 'hidden')}>
             <Page route={route} />
           </div>
-          <WorkspaceView visible={onWorkspace} settled={settled} typing={away} />
+          <WorkspaceView visible={onWorkspace} settled={settled} typing={away} without={without} />
         </main>
       </div>
     </div>

@@ -4,11 +4,12 @@
 import { CircleNotchIcon, PlusIcon } from '@phosphor-icons/react';
 import { useLem } from '@/app-context';
 import { Button } from '@/components/ui/button';
-import { useWithoutWorkspace } from './sync-status';
+import type { Without } from './sync-status';
 
-function Body() {
+function Body({ why }: { why: Without }) {
   const { workspace, workspaceSync } = useLem();
-  switch (useWithoutWorkspace()) {
+  const again = () => (workspaceSync?.over === true ? location.reload() : workspaceSync?.tryAgain());
+  switch (why) {
     case 'loading':
       return (
         <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -22,7 +23,7 @@ function Body() {
           <p role="status" className="text-sm text-muted-foreground">
             Failed to load.
           </p>
-          <Button variant="outline" onClick={() => workspaceSync?.tryAgain()}>
+          <Button variant="outline" onClick={again}>
             Try again
           </Button>
         </>
@@ -37,18 +38,16 @@ function Body() {
           </Button>
         </>
       );
-    case null:
-      return null;
   }
 }
 
-export function NoWorkspaces() {
+export function NoWorkspaces({ why }: { why: Without }) {
   return (
     <div
       className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-4"
       data-testid="no-workspaces"
     >
-      <Body />
+      <Body why={why} />
     </div>
   );
 }
