@@ -11,8 +11,10 @@ import { useInventory } from '@/lib/inventory';
 import { cn } from '@/lib/utils';
 import { passkeys } from '@/lock/keeper';
 import { AllLost } from './AllLost';
+import { AddPasskeyDialog } from './AddPasskey';
 import { useAttempt, type Ended } from './attempt';
 import { useBack, useLost } from './lost';
+import { PasskeyOffer } from './PasskeyOffer';
 import { AccountCard, UnlockCard } from './UnlockCard';
 
 const HOUR = 60 * 60 * 1000;
@@ -58,23 +60,47 @@ function useNow(until: number | null): number {
   return now;
 }
 
-// The one place on a page for unlocking this browser. The way back stays though the pass may end meanwhile.
+// The one place on a page for unlocking this browser, and once it is unlocked for the offer of a passkey on
+// this device. The way back stays though the pass may end meanwhile.
 export function UnlockHere({ className }: { className?: string }) {
   const { state, account } = useLock();
   const [lost, setLost] = useLost();
   const button = useBack(lost);
   if (lost) return <AllLost onBack={() => setLost(false)} className={className} />;
   if (account) return <AccountCard className={className} />;
-  if (state !== 'locked') return null;
+  if (state !== 'locked') return <OfferHere />;
   return <UnlockCard onLost={() => setLost(true)} button={button} className={className} />;
+}
+
+function useReminder(): { until: number | null; text: string | null } {
+  const { state, until: end } = useLock();
+  const until = state === 'open' ? end : null;
+  return { until, text: reminderText(until, useNow(until)) };
+}
+
+// Never beside the reminder: the two would ask for two things at once.
+function OfferHere() {
+  const { offer } = useLock();
+  const due = useReminder().text !== null;
+  const [adding, setAdding] = useState(false);
+  return (
+    <>
+      {offer === 'here' && !due && (
+        <Alert icon={null} className="px-2.5 py-2 sm:px-3">
+          <PasskeyOffer offer="here" onAdd={() => setAdding(true)} />
+        </Alert>
+      )}
+      {/* It stays when the row goes, which is as soon as the passkey is in. */}
+      {adding && <AddPasskeyDialog here close={() => setAdding(false)} />}
+    </>
+  );
 }
 
 // In the shell, for whatever page the person is on: when the pass ends, every pane does. The row stays one
 // row; a try that fails gets the card in a dialog, until the pass is renewed or Lock is off.
 export function Reminder({ className }: { className?: string }) {
-  const { state, until: end } = useLock();
-  const until = state === 'open' ? end : null;
-  const text = reminderText(until, useNow(until));
+  const { state } = useLock();
+  const { until, text } = useReminder();
   const [failed, setFailed] = useState<(Ended & { until: number }) | null>(null);
   const [lost, setLost] = useLost();
   const button = useBack(lost);

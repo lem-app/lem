@@ -12,7 +12,7 @@ import { AccountStore } from '@/machine/names-store';
 import { Names } from '@/machine/open-names';
 import { machineSecret, runOperation, type HeldSecret } from '@/api/operations';
 import { LockKeeper } from '@/lock/core';
-import { mayAsk, signalGone } from '@/lock/keeper';
+import { makesHere, mayAsk, signalGone } from '@/lock/keeper';
 import { IdbLockStore } from '@/lock/store';
 import { Workspaces } from '@/runtime/workspace';
 import { V2 } from '@/runtime/workspace-format';
@@ -59,6 +59,7 @@ export class PageSignIn {
       names: this.accounts,
       secret: (machineId) => this.secret(machineId),
       gone: signalGone(rpId),
+      makesHere,
       renewed: (machineId) => {
         this.workspace.secrets.drop(machineId);
         this.names.drop(machineId);

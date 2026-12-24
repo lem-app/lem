@@ -288,6 +288,30 @@ describe('Turning Lock on', () => {
     expect(screen.getByRole('dialog', { name: 'Passkey created' })).toBeTruthy();
   });
 
+  it('gives up the passkey it made when the dialog goes, and not while a press may still use it', async () => {
+    const lock = answered();
+    makes(lock, async () => 'declined');
+    await open(lock);
+    await press('Create passkey');
+    expect(count(lock, 'leaveNew')).toBe(0);
+    await press('Use passkey');
+    expect(count(lock, 'leaveNew')).toBe(0);
+    await act(async () => screen.getAllByRole('button', { name: 'Close' })[0]?.click());
+    expect(count(lock, 'leaveNew')).toBe(1);
+  });
+
+  it('gives it up at the end of the press where the page went on elsewhere meanwhile', async () => {
+    const lock = answered();
+    let end: (o: 'declined') => void = () => {};
+    lock.answer('turnOn', () => new Promise((r) => (end = r)));
+    await open(lock);
+    await press('Create passkey');
+    cleanup();
+    expect(count(lock, 'leaveNew')).toBe(0);
+    await act(async () => end('declined'));
+    expect(count(lock, 'leaveNew')).toBe(1);
+  });
+
   it.each(['no-machine', 'locked'] as const)('names the passkey that was made before %s', async (out) => {
     const lock = answered();
     vi.stubGlobal('navigator', {

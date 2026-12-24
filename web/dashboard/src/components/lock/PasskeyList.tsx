@@ -14,6 +14,7 @@ import { Alert, Card } from '@/components/ui/card';
 import type { PasskeyView } from '@/lock/keeper';
 import { addedOn, called, keeperName, UNKNOWN } from '@/lock/passkey-kind';
 import { AddPasskeyDialog } from './AddPasskey';
+import { PasskeyOffer } from './PasskeyOffer';
 import { MachineNames, useNotTaken } from './MachineNames';
 import { RemovePasskeyDialog } from './RemovePasskey';
 import { RenamePasskeyDialog } from './RenamePasskey';
@@ -47,6 +48,11 @@ export function PasskeyList() {
               </Button>
             )}
           </div>
+          {view.offer === 'second' && (
+            <div role="status" className="border-b border-border bg-subtle px-5 py-2.5">
+              <PasskeyOffer offer="second" onAdd={() => setDialog('add')} />
+            </div>
+          )}
           <ul className="divide-y divide-border" aria-label="Passkeys">
             {view.passkeys.map((p) => (
               <Row

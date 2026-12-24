@@ -38,7 +38,7 @@ The `lock` lane runs the `lock-*` specs on machines of its own, since a machine 
 every other spec's browsers. Its control plane alone offers Lock
 ([`config/control-lock.json`](config/control-lock.json)).
 [`tests/lib/passkeys.ts`](tests/lib/passkeys.ts) is a person's device with its passkeys: a refused
-touch, a synced copy on a second device, a lost one. [`tests/lib/lock.ts`](tests/lib/lock.ts) runs
+touch, a synced copy on a second device, a lost one, a phone beside the computer. [`tests/lib/lock.ts`](tests/lib/lock.ts) runs
 `lem lock status` and `lem lock off` at a machine, through `scripts/e2e.sh` and
 [`config/lock-cli.sh`](config/lock-cli.sh).
 
@@ -52,7 +52,7 @@ browsers asked in a minute. The lane is red unless every one of its tests ran an
 (`lock_lane_ok` in `scripts/e2e.sh`).
 It runs in three parts for time, `E2E_LANES="lock:1/3 lock:2/3 lock:3/3"`, as on GitHub.
 
-Pictures of the screens a spec passes through, at 320 and 1280 px, are in
+Pictures of the screens a spec passes through, at 320 or 360 px up to 1280 px, are in
 `playwright-browsers/lock-screens/` in the lane's output, and in a run on GitHub in
 the artifacts `lock-screens-…`. They are for a person to judge the layout by; no test reads them.
 

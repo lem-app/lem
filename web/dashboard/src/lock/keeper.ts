@@ -13,7 +13,7 @@ import type { AskDeps } from './ask';
 import type { News } from './news';
 import type { Created } from './passkey';
 import type { NamesKeyStore } from './passkey-names';
-import type { KnownMachine, LockStore } from './store';
+import type { KnownMachine, LockStore, Offer } from './store';
 import type { Passkey } from './statements';
 import type { ConnectionAsk, ConnectionLock } from './tab';
 import type { Touch } from './touch';
@@ -22,6 +22,7 @@ import { LockStop, STOP_TEXT, type Stop } from './stop';
 import { keepTransports, transportBits } from './transports';
 
 export type { News } from './news';
+export type { Offer } from './store';
 export { cardStop, LockStop, STOP_TEXT, type CardStop, type Stop } from './stop';
 
 // What a person is told of a machine. Locked and not locked are its own signed word, under the key this
@@ -174,6 +175,8 @@ export interface LockView {
   // not said that they read one with them; handed it, they would let nobody in. away: the lock has names, and
   // no machine that knows them has told this browser.
   names: { waitsFor: readonly string[]; away: 'offline' | 'none' | null };
+  // A passkey worth adding, that the person has not answered for yet. One at a time.
+  offer: Offer | null;
   // This browser knows the lock of another account, and the person has not said that this one is meant.
   account: boolean;
   // The lock kept here may be one nobody can use any more: a machine it was on has signed that it has it
@@ -195,6 +198,9 @@ export interface LockView {
   // The news the person asked to see, until Lock in Settings has shown it.
   reviewing: News | null;
 }
+
+// The most passkeys a lock can have.
+export const MOST = 8;
 
 // navigator.credentials.create({ publicKey }).
 export type Create = (options: PublicKeyCredentialCreationOptions) => Promise<Created>;
@@ -228,6 +234,8 @@ export interface KeeperDeps extends AskDeps {
   // A passkey this browser removed is gone from the lock, by a machine's word: the password manager may
   // hide it.
   gone?: (credentialId: Uint8Array) => void;
+  // Whether this device can make a passkey of its own.
+  makesHere?: () => Promise<boolean>;
   // The machine has another secret than when it was last heard, so what this page kept of the old one opens
   // nothing there, and the machine cannot say so: it would only stay silent. Seen by the lock key in its
   // report, a public key made from the secret, which is 32 random bytes: whoever reads it can test no
@@ -289,7 +297,19 @@ export interface Lock {
   // For another passkey of this lock: what to create it with. It is in the set once change() has added
   // it. Not async, for a press must lead to the browser's dialog at once: await look() when the dialog
   // that offers it opens, or a passkey added elsewhere may be overwritten.
-  newPasskey(name: string): PublicKeyCredentialCreationOptions;
+  // here: on this device only.
+  newPasskey(name: string, here?: boolean): PublicKeyCredentialCreationOptions;
+  // It is there. Await this before change(): from here until leave() no other page takes it for a leftover.
+  // here: this device has it, which answers the offer once it is added.
+  made(credentialId: Uint8Array, here: boolean): Promise<void>;
+  // The person is done with it, added or not. True where nothing signed has it in: the password manager is
+  // told that it opens nothing. False: a machine may have it, now or later, and what the machines sign for
+  // decides.
+  leave(credentialId: Uint8Array): boolean;
+  // The same for the one turnOn() made. Until then another turnOn() goes on with it.
+  leaveNew(): void;
+  // The person wants to hear no more of this offer.
+  answered(o: Offer): void;
   // What a tab of its own is given so that it opens one resource exactly when a pane here would. It lets
   // the tab's key, uncompressed P-256, in where the machine is locked, and says only which key to hold
   // the machine to where it is not. 'off': the lock is over, and this machine has signed that it is off:
@@ -352,6 +372,7 @@ export const OFF: LockView = {
   pending: null,
   lost: null,
   names: { waitsFor: [], away: null },
+  offer: null,
   account: false,
   mayRetire: false,
   awaits: false,
@@ -441,6 +462,17 @@ export const passkeys = (signal?: AbortSignal): Passkeys => ({
     return made;
   },
 });
+
+// By the capability that means this device alone: passkeyPlatformAuthenticator is also true where only a
+// phone can be reached. Only a plain yes counts.
+export async function makesHere(): Promise<boolean> {
+  try {
+    const all = await PublicKeyCredential.getClientCapabilities();
+    return all['userVerifyingPlatformAuthenticator'] === true;
+  } catch {
+    return false;
+  }
+}
 
 // Tells the password manager, where the browser can. Nothing waits for it or hangs on it.
 export const signalGone =

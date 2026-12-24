@@ -17,6 +17,8 @@ export interface NewPasskey {
   // Those already in the set. An authenticator holding one makes no second, which with the same
   // user ID would take its place.
   existing: readonly Pick<Passkey, 'credentialId'>[];
+  // Only on this device, and not on a phone or a security key.
+  here?: boolean;
 }
 
 const descriptors = (set: readonly Pick<Passkey, 'credentialId'>[]): PublicKeyCredentialDescriptor[] =>
@@ -36,6 +38,7 @@ export function createOptions(p: NewPasskey): PublicKeyCredentialCreationOptions
     ],
     excludeCredentials: descriptors(p.existing),
     authenticatorSelection: {
+      ...(p.here ? { authenticatorAttachment: 'platform' as const } : {}),
       residentKey: 'required',
       requireResidentKey: true,
       userVerification: 'required',
@@ -64,7 +67,12 @@ export function getOptions(
   };
 }
 
-export interface Created {
+// Where the passkey was: 'platform' for this device. No signature covers it.
+interface Attached {
+  authenticatorAttachment?: string | null;
+}
+
+export interface Created extends Attached {
   rawId: ArrayBuffer;
   // 'platform' for one that this device made, by the browser's word.
   authenticatorAttachment?: string | null;
@@ -116,7 +124,7 @@ export function lockOf(a: { response: Pick<AuthenticatorAssertionResponse, 'user
   return new Uint8Array(id);
 }
 
-export interface Asserted {
+export interface Asserted extends Attached {
   rawId: ArrayBuffer;
   response: Pick<AuthenticatorAssertionResponse, 'authenticatorData' | 'clientDataJSON' | 'signature'>;
 }

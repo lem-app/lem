@@ -8,6 +8,7 @@
 // Without Lock nothing is here, and nothing is opened: a flag in localStorage says whether to look.
 // It also keeps a database that was lost or does not open from reading as "no Lock".
 
+import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { same } from './codec';
 import type { History } from './chain';
 
@@ -145,6 +146,9 @@ function request<T>(r: IDBRequest<T>): Promise<T> {
 
 const CHANNEL = 'lem-lock';
 
+// For what goes to a machine next: it is on the disk by then.
+const STRICT = { durability: 'strict' } as const;
+
 export class IdbLockStore implements LockStore {
   // Made with the first watcher, and hears every page but this one.
   private channel: BroadcastChannel | null = null;
@@ -251,23 +255,26 @@ export class IdbLockStore implements LockStore {
   ended = async (account: string) => (await this.get<KeptChain[]>(ENDED, account)) ?? [];
 
   replaceChain(next: KeptChain, over: Uint8Array | null): Promise<KeptChain> {
-    return this.runAll([CHAINS, ENDED, PENDING], 'readwrite', async (tx) => {
-      const old = (await request(tx.objectStore(CHAINS).get(next.account))) as KeptChain | undefined;
-      const c = replaced(old ?? null, next, over);
-      if (c === old) return c;
-      if (old !== undefined && !same(old.lockId, c.lockId)) {
-        const ended = (await request(tx.objectStore(ENDED).get(c.account))) as KeptChain[] | undefined;
-        await request(tx.objectStore(ENDED).put(putAway(ended ?? [], old), c.account));
-      }
-      await request(tx.objectStore(PENDING).delete(c.account));
-      await request(tx.objectStore(CHAINS).put(c, c.account));
-      return c;
-    });
+    return this.runAll(
+      [CHAINS, ENDED, PENDING],
+      'readwrite',
+      async (tx) => {
+        const old = (await request(tx.objectStore(CHAINS).get(next.account))) as KeptChain | undefined;
+        const c = replaced(old ?? null, next, over);
+        if (c === old) return c;
+        if (old !== undefined && !same(old.lockId, c.lockId)) {
+          const ended = (await request(tx.objectStore(ENDED).get(c.account))) as KeptChain[] | undefined;
+          await request(tx.objectStore(ENDED).put(putAway(ended ?? [], old), c.account));
+        }
+        await request(tx.objectStore(PENDING).delete(c.account));
+        await request(tx.objectStore(CHAINS).put(c, c.account));
+        return c;
+      },
+      STRICT,
+    );
   }
 
   keepPending(account: string, change: Uint8Array, on: Kept): Promise<'kept' | 'other' | 'over'> {
-    // On the disk before it goes to any machine.
-    const strict = { durability: 'strict' } as const;
     return this.runAll(
       [CHAINS, PENDING],
       'readwrite',
@@ -280,7 +287,7 @@ export class IdbLockStore implements LockStore {
         await request(s.put(change, account));
         return 'kept';
       },
-      strict,
+      STRICT,
     );
   }
 
@@ -336,6 +343,29 @@ export const knewLock = (account: string): boolean => ['on', 'over'].includes(fl
 export const knewAny = (): boolean => flags().some(([account]) => knewLock(account));
 // Whether a lock of another account is in force.
 export const knowsOther = (account: string): boolean => flags().some(([a, f]) => a !== account && f === 'on');
+
+// The passkeys Lem offers to add. here: one on this device, after another device's opened the lock. second:
+// one beside the lock's only passkey, where that cannot sync.
+export type Offer = 'here' | 'second';
+
+const offerKey = (account: string, o: Offer): string => `lem.lock-offer.v1:${o}:${account}`;
+
+// Whether the person has answered it, for this lock in this browser.
+export function hasAnswered(account: string, o: Offer, lockId: Uint8Array): boolean {
+  try {
+    return localStorage.getItem(offerKey(account, o)) === encodeBase64Url(lockId);
+  } catch {
+    return true;
+  }
+}
+
+export function keepAnswer(account: string, o: Offer, lockId: Uint8Array): void {
+  try {
+    localStorage.setItem(offerKey(account, o), encodeBase64Url(lockId));
+  } catch {
+    // It is asked again on another visit.
+  }
+}
 
 const OUTS = 'lem.lock-outs.v1';
 

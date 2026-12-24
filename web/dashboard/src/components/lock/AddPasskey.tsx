@@ -2,7 +2,6 @@
 // Copyright (c) 2025 Lem
 
 import { CircleNotchIcon, FingerprintIcon, KeyIcon } from '@phosphor-icons/react';
-import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { useEffect, useRef, useState } from 'react';
 import { useLem, useLock } from '@/app-context';
 import { Button } from '@/components/ui/button';
@@ -18,53 +17,44 @@ import {
 import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import { same } from '@/lock/codec';
-import { passkeys, type LockView } from '@/lock/keeper';
+import { MOST, type LockView } from '@/lock/keeper';
 import { tidyLabel } from '@/lock/label';
-import { createdPasskey } from '@/lock/passkey';
-import { called, defaultName } from '@/lock/passkey-kind';
 import type { Passkey } from '@/lock/statements';
-import { failure, OUTCOME_TEXT, useAttempt } from './attempt';
+import { failure, OUTCOME_TEXT } from './attempt';
 import { MachineNames, useActive, useNotTaken } from './MachineNames';
-import { passkeyName } from './passkey-name';
+import { useNewPasskey } from './new-passkey';
 import { canBeCalled, PasskeyNameField } from './PasskeyName';
-
-const MOST = 8;
 
 export const ADD_TEXT = {
   full: `There are ${MOST} passkeys already, the most there can be. Remove one first.`,
-  here: 'This device already has one of your passkeys. Choose another device to create one on.',
-  unusable: 'Lem cannot use the passkey this device created. Choose another device.',
+  there: 'This device already has one of your passkeys.',
+  other: 'This device already has one of your passkeys. Choose another device to create one on.',
+  none: 'No passkey was created.',
+  unusable: 'Lem cannot use the passkey this device created.',
   lost: 'Another browser changed your passkeys first, so this one was not added. Try again.',
 } as const;
 
-// Tells the password manager that Lem does not know this passkey, so that it is not offered later.
-// Where the browser cannot, the person can delete it.
-function signalUnknown(rpId: string, credentialId: Uint8Array): void {
-  type Signal = (o: { rpId: string; credentialId: string }) => Promise<void>;
-  const c = globalThis.PublicKeyCredential as { signalUnknownCredential?: Signal } | undefined;
-  c?.signalUnknownCredential?.({ rpId, credentialId: encodeBase64Url(credentialId) }).catch(() => {});
-}
+const MADE = 'Now confirm with a passkey you already had. The new one opens nothing until then.';
+const READY = {
+  here: 'Create one on this device. Then confirm with a passkey you already have.',
+  any: 'Create one on this device, a phone or a security key. Then confirm with a passkey you already have.',
+} as const;
 
 const canName = ({ names: n }: LockView) => n.waitsFor.length === 0 && !n.away;
 
 type Step =
   | { s: 'checking' }
-  | { s: 'stopped'; why: string }
+  // over: trying again would come to the same.
+  | { s: 'stopped'; why: string; over?: boolean }
   | { s: 'ready' }
   // The passkey is made, and none of the present ones has signed for it.
-  | { s: 'made' }
-  | { s: 'signed' };
+  | { s: 'made'; passkey: Passkey }
+  | { s: 'signed'; id: Uint8Array }
+  // It was made, and nothing signed has it in.
+  | { s: 'left' };
 
-interface Made {
-  rpId: string;
-  passkey: Passkey;
-  // A signed statement with it in may have left this browser: a machine may have taken it, so it is no
-  // longer for this page to call it unknown.
-  sent: boolean;
-}
-
-export function AddPasskeyDialog({ close }: { close: () => void }) {
-  const { lock, session } = useLem();
+export function AddPasskeyDialog({ here = false, close }: { here?: boolean; close: () => void }) {
+  const { lock } = useLem();
   const view = useLock();
   const inv = useInventory();
   const active = useActive();
@@ -72,9 +62,11 @@ export function AddPasskeyDialog({ close }: { close: () => void }) {
   const [note, setNote] = useState<string | null>(null);
   const [name, setName] = useState('');
   const names = canName(view);
-  const { busy, failed, run } = useAttempt();
   const machines = useRef(active);
   machines.current = active;
+  const { busy, failed, create, confirm, leave, stop, pressing } = useNewPasskey(here, (made, k) =>
+    lock.change({ add: made, name: names ? tidyLabel(name) : '' }, k, machines.current),
+  );
 
   // A passkey added elsewhere has to be known first: the device that holds it would put the new one in
   // its place.
@@ -100,89 +92,63 @@ export function AddPasskeyDialog({ close }: { close: () => void }) {
     };
   }, [checking, lock]);
 
-  const made = useRef<Made | null>(null);
-  const asking = useRef(false);
-  const gone = useRef(false);
-  const [drop] = useState(() => () => {
-    const m = made.current;
-    if (m === null || m.sent || asking.current) return;
-    made.current = null;
-    signalUnknown(m.rpId, m.passkey.credentialId);
-  });
-  useEffect(() => {
-    gone.current = false;
-    return () => {
-      gone.current = true;
-      drop();
-    };
-  }, [drop]);
+  const leaving = useRef(false);
+  const cancel = () => {
+    if (step.s !== 'made' || leaving.current) return close();
+    // The words for it depend on how this press ends: what it signed may be on its way already.
+    if (pressing()) {
+      leaving.current = true;
+      return stop();
+    }
+    if (leave()) setStep({ s: 'left' });
+    else close();
+  };
 
-  const go = async () => {
-    asking.current = true;
+  const make = async () => {
     setNote(null);
-    const out = await run(async (signal) => {
-      const k = passkeys(signal);
-      let m = made.current;
-      if (m === null) {
-        const options = lock.newPasskey(passkeyName(session.user));
-        const rpId = options.rp.id ?? location.hostname;
-        let created;
-        try {
-          created = await k.create(options);
-        } catch (e) {
-          if (!(e instanceof DOMException)) throw e;
-          if (e.name === 'NotSupportedError') return 'unsupported';
-          if (e.name === 'InvalidStateError') setNote(ADD_TEXT.here);
-          return 'declined';
-        }
-        try {
-          m = { rpId, passkey: createdPasskey(created, Math.floor(Date.now() / 1000)), sent: false };
-        } catch {
-          signalUnknown(rpId, new Uint8Array(created.rawId));
-          setNote(ADD_TEXT.unusable);
-          return 'declined';
-        }
-        made.current = m;
-        setName(await defaultName(m.passkey, created, lock.view.passkeys.map(called)));
-        setStep({ s: 'made' });
-        if (signal.aborted) return 'declined';
-        // The name goes in with the signature, so the person sees it first.
-        if (canName(lock.view)) return m;
-      }
-      // It stays so if this throws, for then nobody can say how far it came.
-      m.sent = true;
-      const o = await lock.change(
-        { add: m.passkey, name: names ? tidyLabel(name) : '' },
-        k,
-        machines.current,
-      );
-      m.sent = o === 'done' || o === 'lost';
-      return o;
-    });
-    asking.current = false;
-    if (out === 'done') setStep({ s: 'signed' });
-    if (out === 'lost') setStep({ s: 'stopped', why: ADD_TEXT.lost });
-    if (gone.current) drop();
+    const made = await create();
+    if (made === 'there' && here) {
+      lock.answered('here');
+      setStep({ s: 'stopped', why: ADD_TEXT.there, over: true });
+    } else if (made === 'there') setNote(ADD_TEXT.other);
+    else if (made === 'unusable')
+      setNote(here ? ADD_TEXT.unusable : `${ADD_TEXT.unusable} Choose another device.`);
+    else if (made === 'none') setNote(ADD_TEXT.none);
+    else if (made !== null) {
+      setName(made.name);
+      setStep({ s: 'made', passkey: made.passkey });
+    }
+  };
+
+  const add = async (passkey: Passkey) => {
+    const out = await confirm(passkey);
+    if (out === 'done') setStep({ s: 'signed', id: passkey.credentialId });
+    else if (out === 'lost') {
+      leave();
+      setStep({ s: 'stopped', why: ADD_TEXT.lost });
+    } else if (leaving.current) {
+      leaving.current = false;
+      cancel();
+    }
   };
 
   const isMade = step.s === 'made';
   const { armed, guard, say } = useArming(step.s, busy || (step.s !== 'ready' && !isMade));
 
   if (step.s === 'signed') {
-    const id = made.current?.passkey.credentialId;
-    const isIn = view.passkeys.some((p) => p.state === 'in' && id !== undefined && same(p.credentialId, id));
-    return <Signed is={isIn ? 'in' : view.lost === 'add' ? 'lost' : 'waiting'} close={close} />;
+    const isIn = view.passkeys.some((p) => p.state === 'in' && same(p.credentialId, step.id));
+    return <Ended is={isIn ? 'in' : view.lost === 'add' ? 'lost' : 'waiting'} close={close} />;
   }
+  if (step.s === 'left') return <Ended is="left" close={close} />;
   const trouble = step.s === 'stopped' ? null : (note ?? failed);
+  const isOver = step.s === 'stopped' && step.over === true;
   return (
-    <Dialog open onOpenChange={(o) => !o && close()}>
+    <Dialog open onOpenChange={(o) => !o && cancel()}>
       <DialogHeader>
         <DialogTitle>{isMade ? 'Passkey created' : 'Add passkey'}</DialogTitle>
-        <DialogDescription role="status">
-          {isMade
-            ? 'Now confirm with a passkey you already had. The new one opens nothing until then.'
-            : 'Create one on this device, a phone or a security key. Then confirm with a passkey you already have.'}
-        </DialogDescription>
+        {!isOver && (
+          <DialogDescription role="status">{isMade ? MADE : READY[here ? 'here' : 'any']}</DialogDescription>
+        )}
       </DialogHeader>
       <DialogBody>
         {isMade && names && (
@@ -198,25 +164,25 @@ export function AddPasskeyDialog({ close }: { close: () => void }) {
         )}
       </DialogBody>
       <DialogFooter>
-        <Button variant="outline" onClick={close}>
-          Cancel
+        <Button variant={isOver ? 'default' : 'outline'} onClick={cancel}>
+          {isOver ? 'Close' : 'Cancel'}
         </Button>
-        {step.s === 'stopped' ? (
+        {step.s === 'stopped' && !isOver && (
           <Button
             onClick={() => {
               if (inv.machines.state === 'error') void inv.reload();
-              made.current = null;
               setStep({ s: 'checking' });
             }}
           >
             Try again
           </Button>
-        ) : (
+        )}
+        {step.s !== 'stopped' && (
           <Button
             data-arm="passkey"
             disabled={busy || step.s === 'checking' || (isMade && names && !canBeCalled(name, view.passkeys))}
             aria-disabled={!armed}
-            onClick={guard('passkey', () => void go())}
+            onClick={guard('passkey', () => void (step.s === 'made' ? add(step.passkey) : make()))}
           >
             {isMade ? <FingerprintIcon aria-hidden="true" /> : <KeyIcon aria-hidden="true" />}
             {say('passkey', isMade ? 'Use passkey' : 'Create passkey')}
@@ -227,14 +193,18 @@ export function AddPasskeyDialog({ close }: { close: () => void }) {
   );
 }
 
-const SIGNED = {
+const ENDED = {
   in: ['Passkey added', 'It opens your machines from now on.'],
   waiting: ['Passkey not added yet', 'It works as soon as one of your machines has it.'],
   lost: ['Passkey not added', ADD_TEXT.lost],
+  left: [
+    'Passkey not added',
+    'The one you just created opens nothing. You can delete it from your password manager.',
+  ],
 } as const;
 
-function Signed({ is, close }: { is: keyof typeof SIGNED; close: () => void }) {
-  const [title, text] = SIGNED[is];
+function Ended({ is, close }: { is: keyof typeof ENDED; close: () => void }) {
+  const [title, text] = ENDED[is];
   const notTaken = useNotTaken();
   return (
     <Dialog open onOpenChange={(o) => !o && close()}>

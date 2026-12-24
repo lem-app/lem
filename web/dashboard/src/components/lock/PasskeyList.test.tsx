@@ -10,8 +10,6 @@ import { machine } from '@/test-utils';
 import { ADD_TEXT } from './AddPasskey';
 import { PasskeyList } from './PasskeyList';
 
-// A machine of the lock cannot read names yet.
-const NAMELESS: Partial<LockView> = { names: { waitsFor: ['m_b'], away: null } };
 const DAY = Date.UTC(2026, 10, 28, 12) / 1000;
 const key = (n: number, over: Partial<PasskeyView> = {}): PasskeyView => ({
   credentialId: new Uint8Array(16).fill(n),
@@ -374,7 +372,6 @@ describe('what the owner calls them', () => {
 });
 
 describe('adding one', () => {
-  const signals = vi.fn(async () => {});
   let phone: FakeAuthenticator;
   let create: Create;
   const options = {
@@ -383,10 +380,8 @@ describe('adding one', () => {
   } as unknown as PublicKeyCredentialCreationOptions;
 
   beforeEach(() => {
-    signals.mockClear();
     phone = new FakeAuthenticator();
     create = phone.create;
-    vi.stubGlobal('PublicKeyCredential', { signalUnknownCredential: signals });
     vi.stubGlobal('navigator', {
       ...navigator,
       credentials: { create: (o: { publicKey: PublicKeyCredentialCreationOptions }) => create(o.publicKey) },
@@ -403,23 +398,26 @@ describe('adding one', () => {
     return lock;
   }
 
-  it('one press makes it, and a passkey that is there already signs for it', async () => {
-    const lock = await openAdd(NAMELESS);
+  async function make() {
+    await press('Create passkey');
+    await vi.waitFor(() => expect(button('Use passkey').disabled).toBe(false));
+  }
+
+  it('one press makes it, and at the next a passkey that is there already signs for it', async () => {
+    const lock = await openAdd();
     lock.answer('change', async () => {
       lock.show({ pending: 'add' });
       return 'done';
     });
-    await press('Create passkey');
-    await vi.waitFor(() => expect(count(lock, 'change')).toBe(1));
-    await flush();
+    await make();
+    expect(count(lock, 'change')).toBe(0);
+    await press('Use passkey');
     expect(lock.calls.at(-1)?.args[0]).toMatchObject({ add: { credentialId: phone.credentialId } });
     // Signed is not taken.
     expect(screen.getByRole('heading', { name: 'Passkey not added yet' })).toBeTruthy();
     expect(names('Waiting for')).toEqual(['alpha', 'beta']);
     act(() => lock.show({ pending: null, passkeys: [key(1), key(2, { credentialId: phone.credentialId })] }));
     expect(screen.getByRole('heading', { name: 'Passkey added' })).toBeTruthy();
-    cleanup();
-    expect(signals).not.toHaveBeenCalled();
   });
 
   it('its name is there to change before a passkey signs for it', async () => {
@@ -444,26 +442,10 @@ describe('adding one', () => {
 
   it('has no name where names cannot be given yet', async () => {
     const lock = await openAdd({ names: { waitsFor: [], away: 'offline' } });
-    await press('Create passkey');
-    await vi.waitFor(() => expect(count(lock, 'change')).toBe(1));
+    await make();
     expect(screen.queryByRole('textbox')).toBeNull();
-    expect(lock.calls.at(-1)?.args[0]).toMatchObject({ name: '' });
-  });
-
-  it('the second touch closed: another press uses the same passkey, and leaving calls it unknown', async () => {
-    const lock = await openAdd(NAMELESS);
-    lock.answer('change', async () => 'declined');
-    await press('Create passkey');
-    await vi.waitFor(() => expect(button('Use passkey').disabled).toBe(false));
-    const made = vi.fn(create);
-    create = made;
     await press('Use passkey');
-    await vi.waitFor(() => expect(count(lock, 'change')).toBe(2));
-    expect(made).not.toHaveBeenCalled();
-    await flush();
-    expect(signals).not.toHaveBeenCalled();
-    cleanup();
-    expect(signals).toHaveBeenCalledTimes(1);
+    expect(lock.calls.at(-1)?.args[0]).toMatchObject({ name: '' });
   });
 
   it.each([
@@ -474,14 +456,20 @@ describe('adding one', () => {
         throw new Error('gone');
       },
     ],
-  ])('%s: a machine may have it, so it is never called unknown', async (_, change) => {
-    const lock = await openAdd(NAMELESS);
+  ])('%s: it is left to Lock, once, what the password manager hears', async (_, change) => {
+    const lock = await openAdd();
     lock.answer('change', change as never);
-    await press('Create passkey');
-    await vi.waitFor(() => expect(count(lock, 'change')).toBe(1));
-    await flush();
+    await make();
+    await press('Use passkey');
     cleanup();
-    expect(signals).not.toHaveBeenCalled();
+    expect(count(lock, 'leave')).toBe(1);
+  });
+
+  it('a page that goes on elsewhere leaves it too', async () => {
+    const lock = await openAdd();
+    await make();
+    cleanup();
+    expect(lock.calls.at(-1)).toEqual({ what: 'leave', args: [phone.credentialId] });
   });
 
   it('a press before the button is armed makes nothing', async () => {
@@ -499,7 +487,7 @@ describe('adding one', () => {
     };
     await press('Create passkey');
     await flush();
-    expect(screen.getByRole('alert').textContent).toBe('No passkey was used.');
+    expect(screen.getByRole('alert').textContent).toBe('No passkey was created.');
     expect(count(lock, 'change')).toBe(0);
   });
 
@@ -510,7 +498,7 @@ describe('adding one', () => {
     };
     await press('Create passkey');
     await flush();
-    expect(screen.getByRole('alert').textContent).toBe(ADD_TEXT.here);
+    expect(screen.getByRole('alert').textContent).toBe(ADD_TEXT.other);
   });
 
   it.each(['silent', 'none'] as const)(
