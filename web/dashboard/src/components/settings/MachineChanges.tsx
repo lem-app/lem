@@ -40,7 +40,7 @@ function Changes({ changes, more }: { changes: MachineNotice[]; more: boolean })
         </Card>
       )}
       {!whole && (
-        <Button size="sm" variant="ghost" className="self-start" onClick={() => setAll(true)}>
+        <Button size="sm" variant="ghost" className="-ml-3 self-start" onClick={() => setAll(true)}>
           Show all {changes.length}
         </Button>
       )}

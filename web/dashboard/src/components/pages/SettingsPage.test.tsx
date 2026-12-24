@@ -14,10 +14,12 @@ import { navigate, useRoute } from '@/lib/router';
 import { settingsPath, type SettingsPageId } from '@/lib/settings-pages';
 import { SharingContext, SharingStore } from '@/lib/share-store';
 import { leavePage } from '@/lib/sharing';
+import type { LockView } from '@/lock/keeper';
 import { newRendererOn, RENDERER_KEY } from '@/runtime/renderer-pref';
 import { notifierFor } from '@/runtime/notify';
 import { fakeLock, type FakeLock } from '@/test-lock';
 import { fakeApi } from '@/test-notify';
+import { at as standing, known } from '@/test-lock-screens';
 import { shareN } from '@/test-sharing';
 import { SettingsPage, WIDE_PX } from './SettingsPage';
 
@@ -197,6 +199,13 @@ describe('Settings: the list and its pages', () => {
     expect(location.pathname).toBe('/settings');
   });
 
+  it('a page opened beside the list leaves the focus before it, so Tab comes to the list first', () => {
+    room(WIDE_PX);
+    renderWith({ page: 'security' });
+    expect(title().textContent).toBe('Security');
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it('another width keeps the page, and takes the focus nowhere', () => {
     let resized = () => {};
     vi.stubGlobal(
@@ -236,11 +245,40 @@ describe('Settings: the list and its pages', () => {
     const accepted = [1, 2].map((n) => shareN(n, { state: 'accepted' }));
     renderWith({ lock: fakeLock({ offered: true }), shares: [...accepted, shareN(3)], agentView: true });
     await waitFor(() => expect(items()[3]).toBe('Sharing2 waiting for you'));
-    expect(items()[2]).toBe('LockOff');
     cleanup();
-    renderWith({ lock: fakeLock({ state: 'locked', kept: 'known' }), shares: [shareN(3)] });
+    renderWith({ shares: [shareN(3)] });
     await act(async () => {});
-    expect(items().slice(2, 4)).toEqual(['LockOn', 'Sharing']);
+    expect(items()[2]).toBe('Sharing');
+  });
+
+  const locked = standing('locked');
+  const offline = standing('offline');
+  const both = known({ m_a: locked, m_b: locked });
+  const some = known({ m_a: locked, m_b: standing('unlocked') });
+  it.each<[string, Partial<LockView>, string]>([
+    ['every machine locked', { state: 'open', kept: 'known', ...both }, 'On'],
+    ['every machine locked, to be unlocked here', { state: 'locked', kept: 'known', ...both }, 'On'],
+    ['one of two locked', { state: 'open', kept: 'known', ...some }, '1 of 2 machines'],
+    [
+      'one of two offline',
+      { state: 'open', kept: 'known', ...known({ a: locked, b: offline }) },
+      '1 of 2 machines',
+    ],
+    [
+      'all offline',
+      { state: 'open', kept: 'known', ...known({ a: offline, b: offline }) },
+      '0 of 2 machines',
+    ],
+    ['no machine', { state: 'open', kept: 'known' }, ''],
+    ['a lock nobody can use any more', { state: 'locked', kept: 'known', mayRetire: true, ...some }, ''],
+    ['turned off', { state: 'off', kept: 'known', offered: true, ...some }, 'Off'],
+    ['never met, and nobody asked', { offered: true }, ''],
+    ['not read yet', { state: 'open', kept: 'loading', ...both }, ''],
+    ['not to be read', { state: 'open', kept: 'unreadable', ...both }, ''],
+    ["another account's", { state: 'open', kept: 'known', account: true, ...both }, ''],
+  ])('the list says of Lock what its page does: %s', (_, view, says) => {
+    renderWith({ lock: fakeLock(view) });
+    expect(items()[2]).toBe(`Lock${says}`);
   });
 
   it('the former address of Sharing leads to its page', () => {
@@ -431,6 +469,18 @@ describe('Settings', () => {
     fireEvent.click(within(rows[0] as HTMLElement).getByRole('button', { name: 'Sign out of this browser' }));
     expect(signOut).toHaveBeenCalledTimes(1);
     expect(screen.getAllByRole('button', { name: 'Sign out of this browser' })).toHaveLength(1);
+  });
+
+  it.each<[string, () => Promise<SessionListResponse>]>([
+    ['is not here yet', () => new Promise(() => {})],
+    ['cannot be read', () => Promise.reject(new Error('no'))],
+    ['leaves this browser out', async () => ({ ...LIST, sessions: LIST.sessions.slice(0, 1) })],
+  ])('this browser can be signed out while the list of sign-ins %s', async (_, sessions) => {
+    const signOut = vi.fn();
+    renderWith({ page: 'security', signOut, sessions });
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out of this browser' }));
+    expect(signOut).toHaveBeenCalledTimes(1);
   });
 
   it('Sharing: what is over is folded', async () => {

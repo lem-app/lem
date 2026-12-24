@@ -22,6 +22,7 @@ export function SignIns({ list, onChanged }: { list: Loaded<SessionListResponse>
   const [others, setOthers] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const listed = list.state === 'ok' && list.value.sessions.some((s) => s.current);
   const unlocked = useLock().state === 'open';
 
   const everywhere = () => {
@@ -84,6 +85,7 @@ export function SignIns({ list, onChanged }: { list: Loaded<SessionListResponse>
           <SessionList sessions={thisFirst(list.value.sessions)} label="Sessions" own={<ThisBrowser />} />
         </Card>
       )}
+      {!listed && <ThisBrowser />}
     </SettingsSection>
   );
 }

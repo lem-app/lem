@@ -78,7 +78,8 @@ test('each page opens at its address, beside the list on a computer and by itsel
     await page.setViewportSize({ width, height: 844 });
     for (const name of PAGES) {
       await page.goto(address(name));
-      await expect(title(page, name)).toBeFocused();
+      await expect(title(page, name)).toBeVisible();
+      await expect(title(page, name)).toBeFocused({ focused: width === 390 });
       await expect(page).toHaveURL(address(name));
       await expect(list(page)).toHaveCount(width === 1280 ? 1 : 0);
     }
@@ -90,7 +91,7 @@ test('on a phone the list is first, a page opens from it, and Back returns', asy
   await everything(page);
   await page.goto(`${D}/settings`);
   await expect(title(page, 'Settings')).toBeVisible();
-  await expect(list(page).getByRole('link')).toHaveText(['Account', 'Security', 'LockOff', 'Sharing1 waiting for you', 'Appearance', 'Notifications']);
+  await expect(list(page).getByRole('link')).toHaveText(['Account', 'Security', 'Lock', 'Sharing1 waiting for you', 'Appearance', 'Notifications']);
   const back = page.getByRole('main').getByRole('link', { name: 'Settings', exact: true });
   for (const goBack of [() => back.click(), () => page.goBack()]) {
     await list(page).getByRole('link', { name: 'Security' }).click();

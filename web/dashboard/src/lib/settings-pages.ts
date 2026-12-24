@@ -10,6 +10,8 @@ export type SettingsPageId = 'account' | 'security' | 'lock' | 'sharing' | 'appe
 
 export interface SettingsFacts {
   lock: LockView;
+  // On, or on how many of the machines. Null without any.
+  lockedOn: string | null;
   sharing: Pick<SharingSnapshot, 'state' | 'owned'>;
   agentView: boolean;
 }
@@ -35,9 +37,11 @@ export function lockShown(view: LockView): boolean {
   );
 }
 
-function lockGlance({ lock }: SettingsFacts): string | null {
-  if (lock.account || lock.kept === 'loading' || lock.kept === 'unreadable') return null;
-  return lock.state === 'off' ? 'Off' : 'On';
+// Off is said only of a lock this browser knew: where it knows none, no machine was asked.
+function lockGlance({ lock, lockedOn }: SettingsFacts): string | null {
+  if (lock.account || lock.kept !== 'known') return null;
+  if (lock.state === 'off') return 'Off';
+  return lock.state === 'locked' && lock.mayRetire ? null : lockedOn;
 }
 
 function sharingGlance({ sharing: { owned } }: SettingsFacts): string | null {

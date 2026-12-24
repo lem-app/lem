@@ -187,7 +187,7 @@ func TestLinkCallbackCSRF(t *testing.T) {
 		}
 		body := string(resp.Body)
 		if !strings.Contains(body, "connect a sign-in provider") || strings.Contains(body, "sign in</a>") ||
-			strings.Contains(body, "/auth/link") {
+			strings.Contains(body, "/auth/link") || !strings.Contains(body, `href="/settings/account"`) {
 			t.Fatalf("the refusal page: %s", body)
 		}
 	})

@@ -5,7 +5,7 @@ import { SignOutIcon } from '@phosphor-icons/react';
 import { useLem } from '@/app-context';
 import { Button } from '@/components/ui/button';
 
-/** What can be done about the sign-in of this browser, on its own row. */
+/** What can be done about the sign-in of this browser: on its own row, and without one while there is none. */
 export function ThisBrowser() {
   const { signOut } = useLem();
   return (

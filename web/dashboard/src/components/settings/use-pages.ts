@@ -3,15 +3,19 @@
 
 import { useMemo } from 'react';
 import { useAgentViewOn, useLock } from '@/app-context';
+import { useLockRows } from '@/components/lock/MachineNames';
+import { lockBrief } from '@/components/lock/standing';
 import { SETTINGS_PAGES, type SettingsFacts, type SettingsPageEntry } from '@/lib/settings-pages';
 import { useSharing } from '@/lib/share-store';
 
 export function useSettingsPages(): { pages: readonly SettingsPageEntry[]; facts: SettingsFacts } {
   const lock = useLock();
+  const rows = useLockRows();
   const sharing = useSharing();
   const agentView = useAgentViewOn();
   return useMemo(() => {
-    const facts = { lock, sharing, agentView };
+    const lockedOn = rows.length === 0 ? null : lockBrief(rows);
+    const facts = { lock, lockedOn, sharing, agentView };
     return { pages: SETTINGS_PAGES.filter((p) => p.has?.(facts) ?? true), facts };
-  }, [lock, sharing, agentView]);
+  }, [lock, rows, sharing, agentView]);
 }

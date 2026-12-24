@@ -281,6 +281,14 @@ test.describe('the screens', () => {
     for (const m of ['a', 'c'] as const) await expect(lockRow(me.page, m)).toContainText('Locked', { timeout: 60_000 });
     await expect(lockRow(me.page, 'b')).toContainText('Offline');
     await picture(me.page, 'settings-on-one-machine-offline', { tall: true });
+    const size = me.page.viewportSize();
+    if (size === null) throw new Error('a page without a size');
+    await me.page.setViewportSize({ width: 390, height: 844 });
+    await go(me.page, '/settings');
+    await expect(settingsList(me.page).getByRole('link', { name: 'Lock' })).toHaveText('Lock2 of 3 machines');
+    await picture(me.page, 'settings-list-one-machine-offline');
+    await go(me.page, '/settings/lock');
+    await me.page.setViewportSize(size);
     const touches = me.device.signed;
     await ask('start b-engine');
     // Nobody comes back to this page or loads it again: it learns by itself that the machine is there.

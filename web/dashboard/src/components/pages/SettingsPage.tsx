@@ -48,7 +48,7 @@ function useWide(box: RefObject<HTMLElement | null>): boolean | null {
   return wide;
 }
 
-// Not for a page chosen in the list beside it: there the focus stays in the list.
+// Not beside the list: there Tab goes through the list first, and a page chosen in it leaves the focus there.
 function useArrival(screen: string, wide: boolean | null): RefObject<HTMLHeadingElement | null> {
   const title = useRef<HTMLHeadingElement>(null);
   const at = useRef<string | null>(null);
@@ -56,7 +56,7 @@ function useArrival(screen: string, wide: boolean | null): RefObject<HTMLHeading
     if (wide === null || at.current === screen) return;
     const first = at.current === null;
     at.current = screen;
-    if (first ? screen !== SETTINGS_PATH : !wide) title.current?.focus();
+    if (!wide && !(first && screen === SETTINGS_PATH)) title.current?.focus();
   }, [screen, wide]);
   return title;
 }
