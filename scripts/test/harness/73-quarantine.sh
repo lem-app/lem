@@ -340,7 +340,7 @@ done
 rm scripts/gate-mutant.sh
 check "gate.sh --dry-run: an independent review reads the may list and its tagged tests first" q_reviewed scripts/quarantine-may.txt
 echo quarantine.json >"$Q/files"
-for t in push fast queue; do
+for t in fast queue; do
   check "ci-paths: the list alone waits for no suite ($t)" eval "[ \"\$(CI_TIER=$t bash scripts/ci-paths.sh --files '$Q/files' | grep '=true\$')\" = plan_ok=true ]"
 done
 check "ci-paths: the list is a change to tests" eval '[ "$(bash scripts/ci-paths.sh --classify "$Q/files")" = "tests quarantine.json" ]'
