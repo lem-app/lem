@@ -58,7 +58,7 @@ check "installer parts: the entry's guard is tried on every distribution" ip_gua
 check "installer parts: ... and one that does not refuse, on the last alone, fails the run" not ip_guards scripts/installer-test.sh alma9
 echo e2e/installer/cases.sh >/tmp/ip.files
 check "installer parts: a change to cases.sh alone runs these tests on its pull request" \
-  grep -qx "harness=true" <(CI_TIER=fast bash scripts/ci-paths.sh --files /tmp/ip.files)
+  grep -xF "go / go (harness tests)" <(bash scripts/ci-paths.sh --jobs --files /tmp/ip.files)
 # The wait loop, run as it is on a planted part: only a log that ends with
 # checks passed and none failed is a pass, whatever the container's exit.
 ip_loop() { # EXIT LOG-TEXT [SCRIPT]

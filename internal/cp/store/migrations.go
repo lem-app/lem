@@ -684,6 +684,17 @@ ALTER TABLE sessions ADD COLUMN short INTEGER NOT NULL DEFAULT 0 CHECK (short IN
 -- it up, so that whoever comes next cannot give another.
 ALTER TABLE sessions ADD COLUMN trust_until INTEGER;
 `, "67f00bf9abe8c1ddc6ef8bf2bf9481a9c84e36db6e6d7bcd594b0c5268d495a1"},
+	{22, "tabs of short sessions", `
+-- What the shell keeps only as long as the browser runs, hashed. While the
+-- session is short a tab's key opens nothing without it; null opens nothing
+-- there either.
+ALTER TABLE tab_sessions ADD COLUMN run_hash BLOB;
+-- How often the person said they do not trust the browser. A tab whose code was
+-- made before the last time is not opened.
+-- The version before may still be running and counts none: the default lets it
+-- go on signing people in.
+ALTER TABLE sessions ADD COLUMN untrusts INTEGER NOT NULL DEFAULT 0;
+`, "bd36b815d8cba453b07886ea62b8a7a22ffa023bf72fffb4caa14bc897a4958e"},
 }
 
 func checksum(m migration) []byte {

@@ -425,7 +425,7 @@ async function api(req, res, url) {
         } else if (short > 0) shorten(sessions.get(cookie), short);
         const rt = url.searchParams.get('return_to') ?? '/';
         const to = rt.length <= RETURN_TO.max_bytes && new RegExp(RETURN_TO.pattern).test(rt) ? rt : '/';
-        res.writeHead(302, { Location: to, 'Set-Cookie': `__Host-lem_session=${cookie}; Path=/; Secure; HttpOnly; SameSite=Lax` });
+        res.writeHead(302, { Location: to, 'Set-Cookie': `__Host-lem_session=${cookie}; Path=/; Secure; HttpOnly; SameSite=Lax${sessions.get(cookie).ends_at === undefined ? '; Max-Age=2592000' : ''}` });
         return res.end();
     }
     if (!originOk(req)) return problem(res, 403, 'forbidden_origin', 'Forbidden origin');

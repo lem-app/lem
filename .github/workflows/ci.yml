@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# Pull requests get the same checks from gate.yml.
+# The checks of main's tree, which full.yml calls; gate.yml has them and those of
+# a change. On a push too, a run for each commit: full.yml passes over some, and
+# the migration pins are held against the commit before.
 # No `continue-on-error` anywhere: a red gate must be red.
 
 name: CI
@@ -9,6 +11,7 @@ name: CI
 on:
   push:
     branches: [main]
+  workflow_call:
 
 # No concurrency group: every push to main gets its own run, none replaced
 # by a newer one (release-check.yml reads each commit's).

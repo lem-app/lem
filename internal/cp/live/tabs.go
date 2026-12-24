@@ -137,8 +137,7 @@ type tabCode struct {
 	spent                                                 bool
 	// Audited once, so resending a code grows the audit log by one row at most.
 	spentAudited bool
-	// Its sign-in's person stopped trusting the browser after it was minted.
-	withdrawn bool
+	untrusts     int64
 }
 
 type tabToken struct {
@@ -507,7 +506,7 @@ func (h *Hub) createTab(w http.ResponseWriter, r *http.Request, p auth.Principal
 	}
 	h.tabs.addCode(sha256.Sum256(code), &tabCode{sid: p.Session.SID, userID: p.User.ID, machineID: req.MachineID,
 		resource: req.Resource, shareID: req.ShareID, host: host, copy: copyMode, binding: binding,
-		expires: now.Add(TabCodeTTL)})
+		expires: now.Add(TabCodeTTL), untrusts: p.Session.Untrusts})
 	h.tabs.mu.Unlock()
 	httpx.Reply(w, r, http.StatusCreated, "tab.create.response", wire.TabCreateResponse{
 		URL: h.labelOrigin(host) + TabPathPrefix + "land#i=" + req.OpenID + "&c=" + protocol.EncodeBase64URL(code),
@@ -646,6 +645,7 @@ const (
 	refusedSignature = "signature"
 	refusedAccess    = "access"
 	refusedNoRecord  = "no_record"
+	refusedNoRun     = "no_run"
 )
 
 // The code is spent by any attempt that names it, and the fetch checks come
@@ -706,9 +706,6 @@ func (h *Hub) tabSession(w http.ResponseWriter, r *http.Request) {
 	case was.spent:
 		refuse(refusedSpent)
 		return
-	case was.withdrawn:
-		refuse(refusedAccess)
-		return
 	case !now.Before(was.expires):
 		refuse(refusedExpired)
 		return
@@ -748,9 +745,13 @@ func (h *Hub) tabSession(w http.ResponseWriter, r *http.Request) {
 		refuse(refusedAccess)
 		return
 	}
+	if p.Session.Short && req.Run == "" {
+		refuse(refusedNoRun)
+		return
+	}
 	t, from, replaced, err := h.db.OpenTab(ctx, store.TabSession{ID: token.NewID("tab", now), ParentSID: was.sid,
 		UserID: was.userID, MachineID: was.machineID, ResourceID: was.resource, ShareID: was.shareID, Host: host,
-		JKT: jkt, PublicKey: pub, Copy: was.copy}, now,
+		JKT: jkt, PublicKey: pub, Copy: was.copy, RunHash: runHash(req.Run)}, was.untrusts, now,
 		audit.Event{Type: audit.TabOpened, ActorID: was.userID, TenantID: p.Tenant.ID, SessionSID: was.sid,
 			MachineID: was.machineID, ResourceID: was.resource, GrantID: was.shareID, ClientIP: h.tabNetwork(r)})
 	switch {
@@ -766,19 +767,7 @@ func (h *Hub) tabSession(w http.ResponseWriter, r *http.Request) {
 	}
 	h.tabs.mu.Lock()
 	delete(h.tabs.frames, host)
-	withdrawn := c.withdrawn
 	h.tabs.mu.Unlock()
-	if withdrawn {
-		// The Untrust may have ended the sign-in's tabs before this one was written.
-		ended, err := h.db.EndTabs(ctx, []string{t.ID}, store.TabSignedOut, now)
-		if err != nil {
-			httpx.Internal(w, r, err)
-			return
-		}
-		h.tabsEnded(append(ended, replaced...))
-		refuse(refusedAccess)
-		return
-	}
 	if from != "" {
 		h.tabRekeyed(t.ID, jkt)
 	}
@@ -873,6 +862,24 @@ func (h *Hub) tabEnd(ctx context.Context, st store.TabState) (string, error) {
 	return "", nil
 }
 
+func runHash(run string) []byte {
+	if run == "" {
+		return nil
+	}
+	return token.HashString(run)
+}
+
+// tabEndAt is tabEnd for whoever holds the tab's key. The browser keeps the key when it closes, not a
+// short session's cookie, and only its page can tell one run of it from the next.
+func (h *Hub) tabEndAt(ctx context.Context, st store.TabState, run string) (string, error) {
+	end, err := h.tabEnd(ctx, st)
+	if err == nil && end == "" && st.ParentShort &&
+		(run == "" || subtle.ConstantTimeCompare(runHash(run), st.RunHash) != 1) {
+		return store.TabSignedOut, nil
+	}
+	return end, err
+}
+
 // unknown_key on the token route alone: the shell clears its partition for it,
 // so no other 404 may say it.
 func (h *Hub) signedKey(w http.ResponseWriter, r *http.Request, unknown, nonce, jkt, sig string,
@@ -917,7 +924,7 @@ func (h *Hub) tabToken(w http.ResponseWriter, r *http.Request) {
 		httpx.Reply(w, r, http.StatusOK, "tab.token.response", wire.TabTokenResponse{State: wire.TabRekeyed})
 		return
 	}
-	end, err := h.tabEnd(r.Context(), st)
+	end, err := h.tabEndAt(r.Context(), st, req.Run)
 	if err != nil {
 		httpx.Internal(w, r, err)
 		return
@@ -1079,12 +1086,12 @@ func (h *Hub) tabShares(ctx context.Context, st store.TabState) ([]wire.TabShare
 	return out, nil
 }
 
-func (h *Hub) tabPower(w http.ResponseWriter, r *http.Request, st store.TabState) (auth.Principal, bool) {
+func (h *Hub) tabPower(w http.ResponseWriter, r *http.Request, st store.TabState, run string) (auth.Principal, bool) {
 	if !st.Current {
 		httpx.NotFound(w)
 		return auth.Principal{}, false
 	}
-	end, err := h.tabEnd(r.Context(), st)
+	end, err := h.tabEndAt(r.Context(), st, run)
 	if err != nil {
 		httpx.Internal(w, r, err)
 		return auth.Principal{}, false
@@ -1121,7 +1128,7 @@ func (h *Hub) tabConnect(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	p, ok := h.tabPower(w, r, st)
+	p, ok := h.tabPower(w, r, st, req.Run)
 	if !ok {
 		return
 	}
@@ -1150,7 +1157,7 @@ func (h *Hub) tabRevokeShare(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	p, ok := h.tabPower(w, r, st)
+	p, ok := h.tabPower(w, r, st, req.Run)
 	if !ok {
 		return
 	}
@@ -1252,7 +1259,7 @@ func (h *Hub) tabSignaling(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pr, err := h.principal(ctx, st.ParentSID, st.UserID)
-	end, err2 := h.tabEnd(ctx, st)
+	end, err2 := h.tabEndAt(ctx, st, a.Run)
 	if err != nil || err2 != nil || end != "" {
 		p.close(wire.SignalingSessionEnded, "tab session ended")
 		p.drain()
@@ -1403,18 +1410,6 @@ func (h *Hub) tabTeardown(match func(tabID, jkt string) bool, code int, reason s
 	h.revokeConns(context.Background(), cs, "revoked")
 	for _, b := range socks {
 		b.p.close(code, reason)
-	}
-}
-
-// WithdrawTabCodes refuses the tabs a sign-in is still opening. It comes before the Untrust is written,
-// so that a tab written after that finds its code withdrawn.
-func (h *Hub) WithdrawTabCodes(sid string) {
-	h.tabs.mu.Lock()
-	defer h.tabs.mu.Unlock()
-	for _, c := range h.tabs.codes {
-		if c.sid == sid {
-			c.withdrawn = true
-		}
 	}
 }
 

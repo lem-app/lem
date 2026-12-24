@@ -10,7 +10,8 @@
 # again here (scripts/ci-full-green.sh). A tag pushed before main's runs
 # finish fails: re-run the failed jobs once they are green (a v* tag cannot
 # be moved). A release candidate's tag alone may pass on the merge queue's
-# run of the commit, before main's runs finish; main still runs them.
+# run of the commit, before main's runs finish; main still runs them. A
+# commit with a run of full.yml is judged by the newest one alone.
 #
 # A stable tag must be on the commit of its latest published candidate
 # (scripts/release/candidate.sh), unless no candidate was published and the
@@ -99,13 +100,14 @@ jobs:
       contents: read
       actions: read
     steps:
-      - name: Checkout (scripts/ci-full-green.sh, scripts/ci-reuse.sh)
+      - name: Checkout (scripts/ci-full-green.sh, scripts/ci-reuse.sh, scripts/ci-table.txt)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: |
             scripts/ci-full-green.sh
             scripts/ci-reuse.sh
+            scripts/ci-table.txt
           sparse-checkout-cone-mode: false
 
       - name: On main, each workflow's run on it green with every job it must hold (scripts/ci-full-green.sh)

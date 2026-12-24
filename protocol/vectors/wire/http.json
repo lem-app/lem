@@ -2184,6 +2184,12 @@
       "ok": true
     },
     {
+      "id": "tab.session.request-run",
+      "name": "tab.session.request",
+      "json": "{\"code\":\"nFR_jQxPNEGSAt6L2FP1q7gMNdIeOWItHd1sHHFW3Ro\",\"o\":\"mE63QWlp2pKRBkUnLV-wyJEeUeprzil5WOFsArsn6Dw\",\"jwk\":{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"BOYix5WtCOW5h5H6o0-l4AAPKYVaCEvfNTMqWnTN-XA\",\"y\":\"MBvBtlNTXd6eDFLcqWlzrd9LC_Qvv8lkzuBVm64LiLU\"},\"sig\":\"SPVMOnpsUY5H5jnW8QggEaLvedFWzgSB_zxEb0j2NBm24CTtBjt4ZY2tiU1Wd9wu0WFpBWWye5vM9jMEx2h0Eg\",\"run\":\"twI0YrccvuTXfsBcq6WHog\"}",
+      "ok": true
+    },
+    {
       "id": "tab.session.request-burn",
       "name": "tab.session.request",
       "json": "{\"code\":\"nFR_jQxPNEGSAt6L2FP1q7gMNdIeOWItHd1sHHFW3Ro\"}",
@@ -2227,6 +2233,12 @@
       "json": "{\"nonce\":\"TpKC1a6jwIqBS1W1hykpgypFibKD7-N1BuxKrfum4BusST_4mSrfhRX52xaY-aF_zlfsUWJpx1Q\",\"jkt\":\"TBa1A-47a30moT34KqiluCLinCUJ0KCtOR6AXWQlhzk\",\"sig\":\"SPVMOnpsUY5H5jnW8QggEaLvedFWzgSB_zxEb0j2NBm24CTtBjt4ZY2tiU1Wd9wu0WFpBWWye5vM9jMEx2h0Eg\",\"Sig\":\"SPVMOnpsUY5H5jnW8QggEaLvedFWzgSB_zxEb0j2NBm24CTtBjt4ZY2tiU1Wd9wu0WFpBWWye5vM9jMEx2h0Eg\"}",
       "ok": false,
       "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "tab.token.request-run",
+      "name": "tab.token.request",
+      "json": "{\"nonce\":\"TpKC1a6jwIqBS1W1hykpgypFibKD7-N1BuxKrfum4BusST_4mSrfhRX52xaY-aF_zlfsUWJpx1Q\",\"jkt\":\"TBa1A-47a30moT34KqiluCLinCUJ0KCtOR6AXWQlhzk\",\"sig\":\"SPVMOnpsUY5H5jnW8QggEaLvedFWzgSB_zxEb0j2NBm24CTtBjt4ZY2tiU1Wd9wu0WFpBWWye5vM9jMEx2h0Eg\",\"run\":\"twI0YrccvuTXfsBcq6WHog\"}",
+      "ok": true
     },
     {
       "id": "tab.token.response-live",
@@ -2439,6 +2451,12 @@
       "ok": true
     },
     {
+      "id": "tab.connection.create.request-run",
+      "name": "tab.connection.create.request",
+      "json": "{\"fp_b\":\"qMugNm2KN30aLWbSsrIcWvEyGNEk2lDUp6bMXUnhWPw\",\"transport\":\"auto\",\"nonce\":\"TpKC1a6jwIqBS1W1hykpgypFibKD7-N1BuxKrfum4BusST_4mSrfhRX52xaY-aF_zlfsUWJpx1Q\",\"jkt\":\"TBa1A-47a30moT34KqiluCLinCUJ0KCtOR6AXWQlhzk\",\"sig\":\"SPVMOnpsUY5H5jnW8QggEaLvedFWzgSB_zxEb0j2NBm24CTtBjt4ZY2tiU1Wd9wu0WFpBWWye5vM9jMEx2h0Eg\",\"run\":\"twI0YrccvuTXfsBcq6WHog\"}",
+      "ok": true
+    },
+    {
       "id": "tab.revoke.request-ok",
       "name": "tab.revoke.request",
       "json": "{\"nonce\":\"TpKC1a6jwIqBS1W1hykpgypFibKD7-N1BuxKrfum4BusST_4mSrfhRX52xaY-aF_zlfsUWJpx1Q\",\"jkt\":\"TBa1A-47a30moT34KqiluCLinCUJ0KCtOR6AXWQlhzk\",\"sig\":\"SPVMOnpsUY5H5jnW8QggEaLvedFWzgSB_zxEb0j2NBm24CTtBjt4ZY2tiU1Wd9wu0WFpBWWye5vM9jMEx2h0Eg\"}",
@@ -2475,6 +2493,12 @@
       "json": "{\"nonce\":\"TpKC1a6jwIqBS1W1hykpgypFibKD7-N1BuxKrfum4BusST_4mSrfhRX52xaY-aF_zlfsUWJpx1Q\",\"jkt\":\"TBa1A-47a30moT34KqiluCLinCUJ0KCtOR6AXWQlhzk\",\"sig\":\"SPVMOnpsUY5H5jnW8QggEaLvedFWzgSB_zxEb0j2NBm24CTtBjt4ZY2tiU1Wd9wu0WFpBWWye5vM9jMEx2h0Eg\",\"Sig\":\"SPVMOnpsUY5H5jnW8QggEaLvedFWzgSB_zxEb0j2NBm24CTtBjt4ZY2tiU1Wd9wu0WFpBWWye5vM9jMEx2h0Eg\"}",
       "ok": false,
       "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "tab.revoke.request-run",
+      "name": "tab.revoke.request",
+      "json": "{\"nonce\":\"TpKC1a6jwIqBS1W1hykpgypFibKD7-N1BuxKrfum4BusST_4mSrfhRX52xaY-aF_zlfsUWJpx1Q\",\"jkt\":\"TBa1A-47a30moT34KqiluCLinCUJ0KCtOR6AXWQlhzk\",\"sig\":\"SPVMOnpsUY5H5jnW8QggEaLvedFWzgSB_zxEb0j2NBm24CTtBjt4ZY2tiU1Wd9wu0WFpBWWye5vM9jMEx2h0Eg\",\"run\":\"twI0YrccvuTXfsBcq6WHog\"}",
+      "ok": true
     },
     {
       "id": "problem-not-found",
@@ -2739,6 +2763,13 @@
       "json": "{\"nonce\":\"TpKC1a6jwIqBS1W1hykpgypFibKD7-N1BuxKrfum4BusST_4mSrfhRX52xaY-aF_zlfsUWJpx1\",\"jkt\":\"cwbAfR4WuglXLCOXaNaDQ1cqu8cZriO72dyAQikI-4c\",\"sig\":\"SPVMOnpsUY5H5jnW8QggEaLvedFWzgSB_zxEb0j2NBm24CTtBjt4ZY2tiU1Wd9wu0WFpBWWye5vM9jMEx2h0Eg\"}",
       "ok": false,
       "note": "a nonce is 56 bytes"
+    },
+    {
+      "id": "tab-token-run-empty",
+      "name": "tab.token.request",
+      "json": "{\"nonce\":\"TpKC1a6jwIqBS1W1hykpgypFibKD7-N1BuxKrfum4BusST_4mSrfhRX52xaY-aF_zlfsUWJpx1Q\",\"jkt\":\"cwbAfR4WuglXLCOXaNaDQ1cqu8cZriO72dyAQikI-4c\",\"sig\":\"SPVMOnpsUY5H5jnW8QggEaLvedFWzgSB_zxEb0j2NBm24CTtBjt4ZY2tiU1Wd9wu0WFpBWWye5vM9jMEx2h0Eg\",\"run\":\"\"}",
+      "ok": false,
+      "note": "run is 16 bytes or absent"
     },
     {
       "id": "tab-session-jwk-extra",

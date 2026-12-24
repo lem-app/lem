@@ -14,12 +14,13 @@
 # COMMIT is all 40 digits: fewer could be made to match another. That it was
 # reviewed is for whoever runs this to know. Refused: a pull request that is not
 # open, is a draft, has another head than COMMIT, conflicts with main, has a red
-# gate, or stands on another's branch. A stack lands from the bottom up: when the
-# lower one has merged, GitHub moves the next onto main, which needs a Gate run
-# of its own there.
+# gate, stands on another's branch, or would go into a main that is shut
+# (scripts/main-open.sh, which says the way in for the fix). A stack lands from
+# the bottom up: when the lower one has merged, GitHub moves the next onto main,
+# which needs a Gate run of its own there.
 #
-# A green gate without the browser shards the change needs came from an older
-# main's plan. The pull request is closed and reopened for a Gate on main as it
+# A green gate without the jobs the change needs (scripts/ci-table.txt) came from
+# an older main's plan. The pull request is closed and reopened for a Gate on main as it
 # is, which is then waited for; refused when that one leaves them out too. A
 # Dependabot one is refused at once: closed, it loses its branch.
 #
@@ -123,33 +124,25 @@ gate() { # N COMMIT, sets verdict and live, the run it is of
   fi
 }
 
-# A browser test that passes only on its retry is red in a pull request's Gate
-# and not in the queue's, so a Gate without the shards the change needs has not
-# shown what the queue would let through.
-whole() { # N RUN [going], sets lacks: the suites it left out, or, still going, skips
-  local plan jobs
-  lacks=""
+# The queue runs no suite: what the pull request's own Gate left out would run
+# only on main. queue-entries.sh refuses such an entry there; here it costs no
+# queue run.
+whole() { # N RUN [going], sets lacks: the jobs it left out, or, still going, skips
+  local jobs ran
   files_of "$1"
-  plan="$(CI_TIER=fast bash "$REPO_ROOT/scripts/ci-paths.sh" --files "$SCRATCH/files.$1")" || exit 1
-  grep -qE '^(runtime|e2e|e2e_cp)=true$' <<<"$plan" || return 0
-  jobs="$(api gh run view "$2" --json jobs -q '.jobs[] | .conclusion + " " + .name')" || exit 1
-  ran_for "${3:-}" runtime 'runtime \(chromium ' 'runtime \(chromium '
-  # The full-ci label's run has every Chromium lane in place of the smoke lane.
-  ran_for "${3:-}" e2e 'e2e (\(smoke\)|/ e2e \(chromium:)' 'e2e \(smoke\)' 'e2e$'
-  ran_for "${3:-}" e2e_cp 'e2e / e2e \(chromium:' 'e2e$'
-  [ -z "$lacks" ]
-}
-ran_for() { # GOING PLAN-KEY JOB JOB-WHEN-SKIPPED..., over whole's plan and jobs
-  local skipped
-  grep -qx "$2=true" <<<"$plan" || return 0
-  if [ -n "$1" ]; then
-    for skipped in "${@:4}"; do
-      grep -qE "^skipped $skipped" <<<"$jobs" || return 0
-    done
-  elif grep -qE "^success $3" <<<"$jobs"; then
-    return 0
+  jobs="$(bash "$REPO_ROOT/scripts/ci-paths.sh" --jobs --files "$SCRATCH/files.$1")" || exit 1
+  # Asked for where a changed spec is still in the tree, which this checkout,
+  # not the merged one, cannot tell: scripts/queue-entries.sh does, in the queue.
+  jobs="$(grep -vxF 'burn-in / burn-in plan' <<<"$jobs" || true)"
+  ran="$(api gh run view "$2" --json jobs -q '.jobs[] | .conclusion + " " + .name')" || exit 1
+  if [ -n "${3:-}" ]; then
+    # A suite skipped whole goes by its call's name alone.
+    lacks="$(awk -F'\t' 'NR == FNR {if (sub(/^skipped /, "")) no[$0]; next} NF {c = $0; sub(/ \/ .*/, "", c); if ($0 in no || c in no) print}' <(printf '%s\n' "$ran") - <<<"$jobs")"
+  else
+    lacks="$(grep . <<<"$jobs" | grep -vxF -f <(sed -n 's/^success //p' <<<"$ran") || true)"
   fi
-  lacks+="${lacks:+, }$2"
+  lacks="$(paste -sd';' - <<<"$lacks")"
+  [ -z "$lacks" ]
 }
 
 refuse() { echo "queue: $*" >&2; return 1; }
@@ -204,8 +197,8 @@ renew() { # N COMMIT, after gate: 3 once a Gate on main has begun
   local n="$1" commit="$2" author was="$live" run="" merge on="" main=""
   author="$(api gh pr view "$n" --json author -q .author.login)" || return 1
   [[ "$author" != *dependabot* ]] ||
-    refuse "#$n's green Gate left out browser shards its change needs ($lacks), and a Dependabot pull request's branch goes when it is closed for another: merge main into it, and have it read" || return
-  echo "queue: #$n's green Gate, run $was, left out browser shards its change needs ($lacks): closing and reopening it for one on main"
+    refuse "#$n's green Gate left out jobs its change needs ($lacks), and a Dependabot pull request's branch goes when it is closed for another: merge main into it, and have it read" || return
+  echo "queue: #$n's green Gate, run $was, left out jobs its change needs ($lacks): closing and reopening it for one on main"
   for _ in 1 2 3; do
     main="$(main_head)" || return 1
     reopen "$n" || return 1
@@ -225,7 +218,7 @@ renew() { # N COMMIT, after gate: 3 once a Gate on main has begun
   refuse "#$n was closed and reopened three times, and its newest Gate, run $run, still tests the merge into ${on:0:9}, where main was ${main:0:9}. Once GitHub's test merge is on main: scripts/queue.sh $n@$commit"
 }
 still_partial() { # N RUN
-  refuse "#$1's Gate was started anew on main, and run $2 leaves out browser shards its change needs too ($lacks). Read what its plan job decided, and why: gh run view $2"
+  refuse "#$1's Gate was started anew on main, and run $2 leaves out jobs its change needs too ($lacks). Read what its static job planned, and why: gh run view $2"
 }
 
 # One look at a pull request that is to be queued: 0 queued, 3 not yet, 1 not to
@@ -245,6 +238,7 @@ enqueue() { # N
     refuse "#$n stands on $base${on:+ (#$on)}, not on main. Land that one first; GitHub then moves #$n onto main. Start its Gate there: $(gate_anew "$n" "$commit")" || return
   fi
   [ "$mergeable" != CONFLICTING ] || refuse "#$n conflicts with main: merge main into it, and have that read" || return
+  (cd "$REPO_ROOT" && bash scripts/main-open.sh "$n") || return 1
   gate "$n" "$commit"
   renewed="$(cat "$SCRATCH/renewed.$n" 2>/dev/null)" || renewed=""
   case "$verdict" in
@@ -333,11 +327,11 @@ report_exit() { # N
     done <"$SCRATCH/files.$1"
   done
   if [ "$where" != diff ]; then
-    plan="$(CI_TIER=queue bash "$REPO_ROOT/scripts/ci-paths.sh" --files "$SCRATCH/files.$1" 2>/dev/null)" || plan=""
+    plan="$(bash "$REPO_ROOT/scripts/ci-paths.sh" --files "$SCRATCH/files.$1" 2>/dev/null)" || plan=""
     while IFS=$'\t' read -r j _; do
       [ -n "$j" ] || continue
       k="$(sed -E 's/[ (/].*//; s/-/_/g' <<<"$j")"
-      if grep -qxE "($k|full)=true" <<<"$plan"; then where=reach; fi
+      if grep -qx "$k=true" <<<"$plan"; then where=reach; fi
     done <<<"$jobs"
   fi
   case "$where" in

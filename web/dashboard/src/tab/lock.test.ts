@@ -136,6 +136,7 @@ async function handed(w: World, over: Partial<Handover> = {}) {
 
 beforeEach(() => {
   vi.stubGlobal('document', {
+    cookie: '',
     visibilityState: 'visible',
     title: '',
     addEventListener: () => {},
@@ -424,6 +425,15 @@ describe('a tab opened in a browser the person does not trust', () => {
     await expect(lockOf(shell)?.check(named(WRONG))).rejects.toThrow();
   });
 
+  it('keeps nothing that says which run of the browser it was', async () => {
+    const w = await world();
+    browser();
+    await letIn(w);
+    const run = /^__Host-lem-run=([\w-]{22});/.exec(document.cookie)?.[1] ?? 'none';
+    expect((await w.store.held())?.run).toHaveLength(43);
+    expect(JSON.stringify([w.store.lock, w.store.cur, ...w.store.pending.values()])).not.toContain(run);
+  });
+
   it.each([undefined, 'none'] as const)(
     'is not let in by what an earlier sign-in gave it: %s',
     async (word) => {
@@ -441,7 +451,7 @@ describe('a tab opened in a browser the person does not trust', () => {
     const w = await world();
     browser();
     await letIn(w, 30 * 24 * HOUR);
-    expect(document.cookie).toBe('');
+    browser();
     expect(await shows(await later(w))).toBe(true);
     expect(await shows(await again(w))).toBe(true);
   });
