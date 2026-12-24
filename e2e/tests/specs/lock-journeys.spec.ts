@@ -181,12 +181,12 @@ async function unlockFails(page: Page): Promise<void> {
   await expect(unlockCard(page).getByRole('alert')).toBeVisible({ timeout: 30_000 });
 }
 
-async function unlock({ page, device }: Seat): Promise<void> {
-  const before = device.signed;
+async function unlock({ page }: Seat): Promise<void> {
   await go(page, '/');
+  const asked = await presses(page);
   await unlockButton(page).click();
   await expect(unlockButton(page)).toHaveCount(0, { timeout: 30_000 });
-  await expect.poll(() => device.signed - before, { message: 'one touch for every machine' }).toBe(1);
+  expect(await asked(), 'one touch for every machine').toHaveLength(1);
 }
 
 /**
