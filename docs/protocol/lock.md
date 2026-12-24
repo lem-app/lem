@@ -588,7 +588,8 @@ aside. Once `lock.json` exists the installer goes back to no engine that cannot 
 - Lock cannot keep someone with a pass from silencing the push: a pass opens a terminal, and from there they
   can delete the phone's address or stop the engine. What they cannot erase is the signed history,
   which the owner's other browsers show.
-- The push service keeps a message for an hour, so a phone that is off for longer does not get it.
+- The push service keeps every push of Lem's for 24 hours. A phone that is off for longer does not get
+  it, and one that was off can show "A session needs you" up to a day late.
 - A machine learns of a Change from whoever brings it. The control plane can keep the removal of a
   passkey from a machine until a browser that has the Change opens that machine.
 - An older copy of `lock.json`, put back from a backup, is a good lock. A passkey removed since is in

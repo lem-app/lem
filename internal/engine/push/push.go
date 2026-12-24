@@ -50,7 +50,7 @@ const Stale = 90 * 24 * time.Hour
 
 // How long the push service keeps a message for a phone it cannot reach. The same for every
 // push, so it says nothing of which one it is.
-const messageTTL = time.Hour
+const messageTTL = 24 * time.Hour
 
 // At most this many sends run at once; a message past it is dropped, never queued.
 const maxInFlight = 8

@@ -304,3 +304,20 @@ func TestAPhoneThatWorksOutlastsAddressesNothingReached(t *testing.T) {
 		t.Errorf("told %v", got)
 	}
 }
+
+// A phone may be off for a day, and what kind of push waits for it does not show.
+func TestEveryPushIsKeptForADay(t *testing.T) {
+	w := newLockWorld(t)
+	w.phone("phone")
+	for why := range words {
+		send := func() []sent { return w.changed(why, "HEAD") }
+		if why == NeedsYou || why == Done {
+			send = func() []sent { return w.attention("trm_a", why) }
+		}
+		got := send()
+		if len(got) != 1 || got[0].header.Get("Ttl") != "86400" {
+			t.Errorf("%s: %d pushes, not one kept for 86400 s", why, len(got))
+		}
+		w.pass(2 * time.Minute)
+	}
+}
