@@ -912,7 +912,9 @@ func TestBundleBeforeSnapshot(t *testing.T) {
 	if st := s1.Logout(); st != http.StatusNoContent && st != http.StatusOK && st != http.StatusFound {
 		t.Fatalf("sign-out: %d", st)
 	}
-	if st, code := aliceFor(t).API(http.MethodPost, "/v1/machines/"+url.PathEscape(world.machines["b"])+"/revoke", nil, "", nil); st != http.StatusNoContent {
+	owner := aliceFor(t)
+	owner.StepUp()
+	if st, code := owner.API(http.MethodPost, "/v1/machines/"+url.PathEscape(world.machines["b"])+"/revoke", nil, "", nil); st != http.StatusNoContent {
 		t.Fatalf("removing machine b: %d %s", st, code)
 	}
 	Eventually(t, time.Minute, "machine b listed as removed", func() bool {

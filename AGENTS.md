@@ -30,6 +30,8 @@ in its pull request.
 left for a comment is a reason that lies outside the code. A comment never excuses a compromise or
 a poor decision: nothing written beside it makes it right, so change the code.
 
+**Every test, comment and line of prose proves or tells you something,** or it is deleted.
+
 **A security control is real once its test is.** Plant the attack, watch the test fail, add the
 control. Loosening one, or a secure default, waits for the maintainer's explicit yes.
 
