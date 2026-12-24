@@ -617,7 +617,7 @@ export function Tiling({
               run: () => void workspace.movePane(key, { workspace: w.id }),
             })),
       moveNew: tab === null || !multi ? null : () => void workspace.movePane(key, { newWorkspace: true }),
-      full: tab === null || away ? null : () => onFull(tab),
+      full: tab === null || away || narrow ? null : () => onFull(tab),
       beside: tab === null || away || tab.guest !== undefined ? null : beside(tab),
       longSide,
       add:
@@ -714,7 +714,6 @@ export function Tiling({
                 key={tab.id}
                 tab={tab}
                 place="hidden"
-                bare={false}
                 keys={tab.id === keys}
                 covered={tab.id !== granted}
                 onGive={onGive}
@@ -728,7 +727,6 @@ export function Tiling({
               key={tab.id}
               tab={tab}
               place=""
-              bare={full !== null}
               keys={tab.id === keys}
               covered={tab.id !== granted}
               onGive={() => {

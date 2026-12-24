@@ -7,7 +7,7 @@
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { RES, activateFrame, closeConnections, hostLog, hostPrint, open, watchCsp } from '../lib/rt.ts';
-import { SESSION, STORY, agent, agentBar, delta, layoutButton, says, sent, state, terminal, units, user, type Event, showBoth } from '../lib/agent.ts';
+import { SESSION, STORY, agent, agentBar, agentState, delta, layoutButton, says, sent, state, terminal, units, user, type Event, showBoth } from '../lib/agent.ts';
 
 test.beforeEach(async () => {
   await agent.on();
@@ -121,7 +121,7 @@ test('a message and a stop come to an end when the connection is lost or the ses
   await expect(rows(f)).toContainText(['May not have been sent'], { timeout: 60_000 });
   await expect(f.locator('.lem-box-note')).toHaveText('May not have stopped');
   await expect.poll(async () => (await agent.opens(t0)).length, { timeout: 60_000 }).toBeGreaterThan(0);
-  await expect(f.locator('.lem-agent-status')).toHaveText('Working');
+  await expect(agentState(f)).toHaveText('Working');
   // Never again by itself; and Stop is not dead.
   expect(await agent.actions(t0)).toEqual([]);
   await f.getByRole('button', { name: 'Stop' }).click();
@@ -174,7 +174,7 @@ async function queuedThenBack(page: Page): Promise<{ f: Frame; queue: object[] }
   const t1 = Date.now();
   await closeConnections(page);
   await expect.poll(async () => (await agent.opens(t1)).length, { timeout: 60_000 }).toBeGreaterThan(0);
-  await expect(f.locator('.lem-agent-status')).toHaveText('Working');
+  await expect(agentState(f)).toHaveText('Working');
   await agent.say(state('busy', { queue, model: 'claude-opus-5-5' }));
   await expect(f.locator('.lem-box')).toContainText('Opus 5.5');
   await expect(rows(f)).toHaveText(['Queuedthen this']);
@@ -389,7 +389,7 @@ test('the draft stays through every layout and the end of the session', async ({
   await agent.say(state('idle'));
   await expect(field(f)).toBeVisible();
   await agent.session(null);
-  await expect(f.locator('.lem-agent-status')).toHaveText('Ended');
+  await expect(agentState(f)).toHaveText('Ended');
   await expect(f.getByRole('button', { name: 'Send' })).toBeHidden();
   await agent.session();
   await expect(f.getByRole('button', { name: 'Send' })).toBeVisible();
