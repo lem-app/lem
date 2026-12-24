@@ -27,6 +27,7 @@ import { STATE_ICON } from '@/components/workspace/TabSignals';
 import { pollWhileHidden } from '@/lib/hidden-poll';
 import { REFRESH_MS, useNotices } from '@/lib/notices';
 import { navigate } from '@/lib/router';
+import { settingsPath } from '@/lib/settings-pages';
 import { useSharing, useSharingStore } from '@/lib/share-store';
 import { cn, since } from '@/lib/utils';
 import { activityFor, type ActivityItem, type ActivitySnapshot } from '@/runtime/activity';
@@ -235,7 +236,7 @@ function useGo(close: () => void): (i: ActivityItem) => void {
         return;
       case 'security':
         close();
-        navigate('/settings');
+        navigate(settingsPath('security'));
         return;
     }
   };
@@ -250,12 +251,12 @@ function NoticeAnswers({ notice, close }: { notice: MachineNotice; close: () => 
       {failed && <span className="text-xs text-destructive">Could not save; try again.</span>}
       <Button asChild size="xs" variant="ghost">
         <a
-          href="/settings"
+          href={settingsPath('security')}
           title={NOT_YOU}
           onClick={(e) => {
             e.preventDefault();
             close();
-            navigate('/settings');
+            navigate(settingsPath('security'));
           }}
         >
           Not you?
@@ -479,12 +480,12 @@ export function ActivityDialog({ close }: DialogProps<'activity'>) {
       <DialogFooter className="flex-row items-center justify-between border-t border-border pt-3 sm:justify-between">
         <BrowserNotifications />
         <a
-          href="/settings"
+          href={settingsPath('security')}
           className="inline-flex items-center gap-1.5 rounded-md text-sm font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           onClick={(e) => {
             e.preventDefault();
             close();
-            navigate('/settings');
+            navigate(settingsPath('security'));
           }}
         >
           All security activity

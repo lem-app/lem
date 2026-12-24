@@ -14,6 +14,9 @@ import (
 	"time"
 )
 
+// Version is the newest of the statements this package reads.
+const Version = 2
+
 const (
 	// A browser asks the owner for a new pass at least this often.
 	MaxPassLifetime = 30 * 24 * time.Hour
@@ -42,6 +45,10 @@ const (
 	DomainChange = "lem-lock-change-v1"
 	DomainFirst  = "lem-lock-first-v1"
 	DomainState  = "lem-lock-state-v1"
+	// With what the passkeys are called and how each is reached.
+	DomainChangeV2 = "lem-lock-change-v2"
+	DomainFirstV2  = "lem-lock-first-v2"
+	DomainStateV2  = "lem-lock-state-v2"
 	// One touch for both.
 	DomainChangeWithPass = "lem-lock-change-with-pass-v1"
 	DomainHead           = "lem-lock-head-v1"
@@ -52,11 +59,9 @@ const (
 	DomainLockID  = "lem-lock-id-v1"
 	DomainGenesis = "lem-lock-genesis-v1"
 	// What is signed, and what carries it with the pass it stands under.
-	DomainEndorsement = "lem-lock-endorsement-v1"
-	DomainEndorsed    = "lem-lock-endorsed-v1"
-	DomainDelegation  = "lem-lock-delegation-v1"
-	DomainDelegated   = "lem-lock-delegated-v1"
-	DomainTab         = "lem-lock-tab-v1"
+	DomainDelegation = "lem-lock-delegation-v1"
+	DomainDelegated  = "lem-lock-delegated-v1"
+	DomainTab        = "lem-lock-tab-v1"
 )
 
 // What the passkey signs for a statement: the hash of its encoding, whose tag separates the kinds.

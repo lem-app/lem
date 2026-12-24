@@ -119,7 +119,7 @@ func TestLockMessagesAreTheMachines(t *testing.T) {
 				parts = append(parts, opened[wire.LockReport](t, text[p]))
 			}
 			for _, p := range parts[:len(parts)-1] {
-				if !p.More || p.Shares != nil || p.SharesCut || p.Endorsement != "" {
+				if !p.More || p.Shares != nil || p.SharesCut {
 					t.Errorf("%s: a part before the last: %+v", c.ID, p)
 				}
 			}
@@ -137,13 +137,17 @@ func TestLockMessagesAreTheMachines(t *testing.T) {
 		}
 		t.Run(c.ID, func(t *testing.T) {
 			offered, joined := on(t, false), on(t, true)
-			for _, p := range c.Parts {
+			for i, p := range c.Parts {
 				take := opened[wire.LockTake](t, text[p])
 				if got := offered.Take(take); got != "" {
 					t.Fatalf("%s on offer: refused %q", p, got)
 				}
-				if got := joined.Take(take); got != "" {
-					t.Fatalf("%s where the machine joins: refused %q", p, got)
+				want := refusedGap
+				if i == len(c.Parts)-1 {
+					want = ""
+				}
+				if got := joined.Take(take); got != want {
+					t.Fatalf("%s where the machine joins: refused %q, want %q", p, got, want)
 				}
 			}
 			if !offered.Off() || offered.offer == nil || offered.offer.chain.Head != whole.Head {
@@ -151,9 +155,6 @@ func TestLockMessagesAreTheMachines(t *testing.T) {
 			}
 			if joined.Off() || joined.Problem() != nil {
 				t.Fatalf("the machine that joined: %v", joined.Problem())
-			}
-			if got := joined.Take(opened[wire.LockTake](t, text["take-endorsement-alone"])); got != "" {
-				t.Fatalf("the endorsement: refused %q", got)
 			}
 			// As the machine's list has them, which knows neither what the owner proved nor when it ends.
 			listed := append([]wire.LockShare{}, whole.Shares...)
@@ -174,7 +175,7 @@ func TestLockMessagesAreTheMachines(t *testing.T) {
 				"report-whole": {0, listed}, "report-rest": {2, listed},
 				"report-shares-unread": {0, nil}, "report-no-shares": {0, []wire.LockShare{}},
 			} {
-				b, err := joined.Report(ask.from, "", ask.shares)
+				b, err := joined.Report(ask.from, "", ask.shares, false)
 				if got := strings.Replace(string(b), own, whole.Key, 1); err != nil || got != text[id] {
 					t.Errorf("%s: the machine says %s %v", id, got, err)
 				}

@@ -396,6 +396,7 @@ type LockRequestMsg struct {
 	Envelope
 	Request string `json:"request"`
 	Permit  string `json:"permit"`
+	Names   bool   `json:"names,omitempty"`
 }
 
 type LockResult struct {
@@ -416,11 +417,11 @@ type BrowserLockResult struct {
 
 // The plaintext a browser seals to a machine's lock key.
 type LockTake struct {
-	Head        string   `json:"head"`
-	First       string   `json:"first,omitempty"`
-	Genesis     string   `json:"genesis,omitempty"`
-	Changes     []string `json:"changes"`
-	Endorsement string   `json:"endorsement,omitempty"`
+	Head     string   `json:"head"`
+	First    string   `json:"first,omitempty"`
+	Genesis  string   `json:"genesis,omitempty"`
+	Changes  []string `json:"changes"`
+	NamesKey string   `json:"names_key,omitempty"`
 }
 
 // The plaintext of a lock.result.
@@ -435,11 +436,12 @@ type LockReport struct {
 	Changes []string `json:"changes,omitempty"`
 	More    bool     `json:"more,omitempty"`
 	Refused string   `json:"refused,omitempty"`
-	// Last, once every Change was given.
-	Endorsement string `json:"endorsement,omitempty"`
-	// Absent, the machine could not read them; empty, it has none.
+	// Last, once every Change was given. Absent, the machine could not read them; empty, it has none.
 	Shares    []LockShare `json:"shares,omitzero"`
 	SharesCut bool        `json:"shares_cut,omitempty"`
+	// Both only for a browser that asked for names.
+	Reads    int    `json:"reads,omitempty"`
+	NamesKey string `json:"names_key,omitempty"`
 }
 
 // A share as the machine holds it. Ended, it lets nobody in until the owner proves it again.
@@ -580,22 +582,19 @@ type ShareView struct {
 	Email           string         `json:"email,omitempty"`
 	Addressed       bool           `json:"addressed,omitempty"`
 	JoinedNotice    bool           `json:"joined_notice,omitempty"`
-	// To the owner only, in the owner's list, of a terminal share: whether a guest has ever
-	// connected under it while it let them type. Absent: not known.
-	TypistConnected *bool  `json:"typist_connected,omitempty"`
-	OwnerID         string `json:"owner_id"`
-	OwnerName       string `json:"owner_name"`
-	OwnerEmail      string `json:"owner_email,omitempty"`
-	OwnerProvider   string `json:"owner_provider"`
-	GranteeID       string `json:"grantee_id,omitempty"`
-	GranteeName     string `json:"grantee_name,omitempty"`
-	GranteeEmail    string `json:"grantee_email,omitempty"`
-	GranteeProvider string `json:"grantee_provider,omitempty"`
-	GranteeSince    *int64 `json:"grantee_since,omitempty"`
-	NotAfter        *int64 `json:"not_after,omitempty"`
-	Held            string `json:"held,omitempty"`
-	EndedAt         *int64 `json:"ended_at,omitempty"`
-	EndReason       string `json:"end_reason,omitempty"`
+	OwnerID         string         `json:"owner_id"`
+	OwnerName       string         `json:"owner_name"`
+	OwnerEmail      string         `json:"owner_email,omitempty"`
+	OwnerProvider   string         `json:"owner_provider"`
+	GranteeID       string         `json:"grantee_id,omitempty"`
+	GranteeName     string         `json:"grantee_name,omitempty"`
+	GranteeEmail    string         `json:"grantee_email,omitempty"`
+	GranteeProvider string         `json:"grantee_provider,omitempty"`
+	GranteeSince    *int64         `json:"grantee_since,omitempty"`
+	NotAfter        *int64         `json:"not_after,omitempty"`
+	Held            string         `json:"held,omitempty"`
+	EndedAt         *int64         `json:"ended_at,omitempty"`
+	EndReason       string         `json:"end_reason,omitempty"`
 }
 
 type ShareCreateRequest struct {
@@ -656,10 +655,6 @@ type PresenceResponse struct {
 	Online     bool           `json:"online"`
 	AttachedBy []PresenceItem `json:"attached_by"`
 	Shares     []TabShare     `json:"shares,omitempty"`
-
-	// With shares, to the owner's own tab only: whether a guest ever connected under a share of
-	// its terminal while it let them type.
-	TypistConnected *bool `json:"typist_connected,omitempty"`
 }
 
 type TabShare struct {
@@ -839,6 +834,7 @@ type LockCreateRequest struct {
 	MachineID string `json:"machine_id"`
 	Key       string `json:"key"`
 	Request   string `json:"request"`
+	Names     bool   `json:"names,omitempty"`
 }
 
 type LockCreateResponse struct {
@@ -941,6 +937,7 @@ type WorkspaceCell struct {
 	Weight    int    `json:"weight"`
 	Split     string `json:"split,omitempty"`
 	Pane      string `json:"pane,omitempty"`
+	Away      int    `json:"away,omitempty"`
 }
 
 type workspaceV1 WorkspaceState
@@ -1281,6 +1278,7 @@ type FrameAgentAsk struct{ FrameEnvelope }
 type FrameAgentStart struct {
 	FrameEnvelope
 	Do    string `json:"do"`
+	Agent string `json:"agent,omitempty"`
 	Again bool   `json:"again,omitempty"`
 	Text  string `json:"text,omitempty"`
 }
@@ -1306,11 +1304,6 @@ type FrameAgentBar struct {
 	On bool `json:"on"`
 }
 
-type FrameAgentOthers struct {
-	FrameEnvelope
-	On bool `json:"on"`
-}
-
 type FrameSessionsAsk struct {
 	FrameEnvelope
 	On bool `json:"on"`
@@ -1323,6 +1316,7 @@ type FrameSessions struct {
 	// With "list" only; never nil there.
 	Sessions *[]FrameSession `json:"sessions,omitempty"`
 	More     *bool           `json:"more,omitempty"`
+	Agents   []string        `json:"agents,omitempty"`
 }
 
 type FrameSession struct {

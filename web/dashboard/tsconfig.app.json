@@ -31,6 +31,7 @@
     "src",
     "../../internal/control/web/lem-protocol.d.ts",
     "../../internal/control/web/lem-wire.d.ts",
-    "../../internal/control/web/lem-label.d.ts"
+    "../../internal/control/web/lem-label.d.ts",
+    "../../internal/control/web/agent-names.d.ts"
   ]
 }

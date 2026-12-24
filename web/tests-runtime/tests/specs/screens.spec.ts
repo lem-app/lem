@@ -183,12 +183,13 @@ test('screens: pages', async ({ page }) => {
   await dialogShot(page, '10-add-machine');
   await page.keyboard.press('Escape');
 
-  await go(page, '/settings');
+  await go(page, '/settings/security');
   await expect(page.getByRole('list', { name: 'Sessions' })).toBeVisible();
-  await shot(page, '11-settings');
+  await shot(page, '11-settings-security');
   await page.getByRole('button', { name: 'Sign out everywhere' }).click();
   await expect(page.getByRole('alertdialog', { name: 'Sign out everywhere' })).toBeVisible();
   await shot(page, '11b-settings-sign-out-everywhere', { sizes: ['desktop'] });
+  await go(page, '/settings/account');
   await expect(page.getByRole('list', { name: 'Sign-in providers' })).toContainText('Connected');
 
   await go(page, '/nothing-here');

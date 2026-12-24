@@ -28,6 +28,8 @@ import { SharingContext, SharingStore, useSharing } from '@/lib/share-store';
 import { hasAccess } from '@/lock/shares';
 import { InventoryContext, InventoryStore } from '@/lib/inventory';
 import { LockDelivery } from '@/components/lock/LockDelivery';
+import { LockNotice } from '@/components/lock/LockNotice';
+import { Reminder } from '@/components/lock/Reminder';
 import { useWithoutWorkspace } from '@/components/workspace/sync-status';
 import { edgeToEdge, useViewPrefs } from '@/components/workspace/tiling/view-prefs';
 import { canonicalWorkspace, navigate, parseRoute, useRoute, type Route } from '@/lib/router';
@@ -60,7 +62,7 @@ function Page({ route }: { route: Route }) {
     case 'add':
       return <AddPage />;
     case 'settings':
-      return <SettingsPage />;
+      return <SettingsPage page={route.page} />;
     case 'shared':
       return <SharedRoute />;
     case 'invitation':
@@ -116,7 +118,12 @@ function Layout() {
     useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.full !== null) && onWorkspace;
   const { kb, away } = useStillWhilePressed(useKeyboardLayout(useChromeAway(onWorkspace, full)));
   const inventory = useContext(InventoryContext);
-  const page = route.name === 'machine' ? `machine:${route.machineId}` : route.name;
+  const page =
+    route.name === 'machine'
+      ? `machine:${route.machineId}`
+      : route.name === 'settings'
+        ? `settings:${route.page ?? ''}`
+        : route.name;
   useEffect(() => inventory?.refresh(), [page, inventory]);
   useEffect(() => {
     if (inventory === null) return;
@@ -130,6 +137,15 @@ function Layout() {
   useEffect(() => {
     if (scroller.current !== null) scroller.current.scrollTop = 0;
   }, [page]);
+  const notices = cn(
+    'w-full',
+    !onWorkspace
+      ? 'mx-auto max-w-6xl'
+      : flush
+        ? '[&>*]:m-2 [&>*]:w-auto'
+        : 'max-md:[&>*]:m-2 max-md:[&>*]:w-auto',
+    (full || away) && 'hidden',
+  );
   return (
     // Fixed to the viewport, never a viewport-unit height: 100dvh made the document taller than the
     // viewport
@@ -192,18 +208,17 @@ function Layout() {
           )}
           data-page-scroll={onWorkspace ? undefined : ''}
         >
-          <div
-            className={cn(
-              'w-full',
-              !onWorkspace
-                ? 'mx-auto max-w-6xl'
-                : flush
-                  ? '[&>*]:m-2 [&>*]:w-auto'
-                  : 'max-md:[&>*]:m-2 max-md:[&>*]:w-auto',
-              (full || away) && 'hidden',
-            )}
-          >
+          <div className={cn(notices, 'max-md:[&>*~*]:hidden')}>
+            <LockNotice />
             <MachineNotices />
+            <LockNotice count />
+          </div>
+          <div className={notices}>
+            {!full && (
+              <div className="mb-4 empty:hidden">
+                <Reminder />
+              </div>
+            )}
           </div>
           <div className={cn('mx-auto w-full max-w-6xl', onWorkspace && 'hidden')}>
             <Page route={route} />

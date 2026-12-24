@@ -13,6 +13,10 @@ type names struct {
 	Version  int        `json:"version"`
 	Passkeys []nameCase `json:"passkeys"`
 	Hashes   []hashCase `json:"hashes"`
+	// What the owner calls a passkey.
+	NamesKey namesKeyCase `json:"names_key"`
+	Sealed   []sealedCase `json:"sealed"`
+	Labels   []labelCase  `json:"labels"`
 }
 
 type nameCase struct {
@@ -54,5 +58,6 @@ func buildNames() names {
 		h := stream(id, 32)
 		n.Hashes = append(n.Hashes, hashCase{ID: id, Hash: b64(h), Name: short(h)})
 	}
+	n.secondVersion()
 	return n
 }

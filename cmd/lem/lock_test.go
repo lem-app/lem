@@ -21,8 +21,11 @@ import (
 	"github.com/lem-app/lem/internal/protocol/lock/locktest"
 )
 
+// What the names in these tests are sealed under.
+var namesKey = [32]byte{5}
+
 // An enrolled machine in this test's own state directory, with Lock on if asked.
-func lockHome(t *testing.T, on bool) *devstate.Dir {
+func lockHome(t *testing.T, on bool, changes ...func(*lock.Trust)) *devstate.Dir {
 	t.Helper()
 	stateHome(t)
 	d, err := openState()
@@ -57,8 +60,8 @@ func lockHome(t *testing.T, on bool) *devstate.Dir {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := locktest.NewBrowser()
-	l := locktest.New(owner, locktest.NewPasskey(), b, time.Now(), time.Hour)
+	b, p := locktest.NewBrowser(), locktest.NewPasskey()
+	l := locktest.New(owner, p, b, time.Now(), time.Hour)
 	o := protocol.OpenedOperation{RequestHash: sha256.Sum256(nil), Key: "k", NotAfter: uint64(time.Now().Add(time.Minute).UnixMilli())}
 	shown, err := protocol.SealLockShown(protocol.SecretBinding{CPOrigin: origin, MachineID: "m_test", KeyVersion: 1}, k.PublicKey().Bytes(),
 		l.Operation(b, lock.OperationProof{Machine: m, Head: l.Head(), RequestHash: o.RequestHash, Key: o.Key, NotAfter: o.NotAfter}))
@@ -68,7 +71,34 @@ func lockHome(t *testing.T, on bool) *devstate.Dir {
 	if err := g.Start(l.StartArgs(), o, protocol.EncodeBase64URL(shown)); err != nil {
 		t.Fatal(err)
 	}
+	for _, bend := range changes {
+		c := l.Change(p, bend)
+		take := locktest.Take(l.Head(), c)
+		take.NamesKey = protocol.EncodeBase64URL(namesKey[:])
+		if refused := g.Take(take); refused != "" {
+			t.Fatal(refused)
+		}
+	}
 	return d
+}
+
+// A machine takes a name unread, so what reaches the terminal is judged here.
+func TestLockStatusNamesThePasskeys(t *testing.T) {
+	for name, want := range map[string]string{
+		"Mac · Brave": "passkey:        Mac · Brave, ", "Mac\x1b[2J": "", "Mac\u202eevarB": "", "Mac\x00Brave": "", "\u3164": "", "Mac #2": "",
+	} {
+		d := lockHome(t, true, locktest.Name(namesKey, 0, name))
+		st, err := gate.Inspect(d, "u_owner")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want == "" {
+			want = "passkey:        "
+		}
+		if code, out := lockStatus(t); code != 0 || !strings.Contains(out, want+st.Trust.Passkeys[0].Name()+", added ") {
+			t.Errorf("%q: exit %d, not %q in\n%s", name, code, want, out)
+		}
+	}
 }
 
 func lemRun(stdin io.Reader, stdout io.Writer, args ...string) (int, string) {
@@ -111,6 +141,16 @@ func TestLockStatus(t *testing.T) {
 	} else if want := "(number 1, epoch " + hex.EncodeToString(st.Trust.Epoch[:8]) + ")\n"; !strings.Contains(out, want) {
 		t.Errorf("not %q in\n%s", want, out)
 	}
+	added := locktest.NewPasskey()
+	d = lockHome(t, true, locktest.Add(added), locktest.TurnOff)
+	if st, err = gate.Inspect(d, "u_owner"); err != nil {
+		t.Fatal(err)
+	}
+	day := time.Unix(int64(added.Entry().AddedAt), 0).UTC().Format("2006-01-02")
+	if code, out := lockStatus(t); code != 0 || !strings.Contains(out, "  changed:        passkey "+added.Entry().Name()+" added, signed with passkey "+st.By+
+		", "+day+" by the date it was signed with\n  changed:        turned off, signed with passkey "+st.By+"\n") {
+		t.Errorf("after two changes: exit %d\n%s", code, out)
+	}
 	d = lockHome(t, false)
 	if err := gate.Join(d, [32]byte{1}, [32]byte{2}); err != nil {
 		t.Fatal(err)
@@ -148,6 +188,16 @@ func TestLockedHere(t *testing.T) {
 	}
 	if err := d.WriteFile(gate.File, []byte("{")); err != nil || !lockedHere() {
 		t.Errorf("with a lock nobody can read: %v", err)
+	}
+}
+
+func TestEventLine(t *testing.T) {
+	e := gate.Event{What: gate.PasskeyAdded, Passkey: "AAAA", By: "BBBB", Dated: time.Unix(1795000000, 0)}
+	if got, want := eventLine(e), "passkey AAAA added, signed with passkey BBBB, 2026-11-18 by the date it was signed with"; got != want {
+		t.Errorf("%q, want %q", got, want)
+	}
+	if got := eventLine(gate.Event{What: gate.TurnedOff, By: "BBBB"}); got != "turned off, signed with passkey BBBB" {
+		t.Errorf("with no date: %q", got)
 	}
 }
 

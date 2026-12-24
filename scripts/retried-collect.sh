@@ -31,8 +31,7 @@ list_runs() { # workflow file, event, branch or empty: "id attempt" lines
 }
 listed="$(
   list_runs gate.yml merge_group ''
-  list_runs runtime-e2e.yml push main
-  list_runs e2e.yml push main
+  for w in runtime-e2e e2e go bundle installer; do list_runs "$w.yml" push main; done
 )"
 if [ -n "$listed" ] && grep -vqE '^[0-9]+ [0-9]+$' <<<"$listed"; then
   echo "retried-collect: a run listing that is not ids and attempts" >&2

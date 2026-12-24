@@ -55,6 +55,7 @@ jobs:
           # A pass on retry is listed by the report job, which is red on any:
           # the run job stays for tests that failed every attempt.
           LEM_RETRIED_PASS: report
+          LEM_RETRIED_OUT: ${{ runner.temp }}/retried
         run: ./scripts/runtime-e2e.sh
       - name: Collect the reports
         if: always()
@@ -66,6 +67,7 @@ jobs:
           mkdir -p "$DEST"
           for p in playwright playwright-2; do
             [ -s "$RT_OUT/$p/results.json" ] && cp "$RT_OUT/$p/results.json" "$DEST/$p.json"
+            [ -s "$RT_OUT/$p/quarantine.json" ] && cp "$RT_OUT/$p/quarantine.json" "$DEST/quarantined-$p.json"
           done
           ls "$DEST"
       - name: Upload the reports
@@ -81,7 +83,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: flake-watch-traces-${{ matrix.engine }}-${{ matrix.shard }}-${{ matrix.round }}
-          path: ${{ runner.temp }}/rt-out/playwright*/retried/
+          path: |
+            ${{ runner.temp }}/rt-out/playwright*/retried/
+            ${{ runner.temp }}/retried
           retention-days: 14
           if-no-files-found: ignore
       - name: Upload logs and Playwright traces
@@ -165,7 +169,7 @@ jobs:
         run: |
           set -uo pipefail
           mkdir -p "$OUT"
-          mapfile -t r < <(find "$REPORTS" -name '*.json' -size +0 | sort)
+          mapfile -t r < <(find "$REPORTS" -name '*.json' ! -name 'quarantined-*' -size +0 | sort)
           rc=0
           scripts/flake-report.sh --title "Flake watch: main's tip, each engine five times" --json "$OUT/report.json" "${r[@]}" | tee "$OUT/report.md" >>"$GITHUB_STEP_SUMMARY" || rc=1
           want=90
@@ -174,6 +178,9 @@ jobs:
             rc=1
           fi
           [ "$RUN" = success ] || { echo "the runs ended $RUN" >&2; rc=1; }
+          mapfile -t q < <(find "$REPORTS" -name 'quarantined-*.json' | sort)
+          GITHUB_STEP_SUMMARY="$OUT/quarantined.md" scripts/quarantine-report.sh "Flake watch" "${q[@]}" || rc=1
+          [ ! -e "$OUT/quarantined.md" ] || tee -a "$OUT/report.md" <"$OUT/quarantined.md" >>"$GITHUB_STEP_SUMMARY"
           exit "$rc"
       - name: Download the Go runs
         if: always()

@@ -5,17 +5,23 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LemContext, type Lem } from '@/app-context';
 import { HttpApi, ProblemError, type Api } from '@/api/client';
-import type { MachineNotice, RelayUsageResponse, SessionListResponse } from '@/api/types';
+import type { MachineNotice, RelayUsageResponse, SessionListResponse, ShareItem } from '@/api/types';
 import { NO_NOTIFICATIONS } from '@/components/BrowserNotifications';
 import { DialogsProvider } from '@/components/dialogs/DialogHost';
 import { noticeText } from '@/components/MachineNotices';
 import { InventoryContext, InventoryStore } from '@/lib/inventory';
+import { navigate, useRoute } from '@/lib/router';
+import { settingsPath, type SettingsPageId } from '@/lib/settings-pages';
+import { SharingContext, SharingStore } from '@/lib/share-store';
 import { leavePage } from '@/lib/sharing';
+import type { LockView } from '@/lock/keeper';
 import { newRendererOn, RENDERER_KEY } from '@/runtime/renderer-pref';
 import { notifierFor } from '@/runtime/notify';
 import { fakeLock, type FakeLock } from '@/test-lock';
 import { fakeApi } from '@/test-notify';
-import { SettingsPage } from './SettingsPage';
+import { at as standing, known, split } from '@/test-lock-screens';
+import { shareN } from '@/test-sharing';
+import { SettingsPage, WIDE_PX } from './SettingsPage';
 
 const NOW = Date.now();
 
@@ -48,7 +54,21 @@ const REKEYED: MachineNotice = {
 };
 const ADDED: MachineNotice = { seq: 41, kind: 'added', machine_id: 'm_2', alias: 'laptop', at };
 
+function Routed() {
+  const route = useRoute();
+  return route.name === 'settings' ? <SettingsPage page={route.page} /> : null;
+}
+
+/** jsdom lays nothing out: the room the page has. */
+function room(px: number, scrollbar = 0) {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(px - scrollbar);
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(px);
+}
+
 function renderWith({
+  page,
+  address = settingsPath(page),
+  shares,
   sessions = async () => LIST,
   relayUsage = async () => null,
   signOut = () => {},
@@ -60,6 +80,10 @@ function renderWith({
   agentView = false,
   lock = fakeLock(),
 }: {
+  page?: SettingsPageId;
+  address?: string;
+  // Sharing is on with these.
+  shares?: ShareItem[];
   sessions?: () => Promise<SessionListResponse>;
   relayUsage?: () => Promise<RelayUsageResponse | null>;
   signOut?: () => void;
@@ -95,33 +119,208 @@ function renderWith({
     signOutEverywhere,
     lock,
   } as unknown as Lem;
+  const sharing =
+    shares === undefined
+      ? null
+      : new SharingStore({ shares: async () => ({ shares }) } as unknown as Api, { on: true });
+  void sharing?.refresh('owned');
+  history.replaceState(null, '', address);
   return render(
     <LemContext.Provider value={lem}>
       <InventoryContext.Provider value={new InventoryStore(lem.api)}>
-        <DialogsProvider>
-          <SettingsPage />
-        </DialogsProvider>
+        <SharingContext.Provider value={sharing}>
+          <DialogsProvider>
+            <div data-page-scroll="">
+              <Routed />
+            </div>
+          </DialogsProvider>
+        </SharingContext.Provider>
       </InventoryContext.Provider>
     </LemContext.Provider>,
   );
 }
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  history.replaceState(null, '', '/');
+});
 
-describe('Settings & security', () => {
-  it('Lock: comes first where it is offered, and is not there where it is not', async () => {
-    const headings = () => screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent);
-    renderWith({ lock: fakeLock({ offered: true }) });
-    await screen.findByRole('list', { name: 'Sign-in providers' });
-    expect(headings().slice(0, 2)).toEqual(['Lock', 'Account']);
-    cleanup();
-    renderWith({ lock: fakeLock({ offered: false }) });
-    await screen.findByRole('list', { name: 'Sign-in providers' });
-    expect(headings()[0]).toBe('Account');
+const list = () => screen.getByRole('navigation', { name: 'Settings' });
+const items = () =>
+  within(list())
+    .getAllByRole('link')
+    .map((a) => a.textContent);
+const title = () => screen.getByRole('heading', { level: 1 });
+const EVERYTHING = { lock: fakeLock({ offered: true }), shares: [], agentView: true };
+
+describe('Settings: the list and its pages', () => {
+  it('where there is room, the list stays beside the page and marks the one shown', () => {
+    room(WIDE_PX);
+    renderWith({ ...EVERYTHING });
+    expect(title().textContent).toBe('Account');
+    expect(items()).toEqual(['Account', 'Security', 'Lock', 'Sharing', 'Appearance', 'Notifications']);
+    expect(location.pathname).toBe('/settings');
+    fireEvent.click(within(list()).getByRole('link', { name: 'Security' }));
+    expect(location.pathname).toBe('/settings/security');
+    expect(title().textContent).toBe('Security');
+    expect(within(list()).getByRole('link', { current: 'page' }).textContent).toBe('Security');
+    expect(document.activeElement).not.toBe(title());
+    expect(screen.queryByRole('link', { name: 'Settings' })).toBeNull();
   });
 
+  it('without the room, the list is the first screen; Back is one step, and the title has the focus', async () => {
+    room(WIDE_PX - 1);
+    renderWith({ ...EVERYTHING });
+    expect(title().textContent).toBe('Settings');
+    expect(document.activeElement).not.toBe(title());
+    for (const back of [
+      () => fireEvent.click(screen.getByRole('link', { name: 'Settings' })),
+      () => history.back(),
+    ]) {
+      const before = history.length;
+      fireEvent.click(within(list()).getByRole('link', { name: 'Appearance' }));
+      expect(title().textContent).toBe('Appearance');
+      expect(document.activeElement).toBe(title());
+      expect(screen.queryByRole('navigation', { name: 'Settings' })).toBeNull();
+      act(back);
+      await waitFor(() => expect(title().textContent).toBe('Settings'));
+      expect(location.pathname).toBe('/settings');
+      expect(document.activeElement).toBe(title());
+      expect(history.length).toBeLessThanOrEqual(before + 1);
+    }
+  });
+
+  it('a page opened from elsewhere has the focus on its title, and its way back leads to the list', () => {
+    renderWith({ page: 'security' });
+    expect(document.activeElement).toBe(title());
+    act(() => navigate('/settings/account'));
+    fireEvent.click(screen.getByRole('link', { name: 'Settings' }));
+    expect(location.pathname).toBe('/settings');
+  });
+
+  it('a page opened beside the list leaves the focus before it, so Tab comes to the list first', () => {
+    room(WIDE_PX);
+    renderWith({ page: 'security' });
+    expect(title().textContent).toBe('Security');
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('another width keeps the page, and takes the focus nowhere', () => {
+    let resized = () => {};
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(fn: () => void) {
+          resized = fn;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    try {
+      room(WIDE_PX);
+      renderWith({ page: 'security' });
+      const everywhere = screen.getByRole('button', { name: 'Sign out everywhere' });
+      everywhere.focus();
+      room(WIDE_PX - 1);
+      act(() => resized());
+      expect(screen.queryByRole('navigation', { name: 'Settings' })).toBeNull();
+      expect(document.activeElement).toBe(everywhere);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("a page's scrollbar does not take the list from beside it", () => {
+    room(WIDE_PX, 15);
+    renderWith();
+    expect(title().textContent).toBe('Account');
+  });
+
+  it('an item is there only when its page has something, and says what matters', async () => {
+    renderWith();
+    expect(items()).toEqual(['Account', 'Security', 'Appearance']);
+    cleanup();
+    const accepted = [1, 2].map((n) => shareN(n, { state: 'accepted' }));
+    renderWith({ lock: fakeLock({ offered: true }), shares: [...accepted, shareN(3)], agentView: true });
+    await waitFor(() => expect(items()[3]).toBe('Sharing2 waiting for you'));
+    cleanup();
+    renderWith({ shares: [shareN(3)] });
+    await act(async () => {});
+    expect(items()[2]).toBe('Sharing');
+  });
+
+  const locked = standing('locked');
+  const offline = standing('offline');
+  const both = known({ m_a: locked, m_b: locked });
+  const some = known({ m_a: locked, m_b: standing('unlocked') });
+  const none = known({ m_a: standing('unlocked'), m_b: standing('unlocked') });
+  it.each<[string, Partial<LockView>, string]>([
+    ['every machine locked', { state: 'open', kept: 'known', ...both }, 'On'],
+    ['every machine locked, to be unlocked here', { state: 'locked', kept: 'known', ...both }, 'On'],
+    ['one of two locked', { state: 'open', kept: 'known', ...some }, '1 of 2 machines'],
+    [
+      'one of two offline',
+      { state: 'open', kept: 'known', ...known({ a: locked, b: offline }) },
+      '1 of 2 machines',
+    ],
+    [
+      'all offline',
+      { state: 'open', kept: 'known', ...known({ a: offline, b: offline }) },
+      '0 of 2 machines',
+    ],
+    ['no machine', { state: 'open', kept: 'known' }, ''],
+    ['a lock nobody can use any more', { state: 'locked', kept: 'known', mayRetire: true, ...some }, ''],
+    ['turned off', { state: 'off', kept: 'known', offered: true, ...none }, 'Off'],
+    ['turned off, and one still locked', { state: 'off', kept: 'known', ...some }, ''],
+    [
+      'one of two on another side',
+      { state: 'open', kept: 'known', ...known({ m_a: locked, m_b: split([]) }) },
+      '1 of 2 machines',
+    ],
+    [
+      'all on another side',
+      { state: 'open', kept: 'known', ...known({ m_a: split([]), m_b: split([]) }) },
+      '0 of 2 machines',
+    ],
+    ['never met, and nobody asked', { offered: true }, ''],
+    ['not read yet', { state: 'open', kept: 'loading', ...both }, ''],
+    ['not to be read', { state: 'open', kept: 'unreadable', ...both }, ''],
+    ["another account's", { state: 'open', kept: 'known', account: true, ...both }, ''],
+  ])('the list says of Lock what its page does: %s', (_, view, says) => {
+    renderWith({ lock: fakeLock(view) });
+    expect(items()[2]).toBe(`Lock${says}`);
+  });
+
+  it('the former address of Sharing leads to its page', () => {
+    renderWith({ address: '/settings?section=sharing', shares: [] });
+    expect(location.pathname + location.search).toBe('/settings/sharing');
+    expect(title().textContent).toBe('Sharing');
+  });
+
+  it.each([
+    '/settings/nothing',
+    '/settings/',
+    '/settings/lock',
+    '/settings/sharing',
+    '/settings/notifications',
+  ])('%s, a page that is not there, leads to the list', (address) => {
+    renderWith({ address });
+    expect(title().textContent).toBe('Settings');
+    expect(location.pathname).toBe('/settings');
+  });
+
+  it('a page says its title once: the section under it is named, not titled', () => {
+    renderWith({ ...EVERYTHING, page: 'lock' });
+    expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual(['Lock']);
+    expect(screen.getByRole('region', { name: 'Lock' })).toBeTruthy();
+  });
+});
+
+describe('Settings', () => {
   it('Sign-in providers: connects one not yet connected; the last one connected has no Disconnect', async () => {
-    renderWith({ sessions: async () => ({ ...LIST, connected: ['google'] }) });
+    renderWith({ page: 'account', sessions: async () => ({ ...LIST, connected: ['google'] }) });
     const list = await screen.findByRole('list', { name: 'Sign-in providers' });
     const google = within(list).getByText('Google').closest('li') as HTMLElement;
     const github = within(list).getByText('GitHub').closest('li') as HTMLElement;
@@ -129,22 +328,23 @@ describe('Settings & security', () => {
     expect(within(google).queryByRole('button')).toBeNull();
     expect(within(github).queryByText('Connected')).toBeNull();
     expect(within(github).getByRole('link', { name: 'Connect' }).getAttribute('href')).toBe(
-      '/auth/link?issuer=github&return_to=%2Fsettings',
+      '/auth/link?issuer=github&return_to=%2Fsettings%2Faccount',
     );
   });
 
   it('Sign-in providers: without a recent sign-in, Connect signs in again first and comes back here', async () => {
-    renderWith({ sessions: async () => ({ ...LIST, connected: ['google'] }), fresh: false });
+    renderWith({ page: 'account', sessions: async () => ({ ...LIST, connected: ['google'] }), fresh: false });
     const list = await screen.findByRole('list', { name: 'Sign-in providers' });
     const github = within(list).getByText('GitHub').closest('li') as HTMLElement;
     expect(within(github).getByRole('link', { name: 'Connect' }).getAttribute('href')).toBe(
-      '/auth/step-up?return_to=%2Fsettings',
+      '/auth/step-up?return_to=%2Fsettings%2Faccount',
     );
   });
 
   it('Sign-in providers: a disconnect that needs a recent sign-in goes to sign in again', async () => {
     const to = vi.spyOn(leavePage, 'to').mockImplementation(() => {});
     renderWith({
+      page: 'account',
       sessions: async () => ({ ...LIST, connected: ['google', 'github'] }),
       disconnectIdentity: async () => {
         throw new ProblemError({
@@ -163,7 +363,7 @@ describe('Settings & security', () => {
         name: 'Disconnect GitHub',
       }),
     );
-    await waitFor(() => expect(to).toHaveBeenCalledWith('/auth/step-up?return_to=%2Fsettings'));
+    await waitFor(() => expect(to).toHaveBeenCalledWith('/auth/step-up?return_to=%2Fsettings%2Faccount'));
     to.mockRestore();
   });
 
@@ -171,6 +371,7 @@ describe('Settings & security', () => {
     const calls: string[] = [];
     let connected = ['google', 'github'];
     renderWith({
+      page: 'account',
       sessions: async () => ({ ...LIST, connected }),
       disconnectIdentity: async (p) => {
         calls.push(p);
@@ -190,7 +391,7 @@ describe('Settings & security', () => {
   it('Notifications: the browser is asked only as the switch is pressed, never as the page opens', async () => {
     const api = fakeApi('default', []);
     Object.assign(notifierFor('u_1'), { api });
-    renderWith({ agentView: true });
+    renderWith({ page: 'notifications', agentView: true });
     const section = screen.getByRole('region', { name: 'Notifications' });
     const sw = within(section).getByRole('switch', { name: 'Browser notifications' });
     expect(sw.getAttribute('aria-checked')).toBe('false');
@@ -207,26 +408,16 @@ describe('Settings & security', () => {
 
   it('Notifications: where the browser has none for the page, it says so and offers no switch', () => {
     Object.assign(notifierFor('u_1'), { api: null });
-    renderWith({ agentView: true });
+    renderWith({ page: 'notifications', agentView: true });
     const section = screen.getByRole('region', { name: 'Notifications' });
     expect(within(section).queryByRole('switch')).toBeNull();
     expect(within(section).getByText(NO_NOTIFICATIONS)).toBeTruthy();
   });
 
-  it('Notifications: shown only to an account with the Agent view, the one source of notifications', () => {
-    Object.assign(notifierFor('u_1'), { api: fakeApi('default', []) });
-    renderWith();
-    expect(screen.queryByRole('region', { name: 'Notifications' })).toBeNull();
-    expect(screen.queryByRole('switch', { name: 'Browser notifications' })).toBeNull();
-    cleanup();
-    renderWith({ agentView: true });
-    const section = screen.getByRole('region', { name: 'Notifications' });
-    expect(within(section).getByRole('switch', { name: 'Browser notifications' })).toBeTruthy();
-  });
-
   it('signs out everywhere only after it is confirmed, and says why it failed', async () => {
     const calls: string[] = [];
     renderWith({
+      page: 'security',
       signOutEverywhere: async () => {
         calls.push('everywhere');
         throw new Error('Sign out everywhere failed: 500');
@@ -242,7 +433,7 @@ describe('Settings & security', () => {
 
   it('under Lock an unlocked browser signs out the others and stays; any other signs out everywhere', () => {
     const lock = fakeLock({ state: 'locked' });
-    renderWith({ lock });
+    renderWith({ page: 'security', lock });
     expect(screen.getByRole('button', { name: 'Sign out everywhere' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Sign out other browsers' })).toBeNull();
     act(() => lock.show({ state: 'open' }));
@@ -252,6 +443,7 @@ describe('Settings & security', () => {
 
   it('lists every machine change, dismissed or not, and what to do if it was not you', async () => {
     renderWith({
+      page: 'security',
       sessions: async () => ({ ...LIST, machine_changes: [REKEYED, ADDED], machine_changes_more: true }),
     });
     const items = within(await screen.findByRole('list', { name: 'Machine changes' })).getAllByRole(
@@ -262,12 +454,61 @@ describe('Settings & security', () => {
     expect(screen.getByText('The 2 most recent.')).toBeTruthy();
     expect(screen.getByText(/^Not you\? Remove the machine, sign out everywhere/)).toBeTruthy();
   });
+
+  it('shows the latest five machine changes until all are asked for', async () => {
+    const changes = Array.from({ length: 7 }, (_, i) => ({ ...ADDED, seq: 50 - i, alias: `m${i}` }));
+    renderWith({
+      page: 'security',
+      sessions: async () => ({ ...LIST, machine_changes: changes, machine_changes_more: true }),
+    });
+    const shown = async () =>
+      within(await screen.findByRole('list', { name: 'Machine changes' }))
+        .getAllByRole('listitem')
+        .map((li) => li.textContent);
+    expect(await shown()).toEqual(changes.slice(0, 5).map((n) => noticeText(n)));
+    expect(screen.queryByText('The 7 most recent.')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 7' }));
+    expect(await shown()).toHaveLength(7);
+    expect(screen.getByText('The 7 most recent.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Show all/ })).toBeNull();
+  });
+
+  it('this browser comes first among the sign-ins, with its own way out on its row', async () => {
+    const signOut = vi.fn();
+    renderWith({ page: 'security', signOut });
+    const rows = within(await screen.findByRole('list', { name: 'Sessions' })).getAllByRole('listitem');
+    expect(rows.map((li) => within(li).queryByText('This session') !== null)).toEqual([true, false]);
+    fireEvent.click(within(rows[0] as HTMLElement).getByRole('button', { name: 'Sign out of this browser' }));
+    expect(signOut).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByRole('button', { name: 'Sign out of this browser' })).toHaveLength(1);
+  });
+
+  it.each<[string, () => Promise<SessionListResponse>]>([
+    ['is not here yet', () => new Promise(() => {})],
+    ['cannot be read', () => Promise.reject(new Error('no'))],
+    ['leaves this browser out', async () => ({ ...LIST, sessions: LIST.sessions.slice(0, 1) })],
+  ])('this browser can be signed out while the list of sign-ins %s', async (_, sessions) => {
+    const signOut = vi.fn();
+    renderWith({ page: 'security', signOut, sessions });
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out of this browser' }));
+    expect(signOut).toHaveBeenCalledTimes(1);
+  });
+
+  it('Sharing: what is over is folded', async () => {
+    renderWith({ page: 'sharing', shares: [shareN(1, { state: 'ended', ended_at: NOW })] });
+    const history = await screen.findByRole('button', { name: /^History/ });
+    expect(history.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('list', { name: 'History' })).toBeNull();
+    fireEvent.click(history);
+    expect(screen.getByRole('list', { name: 'History' })).toBeTruthy();
+  });
 });
 
 describe('the new terminal renderer', () => {
   it('is off unless chosen, a switch of this device kept in its storage, and off again when turned off', async () => {
     localStorage.clear();
-    renderWith({ staging: true });
+    renderWith({ page: 'appearance', staging: true });
     const sw = screen.getByRole('switch', { name: 'New terminal renderer' });
     expect(sw.getAttribute('aria-checked')).toBe('false');
     expect(newRendererOn(true)).toBe(false);
@@ -286,7 +527,7 @@ describe('the new terminal renderer', () => {
 
   it('is not offered outside staging, and is off there whatever this browser has stored', () => {
     localStorage.setItem(RENDERER_KEY, 'rows');
-    renderWith();
+    renderWith({ page: 'appearance' });
     expect(screen.queryByRole('switch', { name: 'New terminal renderer' })).toBeNull();
     expect(newRendererOn(false)).toBe(false);
     localStorage.clear();

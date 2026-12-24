@@ -15,12 +15,14 @@ import {
   tpane,
   wid,
 } from '@/test-layout';
-import { checkRule, encode, leaf, leaves, panesOf, split, type Layout } from './model';
+import { checkRule, decode, encode, leaf, leaves, panesOf, split, type Layout } from './model';
 import { normalise } from './normalise';
 import {
+  bringPane,
   canSplit,
   closeEmpty,
   closePane,
+  closePaneIn,
   closeWorkspace,
   createWorkspace,
   duplicatePane,
@@ -246,11 +248,11 @@ describe('edge drops, swaps by key, even sizes, inserts', () => {
   it('inserts a new pane beside a leaf or along an edge; refused at 8 leaves', () => {
     const l = normal(row(L(1), L(2)));
     const p = tpane(9);
-    const b = ok(insertPane(l, p, { beside: pid(2), side: 'top' }));
+    const b = ok(insertPane(l, p, wid(0), { beside: pid(2), side: 'top' }));
     expect(b.workspaces[0]?.root).toEqual(
       split('row', [leaf(pid(1), 5000), split('column', [leaf(pid(9), 5000), leaf(pid(2), 5000)], 5000)]),
     );
-    const e = ok(insertPane(l, p, { edge: 'right', workspace: wid(0) }));
+    const e = ok(insertPane(l, p, wid(0), { edge: 'right' }));
     expect(e.workspaces[0]?.root).toEqual(
       split('row', [leaf(pid(1), 3500), leaf(pid(2), 3500), leaf(pid(9), 3000)]),
     );
@@ -260,6 +262,92 @@ describe('edge drops, swaps by key, even sizes, inserts', () => {
         Array.from({ length: 8 }, (_, i) => L(i, 1250)),
       ),
     );
-    expect(insertPane(eight, p, { edge: 'left', workspace: wid(0) })).toEqual({ ok: false, why: 'leaves' });
+    expect(insertPane(eight, p, wid(0), { edge: 'left' })).toEqual({ ok: false, why: 'leaves' });
+  });
+});
+
+describe('a pane in more than one workspace', () => {
+  const both = () => ok(bringPane(normal(row(L(1), L(2)), row(L(3), L(null))), pid(2), wid(1)));
+  const homes = (l: Layout) => l.panes.find((p) => p.id === pid(2))?.homes;
+  const cells = (l: Layout) => encode(l).cells;
+
+  it('is live where it was brought; the workspace it was in keeps every cell, that one away', () => {
+    const before = normal(row(L(1), L(2)), row(L(3), L(null)));
+    const l = both();
+    expect(cells(l).filter((c) => c.workspace === 0)).toEqual(
+      cells(before)
+        .filter((c) => c.workspace === 0)
+        .map((c) => (c.pane === pid(2) ? { ...c, away: 1 } : c)),
+    );
+    expect(shape(l)).toEqual([
+      [pid(1), pid(2)],
+      [pid(3), pid(2)],
+    ]);
+    expect(homes(l)).toEqual([wid(1), wid(0)]);
+    expect(passes(l)).toBe(true);
+    expect(decode(encode(l))).toEqual(l);
+  });
+
+  it('brought back, the two change places and nothing moves', () => {
+    const l = both();
+    const back = ok(bringPane(l, pid(2), wid(0)));
+    expect(homes(back)).toEqual([wid(0), wid(1)]);
+    expect(back.workspaces).toEqual(l.workspaces);
+  });
+
+  it('closed where it is live, it is live where it was last', () => {
+    const three = ok(bringPane(ok(createWorkspace(both(), wid(5), wid(1))), pid(2), wid(5)));
+    expect(homes(three)).toEqual([wid(5), wid(1), wid(0)]);
+    const two = ok(closePaneIn(three, pid(2), wid(5)));
+    expect(homes(two)).toEqual([wid(1), wid(0)]);
+    expect(homes(ok(closeWorkspace(three, wid(5))))).toEqual([wid(1), wid(0)]);
+    const one = ok(closePaneIn(two, pid(2), wid(1)));
+    expect(homes(one)).toBeUndefined();
+    expect(shape(one)).toEqual([[pid(1), pid(2)], [pid(3)]]);
+  });
+
+  it('closed where it is away, only that leaf goes', () => {
+    const l = ok(closePaneIn(both(), pid(2), wid(0)));
+    expect(shape(l)).toEqual([[pid(1)], [pid(3), pid(2)]]);
+    expect(homes(l)).toBeUndefined();
+  });
+
+  it('moved to a workspace that has it away, it is live in the leaf there', () => {
+    const l = both();
+    const moved = ok(movePane(l, pid(2), { workspace: wid(0) }));
+    expect(shape(moved)).toEqual([[pid(1), pid(2)], [pid(3)]]);
+    expect(moved.workspaces[0]).toEqual(l.workspaces[0]);
+    expect(homes(moved)).toBeUndefined();
+  });
+
+  it('moved to a full workspace that has it away, it takes no more room there', () => {
+    const l = normal(
+      split(
+        'row',
+        Array.from({ length: 8 }, (_, i) => L(i, 1250)),
+      ),
+      L(null),
+    );
+    const moved = ok(movePane(ok(bringPane(l, pid(2), wid(1))), pid(2), { workspace: wid(0) }));
+    expect(moved).toEqual({ ...l, workspaces: [l.workspaces[0]] });
+  });
+
+  it('moved on, it leaves the other away; moved where it is away, it stays away', () => {
+    const l = ok(createWorkspace(both(), wid(5), wid(1)));
+    const live = ok(fillEmpty(l, pid(2), wid(5)));
+    expect(homes(live)).toEqual([wid(5), wid(0)]);
+    const away = ok(fillEmpty(l, pid(2), wid(5), wid(0)));
+    expect(homes(away)).toEqual([wid(1), wid(5)]);
+    expect(shape(away)).toEqual([[pid(1)], [pid(3), pid(2)], [pid(2)]]);
+  });
+
+  it('every leaf with a pane counts towards the 50', () => {
+    let l = normal(
+      ...Array.from({ length: 6 }, (_, w) => row(...Array.from({ length: 8 }, (_, i) => L(w * 8 + i)))),
+    );
+    for (const w of [90, 91, 92]) l = ok(createWorkspace(l, wid(w), null));
+    l = ok(bringPane(ok(bringPane(l, pid(0), wid(90))), pid(1), wid(91)));
+    expect(bringPane(l, pid(2), wid(92))).toEqual({ ok: false, why: 'panes' });
+    expect(openPane(l, tpane(99), wid(92), wid(93))).toEqual({ ok: false, why: 'panes' });
   });
 });

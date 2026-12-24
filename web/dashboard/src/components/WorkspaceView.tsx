@@ -12,6 +12,7 @@ import { useDialogs } from '@/components/dialogs/controller';
 import { useCreateResource } from '@/components/dialogs/create';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertRow } from '@/components/ui/card';
+import { Reminder } from '@/components/lock/Reminder';
 import { ExitFull, giveTab, type BesideAction } from '@/components/workspace/Panes';
 import { NoWorkspaces } from '@/components/workspace/NoWorkspaces';
 import { useSyncStatus, type Without } from '@/components/workspace/sync-status';
@@ -479,6 +480,7 @@ export function WorkspaceView({
           typing={typing && !full}
         />
       )}
+      {full && kb === null && <Reminder className="m-1.5" />}
     </section>
   );
 }

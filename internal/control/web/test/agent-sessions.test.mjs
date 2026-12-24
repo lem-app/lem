@@ -206,3 +206,15 @@ test('another stream\'s frames and resets are not taken', () => {
     assert.deepEqual(posted, []);
     assert.equal(s.owns(1), true);
 });
+
+// Only a machine's own agents that this page knows how to start: any other name goes no further.
+test('the agents set up on the machine are told by the names the page has', () => {
+    const of = (agents) => sessionList(JSON.stringify({ sessions: [], more: false, agents }));
+    for (const agents of [undefined, null, 'opencode', {}, [], ['pi'], ['bash', 7, null, 'OpenCode']]) {
+        assert.deepEqual(of(agents), { sessions: [], more: false }, JSON.stringify(agents));
+    }
+    assert.deepEqual(of(['opencode', 'pi', 'claude-code', 'opencode']).agents, ['claude-code', 'opencode']);
+    const x = asked();
+    x.say(`${JSON.stringify({ sessions: [], more: false, agents: ['opencode', 'pi'] })}\n`);
+    assert.deepEqual(x.posted, [{ v: 1, t: 'sessions', s: 'list', sessions: [], more: false, agents: ['opencode'] }]);
+});

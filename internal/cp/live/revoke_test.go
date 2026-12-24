@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lem-app/lem/internal/cp/audit"
+	"github.com/lem-app/lem/internal/cp/auth"
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
@@ -77,7 +78,6 @@ func TestMachineRevokeByAnotherAccount(t *testing.T) {
 	w.ctl.Quiet(200 * time.Millisecond) // the engine's session is untouched
 }
 
-// No step-up: a session past the re-authentication window removes it.
 func TestMachineRevokeChecks(t *testing.T) {
 	parallel(t)
 	w := setup(t)
@@ -94,8 +94,44 @@ func TestMachineRevokeChecks(t *testing.T) {
 	if m, _ := w.h.Core.DB.MachineByID(t.Context(), w.m.ID); m.Status != "active" {
 		t.Fatal("a refused request revoked the machine")
 	}
-	w.h.Clock.Advance(11 * time.Minute) // past the re-authentication window
+}
+
+// A stolen cookie alone is a live session without a recent sign-in.
+func TestMachineRevokeNeedsARecentSignIn(t *testing.T) {
+	parallel(t)
+	w := setup(t)
+	w.h.Clock.Advance(auth.StepUpMaxAge + time.Second)
+	if r := w.b.Do(http.MethodPost, revokePath(w.m.ID), nil); r.Status != http.StatusUnauthorized || r.Error() != "reauth_required" {
+		t.Errorf("a live session past the window: %d %s, want 401 reauth_required", r.Status, r.Body)
+	}
+	if m, err := w.h.Core.DB.MachineByID(t.Context(), w.m.ID); err != nil || m.Status != "active" || audits(t, w, audit.MachineRevoked) != 0 {
+		t.Fatalf("a stale session removed the machine: %+v %v", m, err)
+	}
+	w.ctl.Quiet(200 * time.Millisecond) // the engine's session is untouched
+	w.b.StepUp(cptest.Alice.Subject)
 	if r := w.b.Do(http.MethodPost, revokePath(w.m.ID), nil); r.Status != http.StatusNoContent {
-		t.Fatalf("a live session past the window: %d %s", r.Status, r.Body)
+		t.Fatalf("after the step-up: %d %s", r.Status, r.Body)
+	}
+	if n := audits(t, w, audit.MachineRevoked); n != 1 {
+		t.Fatalf("%d machine.revoked events", n)
+	}
+}
+
+// The next person at a borrowed browser, minutes after its owner signed in and answered Not now.
+func TestMachineRevokeFromAnUntrustedBrowser(t *testing.T) {
+	parallel(t)
+	w := setup(t)
+	if r := w.b.Do(http.MethodPost, "/v1/session/untrust", nil); r.Status != http.StatusNoContent {
+		t.Fatalf("untrust: %d %s", r.Status, r.Body)
+	}
+	if r := w.b.Do(http.MethodPost, revokePath(w.m.ID), nil); r.Status != http.StatusUnauthorized || r.Error() != "reauth_required" {
+		t.Errorf("before a step-up: %d %s, want 401 reauth_required", r.Status, r.Body)
+	}
+	if m, err := w.h.Core.DB.MachineByID(t.Context(), w.m.ID); err != nil || m.Status != "active" {
+		t.Fatalf("an untrusted browser removed the machine: %+v %v", m, err)
+	}
+	w.b.StepUp(cptest.Alice.Subject)
+	if r := w.b.Do(http.MethodPost, revokePath(w.m.ID), nil); r.Status != http.StatusNoContent {
+		t.Fatalf("after a step-up: %d %s", r.Status, r.Body)
 	}
 }

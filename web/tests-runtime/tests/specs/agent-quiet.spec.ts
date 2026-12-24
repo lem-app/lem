@@ -321,7 +321,7 @@ test('what was cut off on its way is not counted as if it were known', async ({ 
   await expect(ends(f)).toHaveText(['At least 1 file changed', 'At least 2 files changed+2']);
 });
 
-test('a path is told from the words around it', async ({ page }) => {
+test('a path is told from the words around it', { tag: '@security' }, async ({ page }) => {
   const f = await opened(page, ...edited('e', '3 files, ran 2 commands', ['+b']), state('idle'));
   const font = (l: string) => f.locator(l).first().evaluate((e) => getComputedStyle(e).fontFamily);
   await expect(f.locator('.lem-agent-path')).toHaveText('3 files, ran 2 commands');

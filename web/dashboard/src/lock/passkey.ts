@@ -5,6 +5,7 @@
 
 import { concat, LockError, prefixed, Reader } from './codec';
 import { checkPasskey, ES256, RS256, type Passkey } from './statements';
+import { keptTransports, transportBits, transportNames } from './transports';
 
 export interface NewPasskey {
   rpId: string;
@@ -16,6 +17,8 @@ export interface NewPasskey {
   // Those already in the set. An authenticator holding one makes no second, which with the same
   // user ID would take its place.
   existing: readonly Pick<Passkey, 'credentialId'>[];
+  // Only on this device, and not on a phone or a security key.
+  here?: boolean;
 }
 
 const descriptors = (set: readonly Pick<Passkey, 'credentialId'>[]): PublicKeyCredentialDescriptor[] =>
@@ -35,6 +38,7 @@ export function createOptions(p: NewPasskey): PublicKeyCredentialCreationOptions
     ],
     excludeCredentials: descriptors(p.existing),
     authenticatorSelection: {
+      ...(p.here ? { authenticatorAttachment: 'platform' as const } : {}),
       residentKey: 'required',
       requireResidentKey: true,
       userVerification: 'required',
@@ -45,6 +49,8 @@ export function createOptions(p: NewPasskey): PublicKeyCredentialCreationOptions
 
 // For navigator.credentials.get({ publicKey }): any of this account's passkeys, or only those given.
 // An authenticator need not say which lock a passkey is of when it was asked for by name.
+// Transports narrow what a browser tries, and only the one that made a passkey was told them for itself:
+// elsewhere the passkey may be on a phone, whatever the lock's history says.
 export function getOptions(
   rpId: string,
   challenge: Uint8Array,
@@ -53,17 +59,28 @@ export function getOptions(
   return {
     rpId,
     challenge: new Uint8Array(challenge),
-    allowCredentials: descriptors(only),
+    allowCredentials: descriptors(only).map((d) => {
+      const transports = transportNames(keptTransports(d.id));
+      return transports.length === 0 ? d : { ...d, transports: transports as AuthenticatorTransport[] };
+    }),
     userVerification: 'required',
   };
 }
 
-export interface Created {
+// Where the passkey was: 'platform' for this device. No signature covers it.
+interface Attached {
+  authenticatorAttachment?: string | null;
+}
+
+export interface Created extends Attached {
   rawId: ArrayBuffer;
+  // 'platform' for one that this device made, by the browser's word.
+  authenticatorAttachment?: string | null;
   response: Pick<
     AuthenticatorAttestationResponse,
     'getPublicKey' | 'getPublicKeyAlgorithm' | 'getAuthenticatorData'
-  >;
+  > &
+    Partial<Pick<AuthenticatorAttestationResponse, 'getTransports'>>;
 }
 
 // rpIdHash ‖ flags ‖ signCount, then the new credential: its AAGUID first.
@@ -92,6 +109,7 @@ export function createdPasskey(c: Created, addedAt: number): Passkey {
     algorithm: c.response.getPublicKeyAlgorithm(),
     publicKey: new Uint8Array(key),
     addedAt,
+    transports: transportBits(c.response.getTransports?.() ?? []),
     ...labels(new Uint8Array(c.response.getAuthenticatorData())),
   };
   checkPasskey(p);
@@ -106,13 +124,15 @@ export function lockOf(a: { response: Pick<AuthenticatorAssertionResponse, 'user
   return new Uint8Array(id);
 }
 
-export interface Asserted {
+export interface Asserted extends Attached {
   rawId: ArrayBuffer;
   response: Pick<AuthenticatorAssertionResponse, 'authenticatorData' | 'clientDataJSON' | 'signature'>;
 }
 
+export const MAX_STATEMENT = 16384;
+
 const LIMITS = {
-  statement: 16384,
+  statement: MAX_STATEMENT,
   credentialId: 1023,
   authenticatorData: 1024,
   clientData: 4096,

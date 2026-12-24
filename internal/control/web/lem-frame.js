@@ -31,7 +31,7 @@
  *                    (term.js); carries nothing
  *           agent_ask  a terminal: the user chose Agent view there (agent-ask.js);
  *                    carries nothing
- *           agent_start  a terminal just made for a new session: start Claude Code
+ *           agent_start  a terminal just made for a new session: start its agent
  *                    in it, and hold its first message (agent-start.js)
  *           open_answer  a terminal: what became of an open_ask (open-stream.js)
  *           go       an app: its content frame goes to a page the user
@@ -196,11 +196,12 @@ export function offerMode(msg) {
     return msg !== null && typeof msg === 'object' && msg.mode === 'view' ? 'view' : 'control';
 }
 const HELLO_TIMEOUT_MS = 30000;
+const PATH_AGAIN_MS = 1000;
 
 /** A restart's session.ping n: 16 bytes, base64url without padding. */
 const PING_N = /^[A-Za-z0-9_-]{22}$/;
 
-const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'files', 'agent_ask', 'agent_start', 'agent_bar', 'agent_layout', 'agent_others', 'sessions_ask', 'open_answer', 'agent_push', 'agent_unpush', 'wheel', 'touch', 'look', 'go']);
+const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'files', 'agent_ask', 'agent_start', 'agent_bar', 'agent_layout', 'sessions_ask', 'open_answer', 'agent_push', 'agent_unpush', 'wheel', 'touch', 'look', 'go']);
 
 /**
  * One resource frame. env carries what the browser provides, so the
@@ -227,7 +228,6 @@ const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', '
  *   onFiles()               a terminal: D asks it to open its Files panel
  *   onAgentAsk()            a terminal: D asks it to open its question about the
  *                           Claude Code plugin
- *   onAgentOthers(on)       a terminal: whether someone else may type in it
  *   onOpenAnswer(id, state) a terminal: what became of an open_ask
  *   onSessionsAsk(on)       a terminal, or a machine's own connection: whether D wants the
  *                           machine's live agent sessions told
@@ -359,10 +359,9 @@ export class ResourceFrame {
         else if (t === 'look' && this.kind === 'terminal') this.hooks.onLook?.(msg.look);
         else if (t === 'files' && this.kind === 'terminal') this.hooks.onFiles?.();
         else if (t === 'agent_ask' && this.kind === 'terminal') this.hooks.onAgentAsk?.();
-        else if (t === 'agent_start' && this.kind === 'terminal' && !this.viaTab) this.hooks.onAgentStart?.(msg.do, msg.text ?? '', msg.again === true);
+        else if (t === 'agent_start' && this.kind === 'terminal' && !this.viaTab) this.hooks.onAgentStart?.(msg.agent ?? 'claude-code', msg.do, msg.text ?? '', msg.again === true);
         else if (t === 'agent_bar' && this.kind === 'terminal') this.hooks.onAgentBar?.(msg.on);
         else if (t === 'agent_layout' && this.kind === 'terminal') this.hooks.onAgentLayout?.(msg.layout);
-        else if (t === 'agent_others' && this.kind === 'terminal') this.hooks.onAgentOthers?.(msg.on === true);
         // Never an app's: its realm is app script's, which is told nothing of the machine's agents.
         // Nor through a tab's shell, which shows one resource and is told of no other terminal.
         else if (t === 'sessions_ask' && this.kind === 'terminal' && !this.viaTab) this.hooks.onSessionsAsk?.(msg.on === true);
@@ -611,10 +610,19 @@ export class ResourceFrame {
         }
     }
 
+    // Not while ICE is down: open would call the connection back before it is.
     async saySelected(pc) {
         const path = await selectedPath(pc);
-        if (pc !== this.pc || this.session === null) return;
+        if (pc !== this.pc || this.session === null || this.iceDown) return;
         this.post(path ? { v: 1, t: 'state', cid: this.cid, s: 'open', path } : { v: 1, t: 'state', cid: this.cid, s: 'open' });
+    }
+
+    // The browser may select another pair at any time, also just after the
+    // channel opened. One that has no event for it is asked once more.
+    followSelected(pc) {
+        const ice = iceTransportOf(pc);
+        if (ice && 'onselectedcandidatepairchange' in ice) ice.onselectedcandidatepairchange = () => void this.saySelected(pc);
+        else setTimeout(() => void this.saySelected(pc), PATH_AGAIN_MS);
     }
 
     // A new PeerConnection for this connection, with servers; it replaces
@@ -787,6 +795,7 @@ export class ResourceFrame {
     }
 
     async opened(pc) {
+        this.followSelected(pc);
         const path = await selectedPath(pc);
         if (pc !== this.pc) return;
         this.session = { cid: this.cid, swsp: this.swsp, mode: this.mode };
@@ -834,9 +843,16 @@ export class ResourceFrame {
     }
 }
 
+// The one ICE transport: the data channel's (max-bundle).
+const iceTransportOf = (pc) => pc.sctp?.transport?.iceTransport;
+
 // The selected candidate pair's kind: relay when either end is a relay
-// candidate, otherwise direct. null when the stats do not say.
+// candidate, otherwise direct. null when the browser does not say.
+// The transport is asked first: Chromium's and WebKit's stats are cached for
+// 50 ms, and a change of pair does not clear them.
 export async function selectedPath(pc) {
+    const selected = iceTransportOf(pc)?.getSelectedCandidatePair?.();
+    if (selected) return pathKind(selected.local.type, selected.remote.type);
     let stats;
     try { stats = await pc.getStats(); } catch (e) { return null; }
     let pair = null;
@@ -851,6 +867,10 @@ export async function selectedPath(pc) {
     if (pair === null) return null;
     const local = stats.get(pair.localCandidateId);
     const remote = stats.get(pair.remoteCandidateId);
+    return pathKind(local?.candidateType, remote?.candidateType);
+}
+
+function pathKind(local, remote) {
     if (!local && !remote) return null;
-    return local?.candidateType === 'relay' || remote?.candidateType === 'relay' ? 'relay' : 'direct';
+    return local === 'relay' || remote === 'relay' ? 'relay' : 'direct';
 }

@@ -103,13 +103,12 @@ screen. A frame never receives your session cookie or a permit.
 
 ### Sessions and step-up
 
-A session ends after 7 days without use and after 30 days at most. Adding a machine needs a
-sign-in within the last 10 minutes; removing one needs only a live session. Trusting a browser
-needs a step-up, a trip back to your sign-in provider, within the last 10 minutes; one made for
-something else, such as sharing or adding a machine, counts too. A provider you are still signed in
-to there may let the step-up through without asking for anything. The sign-ins page lists your
-sessions and has **Sign out everywhere**. Your account is only as safe as
-your sign-in provider's: turn on two-factor authentication there.
+A session ends after 7 days without use and after 30 days at most. Adding or removing a machine
+needs a sign-in within the last 10 minutes. Trusting a browser needs a step-up, a trip back to your
+sign-in provider, within the last 10 minutes; one made for something else, such as sharing or adding
+a machine, counts too. A provider you are still signed in to there may let the step-up through
+without asking for anything. The sign-ins page lists your sessions and has **Sign out everywhere**.
+Your account is only as safe as your sign-in provider's: turn on two-factor authentication there.
 
 ### A lost or copied machine key
 
