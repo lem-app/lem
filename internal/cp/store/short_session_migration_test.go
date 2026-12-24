@@ -100,7 +100,7 @@ func TestMigration21UnderTheVersionBefore(t *testing.T) {
 		t.Fatalf("its session: %+v %v", s, err)
 	}
 
-	if _, err := db.UntrustSession(ctx, []byte("cookie"), now, 600*time.Second,
+	if _, _, err := db.UntrustSession(ctx, []byte("cookie"), now, 600*time.Second,
 		audit.Event{Type: audit.SessionUntrusted}); err != nil {
 		t.Fatal(err)
 	}
