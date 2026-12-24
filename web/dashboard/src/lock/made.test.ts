@@ -22,9 +22,10 @@ import {
 import { ASK_MS } from './ask';
 import type { LockKeeper } from './core';
 import type { Outcome } from './keeper';
-import { allMade, noteMade } from './made';
+import { allMade, madeFor, nameOf, noteMade } from './made';
 import { createdPasskey } from './passkey';
 import type { Passkey } from './statements';
+import { LockStop } from './stop';
 
 const NOW = 1_800_000_000;
 const clock = () => NOW;
@@ -428,6 +429,32 @@ describe('made to be added', () => {
       expect(gone).toEqual([]);
     });
 
+    it('nor where what was noted at the press was lost with the power', async () => {
+      const { lock, passkey, id } = await made();
+      const first = storage.getItem(NOTE(id)) ?? '';
+      expect(await lock.change({ add: passkey }, phone, listed('mch_1'))).toBe('done');
+      lock.close();
+      storage.setItem(NOTE(id), first);
+      lostDatabase(id);
+      await unlocked(listed('mch_2'));
+      expect(gone).toEqual([]);
+    });
+
+    it('nor where another machine was given it after the one that took it', async () => {
+      const { lock, passkey, id } = await made();
+      expect(await lock.change({ add: passkey }, phone, listed('mch_1'))).toBe('done');
+      cp.drop = handed;
+      await lock.look(listed('mch_2'));
+      await vi.waitFor(() => expect(storage.getItem(NOTE(id))).toContain('mch_2:'));
+      await settled();
+      lock.close();
+      cp.drop = () => false;
+      expect(cp.machines.get('mch_2')?.chain?.state.passkeys).toHaveLength(1);
+      lostDatabase(id);
+      await unlocked(listed('mch_2'));
+      expect(gone).toEqual([]);
+    });
+
     it('nor before a list of the machines was read, for one may have joined since the note', async () => {
       await forgotten(['mch_2']);
       await unlocked(null);
@@ -450,6 +477,75 @@ describe('made to be added', () => {
       await visit(listed('mch_2'), listed('mch_2'));
       expect(gone).toEqual([]);
       expect(b64(passkey.credentialId)).toBe(id);
+    });
+
+    it('nor where another answers for the machine that took it, and says that it is off', async () => {
+      await forgotten();
+      cp.machines.set('mch_1', await LockedMachine.make('mch_1'));
+      await unlocked(ALL);
+      await visit();
+      expect(gone).toEqual([]);
+    });
+
+    it('has the machines noted that joined since it was made, before the touch', async () => {
+      const { lock, passkey, id } = await made();
+      lock.online(listed('mch_1', 'mch_2', 'mch_3'));
+      let noted: string[] = [];
+      const touch = (o: Parameters<FakeAuthenticator['touch']>[0]) => {
+        noted = (madeFor('u_1', id)?.machines ?? []).map((m) => nameOf(m).machineId);
+        return phone.touch(o);
+      };
+      expect(await lock.change({ add: passkey }, { touch }, ALL)).toBe('done');
+      expect(noted).toContain('mch_3');
+    });
+
+    it('is left out by no older note where the storage is full by then', async () => {
+      const { lock, passkey, id } = await made();
+      lock.online(listed('mch_1', 'mch_2', 'mch_3'));
+      const { setItem } = storage;
+      storage.setItem = (k, v) => {
+        if (k === NOTE(id)) throw new DOMException('full', 'QuotaExceededError');
+        setItem(k, v);
+      };
+      expect(await lock.change({ add: passkey }, phone, ALL)).toBe('done');
+      expect(madeFor('u_1', id)).toBeNull();
+    });
+
+    describe('and a machine that joined after the touch took it', () => {
+      /** Machine 3 alone has it, and this browser lost its database. */
+      async function joined(): Promise<void> {
+        const three = await LockedMachine.make('mch_3');
+        const { lock, passkey, id } = await made();
+        cp.drop = handed;
+        expect(await lock.change({ add: passkey }, phone, ALL)).toBe('done');
+        expect(lock.view.pending).toBe('add');
+        cp.machines.set('mch_3', three);
+        cp.drop = (q) => handed(q) && q.machine_id !== 'mch_3';
+        lock.online(listed('mch_1', 'mch_2', 'mch_3'));
+        await lock.lockMachine('mch_3');
+        await vi.waitFor(() => expect(three.chain?.state.passkeys).toHaveLength(2));
+        expect(cp.machines.get('mch_2')?.chain?.state.passkeys).toHaveLength(1);
+        lock.close();
+        await settled();
+        lostDatabase(id);
+      }
+
+      it('is not called unknown where the list leaves that one out', async () => {
+        await joined();
+        cp.drop = (q) => handed(q) || q.machine_id === 'mch_3';
+        await unlocked(ALL);
+        await visit();
+        expect(gone).toEqual([]);
+      });
+
+      it('nor where another answers for it', async () => {
+        await joined();
+        cp.machines.set('mch_3', await LockedMachine.make('mch_3'));
+        const all = listed('mch_1', 'mch_2', 'mch_3');
+        await unlocked(all);
+        await visit(all, all);
+        expect(gone).toEqual([]);
+      });
     });
 
     it('is, once another Change won and every machine has signed for that', async () => {
@@ -490,6 +586,45 @@ describe('made to be added', () => {
     await visit();
     expect(gone).toEqual([]);
     expect(allMade('u_1')).toHaveLength(1);
+  });
+
+  it('is not added once the person gave it up, before the touch or during it', async () => {
+    for (const when of ['before', 'during']) {
+      const { lock, passkey } = await made();
+      const { touches } = phone;
+      let left = false;
+      const leave = () => {
+        left = true;
+        lock.leave(passkey.credentialId);
+      };
+      cp.relay = (m) => {
+        if (when === 'before' && !left) leave();
+        return [m];
+      };
+      const touch = async (o: Parameters<FakeAuthenticator['touch']>[0]) => {
+        leave();
+        await settled();
+        return phone.touch(o);
+      };
+      const out = await lock.change({ add: passkey }, { touch }, ALL).catch((e: unknown) => e);
+      expect(out).not.toBe('done');
+      expect(phone.touches - touches).toBe(when === 'before' ? 0 : 1);
+      await settled();
+      expect(gone).toContain(b64(passkey.credentialId));
+      expect(await store.pending('u_1')).toBeNull();
+      for (const m of cp.machines.values()) expect(m.chain?.state.passkeys).toHaveLength(1);
+      lock.close();
+    }
+  });
+
+  it('is left alone while another account is turning Lock on here', async () => {
+    noteMade('u_2', b64(new Uint8Array(20).fill(3)), {
+      lockId: b64(new Uint8Array(32).fill(4)),
+      machines: [],
+    });
+    const { lock, passkey } = await made();
+    lock.leave(passkey.credentialId);
+    expect(gone).toEqual([]);
   });
 
   it('is left alone while another account has a lock: some systems delete that one’s passkey', async () => {
@@ -536,6 +671,20 @@ describe('made to turn Lock on', () => {
     cp.drop = () => false;
     await visit();
     expect(gone).toEqual([id()]);
+  });
+
+  it('turns nothing on once the person gave it up during the touch', async () => {
+    const lock = page();
+    const touch = async (o: Parameters<FakeAuthenticator['touch']>[0]) => {
+      lock.leaveNew();
+      await settled();
+      return phone.touch(o);
+    };
+    const create = phone.create.bind(phone);
+    const out = await lock.turnOn({ create, touch }, 'Lem', ALL, go).catch((e: unknown) => e);
+    expect(out).toBeInstanceOf(LockStop);
+    expect(await store.chain('u_1')).toBeNull();
+    for (const m of cp.machines.values()) expect(m.chain).toBeNull();
   });
 
   it('is never called unknown once Lock is on with it', async () => {
@@ -634,6 +783,18 @@ describe('made to turn Lock on', () => {
     gone = [];
     await visit();
     expect(gone).not.toContain(id());
+  });
+
+  it('nor by a page that heard the machine when it was off, and does not now', async () => {
+    const before = await visit();
+    const lock = page(new MemoryLockStore());
+    expect(await lock.turnOn(phone, 'Lem', listed('mch_1'), go)).toHaveProperty('locked');
+    lock.close();
+    lostDatabase(id(), { flags: true });
+    cp.drop = (q) => q.machine_id === 'mch_1';
+    await before.look(ALL);
+    await settled();
+    expect(gone).toEqual([]);
   });
 
   it('nor where the list leaves out the machine that has it', async () => {

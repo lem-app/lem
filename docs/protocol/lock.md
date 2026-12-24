@@ -321,11 +321,14 @@ The library stores nothing and shows nothing. The browser also:
   for, only once every machine has just said, by a report it signed, that it is at the newest state and that
   state has not got it, or that it is off. Every machine is each one the browser knows, each one in a list it
   has read since the page opened, and each one it noted beside a passkey it made, before that could be signed
-  for: a browser can lose its database, and the control plane can leave a machine out of the list. Never
-  because the wrong passkey answered, as whoever shows the lock chooses which one is asked about. Never
-  while a lock other than the passkey's own may be on, of this account or another, as some systems then
-  delete that one's passkey instead (WebKit bugs 302624 and 322267); and for the same reason not in a
-  browser that may reach Apple's passwords. There the person deletes it, as the dialogs say.
+  for, or before it gave that machine anything signed: a browser can lose its database, and the control plane
+  can leave a machine out of the list. With a machine it gives anything to, it notes the key it holds it to,
+  and an answer under another key does not count. Never because the wrong passkey answered, as whoever shows
+  the lock chooses which one is asked about. Never while a lock other than the passkey's own may be on, of
+  this account or another, or another account has a passkey noted here, as some systems then delete that
+  one's passkey instead (WebKit bugs 302624 and 322267); and for the same reason not in a browser that may
+  reach Apple's passwords. There the person deletes it, as the dialogs say. A passkey the person gave up is
+  not signed for, and what a touch under way signs for it is given to nobody.
 - has the password manager call the passkeys of a lock old, once a history it has checked ends with a Change
   that turned that lock off, and every machine on the list has answered and is not under it. The request
   names the lock's ID, which is the user ID of its passkeys and of no other's, and deletes nothing. A

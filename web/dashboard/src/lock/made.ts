@@ -3,7 +3,7 @@
 
 // The passkeys made in this browser that no history kept here has shown yet. A page can end between
 // making one and its being signed for, and a later page then has to know of it. A note says that one was
-// made, for which lock and which machines there were to sign for, never that nothing was signed for it: a
+// made, for which lock and which machines may have been given it, never that nothing was signed for it: a
 // computer that loses power can lose the last thing written. Each has an entry of its own, so that no page
 // writes over another's.
 
@@ -13,8 +13,16 @@ const of = (account: string): string => `${KEY}${account} `;
 
 export interface MadeFor {
   lockId: string;
-  // The machines that a statement with it in may have gone to.
+  // The machines that a statement with it in may have gone to: each by its ID, or by that and the key it is
+  // held to, for who answers with another key may be another.
   machines: readonly string[];
+}
+
+export const named = (machineId: string, key: string): string => `${machineId}:${key}`;
+
+export function nameOf(name: string): { machineId: string; key: string | undefined } {
+  const [machineId = '', key] = name.split(':');
+  return { machineId, key };
 }
 
 export function madeFor(account: string, id: string): MadeFor | null {
@@ -26,22 +34,31 @@ export function noteMade(account: string, id: string, { lockId, machines }: Made
   try {
     localStorage.setItem(of(account) + id, [lockId, ...machines].join(' '));
   } catch {
-    // The storage is full. No later page tells the password manager of it.
+    // The storage is full. No later page tells the password manager of it, and none by an older note, which
+    // has too few machines.
+    dropMade(account, id);
   }
 }
 
 export const dropMade = (account: string, id: string): void => localStorage.removeItem(of(account) + id);
 
-export function allMade(account: string): string[] {
+function notes(): string[] {
   try {
-    const key = of(account);
-    return Object.keys(localStorage)
-      .filter((k) => k.startsWith(key))
-      .map((k) => k.slice(key.length));
+    return Object.keys(localStorage).filter((k) => k.startsWith(KEY));
   } catch {
     return [];
   }
 }
+
+export function allMade(account: string): string[] {
+  const key = of(account);
+  return notes()
+    .filter((k) => k.startsWith(key))
+    .map((k) => k.slice(key.length));
+}
+
+// Whether another account has any, as one has that is turning Lock on now.
+export const othersMade = (account: string): boolean => notes().some((k) => !k.startsWith(of(account)));
 
 const name = (account: string): string => `lem-lock-made ${account}`;
 
