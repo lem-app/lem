@@ -33,7 +33,7 @@ async function panes(page: Page, count: number, per: number): Promise<{ terms: R
 async function showAll(page: Page, groups: Res[][]): Promise<void> {
   for (const [w, g] of groups.entries()) {
     await showWorkspace(page, w);
-    await expect(workspace(page).locator('[data-testid="pane-head"]:not([data-pane=""])')).toHaveCount(g.length);
+    await expect.poll(() => live(page, g)).toEqual(labels(g));
   }
 }
 
@@ -123,23 +123,37 @@ test('showing panes as fast as the page can never puts more than 20 frames on it
 
 test('sign-out with panes suspended, waiting and resuming asks for no permit afterwards', async ({ page }) => {
   test.setTimeout(180_000);
-  const { groups } = await panes(page, 21, 3);
+  // Written down as the page asks: a request that waits for a new connection to the control plane is
+  // reported after one the page made later.
+  await page.addInitScript((d) => {
+    if (window.top !== window || location.origin !== d) return;
+    const w = window as unknown as { __asked: string[] };
+    w.__asked = [];
+    const real = window.fetch;
+    window.fetch = (input, init) => {
+      const { pathname } = new URL(input instanceof Request ? input.url : input, location.href);
+      if (pathname === '/auth/logout') w.__asked.push('logout');
+      else if (pathname === '/v1/connections') w.__asked.push('permit');
+      return real(input, init);
+    };
+  }, D);
+  const { groups } = await panes(page, 24, 3);
   await showAll(page, groups);
-  await expect.poll(() => suspendedEntries(page)).toEqual([0]);
-  // What the page sends, in order.
-  const order: string[] = [];
-  page.on('request', (r) => {
-    const path = new URL(r.url()).pathname;
-    if (path === '/auth/logout') order.push('logout');
-    else if (path === '/v1/connections' && r.method() === 'POST') order.push('permit');
-  });
-  // The suspended pane starts to resume, behind the panes that still wait their turn.
-  await showWorkspace(page, 0);
+  await expect.poll(() => suspendedEntries(page)).toEqual([0, 1]);
+  // Suspended panes resume behind those that still wait their turn, more than have one before the
+  // sign-out.
+  for (const [w, g] of groups.slice(0, 3).entries()) {
+    await showWorkspace(page, w);
+    await expect.poll(() => live(page, g)).toEqual(labels(g));
+  }
   await expect.poll(() => frames(page)).toBe(HARD);
+  // The next one's turn comes while the sign-out is under way.
+  await expect(workspace(page).getByTestId('pane-waiting').filter({ hasText: /About [1-3] s/ }).first()).toBeVisible({ timeout: 30_000 });
   await signOut(page);
   await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible({ timeout: 15_000 });
   const out = Date.now();
   await page.waitForTimeout(12_000);
+  const order = await page.evaluate(() => (window as unknown as { __asked: string[] }).__asked);
   expect(order, 'no logout was sent').toContain('logout');
   expect(order.slice(order.indexOf('logout') + 1), 'a permit was asked for after sign-out').toEqual([]);
   expect(since((await cpState()).connections, out), 'the control plane was asked after sign-out').toEqual([]);
