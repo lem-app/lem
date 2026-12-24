@@ -162,7 +162,10 @@ describe('Turning Lock on', () => {
         ...navigator,
         userAgent: '',
         credentials: {
-          create: async (o: CredentialCreationOptions) => ((signal = o.signal ?? undefined), {}),
+          create: async (o: CredentialCreationOptions) => (
+            (signal = o.signal ?? undefined),
+            { response: {} }
+          ),
         },
       });
       lock.answer('turnOn', async (k, _name, _machines, created) => {
@@ -187,7 +190,11 @@ describe('Turning Lock on', () => {
 
   // A browser that can make a passkey, and the keeper asked to use it.
   const makes = (lock: FakeLock, then: () => Promise<Exclude<Outcome, 'done'> | TurnedOn>) => {
-    vi.stubGlobal('navigator', { ...navigator, userAgent: '', credentials: { create: async () => ({}) } });
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      userAgent: '',
+      credentials: { create: async () => ({ response: {} }) },
+    });
     lock.answer('turnOn', async (k, _name, _machines, created) => {
       await k.create({} as PublicKeyCredentialCreationOptions);
       await new Promise<void>((r) => created(r));
@@ -267,7 +274,11 @@ describe('Turning Lock on', () => {
 
   it.each(['no-machine', 'locked'] as const)('names the passkey that was made before %s', async (out) => {
     const lock = answered();
-    vi.stubGlobal('navigator', { ...navigator, userAgent: '', credentials: { create: async () => ({}) } });
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      userAgent: '',
+      credentials: { create: async () => ({ response: {} }) },
+    });
     lock.answer('turnOn', async (k) => {
       await k.create({} as PublicKeyCredentialCreationOptions);
       return out;

@@ -43,7 +43,7 @@ export function PhoneHelp() {
       {phone === 'can' && (
         <ol className="list-decimal space-y-1 pl-5 text-secondary-foreground">
           <li>Turn on Bluetooth on both devices.</li>
-          <li>Press “Use passkey” and choose the phone or tablet.</li>
+          <li>Press “Use passkey”. If you are asked where, choose the phone or tablet.</li>
           <li>Scan the code with its camera.</li>
         </ol>
       )}

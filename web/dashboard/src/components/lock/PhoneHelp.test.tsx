@@ -28,6 +28,7 @@ describe('help with a passkey on a phone', () => {
     render(<PhoneHelp />);
     expect(await text()).toContain('Bluetooth');
     expect(screen.getAllByRole('listitem')).toHaveLength(3);
+    expect(await text()).toContain('If you are asked where, choose the phone or tablet.');
   });
 
   it('where the browser has it not built in: another browser, at this very address', async () => {

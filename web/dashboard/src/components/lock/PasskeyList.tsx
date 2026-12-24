@@ -11,9 +11,9 @@ import { useLock } from '@/app-context';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import type { PasskeyView } from '@/lock/keeper';
+import { addedOn, keeperName } from '@/lock/passkey-kind';
 import { AddPasskeyDialog } from './AddPasskey';
 import { MachineNames, useNotTaken } from './MachineNames';
-import { addedOn, keeperName } from './passkey-kind';
 import { RemovePasskeyDialog } from './RemovePasskey';
 
 export function PasskeyList() {
@@ -93,7 +93,7 @@ function Meta({ passkey: p }: { passkey: PasskeyView }) {
   switch (p.state) {
     case 'in':
       // Whether it did sync is nothing the browser tells.
-      return `${p.syncable ? 'Can sync' : 'On one device'} · added ${addedOn(p)}`;
+      return `${p.syncable ? 'Can sync' : 'On one device'} · added ${addedOn(p)}${p.usedHere ? ' · used in this browser' : ''}`;
     case 'adding':
     case 'removing':
       return (

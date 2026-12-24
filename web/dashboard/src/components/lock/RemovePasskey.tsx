@@ -17,12 +17,12 @@ import { useArming } from '@/lib/arming';
 import { same } from '@/lock/codec';
 import { passkeys, type PasskeyView } from '@/lock/keeper';
 import { passkeyCode } from '@/lock/name';
+import { addedOn, keeperName } from '@/lock/passkey-kind';
 import { Busy } from './AddPasskey';
 import { useAttempt } from './attempt';
 import { KeepShares, useKeepShares } from './KeepShares';
 import { MachineNames, useActive, useNotTaken } from './MachineNames';
 import { untold, UNTOLD } from './standing';
-import { addedOn, keeperName } from './passkey-kind';
 
 // What a Change that cuts others off does besides, in every dialog that makes one.
 export const ENDS_TEXT =

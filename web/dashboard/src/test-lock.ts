@@ -41,7 +41,7 @@ import {
   type LockStore,
   type Me,
 } from '@/lock/store';
-import { sign } from '@/lock/touch';
+import { begin } from '@/lock/touch';
 import type { SecretBinding } from '@/machine/operate';
 
 const ecdsa = { name: 'ECDSA', namedCurve: 'P-256' } as const;
@@ -68,13 +68,15 @@ export class FakeAuthenticator implements Passkeys {
   private keys: CryptoKeyPair | null = null;
   private lockId: ArrayBuffer | null = null;
   readonly credentialId = crypto.getRandomValues(new Uint8Array(16));
+  aaguid = new Uint8Array(16);
+  syncable = true;
   touches = 0;
   refuse = false;
   /** Of each touch: the credentials it was asked for, none for any. */
   readonly asked: string[][] = [];
   created: PublicKeyCredentialCreationOptions | null = null;
 
-  constructor(readonly origin = 'https://app.lem.test') {}
+  constructor(public origin = 'https://app.lem.test') {}
 
   private data = async (rpId: string, flags: number, ...rest: Uint8Array[]) =>
     concat(await sha256(text(rpId)), Uint8Array.of(flags, 0, 0, 0, 0), ...rest);
@@ -91,9 +93,9 @@ export class FakeAuthenticator implements Passkeys {
     this.keys = await crypto.subtle.generateKey(ecdsa, false, ['sign', 'verify']);
     this.lockId = buffer(new Uint8Array(o.user.id as ArrayBuffer));
     const spki = await crypto.subtle.exportKey('spki', this.keys.publicKey);
-    // User present, verified, may sync, and a credential.
-    const id = [new Uint8Array(16), Uint8Array.of(0, 16), this.credentialId];
-    const data = await this.data(o.rp.id ?? '', 0x4d, ...id);
+    // User present, verified, perhaps may sync, and a credential.
+    const id = [this.aaguid, Uint8Array.of(0, 16), this.credentialId];
+    const data = await this.data(o.rp.id ?? '', this.syncable ? 0x4d : 0x45, ...id);
     return {
       rawId: buffer(this.credentialId),
       response: {
@@ -162,16 +164,10 @@ export async function makeLock({
   const pair = await crypto.subtle.generateKey(ecdsa, false, ['sign', 'verify']);
   const browserKey = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
   const pass = { lockId, accountId, browserKey, issuedAt: now, notAfter: now + 60, epoch: lockId };
-  const statement = encodeFirst({
-    lockId,
-    accountId,
-    rpId,
-    origins: [origin],
-    passkeys: [passkey, ...extra],
-    pass,
-  });
-  const first = await sign(lockId, rpId, statement, phone.touch);
-  return { lockId, history: { first, genesis: await lock.genesis(statement), changes: [] }, passkey, phone };
+  const state = { lockId, accountId, rpId, origins: [origin], passkeys: [passkey, ...extra], pass };
+  const first = await begin(state, phone.touch);
+  const genesis = await lock.genesis(encodeFirst(state));
+  return { lockId, history: { first, genesis, changes: [] }, passkey, phone };
 }
 
 /** A machine as far as Lock goes: what it holds, what it reports, and what it was shown. */

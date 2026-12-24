@@ -17,6 +17,7 @@ import type { ConnectionAsk, ConnectionLock } from './tab';
 import type { Touch } from './touch';
 
 import { LockStop, type Stop } from './stop';
+import { keepTransports, withTransports } from './transports';
 
 export { cardStop, LockStop, STOP_TEXT, type CardStop, type Stop } from './stop';
 
@@ -71,6 +72,8 @@ export interface PasskeyView extends Passkey {
   // for the removal, also one that was never heard here.
   state: 'in' | 'adding' | 'removing' | 'removed';
   acceptedBy: readonly string[];
+  // The pass this browser holds was signed with it. Of its use anywhere else nothing is known.
+  usedHere: boolean;
 }
 
 export type Change = { add: Passkey } | { remove: Uint8Array } | { signOut: true } | { off: true };
@@ -84,6 +87,10 @@ export type Outcome =
   // A passkey of another lock answered, or one that is no longer in this lock.
   | 'other-passkey'
   | 'removed'
+  // As declined, and each passkey of the lock is one that only the browser or computer it was made in has.
+  | 'elsewhere'
+  // The passkey did not show which lock it is of. The next press makes it.
+  | 'again'
   // This browser can make or use no passkey.
   | 'unsupported'
   // Another Change was made in this one's place meanwhile: look at what there is now and press again.
@@ -348,13 +355,15 @@ export const forMachine = (lock: Lock, machineId: string, guest = false): Connec
 // The browser's own dialogs. signal closes them.
 export const passkeys = (signal?: AbortSignal): Passkeys => ({
   touch: async (publicKey) => {
-    const c = await navigator.credentials.get({ publicKey, signal });
+    const allowCredentials = publicKey.allowCredentials?.map(withTransports);
+    const c = await navigator.credentials.get({ publicKey: { ...publicKey, allowCredentials }, signal });
     if (c === null) throw new DOMException('no passkey answered', 'NotAllowedError');
     return c as unknown as Awaited<ReturnType<Touch>>;
   },
   create: async (publicKey) => {
     const c = await navigator.credentials.create({ publicKey, signal });
     if (c === null) throw new DOMException('no passkey was made', 'NotAllowedError');
+    keepTransports(c as PublicKeyCredential);
     return c as unknown as Created;
   },
 });
