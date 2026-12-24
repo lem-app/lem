@@ -356,20 +356,19 @@ CO_128='nproc() { echo 128; }; LEM_CORES=128 LEM_CORES_ALL=$((128 * 5 / 4)) LEM_
 co_gate() {
   local c
   co_reset
-  grep -qx '  for c in dashboard lock_net go harness runtime e2e e2e_cp burn_in; do need "$c" && checks+=("$c"); done' scripts/gate.sh &&
+  grep -qx '  for c in dashboard go harness runtime e2e e2e_cp burn_in; do need "$c" && checks+=("$c"); done' scripts/gate.sh &&
     grep -q 'RT_SPLIT=2 RT_OUT' scripts/burn-in.sh && grep -qxF 'PARTS="${LEM_HARNESS_PARTS:-4}"' scripts/harness-test.sh && [ "$CO_QUEUE_LANES" -ge 6 ] || return 1
   co_run dashboard "$CO_128 lem_cores_take dashboard; $(co_got)"
-  co_run lock_net "$CO_128 lem_cores_take dashboard; $(co_got)"
   co_run go "$CO_128 lem_cores_take go-test; $(co_got)"
   co_run harness "$CO_128 for i in 1 2 3 4; do lem_cores_take harness-test; done"
   co_run runtime "$CO_128"' for i in $(seq "$(lem_runners)"); do lem_cores_take topology; done'
   co_run e2e "$CO_128 lem_cores_take lane"
   co_run e2e_cp "$CO_128 for i in \$(seq $CO_QUEUE_LANES); do lem_cores_take lane; done"
   co_run burn_in "$CO_128 for i in 1 2; do lem_cores_take topology-webkit; done"
-  for c in dashboard lock_net go harness runtime e2e e2e_cp burn_in; do
+  for c in dashboard go harness runtime e2e e2e_cp burn_in; do
     co_has "$c" && [ "$(co_tries "$c")" = 0 ] && [ ! -s "$CD/$c.err" ] || { echo "$c waited" >&2; return 1; }
   done
-  co_is dashboard 16 && co_is lock_net 16 && co_is go 16
+  co_is dashboard 16 && co_is go 16
 }
 check "cores: every check of a whole gate starts at once, at full size, when it is alone" co_gate
 

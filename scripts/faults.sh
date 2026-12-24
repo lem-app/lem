@@ -34,7 +34,7 @@ faults() { docker run --rm --network none "$image" node scripts/faults.mjs "$@";
 faults --browser >"$WORK/browser"
 
 asked=" $* " page=()
-for id in "$@"; do cut -f 1 "$WORK/browser" | grep -qxF -- "$id" || page+=("$id"); done
+for id in "$@"; do cut -f 1 "$WORK/browser" | grep -xF -- "$id" >/dev/null || page+=("$id"); done
 bad=0
 if [ "$#" = 0 ] || [ "${#page[@]}" -gt 0 ]; then
   lem_dashboard_run "$image" node scripts/faults.mjs "${page[@]}" || bad=1
@@ -57,7 +57,7 @@ if [ "${#todo[@]}" -gt 0 ]; then
     cp "$WORK/planted" "$WORK/tree/web/dashboard/src/$file"
     RT_BOX_CONTEXT="$WORK/tree" scripts/rt-box.sh "$spec" >"$WORK/log" 2>&1 || true
     cp "web/dashboard/src/$file" "$WORK/tree/web/dashboard/src/$file"
-    if grep -F "✘" "$WORK/log" | grep -qF -- "$test"; then
+    if grep -F "✘" "$WORK/log" | grep -F -- "$test" >/dev/null; then
       echo "red    $id"
     else
       cat "$WORK/log" >&2

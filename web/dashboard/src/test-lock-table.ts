@@ -49,7 +49,17 @@ const BROWSERS = [
   'left a passkey there',
   'left a passkey nowhere',
 ] as const;
-const STANDS = ['on', 'behind', 'fork', 'other', 'old', 'joining', 'unreadable', 'unwritable', 'off'] as const;
+const STANDS = [
+  'on',
+  'behind',
+  'fork',
+  'other',
+  'old',
+  'joining',
+  'unreadable',
+  'unwritable',
+  'off',
+] as const;
 const KEPT = ['none', 'fresh', ...STANDS, 'off, was ours'] as const;
 // Under its own key; under another; and once, then silent.
 const ANSWERS = ['silent', 'outdated', ...STANDS.flatMap((s) => [s, `${s}!`, `${s}~`] as const)] as const;

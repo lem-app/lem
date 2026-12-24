@@ -35,7 +35,8 @@ const { machine, account_id, cases } = JSON.parse(
 
 async function make(m: LockedMachine, { take, start, off_by_hand, join }: Move): Promise<string | undefined> {
   if (take !== undefined) return m.take(take);
-  if (start !== undefined) return (await m.start(start.args, decodeBase64Url(start.shown))) ? undefined : 'no';
+  if (start !== undefined)
+    return (await m.start(start.args, decodeBase64Url(start.shown))) ? undefined : 'no';
   if (off_by_hand) await m.unlock();
   if (join !== undefined) {
     m.waits = { lockId: decodeBase64Url(join.lock_id), head: decodeBase64Url(join.head) };

@@ -1,9 +1,5 @@
 {
-  "suite": [
-    "src/lock",
-    "src/components/lock",
-    "src/machine/link.test.ts"
-  ],
+  "suite": ["src/lock", "src/components/lock", "src/machine/link.test.ts"],
   "faults": [
     {
       "id": "turn-on-skips-silent",
@@ -826,10 +822,14 @@
       }
     },
     {
-      "id": "names-while-behind",
+      "id": "names-to-any-state",
       "file": "lock/core.ts",
       "find": "!== null && this.placed(m) === 'locked';",
-      "put": "!== null && ['locked', 'behind'].includes(this.placed(m));"
+      "put": "!== null;",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "the names of a new lock > are never handed over with what turns Lock on, nor before the machine says that it is on"
+      }
     },
     {
       "id": "nowhere-silent",

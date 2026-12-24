@@ -53,7 +53,7 @@ export const stirred = (): void => void moved++;
 
 /** Until nothing runs any more. */
 export async function quiet(): Promise<void> {
-  for (let calm = 0; calm < 3; ) {
+  for (let calm = 0; calm < 3;) {
     const before = moved;
     await new Promise((r) => setImmediate(r));
     calm = running === 0 && moved === before ? calm + 1 : 0;

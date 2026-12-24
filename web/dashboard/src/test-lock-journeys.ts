@@ -124,7 +124,10 @@ export async function journey(seed: number): Promise<string[]> {
   const list = (): MachineSummary[] =>
     ids
       .filter(() => roll() < 0.9)
-      .map((machine_id) => ({ machine_id, online: roll() < 0.85, status: 'active' }) as unknown as MachineSummary);
+      .map(
+        (machine_id) =>
+          ({ machine_id, online: roll() < 0.85, status: 'active' }) as unknown as MachineSummary,
+      );
 
   const act = async (tab: Tab, what: string, run: (page: LockKeeper) => unknown) => {
     tab.b.here();
@@ -219,7 +222,9 @@ export async function journey(seed: number): Promise<string[]> {
       3,
       (t) => {
         const id = pick(ids);
-        return act(t, 'trust', async (page) => page.trust(id, await humanFingerprint(machine(id).machineKey)));
+        return act(t, 'trust', async (page) =>
+          page.trust(id, await humanFingerprint(machine(id).machineKey)),
+        );
       },
     ],
     [3, (t) => act(t, 'forget', (page) => page.forget(pick(ids)))],
