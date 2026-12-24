@@ -4391,7 +4391,8 @@ function terminal(frame, trip, early) {
     }
     function startAgent(agent, what, text, again) {
         import('./agent-start.js').then((m) => {
-            if (startOver) return;
+            if (startOver || agentStart?.begun === true) return;
+            agentStart?.drop();
             promptLine ??= new m.PromptLine();
             startShow ??= m.startStrip({
                 start: () => {

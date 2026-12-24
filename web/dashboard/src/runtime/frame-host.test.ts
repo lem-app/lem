@@ -328,8 +328,40 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     it('is held, and told once it is', () => {
       const { host, starts } = begun();
       host.nameAgent('opencode');
-      host.nameAgent('claude-code');
+      host.nameAgent('opencode');
       expect(starts).toEqual([{ ...START, do: 'start', agent: 'opencode', text: 'hello' }]);
+    });
+
+    const CORRECTED = { ...START, do: 'start', agent: 'opencode', again: true, text: 'hello' };
+
+    it('named otherwise later, it is told so as one that types nothing', () => {
+      const { host, starts, begin } = begun();
+      host.nameAgent('claude-code');
+      starts.length = 0;
+      host.nameAgent('opencode');
+      expect(starts).toEqual([CORRECTED]);
+      host.reload();
+      begin();
+      expect(starts).toEqual([CORRECTED, CORRECTED]);
+    });
+
+    it('nor does a frame loaded again, named otherwise later', () => {
+      const { host, starts, begin } = begun();
+      host.reload();
+      begin();
+      host.nameAgent('claude-code');
+      starts.length = 0;
+      host.nameAgent('opencode');
+      expect(starts).toEqual([CORRECTED]);
+    });
+
+    it.each(['typed', 'done'])('once it has said %s, another name changes nothing', (is) => {
+      const { host, starts, said } = begun();
+      host.nameAgent('claude-code');
+      starts.length = 0;
+      said(is);
+      host.nameAgent('opencode');
+      expect(starts).toEqual([]);
     });
 
     it.each([[[]], [['typed']]])('a frame loaded again meanwhile types nothing, with %j said', (words) => {
