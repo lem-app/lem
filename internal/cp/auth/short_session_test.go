@@ -14,6 +14,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/config"
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/cp/store"
+	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -483,6 +484,51 @@ func TestPageIsToldThatAnUntrustedBrowserNeedsAStepUp(t *testing.T) {
 	told("after a step-up", true)
 	post(t, b, "/v1/session/trust")
 	told("after Trust", true)
+}
+
+// The line was left on the screen, or copied from it, when the answer was given.
+func TestInstallLineOpenedBeforeUntrust(t *testing.T) {
+	h := cptest.New(t, cptest.WithShortSignIns)
+	b := h.NewBrowser()
+	b.Login("idp", cptest.Alice.Subject)
+	tenant := b.Principal().Tenant.ID
+	h.Clock.Advance(time.Second)
+	b.StepUp(cptest.Alice.Subject)
+	rid, secret, resp := b.OpenLine()
+	if resp.Status != http.StatusNoContent {
+		t.Fatalf("open: %d %s", resp.Status, resp.Body)
+	}
+	h.NewEngine("192.0.2.77").StartLine(rid, secret)
+	post(t, b, "/v1/session/untrust")
+	line := protocol.EncodeBase64URL(rid[:])
+	if r := b.Claim(line, tenant); r.Status != http.StatusUnauthorized || r.Error() != "reauth_required" {
+		t.Fatalf("claim after Untrust: %d %s", r.Status, r.Body)
+	}
+	h.Clock.Advance(time.Second)
+	b.StepUp(cptest.Alice.Subject)
+	if r := b.Claim(line, tenant); r.Status != http.StatusOK {
+		t.Fatalf("claim after a step-up: %d %s", r.Status, r.Body)
+	}
+}
+
+// The line is opened at the end of the window, and the machine takes minutes to install.
+func TestInstallLineOutlastsTheStepUp(t *testing.T) {
+	h := cptest.New(t, cptest.WithShortSignIns)
+	b := h.NewBrowser()
+	b.Login("idp", cptest.Alice.Subject)
+	tenant := b.Principal().Tenant.ID
+	h.Clock.Advance(time.Second)
+	b.StepUp(cptest.Alice.Subject)
+	h.Clock.Advance(auth.StepUpMaxAge)
+	rid, secret, resp := b.OpenLine()
+	if resp.Status != http.StatusNoContent {
+		t.Fatalf("open: %d %s", resp.Status, resp.Body)
+	}
+	h.Clock.Advance(5 * time.Minute)
+	h.NewEngine("192.0.2.78").StartLine(rid, secret)
+	if r := b.Claim(protocol.EncodeBase64URL(rid[:]), tenant); r.Status != http.StatusOK {
+		t.Fatalf("claim: %d %s", r.Status, r.Body)
+	}
 }
 
 // The provider's page was left open when the answer was given in another tab.

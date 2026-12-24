@@ -183,7 +183,8 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 		Config: cfg, DB: db, HTTPClient: o.HTTPClient, ProviderTimeout: o.ProviderTimeout, Now: now, OnSessionRevoked: listener,
 		LatestEngineVersion: EngineRelease(cfg, o.Version), AgentView: ents.AgentView, Fonts: srv.Fonts(),
 	})
-	links := link.New(now, cfg.TrustProxyHeaders, func(p auth.Principal) bool { return a.StepUpFresh(p.Session) })
+	links := link.New(now, cfg.TrustProxyHeaders, func(p auth.Principal) bool { return a.StepUpFresh(p.Session) },
+		func(p auth.Principal) bool { return auth.VouchedFor(p.Session) })
 	c := &Core{
 		Config: cfg, DB: db, Auth: a, Authz: az, Signer: signer,
 		Enroll:       enroll.New(cfg, db, az, a, signer, links, now, o.Enroll),
