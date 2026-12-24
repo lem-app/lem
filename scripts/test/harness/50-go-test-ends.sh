@@ -70,11 +70,11 @@ ge_init() { # SCRIPT: every test container it starts, race passes, whole run and
     fake_reset
     echo "$REPO" >"$FAKE/volume_checkout"
     if [ "$r" = select ]; then bash "$1" -run TestFoo; else LEM_GO_TEST_RACE="$r" bash "$1"; fi >/tmp/ge.out 2>&1
-    grep '^run .*--name lem-go-test-' "$FAKE/calls" | grep -q -- ' --init ' || return 1
+    grep '^run .*--name lem-go-test-' "$FAKE/calls" | grep -- ' --init ' >/dev/null || return 1
   done
   fake_reset
   bash "$1" ./internal/control/web/test/ >/tmp/ge.out 2>&1
-  grep '^run .* node --test ' "$FAKE/calls" | grep -q -- ' --init '
+  grep '^run .* node --test ' "$FAKE/calls" | grep -- ' --init ' >/dev/null
 }
 check "go-test: every test container runs under an init, which a kill reaches" ge_init scripts/go-test.sh
 for n in 1 2 3 4; do

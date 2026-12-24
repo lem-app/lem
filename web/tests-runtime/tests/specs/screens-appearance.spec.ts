@@ -33,7 +33,7 @@ test('a live terminal in each theme, and Settings', async ({ page }) => {
     await setTheme(page, 'Tokyo Night');
     await page.waitForTimeout(600);
     await page.screenshot({ path: `${OUT}/appearance-${w}-tokyo.png` });
-    await page.goto(`${page.url().split('/').slice(0, 3).join('/')}/settings`);
+    await page.goto(`${page.url().split('/').slice(0, 3).join('/')}/settings/appearance`);
     await expect(page.getByRole('heading', { name: 'Terminal' })).toBeVisible();
     await page.getByRole('heading', { name: 'Terminal' }).scrollIntoViewIfNeeded();
     await page.waitForTimeout(300);

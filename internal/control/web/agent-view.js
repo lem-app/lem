@@ -14,6 +14,7 @@ import { asTaken, createBox, drawPicture, isSent, shownMessage } from './agent-b
 import { CHANGES, CUT, HIDDEN, arrange, button, changeCounts, countsInto, diffRows, fileOf, isObject, make, member, pathOf, shortPath, shownText } from './agent-diff.js';
 import { createDecide } from './agent-decide.js';
 import { meantPath } from './agent-file.js';
+import { agentNames } from './agent-names.js';
 import { AgentPanel, panelKey } from './agent-panel.js';
 import { AgentStream, ID, TurnMark, working } from './agent-stream.js';
 import { MD, markdown } from './markdown.js';
@@ -21,11 +22,11 @@ import { fullPath } from './paths.js';
 
 // first, more: units drawn at once; few, as a phone draws them between two frames of a scroll.
 // near, far: heights of the view, drawn ahead of what is in sight and taken away again past it.
-// line: characters. room: heights of the view, held above while there is more to draw. still: how
-// long after a scroll nothing moves the view.
+// line: characters. room: heights of the view, held above while there is more to draw. still:
+// how long after a scroll nothing moves the view; and frames, as a page held up is told late of the next.
 // lines: of a diff or an output, before "Show all". under: what the ask bar and a phone's key
 // bar take at the end of the grid, and some. copied: how long Copy says that it did.
-export const VIEW = Object.freeze({ more: 20, words: 20000, near: 2, far: 5, line: 80, room: 40, still: 300, lines: 40, label: 200, both: 720, askWait: 300, under: 120, endWait: 1000, copied: 1500 });
+export const VIEW = Object.freeze({ more: 20, words: 20000, near: 2, far: 5, line: 80, room: 40, still: 300, frames: 18, lines: 40, label: 200, both: 720, askWait: 300, under: 120, endWait: 1000, copied: 1500 });
 export const LAYOUTS = Object.freeze(['agent', 'terminal', 'both']);
 const LAYOUT_KEY = 'lem.term.agent.v1';
 const KEPT_KEY = 'lem.term.agent.kept.v1';
@@ -158,7 +159,6 @@ export function layoutNow({ present, choice, width, asking }) {
     return base === 'agent' && asking ? 'asking' : base;
 }
 
-const AGENT_NAMES = new Map([['claude-code', 'Claude Code']]);
 const STATUS_WORDS = { idle: 'Ready', busy: 'Working', waiting: 'Needs you' };
 
 // What a tab keeps of one conversation; nothing, of an entry that cannot be read.
@@ -312,7 +312,7 @@ export class AgentView {
         this.pad = 0;
         // Room for what is not drawn above: see above().
         this.room = 0;
-        this.stillTimer = 0;
+        this.stillFrame = 0;
         this.touched = false;
         this.seen = 0;
         this.drawn = false;
@@ -438,10 +438,10 @@ export class AgentView {
         foot.append(this.down);
         this.ask = make('div', 'lem-agent-ask');
         this.ask.hidden = true;
-        const askText = make('span', '', 'Claude is asking something in the terminal');
-        askText.setAttribute('role', 'status');
+        this.askText = make('span');
+        this.askText.setAttribute('role', 'status');
         this.askOpen = button('', 'Open terminal', () => this.peekTerminal());
-        this.ask.append(askText, this.askOpen);
+        this.ask.append(this.askText, this.askOpen);
         this.boxEl = make('div', 'lem-agent-box');
         // What the agent asks lies on the box, where the eyes and the thumb are.
         this.decide = createDecide({
@@ -476,6 +476,8 @@ export class AgentView {
         this.drops();
 
         this.scroller.addEventListener('scroll', () => this.scrolled(), { passive: true });
+        // The scroll it makes is told later, how much later is the browser's.
+        for (const type of ['wheel', 'keydown']) this.scroller.addEventListener(type, () => { if (this.stillFrame !== 0) this.whenStill(); }, { passive: true });
         const touch = (e) => {
             this.touched = e.touches.length > 0;
             this.whenStill();
@@ -1142,7 +1144,12 @@ export class AgentView {
 
     say() {
         const { session, state } = this.model;
-        this.name.textContent = session === null && !this.ended ? '' : AGENT_NAMES.get(session?.agent) ?? (this.ended ? this.name.textContent : 'Agent');
+        if (session !== null) {
+            const { full, short } = agentNames(session.agent);
+            this.name.textContent = full;
+            const asking = `${short} is asking`;
+            if (this.askText.textContent !== asking) this.askText.textContent = asking;
+        } else if (!this.ended) this.name.textContent = '';
         this.status.textContent = this.ended ? 'Ended' : !this.stream.live ? 'Reconnecting' : state === null ? '' : STATUS_WORDS[state.status];
         this.status.dataset.status = this.ended || !this.stream.live ? '' : state?.status ?? '';
         this.tell();
@@ -1221,11 +1228,20 @@ export class AgentView {
     // Only while nothing moves the view, a finger that rests on it included: room that is added
     // carries off a scroll as rows do.
     whenStill() {
-        clearTimeout(this.stillTimer);
+        cancelAnimationFrame(this.stillFrame);
+        this.stillFrame = 0;
         if (this.touched) return;
-        this.stillTimer = setTimeout(() => {
+        const until = performance.now() + VIEW.still;
+        let left = VIEW.frames;
+        const next = () => {
+            if (left-- > 0 || performance.now() < until) {
+                this.stillFrame = requestAnimationFrame(next);
+                return;
+            }
+            this.stillFrame = 0;
             if (this.drawn && this.visible && this.b > this.a) this.refillRoom();
-        }, VIEW.still);
+        };
+        next();
     }
 
     padTo(px) {

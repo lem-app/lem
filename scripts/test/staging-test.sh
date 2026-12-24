@@ -857,15 +857,13 @@ check "never backwards: commit 2 is not deployed over commit 3 (git's history)" 
   bash -c '[ "$1" = 0 ] && [ "$(sed -n "s/^LEM_CONTROL_IMAGE=//p" "$2")" = "$3" ] && grep -q "not a later commit" "$4"' _ "$?" "$T/etc/lem.env" "$IMG@${D[3]}" "$T/out"
 
 staging_ready
-flock -n "$T/state/lock" sleep 20 &
-holder=$!
-for _ in $(seq 50); do flock -n "$T/state/lock" true 2>/dev/null || break; sleep 0.1; done
-pull
+exec {held}>"$T/state/lock"
+check "lock: the first run's is taken" flock -n "$held"
+timeout 20 "$T/opt/lem/deploy/bin/lem-staging-pull" >"$T/out" 2>&1
 check "lock: a second run waits for nothing, exits 0" test "$?" = 0
 check "lock: ... and asks nothing" asked_nothing
 check "lock: ... and changes nothing" unchanged
-kill "$holder" 2>/dev/null
-wait "$holder" 2>/dev/null
+exec {held}>&-
 
 # A full disk while writing the switch's record stops everything before anything changes.
 staging_ready

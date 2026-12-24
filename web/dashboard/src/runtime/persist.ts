@@ -3,6 +3,7 @@
 
 // Removed at sign-out; a sign-in removes every other user's.
 
+import type { AgentId } from '@/api/types';
 import { forgetIntents, hintKey } from '@/lib/own-tab';
 import { notifyKey } from './notify';
 import { copyKey } from './program-copy';
@@ -28,7 +29,7 @@ export function writeRail(storage: Storage | null, userId: string, shown: boolea
   }
 }
 
-export type Fold = 'removed' | 'stopped';
+export type Fold = 'removed' | 'stopped' | 'share-history';
 
 export const OPEN_KEY = 'lem.workspace.open.v1.';
 
@@ -107,6 +108,26 @@ export function writeCurrent(storage: Storage | null, userId: string, id: string
   }
 }
 
+export const AGENT_KEY = 'lem.workspace.agent.v1.';
+
+export const agentKey = (userId: string): string => AGENT_KEY + userId;
+
+export function readAgent(storage: Storage | null, userId: string): string | null {
+  try {
+    return storage?.getItem(agentKey(userId)) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeAgent(storage: Storage | null, userId: string, agent: AgentId): void {
+  try {
+    storage?.setItem(agentKey(userId), agent);
+  } catch {
+    // Not kept; the next session starts as if none had been.
+  }
+}
+
 export const VIEW_KEY = 'lem.workspace.view.v1.';
 
 export const viewKey = (userId: string): string => VIEW_KEY + userId;
@@ -145,6 +166,7 @@ export function forgetWorkspaces(storage: Storage, keep?: string): void {
           k === currentKey(keep) ||
           k === notifyKey(keep) ||
           k === viewKey(keep) ||
+          k === agentKey(keep) ||
           k === signinsKey(keep) ||
           k?.startsWith(copyKey(keep, '')) === true ||
           k?.startsWith(openKey(keep, '')) === true ||

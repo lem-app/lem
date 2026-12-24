@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { CheckIcon, CopyIcon } from '@phosphor-icons/react';
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode, type Ref } from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
@@ -45,11 +45,14 @@ export function Dot({ tone, pulse = false, className }: { tone: Tone; pulse?: bo
 
 export function PageHeader({
   title,
+  titleRef,
   description,
   actions,
   eyebrow,
 }: {
   title: ReactNode;
+  // For a page that moves the focus to its title.
+  titleRef?: Ref<HTMLHeadingElement>;
   description?: ReactNode;
   actions?: ReactNode;
   eyebrow?: ReactNode;
@@ -58,7 +61,13 @@ export function PageHeader({
     <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
       <div className="flex min-w-0 flex-col gap-1">
         {eyebrow}
-        <h1 className="truncate text-2xl font-semibold tracking-tight">{title}</h1>
+        <h1
+          ref={titleRef}
+          tabIndex={titleRef === undefined ? undefined : -1}
+          className="truncate text-2xl font-semibold tracking-tight focus:outline-none"
+        >
+          {title}
+        </h1>
         {description !== undefined && <div className="text-sm text-muted-foreground">{description}</div>}
       </div>
       {actions !== undefined && <div className="flex flex-wrap items-center gap-2">{actions}</div>}

@@ -102,7 +102,7 @@ printf 'FROM %s\nRUN sleep 60\n' "$base" |
   docker buildx build --builder "$LEM_BUILDER" --no-cache --progress=quiet -t "lem-cleantest$suffix" - >/dev/null 2>&1 &
 build=$!
 for _ in $(seq 1 60); do
-  docker buildx history ls --builder "$LEM_BUILDER" 2>/dev/null | grep -qw Running && break
+  docker buildx history ls --builder "$LEM_BUILDER" 2>/dev/null | grep -w Running >/dev/null && break
   sleep 1
 done
 out="$(clean --yes)"
@@ -115,8 +115,8 @@ build=
 # 5. A tag that is not Lem's on a Lem image is kept, and the image with it.
 docker tag "$image" "notlem/cleantest$suffix:x"
 out="$(clean --dry-run)"
-if grep -A100 'and keeps' <<<"$out" | grep -q "notlem/cleantest$suffix:x" &&
-  ! sed -n '/image tags/,/untagged/p' <<<"$out" | grep -q "notlem/cleantest$suffix"; then
+if grep -A100 'and keeps' <<<"$out" | grep "notlem/cleantest$suffix:x" >/dev/null &&
+  ! sed -n '/image tags/,/untagged/p' <<<"$out" | grep "notlem/cleantest$suffix" >/dev/null; then
   pass "a non-Lem tag on a Lem image is kept"
 else
   fail "a non-Lem tag on a Lem image is kept"
@@ -125,7 +125,7 @@ docker image rm "notlem/cleantest$suffix:x" >/dev/null 2>&1
 
 # 6. A LEM_BUILDER these scripts did not create is kept.
 out="$(LEM_BUILDER=default clean --dry-run)"
-if grep -q 'not created by these scripts' <<<"$out" && ! sed -n '/^builder (with/,/^[a-z]/p' <<<"$out" | grep -q '^  default'; then
+if grep -q 'not created by these scripts' <<<"$out" && ! sed -n '/^builder (with/,/^[a-z]/p' <<<"$out" | grep '^  default' >/dev/null; then
   pass "a builder not created here is kept"
 else
   fail "a builder not created here is kept"

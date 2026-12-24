@@ -76,14 +76,15 @@ is_allowlisted() {
 }
 
 has_header() {
-  head -n "$HEADER_SCAN_LINES" -- "$1" 2>/dev/null | grep -qF -- "$SPDX_TAG"
+  head -n "$HEADER_SCAN_LINES" -- "$1" 2>/dev/null | grep -F -- "$SPDX_TAG" >/dev/null
 }
 
 # Prints "short", "missing", or "long" (the licence's prose follows the
 # header: the full text lives in LICENSE, so a copy per file only drifts).
 header_form() {
   head -n "$((HEADER_SCAN_LINES + 20))" -- "$1" 2>/dev/null | awk -v tag="$SPDX_TAG" -v scan="$HEADER_SCAN_LINES" '
-    function done(form) { print form; found = 1; exit }
+    function done(form) { print form; found = 1 }
+    found { next }
     !spdx && NR <= scan && index($0, tag) {
       prefix = substr($0, 1, index($0, tag) - 1)
       if (substr($0, length(prefix) + 1) != tag) done("missing")

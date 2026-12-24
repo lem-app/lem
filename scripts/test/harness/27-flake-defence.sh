@@ -137,7 +137,7 @@ verdict_whole() { # gate.yml
   [ "$jobs" = "$(cut -d: -f1 <<<"$loop" | sort)" ] || { echo "gate.yml: jobs and the verdict's loop differ" >&2; return 1; }
   while IFS=: read -r j k; do
     grep -qx "$k" <<<"$outs" || { echo "gate.yml: the plan has no output $k" >&2; return 1; }
-    sed -n "/^  $j:\$/,/^  [a-z]/p" "$y" | grep -qxF "    if: needs.plan.outputs.$k == 'true'" || { echo "gate.yml: $j does not run on $k" >&2; return 1; }
+    sed -n "/^  $j:\$/,/^  [a-z]/p" "$y" | grep -xF "    if: needs.plan.outputs.$k == 'true'" >/dev/null || { echo "gate.yml: $j does not run on $k" >&2; return 1; }
   done <<<"$loop"
 }
 check "gate.yml: every job is in the verdict's needs and loop, on its own plan key" verdict_whole .github/workflows/gate.yml
@@ -150,7 +150,7 @@ check "gate.yml guard: burn-in on another key fails" vplant key "s/^    if: need
 check "gate.yml guard: the plan's burn_in output dropped fails" vplant out '/^      burn_in: /d'
 
 FW=.github/workflows/flake-watch.yml BW=.github/workflows/burn-in.yml
-pinned() { ! grep -E '^\s*(- )?uses: ' "$1" | grep -vE 'uses: (\./\.github/workflows/[a-z-]+\.yml|[a-z-]+/[a-z-]+@[0-9a-f]{40} # v[0-9.]+)$' | grep -q .; }
+pinned() { ! grep -E '^\s*(- )?uses: ' "$1" | grep -vE 'uses: (\./\.github/workflows/[a-z-]+\.yml|[a-z-]+/[a-z-]+@[0-9a-f]{40} # v[0-9.]+)$' | grep . >/dev/null; }
 for f in "$FW" "$BW"; do
   check "$f: every action pinned by its full sha" pinned "$f"
   check "$f: contents: read, and no other permission" \
@@ -159,6 +159,21 @@ for f in "$FW" "$BW"; do
 done
 check "flake-watch.yml: the schedule and a manual run, nothing else" \
   bash -c '[ "$(sed -n "/^on:\$/,/^[a-z]/p" "$1" | grep -E "^  [a-z_]+:" | tr -d " " | paste -sd" ")" = "schedule: workflow_dispatch:" ]' _ "$FW"
+fw_counts() { # workflow file
+  local job engines rounds shards split of want
+  job="$(sed -n '/^  run:$/,/^  go:$/p' "$1")"
+  fw_n() { sed -n "s/^        $1: \[\(.*\)\]\$/\1/p" <<<"$job" | tr , '\n' | wc -l; }
+  engines="$(fw_n engine)" rounds="$(fw_n round)" shards="$(fw_n shard)"
+  split="$(sed -n 's/^ *RT_SPLIT: "\([0-9]*\)"$/\1/p' <<<"$job")"
+  of="$(sed -n 's#.*matrix\.shard }}/\([0-9]*\).*#\1#p' <<<"$job" | sort -u)"
+  want="$(sed -n 's/^ *want=\([0-9]*\)$/\1/p' "$1")"
+  [ "$of" = "$shards" ] && [ "$want" = "$((engines * rounds * shards * split))" ]
+}
+check "flake-watch.yml: each run takes its shard of all of them, and the report waits for a report from every runner" fw_counts "$FW"
+sed 's/shard: \[1, 2, 3\]/shard: [1, 2]/' "$FW" >/work/fw-shards.yml
+check "flake-watch.yml guard: a shard in no run is caught" not fw_counts /work/fw-shards.yml
+sed 's/want=90/want=60/' "$FW" >/work/fw-want.yml
+check "flake-watch.yml guard: a count of reports that is not the matrix's is caught" not fw_counts /work/fw-want.yml
 check "burn-in.yml: called by the gate, nothing else" \
   bash -c '[ "$(sed -n "/^on:\$/,/^[a-z]/p" "$1" | grep -E "^  [a-z_]+:" | tr -d " ")" = "workflow_call:" ]' _ "$BW"
 check "burn-in.yml: the matrix is the plan's, and nothing to repeat runs no job" \

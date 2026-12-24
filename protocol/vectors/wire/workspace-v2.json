@@ -8,7 +8,13 @@
       "json": "{\"v\":2,\"workspaces\":[{\"id\":\"ws_main_01\"},{\"id\":\"ws_side_02\",\"name\":\"build\"}],\"panes\":[{\"id\":\"pn_term_01\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"pn_app_01a\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"app\",\"ref\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},{\"id\":\"pn_app_01b\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"app\",\"ref\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},{\"id\":\"pn_shterm1\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MD\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VY\",\"share_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\"},{\"id\":\"pn_shapp01\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MD\",\"kind\":\"app\",\"ref\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VZ\",\"share_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\"}],\"cells\":[{\"workspace\":0,\"weight\":10000,\"split\":\"row\"},{\"workspace\":0,\"parent\":0,\"weight\":6000,\"pane\":\"pn_term_01\"},{\"workspace\":0,\"parent\":0,\"weight\":4000,\"split\":\"column\"},{\"workspace\":0,\"parent\":2,\"weight\":5000,\"pane\":\"pn_app_01a\"},{\"workspace\":0,\"parent\":2,\"weight\":5000},{\"workspace\":1,\"weight\":10000,\"split\":\"column\"},{\"workspace\":1,\"parent\":0,\"weight\":3000,\"pane\":\"pn_app_01b\"},{\"workspace\":1,\"parent\":0,\"weight\":7000,\"split\":\"row\"},{\"workspace\":1,\"parent\":2,\"weight\":2500,\"pane\":\"pn_shterm1\"},{\"workspace\":1,\"parent\":2,\"weight\":7500,\"pane\":\"pn_shapp01\"}]}"
     },
     {
-      "id": "new-user",
+      "id": "no-workspaces",
+      "rule": 0,
+      "note": "the last workspace closed: nothing left",
+      "json": "{\"v\":2,\"workspaces\":[],\"panes\":[],\"cells\":[]}"
+    },
+    {
+      "id": "one-empty",
       "rule": 0,
       "note": "one workspace holding the empty pane, no panes",
       "json": "{\"v\":2,\"workspaces\":[{\"id\":\"ws_main_01\"}],\"panes\":[],\"cells\":[{\"workspace\":0,\"weight\":10000}]}"
@@ -95,6 +101,12 @@
       "rule": 2,
       "note": "a cell of workspace 2 before workspace 1's, then workspace 2's own",
       "json": "{\"v\":2,\"workspaces\":[{\"id\":\"ws_main_01\"},{\"id\":\"ws_side_02\",\"name\":\"build\"},{\"id\":\"ws_more_03\"}],\"panes\":[{\"id\":\"pn_term_01\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},{\"id\":\"pn_app_01a\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"app\",\"ref\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},{\"id\":\"pn_app_01b\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"app\",\"ref\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},{\"id\":\"pn_shterm1\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MD\",\"kind\":\"terminal\",\"ref\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VY\",\"share_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\"},{\"id\":\"pn_shapp01\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MD\",\"kind\":\"app\",\"ref\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VZ\",\"share_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\"},{\"id\":\"pn_more_03\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"kind\":\"app\",\"ref\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"}],\"cells\":[{\"workspace\":0,\"weight\":10000,\"split\":\"row\"},{\"workspace\":0,\"parent\":0,\"weight\":6000,\"pane\":\"pn_term_01\"},{\"workspace\":0,\"parent\":0,\"weight\":4000,\"split\":\"column\"},{\"workspace\":0,\"parent\":2,\"weight\":5000,\"pane\":\"pn_app_01a\"},{\"workspace\":0,\"parent\":2,\"weight\":5000},{\"workspace\":2,\"weight\":10000},{\"workspace\":1,\"weight\":10000,\"split\":\"column\"},{\"workspace\":1,\"parent\":0,\"weight\":3000,\"pane\":\"pn_app_01b\"},{\"workspace\":1,\"parent\":0,\"weight\":7000,\"split\":\"row\"},{\"workspace\":1,\"parent\":2,\"weight\":2500,\"pane\":\"pn_shterm1\"},{\"workspace\":1,\"parent\":2,\"weight\":7500,\"pane\":\"pn_shapp01\"},{\"workspace\":2,\"weight\":10000,\"pane\":\"pn_more_03\"}]}"
+    },
+    {
+      "id": "cells-of-no-workspace",
+      "rule": 2,
+      "note": "no workspaces, one tree",
+      "json": "{\"v\":2,\"workspaces\":[],\"panes\":[],\"cells\":[{\"workspace\":0,\"weight\":10000}]}"
     },
     {
       "id": "cells-on-workspace-count",

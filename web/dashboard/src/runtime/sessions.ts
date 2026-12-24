@@ -6,7 +6,7 @@
 // kept in memory only, and never part of a request, an address, a stored layout or a log.
 
 import { createContext, useContext, useSyncExternalStore } from 'react';
-import type { InventoryItem, MachineSummary, SessionRow, TerminalItem } from '@/api/types';
+import type { AgentId, InventoryItem, MachineSummary, SessionRow, TerminalItem } from '@/api/types';
 import { newerEngineNeeded } from '@/lib/engine-features';
 import type { InventorySnapshot, InventoryStore } from '@/lib/inventory';
 import { openInWorkspace } from '@/lib/open-resource';
@@ -35,10 +35,15 @@ export interface AgentSession {
 }
 
 export type MachineSessions =
-  // What it has now. An empty list is the only thing that says it has none.
-  | { readonly state: 'listed'; readonly sessions: readonly AgentSession[]; readonly more: boolean }
-  // On its way, or being asked again after a lost connection. One that could not be reached keeps
-  // saying so while it is tried again.
+  // What it has, or while it is asked again what it last said. An empty list is the only thing that
+  // says it has none. why: it is not being asked now, as under unavailable.
+  | {
+      readonly state: 'listed';
+      readonly sessions: readonly AgentSession[];
+      readonly more: boolean;
+      readonly why?: 'failed' | 'limit';
+    }
+  // On its way. One that could not be reached keeps saying so while it is tried again.
   | { readonly state: 'asking' }
   | { readonly state: 'offline' }
   // Its engine is older than the list; needs is the first version with it.
@@ -54,7 +59,12 @@ export interface SessionsSnapshot {
   readonly sessions: readonly AgentSession[];
   readonly needYou: number;
   // Each machine of the user's own, in the inventory's order.
-  readonly machines: readonly { readonly machine: MachineSummary; readonly is: MachineSessions }[];
+  readonly machines: readonly {
+    readonly machine: MachineSummary;
+    readonly is: MachineSessions;
+    // Those set up there as it last said, also while there is no list; without it, it has not yet.
+    readonly agents?: readonly AgentId[] | undefined;
+  }[];
   // No machine is still being asked.
   readonly settled: boolean;
 }
@@ -104,16 +114,43 @@ function hostOf(
   )?.host;
 }
 
-// Opens the terminal just made for a new session and has its frame start Claude Code there.
+// The agents of a machine once it has said which, null when it does not in time.
+export function agentsSaid(source: SessionsSource, machineId: string): Promise<readonly AgentId[] | null> {
+  return new Promise((resolve) => {
+    const done = (agents: readonly AgentId[] | null) => {
+      off();
+      clearTimeout(timer);
+      resolve(agents);
+    };
+    const look = () => {
+      const m = source.getSnapshot().machines.find((x) => x.machine.machine_id === machineId);
+      if (m?.agents !== undefined) done(m.agents);
+    };
+    const off = source.subscribe(look);
+    const timer = setTimeout(() => done(null), AGENT_WAIT_MS);
+    look();
+  });
+}
+
+// Opens the terminal just made for a new session and has its frame start the agent there. Where the
+// machine is yet to say which it has, the frame knows of the session meanwhile, so that whatever is
+// typed there, or a frame loaded again, still keeps the agent's line from being typed.
 export async function startSession(
   workspace: Pick<Workspaces, 'open' | 'snapshot'>,
   machine: MachineSummary,
   terminal: InventoryItem,
+  agent: AgentId | (() => Promise<AgentId>),
   how: 'start' | 'resume',
   text: string,
 ): Promise<void> {
   await openInWorkspace(workspace, machine, terminal);
-  hostOf(workspace, machine, terminal)?.startAgent(how, text);
+  const host = hostOf(workspace, machine, terminal);
+  if (typeof agent === 'string') {
+    host?.startAgent(agent, how, text);
+    return;
+  }
+  host?.startAgent(null, how, text);
+  host?.nameAgent(await agent());
 }
 
 // Once, on the first word of an agent: from then on the layout is the user's to choose.
@@ -165,12 +202,19 @@ interface Asked {
 
 const EMPTY = sessionsSnapshot([]);
 
+// What an engine that names no agents is taken to have.
+const UNNAMED: readonly AgentId[] = ['claude-code'];
+
+// It may not be the machine that said it, or this browser may not read it now.
+const FORGETS: ReadonlySet<ChannelState> = new Set<ChannelState>(['stopped', 'locked']);
+
 // Asks each machine for as long as the store is open, which is as long as the dashboard is: what
 // needs the user is worth knowing on every page of it.
 export class SessionsStore implements SessionsSource {
   private snap = EMPTY;
   private readonly listeners = new Set<() => void>();
   private readonly asked = new Map<string, Asked>();
+  private readonly agents = new Map<string, readonly AgentId[]>();
   // Each with the timer that ends it.
   private readonly refused = new Map<
     string,
@@ -200,6 +244,11 @@ export class SessionsStore implements SessionsSource {
     for (const r of this.refused.values()) clearTimeout(r.timer);
     for (const id of [...this.asked.keys()]) this.drop(id);
     this.snap = EMPTY;
+    for (const fn of [...this.listeners]) fn();
+  }
+
+  private online(id: string): boolean {
+    return this.inventory.getSnapshot().active.some((m) => m.machine_id === id && m.online);
   }
 
   private drop(machineId: string): void {
@@ -226,7 +275,8 @@ export class SessionsStore implements SessionsSource {
     a.stop = this.channels.ask(id, 'sessions', {
       is: (state) => {
         a.channel = state;
-        if (state !== 'open') a.rows = null;
+        if (FORGETS.has(state) || (state !== 'open' && !this.online(id))) a.rows = null;
+        if (FORGETS.has(state)) this.agents.delete(id);
         if (mine()) this.publish();
       },
       said: (v) => {
@@ -234,6 +284,7 @@ export class SessionsStore implements SessionsSource {
         if (v.s === 'list') {
           a.rows = v.sessions;
           a.more = v.more;
+          this.agents.set(id, v.agents ?? UNNAMED);
           this.publish();
           return;
         }
@@ -251,6 +302,7 @@ export class SessionsStore implements SessionsSource {
       this.update();
     }, REFUSED_MS);
     this.refused.set(id, { version: m?.engine_version, timer });
+    this.agents.set(id, UNNAMED);
     this.drop(id);
     this.publish();
   }
@@ -273,22 +325,35 @@ export class SessionsStore implements SessionsSource {
   private publish(): void {
     if (this.closed) return;
     const inv = this.inventory.getSnapshot();
-    this.snap = sessionsSnapshot(inv.active.map((machine) => ({ machine, is: this.stateOf(machine, inv) })));
+    this.snap = sessionsSnapshot(
+      inv.active.map((machine) => ({
+        machine,
+        is: this.stateOf(machine, inv),
+        agents: this.agents.get(machine.machine_id),
+      })),
+    );
     for (const fn of [...this.listeners]) fn();
   }
 
   private stateOf(m: MachineSummary, inv: InventorySnapshot): MachineSessions {
     const a = this.asked.get(m.machine_id);
-    if (a !== undefined && a.channel === 'open' && a.rows !== null)
-      return { state: 'listed', sessions: rowsOf(m, a.rows, inv), more: a.more };
+    if (a !== undefined && a.rows !== null)
+      return {
+        state: 'listed',
+        sessions: rowsOf(m, a.rows, inv),
+        more: a.more,
+        ...(a.channel === 'failed' || a.channel === 'limit' ? { why: a.channel } : {}),
+      };
     if (!m.online) return { state: 'offline' };
     const needs = newerEngineNeeded('sessions', m.engine_version);
     if (needs !== null) return { state: 'old', needs };
     if (this.refused.has(m.machine_id)) return { state: 'unavailable', why: 'refused' };
-    if (a !== undefined)
+    if (a !== undefined) {
+      if (a.channel === 'stopped') return { state: 'unavailable', why: 'failed' };
       return a.channel === 'failed' || a.channel === 'locked' || a.channel === 'limit'
         ? { state: 'unavailable', why: a.channel }
         : { state: 'asking' };
+    }
     const read = inv.resources[m.machine_id];
     if (read === undefined || read.state === 'loading') return { state: 'asking' };
     if (read.state === 'error') return { state: 'unavailable', why: 'failed' };

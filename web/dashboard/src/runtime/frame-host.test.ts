@@ -258,7 +258,7 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     const said = (f: ReturnType<typeof frame>, is: unknown) =>
       f.deliver({ v: 1, t: 'agent_started', is }, { source: f.host.el.contentWindow });
     const f = frame('terminal', true);
-    f.host.startAgent('start', 'hello');
+    f.host.startAgent('claude-code', 'start', 'hello');
     expect(starts(f)).toEqual([{ v: 1, t: 'agent_start', do: 'start', text: 'hello' }]);
     // Gone before its offer, it reached no machine and typed nothing.
     f.host.reload();
@@ -282,20 +282,76 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     expect(starts(f)).toEqual([]);
 
     const resumed = frame('terminal', true);
-    resumed.host.startAgent('resume', '');
-    expect(starts(resumed)).toEqual([{ v: 1, t: 'agent_start', do: 'resume' }]);
+    resumed.host.startAgent('opencode', 'resume', '');
+    expect(starts(resumed)).toEqual([{ v: 1, t: 'agent_start', do: 'resume', agent: 'opencode' }]);
     resumed.host.post(OFFER);
     resumed.host.reload();
-    expect(starts(resumed)).toEqual([{ v: 1, t: 'agent_start', do: 'resume', again: true }]);
+    expect(starts(resumed)).toEqual([
+      { v: 1, t: 'agent_start', do: 'resume', agent: 'opencode', again: true },
+    ]);
     // One on its way from a document that is gone.
     resumed.host.reload();
     said(resumed, 'done');
-    expect(starts(resumed)).toEqual([{ v: 1, t: 'agent_start', do: 'resume', again: true }]);
+    expect(starts(resumed)).toEqual([
+      { v: 1, t: 'agent_start', do: 'resume', agent: 'opencode', again: true },
+    ]);
 
     for (const other of [frame('terminal'), frame('app', true)]) {
-      other.host.startAgent('start', 'hello');
+      other.host.startAgent('claude-code', 'start', 'hello');
       expect(starts(other)).toEqual([]);
     }
+  });
+
+  describe('a start whose agent is not known yet', () => {
+    const START = { v: 1, t: 'agent_start' };
+    const begun = () => {
+      const f = frame('terminal', true);
+      // Every document's, one after another.
+      const starts: FrameOut[] = [];
+      const begin = () => {
+        const w = f.host.el.contentWindow;
+        if (w === null) throw new Error('no frame window');
+        vi.spyOn(w, 'postMessage').mockImplementation((m: FrameOut) => {
+          if (m.t === 'agent_start') starts.push(m);
+        });
+        f.host.post(INIT);
+      };
+      const said = (is: string) =>
+        f.deliver({ v: 1, t: 'agent_started', is }, { source: f.host.el.contentWindow });
+      begin();
+      f.host.post(OFFER);
+      f.host.startAgent(null, 'start', 'hello');
+      expect(starts.splice(0)).toEqual([{ ...START, do: 'hold', text: 'hello' }]);
+      return { host: f.host, starts, begin, said };
+    };
+
+    it('is held, and told once it is', () => {
+      const { host, starts } = begun();
+      host.nameAgent('opencode');
+      host.nameAgent('claude-code');
+      expect(starts).toEqual([{ ...START, do: 'start', agent: 'opencode', text: 'hello' }]);
+    });
+
+    it.each([[[]], [['typed']]])('a frame loaded again meanwhile types nothing, with %j said', (words) => {
+      const { host, starts, begin, said } = begun();
+      for (const is of words) said(is);
+      host.reload();
+      begin();
+      host.nameAgent('opencode');
+      expect(starts).toEqual([
+        { ...START, do: 'hold', again: true, text: 'hello' },
+        { ...START, do: 'start', agent: 'opencode', again: true, text: 'hello' },
+      ]);
+    });
+
+    it('dismissed meanwhile, nothing is told', () => {
+      const { host, starts, begin, said } = begun();
+      said('done');
+      host.nameAgent('opencode');
+      host.reload();
+      begin();
+      expect(starts).toEqual([]);
+    });
   });
 
   it('agent_setup shows the menu entry for a terminal only, until its document goes; askAgent() asks as files() does', () => {
@@ -1028,6 +1084,12 @@ describe("FrameHost: a machine's sessions", () => {
       s: 'list',
       sessions: [row],
       more: false,
+    });
+    expect(takeSessions({ s: 'list', sessions: [], more: false, agents: ['opencode', 'opencode'] })).toEqual({
+      s: 'list',
+      sessions: [],
+      more: false,
+      agents: ['opencode'],
     });
     for (const m of [{ s: 'not_found' }, { s: 'list', sessions: {} }]) expect(takeSessions(m)).toBeNull();
   });

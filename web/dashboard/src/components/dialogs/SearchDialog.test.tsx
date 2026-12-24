@@ -5,6 +5,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MachineSummary } from '@/api/types';
 import { app, list, machine, OpenDialog, renderSignedIn, terminal } from '@/test-utils';
+import { fakeLock } from '@/test-lock';
 import type { DialogRequest } from './controller';
 
 const ALPHA = machine('m_1', 'alpha');
@@ -60,13 +61,29 @@ describe('search', () => {
     expect(active()?.textContent).toContain('build');
     fireEvent.keyDown(box, { key: 'ArrowUp' });
     fireEvent.keyDown(box, { key: 'ArrowUp' });
-    expect(active()?.textContent).toContain('Settings & security');
+    expect(active()?.textContent).toBe('AppearanceSettings');
     fireEvent.keyDown(box, { key: 'ArrowDown' });
     expect(active()?.textContent).toContain('shell');
     fireEvent.keyDown(box, { key: 'Enter' });
     expect(workspace.open).toHaveBeenCalledWith('m_1', 'alpha', SHELL);
     expect(screen.queryByRole('dialog')).toBeNull();
     await waitFor(() => expect(location.pathname).toBe('/workspace'));
+  });
+
+  it('has each page of Settings that has something, by its name', async () => {
+    renderSignedIn(<OpenDialog request={SEARCH} />, {
+      api: {
+        machines: async () => ({ machines: [ALPHA] }),
+        resources: async (id: string) => list(id, [GRAFANA]),
+      },
+      lem: { lock: fakeLock({ offered: true }) },
+    });
+    const { box, listbox } = await ready();
+    fireEvent.change(box, { target: { value: 'settings' } });
+    expect(names(listbox)).toEqual(['Account', 'Security', 'Lock', 'Appearance']);
+    fireEvent.change(box, { target: { value: 'lock' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(location.pathname).toBe('/settings/lock');
   });
 
   it('a terminal that cannot open goes to its machine', async () => {

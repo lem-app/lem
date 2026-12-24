@@ -8,6 +8,7 @@
 import { ProblemError } from '@/api/client';
 import { forgetAddLink } from '@/lib/add-link';
 import { navigate } from '@/lib/router';
+import { settingsPath } from '@/lib/settings-pages';
 import type { EndReason, ShareItem, ShareRole } from '@/api/types';
 
 export const SHARE_POLL_MS = 10_000;
@@ -539,7 +540,7 @@ export function readResume(search: string): Resume | null {
 }
 
 export function openSharingSettings(): void {
-  navigate('/settings?section=sharing');
+  navigate(settingsPath('sharing'));
 }
 
 export function granteeQuoted(s: ShareItem): string {

@@ -15,7 +15,7 @@ export function NavLink({
 }: {
   path: string;
   current: boolean;
-  icon: Icon;
+  icon?: Icon;
   variant: 'side' | 'strip';
   children: ReactNode;
 }) {
@@ -38,7 +38,9 @@ export function NavLink({
         navigate(path);
       }}
     >
-      <Icon className={cn('size-4 shrink-0', variant === 'strip' && 'max-sm:hidden')} aria-hidden="true" />
+      {Icon !== undefined && (
+        <Icon className={cn('size-4 shrink-0', variant === 'strip' && 'max-sm:hidden')} aria-hidden="true" />
+      )}
       {children}
     </a>
   );

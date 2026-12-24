@@ -6,7 +6,7 @@ import type { AppItem, MachineSummary, ResourceListResponse, TerminalItem } from
 import type { Loaded } from '@/app-context';
 import type { DashboardConfig } from '@/lib/config';
 import { stamp } from '@/lib/stamp';
-import { forgetWorkspaces, railKey } from './persist';
+import { forgetWorkspaces, railKey, readAgent, writeAgent } from './persist';
 import { FULL_NOTICE, Workspaces, WorkspaceFull, type InventoryState, type Tab } from './workspace';
 import { EMPTY_DOC, MAX_TABS, type WorkspaceDoc } from './workspace-doc';
 
@@ -215,8 +215,10 @@ describe("The rail's state: this browser's, per user", () => {
   it("forgetWorkspaces removes every user's, or every one but the user's, and nothing else", () => {
     page('u_1').setRail(false);
     page('u_2').setRail(false);
+    for (const u of ['u_1', 'u_2']) writeAgent(localStorage, u, 'opencode');
     localStorage.setItem('lem.origins.v1', '[]');
     forgetWorkspaces(localStorage, 'u_2');
+    expect(['u_1', 'u_2'].map((u) => readAgent(localStorage, u))).toEqual([null, 'opencode']);
     expect(localStorage.getItem(railKey('u_1'))).toBeNull();
     expect(localStorage.getItem(railKey('u_2'))).toBe('hidden');
     forgetWorkspaces(localStorage);

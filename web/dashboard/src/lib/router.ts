@@ -2,6 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { useSyncExternalStore } from 'react';
+import { SETTINGS_PATH, settingsPageAt, settingsPath, type SettingsPageId } from './settings-pages';
 
 export type Route =
   | { name: 'home' }
@@ -13,7 +14,8 @@ export type Route =
   | { name: 'machine'; machineId: string }
   /** A machine's own link to be added (/add#k=…; main.tsx moves the secret out of the address). */
   | { name: 'add' }
-  | { name: 'settings' }
+  /** No page: the list, with Account beside it where there is room. */
+  | { name: 'settings'; page?: SettingsPageId }
   | { name: 'shared' }
   /** An invitation's link (/i/<share id>#<token>; the token never reaches a server). */
   | { name: 'invitation' }
@@ -32,7 +34,7 @@ const PAGES: Readonly<Record<string, Route>> = {
   '/workspaces': { name: 'workspace', plural: true },
   '/machines': { name: 'machines' },
   '/add': { name: 'add' },
-  '/settings': { name: 'settings' },
+  [SETTINGS_PATH]: { name: 'settings' },
   '/shared': { name: 'shared' },
   '/i': { name: 'invitation' },
 };
@@ -54,6 +56,10 @@ export function parseRoute(path: string): Route {
     if (id === undefined) return { name: 'home' };
     return { name: 'workspace', id, ...(pane === undefined ? {} : { pane }) };
   }
+  if (path.startsWith(`${SETTINGS_PATH}/`)) {
+    const at = settingsPageAt(path);
+    return at === undefined ? { name: 'settings' } : { name: 'settings', page: at.id };
+  }
   const m = MACHINE_RE.exec(path);
   if (m?.[1] !== undefined) {
     try {
@@ -71,6 +77,15 @@ export function canonicalWorkspace(): boolean {
   history.replaceState(history.state, '', want + location.search + location.hash);
   notify();
   return true;
+}
+
+// Puts the page shown in the bar, for an address that has none: one unknown, one whose page has nothing
+// here, and the former one of Sharing, which links still carry.
+export function settleSettings(page: SettingsPageId | undefined): void {
+  const former =
+    location.pathname === SETTINGS_PATH && new URLSearchParams(location.search).get('section') === 'sharing';
+  const want = settingsPath(page ?? (former ? 'sharing' : undefined));
+  if (location.pathname !== want) setAddress(want, 'replace');
 }
 
 export function workspacePath(id: string, pane = ''): string {
@@ -112,8 +127,18 @@ export function navigate(path: string): void {
   // Already there: the workspace shown puts its own address in the bar, and a second entry for it
   // would make Back do nothing.
   if (PAGES[path]?.name === 'workspace' && parseRoute(location.pathname).name === 'workspace') return;
-  history.pushState(null, '', path);
+  const fromList = location.pathname === SETTINGS_PATH && settingsPageAt(path) !== undefined;
+  history.pushState(fromList ? FROM_LIST : null, '', path);
   notify();
+}
+
+const FROM_LIST = { from: SETTINGS_PATH };
+
+// Where the list is the entry before, the same step as the browser's Back.
+export function backToSettings(): void {
+  const state = history.state as Partial<typeof FROM_LIST> | null;
+  if (state?.from === FROM_LIST.from) history.back();
+  else navigate(SETTINGS_PATH);
 }
 
 export function useRoute(): Route {
