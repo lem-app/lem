@@ -63,7 +63,7 @@ export interface Holder {
   browserKey: Uint8Array;
 }
 
-const passFor = (
+const passUnder = (
   s: Pick<State, 'lockId' | 'accountId' | 'epoch'>,
   who: Holder,
   { from, until }: Term,
@@ -93,7 +93,7 @@ async function passOn(
   only: readonly Passkey[],
 ): Promise<Answer> {
   checkHolder(c.state, who);
-  const pass = await ask(c.state, encodePass(passFor(c.state, who, term)), touch, only);
+  const pass = await ask(c.state, encodePass(passUnder(c.state, who, term)), touch, only);
   await verifyPass(c.state, pass.signed, term.from);
   return pass;
 }
@@ -116,7 +116,7 @@ export async function newChange(
   if (stay.length === 0) throw new LockError('no-passkey-stays');
   // Always by name: any other of this lock would be offered too, such as one that was removed or that
   // this Change adds, and no machine takes it.
-  const statement = next.locked ? encodeChangeWithPass(next, passFor(next, who, term)) : encodeChange(next);
+  const statement = next.locked ? encodeChangeWithPass(next, passUnder(next, who, term)) : encodeChange(next);
   const { signed } = await ask(next, statement, touch, stay);
   await extend(c, [signed]);
   return signed;
