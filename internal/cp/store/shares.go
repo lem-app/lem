@@ -895,46 +895,6 @@ func (d *DB) Repinned(ctx context.Context, id, owner string, now time.Time, from
 	return out, nil
 }
 
-// typistConnectedSQL reads from the owner's own shares out, each through its own audit rows:
-// never across every owner's connections, which are never trimmed. A share's role never changes.
-const typistConnectedSQL = `SELECT s.id FROM shares s WHERE s.owner_user_id = ? AND s.role = 'terminal.typist'
-	AND EXISTS (SELECT 1 FROM audit_events a WHERE a.grant_id = s.id AND a.type = ? AND a.reason = ?)`
-
-// typistConnectedOnSQL is typistConnectedSQL for one of the owner's terminals.
-const typistConnectedOnSQL = `SELECT EXISTS (SELECT 1 FROM shares s WHERE s.owner_user_id = ? AND s.machine_id = ?
-	AND s.resource_id = ? AND s.role = 'terminal.typist'
-	AND EXISTS (SELECT 1 FROM audit_events a WHERE a.grant_id = s.id AND a.type = ? AND a.reason = ?))`
-
-// TypistConnectedOn says whether a guest ever connected under a share of the owner's terminal
-// while it let them type, as TypistConnected does for each share.
-func (d *DB) TypistConnectedOn(ctx context.Context, owner, machineID, resourceID string) (bool, error) {
-	var on bool
-	err := d.db.QueryRowContext(ctx, typistConnectedOnSQL, owner, machineID, resourceID,
-		string(audit.ShareConnected), string(protocol.RoleTerminalTypist)).Scan(&on)
-	return on, err
-}
-
-// TypistConnected names the owner's shares under which a guest connected while the share let
-// them type, from the audit record of each connection the control plane made: that record is
-// never trimmed and outlives the share's end, so a guest who typed and was removed still counts.
-func (d *DB) TypistConnected(ctx context.Context, owner string) (map[string]bool, error) {
-	rows, err := d.db.QueryContext(ctx, typistConnectedSQL,
-		owner, string(audit.ShareConnected), string(protocol.RoleTerminalTypist))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]bool{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out[id] = true
-	}
-	return out, rows.Err()
-}
-
 func (d *DB) ListOwnerShares(ctx context.Context, owner string) ([]Share, error) {
 	return queryShares(ctx, d.db, `SELECT `+shareCols+` FROM shares WHERE owner_user_id = ?
 		ORDER BY created_at DESC, id DESC LIMIT ?`, owner, MaxSharesListed)

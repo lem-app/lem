@@ -60,6 +60,8 @@ export function writeNote(account: string, text: string): boolean {
   }
 }
 
+export const forgetNote = (account: string): void => localStorage.removeItem(KEY + account);
+
 export function watchNote(account: string, fn: () => void): () => void {
   if (typeof window === 'undefined') return () => {};
   const heard = (e: StorageEvent) => {

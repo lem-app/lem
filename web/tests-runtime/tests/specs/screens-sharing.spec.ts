@@ -8,6 +8,7 @@
 import type { Page, Route } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { D, HOST_API, RES, type Res, U1, U2, accountMenu, activityDialog, fullScreen, go, open, screenshotPage, signIn, tab, workspace, paneMenu, splitPane } from '../lib/rt.ts';
+import { shareForm } from '../lib/sharing.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
@@ -124,15 +125,6 @@ async function oldEngine(page: Page): Promise<void> {
   });
 }
 
-async function shareDialog(page: Page) {
-  await go(page, `/machines/${RES.termA.machine}`);
-  await page.getByRole('list', { name: 'Terminals' }).getByRole('button', { name: `More: ${RES.termA.label}` }).click();
-  await page.getByRole('dialog', { name: RES.termA.label }).getByRole('button', { name: 'Share…' }).click();
-  const d = page.getByRole('dialog', { name: TITLE });
-  await expect(d).toBeVisible();
-  return d;
-}
-
 async function sharingOn(page: Page): Promise<void> {
   await page.route(`${D}/v1/me`, async (r) => {
     const res = await r.fetch();
@@ -149,7 +141,7 @@ test.beforeEach(async ({ page }) => {
 test('sharing: the owner shares a terminal', async ({ page }) => {
   await owner(page, []);
   await signIn(page);
-  let d = await shareDialog(page);
+  let d = await shareForm(page);
   await dialogShot(page, '01-share-form-email');
   await d.locator('label').filter({ hasText: 'Create a link' }).click();
   await dialogShot(page, '02-share-form-link');
@@ -165,7 +157,7 @@ test('sharing: the owner shares a terminal', async ({ page }) => {
   await page.route(`${D}/v1/shares`, (r) =>
     r.request().method() === 'POST' ? json(r, 201, { share: share(1), token: TOKEN }) : r.fallback(),
   );
-  d = await shareDialog(page);
+  d = await shareForm(page);
   await d.locator('label').filter({ hasText: 'Create a link' }).click();
   await d.getByRole('button', { name: 'Create link' }).click();
   await expect(page.getByRole('dialog', { name: 'Send this invitation link' })).toBeVisible();
@@ -178,7 +170,7 @@ test('sharing: the owner shares a terminal', async ({ page }) => {
       ? json(r, 201, { share: share(1, { email: 'bob@example.com' }), token: TOKEN })
       : r.fallback(),
   );
-  d = await shareDialog(page);
+  d = await shareForm(page);
   await d.getByRole('textbox', { name: 'Email' }).fill('bob@example.com');
   await d.getByRole('button', { name: 'Invite' }).click();
   await expect(page.getByRole('dialog', { name: 'Send this link to bob@example.com' })).toBeVisible();
@@ -192,7 +184,7 @@ test('sharing: the owner shares a terminal', async ({ page }) => {
     r.request().method() === 'POST' ? problem(r, 429, 'limit_reached') : json(r, 200, { shares: many }),
   );
   await page.reload();
-  d = await shareDialog(page);
+  d = await shareForm(page);
   await d.getByRole('button', { name: 'Add people' }).click();
   await d.locator('label').filter({ hasText: 'Create a link' }).click();
   await d.getByRole('button', { name: 'Create link' }).click();
@@ -204,7 +196,7 @@ test('sharing: an engine too old to share', async ({ page }) => {
   await owner(page, []);
   await oldEngine(page);
   await signIn(page);
-  const d = await shareDialog(page);
+  const d = await shareForm(page);
   await expect(d.getByTestId('engine-outdated')).toBeVisible();
   await dialogShot(page, '08-share-engine-outdated');
 });
@@ -212,7 +204,7 @@ test('sharing: an engine too old to share', async ({ page }) => {
 test('sharing: who has the terminal, and confirming who accepted', async ({ page }) => {
   await owner(page);
   await signIn(page);
-  const d = await shareDialog(page);
+  const d = await shareForm(page);
   await expect(d.getByRole('list', { name: 'People and invitations' })).toBeVisible();
   await dialogShot(page, '10-share-people');
   await d.getByRole('button', { name: 'Add people' }).click();

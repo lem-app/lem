@@ -1,0 +1,544 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+// @vitest-environment node
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MachineSummary } from '@/api/types';
+import { clearUntrusted } from '@/session/lock-left';
+import {
+  FakeAuthenticator,
+  FakeControlPlane,
+  FakeTrust,
+  LockedMachine,
+  lockPage,
+  memoryStorage,
+  MemoryLockStore,
+} from '@/test-lock';
+import { hasPass } from './changes';
+import { same } from './codec';
+import type { LockKeeper } from './core';
+import type { KeeperDeps, Passkeys } from './keeper';
+import { createdPasskey, decodeSigned } from './passkey';
+import { MAX_LIFE } from './state';
+import { passIn, SHORT_LIFE, type Pass } from './statements';
+import { flagOf, keepAnswer } from './store';
+import type { BrowserTrust } from './trust';
+
+const START = 1_800_000_000;
+const BACK = 300;
+const ALL = [{ machine_id: 'mch_1', online: true, status: 'active' }] as unknown as MachineSummary[];
+
+let now = START;
+const clock = () => now;
+let m: LockedMachine;
+let cp: FakeControlPlane;
+let phone: FakeAuthenticator;
+let store: MemoryLockStore;
+
+const trusted = (session: string): BrowserTrust => ({ is: 'trusted', session });
+const short = (session: string, endsAt = now + SHORT_LIFE): BrowserTrust => ({
+  is: 'short',
+  session,
+  endsAt,
+});
+const soon = () => new Promise((r) => setTimeout(r, 20));
+
+beforeEach(async () => {
+  now = START;
+  vi.stubGlobal('localStorage', memoryStorage());
+  vi.stubGlobal('navigator', {});
+  m = await LockedMachine.make('mch_1');
+  cp = new FakeControlPlane([m], clock);
+  phone = new FakeAuthenticator();
+  await lockPage(cp, { store: new MemoryLockStore(), clock }).turnOn(phone, 'Lem', ALL, (again) => again());
+  vi.stubGlobal('localStorage', memoryStorage());
+  store = new MemoryLockStore();
+});
+
+const page = (trust: FakeTrust, o: Partial<KeeperDeps> = {}) =>
+  lockPage(cp, { store, clock, trust, makesHere: async () => true, ...o });
+
+/** A page load, as App does it. */
+async function visit(t: BrowserTrust, o: Partial<KeeperDeps> = {}) {
+  await clearUntrusted(t.session, store);
+  const trust = new FakeTrust(t);
+  const lock = page(trust, o);
+  await soon();
+  return { lock, trust };
+}
+
+async function unlocked(t: BrowserTrust, o: Partial<KeeperDeps> = {}) {
+  const v = await visit(t, o);
+  await v.lock.look(ALL);
+  expect(await v.lock.unlock(phone)).toBe('done');
+  await soon();
+  return v;
+}
+
+const passOf = (signed: Uint8Array): Pass => passIn(decodeSigned(signed).statement);
+const kept = async (): Promise<Pass | null> => {
+  const me = await store.me('u_1');
+  return me && passOf(me.pass);
+};
+const shows = async (lock: LockKeeper) =>
+  (await lock.operation('mch_1', { requestHash: new Uint8Array(32), key: 'k', notAfter: 1 })) !== 'AA';
+
+async function newOne(lock: LockKeeper) {
+  return createdPasskey(await new FakeAuthenticator().create(lock.newPasskey('Lem')), now);
+}
+
+describe('how long an unlock lasts', () => {
+  it('in a browser the person trusts, 30 days', async () => {
+    const { lock } = await unlocked(trusted('sd_1'));
+    expect(lock.view.until).toBe(START - BACK + MAX_LIFE);
+  });
+
+  it('in any other, 12 hours at most', async () => {
+    const { lock } = await unlocked(short('sd_1', START + 10 * SHORT_LIFE));
+    expect(lock.view.until).toBe(START - BACK + SHORT_LIFE);
+  });
+
+  it('and never longer than the sign-in', async () => {
+    const { lock } = await unlocked(short('sd_1', START + 3600));
+    expect(lock.view.until).toBe(START + 3600);
+    expect(await shows(lock)).toBe(true);
+    now = START + 3600;
+    expect(await shows(lock)).toBe(false);
+  });
+
+  it('opens nothing once the sign-in is to end before it', async () => {
+    const { lock, trust } = await unlocked(short('sd_1'));
+    expect(await shows(lock)).toBe(true);
+    trust.say(short('sd_1', START + 3600));
+    expect(await shows(lock)).toBe(false);
+  });
+
+  it('is asked for again, and is no longer the second time', async () => {
+    const { lock } = await unlocked(short('sd_1', START + SHORT_LIFE));
+    now += 3600;
+    await lock.unlock(phone);
+    expect((await kept())?.notAfter).toBeLessThanOrEqual(START + SHORT_LIFE);
+  });
+
+  it('is short too where Lock is turned on here', async () => {
+    const fresh = await LockedMachine.make('mch_1');
+    cp = new FakeControlPlane([fresh], clock);
+    const { lock } = await visit(short('sd_1'));
+    await lock.turnOn(new FakeAuthenticator(), 'Lem', ALL, (again) => again());
+    expect(lock.view.until).toBe(START - BACK + SHORT_LIFE);
+    expect((await kept())?.notAfter).toBe(START - BACK + SHORT_LIFE);
+  });
+
+  it.each([
+    ['a passkey added', async (lock: LockKeeper) => ({ add: await newOne(lock), name: 'Phone' })],
+    ['the others signed out', () => ({ signOut: true }) as const],
+  ])('is short too with %s', async (_, change) => {
+    const { lock } = await unlocked(short('sd_1'));
+    now += 60;
+    expect(await lock.change(await change(lock), phone, ALL)).toBe('done');
+    const signed = m.chain?.changes.at(-1) ?? new Uint8Array();
+    const end = now - BACK + SHORT_LIFE;
+    expect(passOf(signed).notAfter).toBe(end);
+    expect((await kept())?.notAfter).toBe(end);
+    expect(lock.view.state).toBe('open');
+  });
+
+  it('is fixed before the touch', async () => {
+    const { lock, trust } = await visit(short('sd_1'));
+    await lock.look(ALL);
+    const touch: Passkeys['touch'] = (o) => {
+      trust.say(trusted('sd_1'));
+      return phone.touch(o);
+    };
+    expect(await lock.unlock({ touch })).toBe('done');
+    expect(lock.view.until).toBe(START - BACK + SHORT_LIFE);
+  });
+
+  it('a long one signed while the person took their trust back is never kept', async () => {
+    const { lock, trust } = await visit(trusted('sd_1'));
+    await lock.look(ALL);
+    const touch: Passkeys['touch'] = (o) => {
+      trust.say(short('sd_1'));
+      return phone.touch(o);
+    };
+    expect(await lock.unlock({ touch })).toBe('needs-unlock');
+    expect(await kept()).toBeNull();
+    expect(await shows(lock)).toBe(false);
+  });
+
+  it('is short in a page that has yet to hear that the person does not trust the browser', async () => {
+    const { lock } = await visit(trusted('sd_1'));
+    const other = await visit(trusted('sd_1'));
+    await lock.look(ALL);
+    other.trust.say(short('sd_1'));
+    await lock.unlock(phone);
+    expect((await kept())?.notAfter).toBe(START - BACK + SHORT_LIFE);
+  });
+});
+
+describe('an unlock in a browser the person does not trust', () => {
+  it.each([short('sd_2', START + SHORT_LIFE), trusted('sd_2')])(
+    'opens nothing under another sign-in of the same account: $is',
+    async (t) => {
+      const { lock } = await unlocked(short('sd_1'));
+      expect(await shows(lock)).toBe(true);
+      lock.close();
+      // Nothing was cleared, and nothing can be deleted.
+      store.dropMe = () => Promise.reject(new Error('disk'));
+      const again = page(new FakeTrust(t));
+      await soon();
+      expect(await store.me('u_1')).not.toBeNull();
+      expect(await shows(again)).toBe(false);
+      expect(again.view.state).toBe('locked');
+    },
+  );
+
+  it('is deleted under another sign-in, even where nothing was cleared', async () => {
+    (await unlocked(short('sd_1'))).lock.close();
+    page(new FakeTrust(trusted('sd_2')));
+    await vi.waitFor(async () => expect(await store.me('u_1')).toBeNull());
+  });
+
+  it('is still there after a reload', async () => {
+    (await unlocked(short('sd_1'))).lock.close();
+    const { lock } = await visit(short('sd_1'));
+    expect(await shows(lock)).toBe(true);
+  });
+
+  it('stays as short as it is once the person trusts the browser, and the next is long', async () => {
+    const { lock, trust } = await unlocked(short('sd_1'));
+    trust.say(trusted('sd_1'));
+    await soon();
+    expect(lock.view.until).toBe(START - BACK + SHORT_LIFE);
+    await lock.unlock(phone);
+    expect(lock.view.until).toBe(START - BACK + MAX_LIFE);
+    lock.close();
+    expect(await shows((await visit(trusted('sd_2'))).lock)).toBe(true);
+  });
+});
+
+describe('an unlock of 30 days', () => {
+  it('goes on under the next sign-in, where the person trusts the browser again', async () => {
+    (await unlocked(trusted('sd_1'))).lock.close();
+    expect(await shows((await visit(trusted('sd_2'))).lock)).toBe(true);
+  });
+
+  it('is deleted where they do not', async () => {
+    (await unlocked(trusted('sd_1'))).lock.close();
+    expect(await shows((await visit(short('sd_2'))).lock)).toBe(false);
+    expect(await store.me('u_1')).toBeNull();
+  });
+
+  it('is over at once, and deleted, when the person stops trusting the browser', async () => {
+    const untrusted = vi.fn();
+    const { lock, trust } = await unlocked(trusted('sd_1'), { untrusted });
+    expect(await shows(lock)).toBe(true);
+    trust.say(short('sd_1'));
+    expect(lock.view).toMatchObject({ state: 'locked', until: null, trusted: false });
+    expect(await shows(lock)).toBe(false);
+    await soon();
+    expect(await store.me('u_1')).toBeNull();
+    expect(untrusted.mock.calls).toEqual([['mch_1']]);
+    trust.say(trusted('sd_1'));
+    await soon();
+    expect(await shows(lock)).toBe(false);
+  });
+
+  it('starts Lock at no machine once the trust it came with is over, though a short one took its place on the way', async () => {
+    const { lock, trust } = await unlocked(trusted('sd_1'));
+    const added = await LockedMachine.make('mch_2');
+    cp.machines.set('mch_2', added);
+    const take = added.take.bind(added);
+    added.take = async (t) => {
+      added.take = take;
+      trust.say(short('sd_1'));
+      await soon();
+      expect(await lock.unlock(phone)).toBe('done');
+      return take(t);
+    };
+    await expect(lock.lockMachine('mch_2')).rejects.toMatchObject({ what: 'refused' });
+    expect(lock.view.state).toBe('open');
+    expect(added.state).toBe('off');
+    await lock.lockMachine('mch_2');
+    expect(added.state).toBe('on');
+  });
+});
+
+describe('an unlock of 30 days in a page that no one told', () => {
+  it('opens nothing from the moment another tab stopped trusting the browser', async () => {
+    const { lock } = await unlocked(trusted('sd_1'));
+    const other = await visit(trusted('sd_1'));
+    expect(await shows(lock)).toBe(true);
+    // The other tab could not delete it either.
+    store.dropMe = () => Promise.reject(new Error('disk'));
+    other.trust.say(short('sd_1'));
+    expect(await shows(lock)).toBe(false);
+    await expect(
+      lock.delegate({ machineId: 'mch_1', resource: 'trm_1' }, new Uint8Array(65).fill(4)),
+    ).rejects.toMatchObject({ what: 'unlock' });
+  });
+
+  it('is deleted by then, and the page asks for the passkey', async () => {
+    const { lock } = await unlocked(trusted('sd_1'));
+    const other = await visit(trusted('sd_1'));
+    other.trust.say(short('sd_1'));
+    await vi.waitFor(async () => expect(await store.me('u_1')).toBeNull());
+    store.wrote();
+    await vi.waitFor(() => expect(lock.view.state).toBe('locked'));
+    await lock.unlock(phone);
+    expect(lock.view.until).toBe(START - BACK + SHORT_LIFE);
+  });
+
+  it('nor does a short one, once the browser has another sign-in', async () => {
+    const { lock, trust } = await unlocked(short('sd_1'));
+    trust.say(trusted('sd_2'));
+    expect(await shows(lock)).toBe(false);
+  });
+});
+
+/** Whoever copies the browser's files has the key and every pass in the history. */
+const longForTheKey = async (): Promise<Pass[]> => {
+  const me = await store.me('u_1');
+  const chain = await store.chain('u_1');
+  if (me === null || chain === null) throw new Error('not unlocked');
+  const waiting = await store.pending('u_1');
+  const changes = [...chain.changes, ...(waiting === null ? [] : [waiting])];
+  return [chain.first, ...changes.filter(hasPass)]
+    .map(passOf)
+    .filter((p) => same(p.browserKey, me.browserKey) && p.notAfter > now + SHORT_LIFE);
+};
+
+const notYetLocked = async () => {
+  cp = new FakeControlPlane([await LockedMachine.make('mch_1')], clock);
+};
+const turnOn = (lock: LockKeeper, k: Passkeys = phone) => lock.turnOn(k, 'Lem', ALL, (again) => again());
+
+/** The person takes their trust back in another tab with the passkey's dialog still open. */
+const stoppedDuring = (trust: FakeTrust): Passkeys => ({
+  create: phone.create,
+  touch: async (o) => {
+    const signed = await phone.touch(o);
+    trust.say(short('sd_1'));
+    await soon();
+    return signed;
+  },
+});
+
+describe('the key of a pass of 30 days, once the browser is no longer trusted', () => {
+  const unlockedAgain = async (lock: LockKeeper) => {
+    await soon();
+    expect(await store.me('u_1')).toBeNull();
+    expect(await lock.unlock(phone)).toBe('done');
+    await soon();
+    expect(await longForTheKey()).toEqual([]);
+  };
+
+  it('is not the next unlock’s, where Lock was turned on with it', async () => {
+    await notYetLocked();
+    const { lock, trust } = await visit(trusted('sd_1'));
+    await turnOn(lock);
+    expect(await longForTheKey()).toHaveLength(1);
+    trust.say(short('sd_1'));
+    await unlockedAgain(lock);
+  });
+
+  it('nor where a Change was signed with it', async () => {
+    const { lock, trust } = await unlocked(trusted('sd_1'));
+    expect(await lock.change({ signOut: true }, phone, ALL)).toBe('done');
+    expect(await longForTheKey()).toHaveLength(1);
+    trust.say(short('sd_1'));
+    await unlockedAgain(lock);
+  });
+
+  it('nor where the trust went while Lock was being turned on', async () => {
+    await notYetLocked();
+    const { lock, trust } = await visit(trusted('sd_1'));
+    await turnOn(lock, stoppedDuring(trust));
+    await unlockedAgain(lock);
+  });
+
+  it('nor where it went during a Change that is still on its way', async () => {
+    const { lock, trust } = await unlocked(trusted('sd_1'));
+    trust.say(short('sd_1'));
+    await soon();
+    trust.say(trusted('sd_1'));
+    cp.drop = (q) => q.request.length > 92;
+    await lock.change({ signOut: true }, stoppedDuring(trust), ALL);
+    expect(lock.view.pending).toBe('signOut');
+    await unlockedAgain(lock);
+  });
+
+  it('nor in a page that has not yet dropped it', async () => {
+    const { lock } = await unlocked(trusted('sd_1'));
+    expect(await lock.change({ signOut: true }, phone, ALL)).toBe('done');
+    const other = await visit(trusted('sd_1'));
+    other.trust.say(short('sd_1'));
+    await vi.waitFor(async () => expect(await store.me('u_1')).toBeNull());
+    await unlockedAgain(lock);
+  });
+});
+
+describe('a Change still on its way', () => {
+  const underWay = async () => {
+    const v = await unlocked(trusted('sd_1'));
+    cp.drop = (q) => q.request.length > 92;
+    await v.lock.change({ signOut: true }, phone, ALL);
+    expect(v.lock.view.pending).toBe('signOut');
+    v.trust.say(short('sd_1'));
+    await soon();
+    return v;
+  };
+  const leavesThePass = async (lock: LockKeeper) => {
+    await lock.unlock(phone);
+    const mine = await kept();
+    expect(mine).not.toBeNull();
+    cp.drop = () => false;
+    await lock.taken('mch_1');
+    expect(lock.view.pending).toBeNull();
+    expect(await kept()).toEqual(mine);
+    expect(await shows(lock)).toBe(false);
+  };
+
+  it('brings no pass of 30 days to a browser no longer trusted', async () => {
+    await leavesThePass((await underWay()).lock);
+  });
+
+  it('nor one under a key it has no more, where it is trusted again', async () => {
+    const { lock, trust } = await underWay();
+    trust.say(trusted('sd_1'));
+    await leavesThePass(lock);
+  });
+});
+
+describe('a passkey on this device', () => {
+  beforeEach(() => {
+    phone.attachment = 'cross-platform';
+  });
+
+  it('is offered in a browser the person trusts', async () => {
+    expect((await unlocked(trusted('sd_1'))).lock.view.offer).toBe('here');
+  });
+
+  it('is not offered in any other until they do', async () => {
+    const { lock, trust } = await unlocked(short('sd_1'));
+    expect(lock.view.offer).toBeNull();
+    trust.say(trusted('sd_1'));
+    expect(lock.view.offer).toBe('here');
+  });
+
+  it('nor is a second one', async () => {
+    const one = new FakeAuthenticator();
+    one.syncable = false;
+    cp = new FakeControlPlane([await LockedMachine.make('mch_1')], clock);
+    const { lock, trust } = await visit(short('sd_1'));
+    await lock.turnOn(one, 'Lem', ALL, (again) => again());
+    expect(lock.view.offer).toBeNull();
+    trust.say(trusted('sd_1'));
+    expect(lock.view.offer).toBe('second');
+  });
+
+  it.each([
+    [short('sd_1'), 'cross-platform'],
+    [trusted('sd_1'), undefined],
+  ])('is not what turning Lock on asks for there: $is', async (t, attachment) => {
+    await notYetLocked();
+    const { lock } = await visit(t);
+    const create = vi.fn(phone.create);
+    await turnOn(lock, { create, touch: phone.touch });
+    expect(create.mock.calls[0]?.[0].authenticatorSelection?.authenticatorAttachment).toBe(attachment);
+  });
+
+  it('is not what Add passkey asks for there', async () => {
+    const { lock, trust } = await unlocked(short('sd_1'));
+    const where = (here: boolean) =>
+      lock.newPasskey('Lem', here).authenticatorSelection?.authenticatorAttachment;
+    expect([where(false), where(true)]).toEqual(['cross-platform', 'cross-platform']);
+    trust.say(trusted('sd_1'));
+    expect([where(false), where(true)]).toEqual([undefined, 'platform']);
+  });
+});
+
+describe('what is left in a browser the person does not trust', () => {
+  const everything = async () => ({
+    chain: await store.chain('u_1'),
+    me: await store.me('u_1'),
+    machines: await store.machines('u_1'),
+    ended: await store.ended('u_1'),
+    keys: Object.keys(localStorage).filter((k) => k !== 'lem.lock-outs.v1'),
+  });
+  const nothing = { chain: null, me: null, machines: [], ended: [], keys: [] };
+
+  it.each([
+    ['nobody signed in', null],
+    ['the next sign-in', 'sd_2'],
+  ])('is nothing of Lock, with %s', async (_, session) => {
+    const { lock } = await unlocked(short('sd_1'));
+    keepAnswer('u_1', 'here', m.chain?.state.lockId ?? new Uint8Array());
+    lock.close();
+    await clearUntrusted(session, store);
+    expect(await everything()).toEqual(nothing);
+  });
+
+  it('is all of it while that sign-in goes on, and once they trust it', async () => {
+    const { lock, trust } = await unlocked(short('sd_1'));
+    await clearUntrusted('sd_1', store);
+    expect(await store.chain('u_1')).not.toBeNull();
+    trust.say(trusted('sd_1'));
+    lock.close();
+    await clearUntrusted(null, store);
+    expect(await store.chain('u_1')).not.toBeNull();
+    expect(await store.me('u_1')).not.toBeNull();
+  });
+
+  it('is a Change that no machine has shown it took, with its history and the keys it goes by', async () => {
+    const { lock } = await unlocked(short('sd_1'));
+    cp.drop = (q) => q.request.length > 92;
+    await lock.change({ signOut: true }, phone, ALL);
+    lock.close();
+    await clearUntrusted(null, store);
+    expect(await store.me('u_1')).toBeNull();
+    expect(await store.pending('u_1')).not.toBeNull();
+    expect(await store.chain('u_1')).not.toBeNull();
+    expect(await store.machines('u_1')).toHaveLength(1);
+    expect(flagOf('u_1')).toBe('on');
+    cp.drop = () => false;
+    const next = await visit(short('sd_2'));
+    next.lock.online(ALL);
+    await vi.waitFor(async () => expect(await store.pending('u_1')).toBeNull());
+    await soon();
+    next.lock.close();
+    await clearUntrusted(null, store);
+    expect(await everything()).toEqual(nothing);
+  });
+
+  it('is cleared at a later visit where it failed', async () => {
+    (await unlocked(short('sd_1'))).lock.close();
+    const { forget } = store;
+    store.forget = () => Promise.reject(new Error('disk'));
+    await clearUntrusted(null, store);
+    expect(await store.chain('u_1')).not.toBeNull();
+    store.forget = forget;
+    await clearUntrusted(null, store);
+    expect(await everything()).toEqual(nothing);
+  });
+
+  it('has the names deleted at a later visit too, where another page held on to them', async () => {
+    (await unlocked(short('sd_1'))).lock.close();
+    const deleteDatabase = vi.fn((): { onsuccess?: () => void } => {
+      throw new Error('blocked');
+    });
+    vi.stubGlobal('indexedDB', { deleteDatabase });
+    await clearUntrusted(null, store);
+    expect(deleteDatabase).toHaveBeenCalledTimes(1);
+    deleteDatabase.mockImplementation(() => {
+      const r: { onsuccess?: () => void } = {};
+      queueMicrotask(() => r.onsuccess?.());
+      return r;
+    });
+    await clearUntrusted(null, store);
+    await clearUntrusted(null, store);
+    expect(deleteDatabase).toHaveBeenCalledTimes(2);
+    vi.stubGlobal('indexedDB', undefined);
+  });
+});

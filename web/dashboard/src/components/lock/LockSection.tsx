@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useLem, useLock } from '@/app-context';
+import { useDialogs } from '@/components/dialogs/controller';
 import { SettingsSection } from '@/components/pages/SettingsSection';
 import { Alert, Skeleton } from '@/components/ui/card';
 import { useInventory } from '@/lib/inventory';
@@ -25,12 +26,22 @@ const WHAT =
 // Lock in Settings. Where the control plane does not offer it, it is still there in a browser that knows a
 // lock: leaving out the offer must not take away the way to unlock, or to turn it off.
 export function LockSection() {
-  const { lock } = useLem();
+  const { lock, takePressedFor } = useLem();
   const view = useLock();
   const rows = useLockRows();
   const stranded = useStranded();
   const read = useInventory().machines.state === 'ok';
   const knows = view.kept !== 'none';
+  const dialogs = useDialogs();
+  const [goesOn, setGoesOn] = useState(takePressedFor);
+  const off = view.state === 'off';
+  const open = view.state === 'open';
+  const offers = view.kept !== 'loading' && view.offered && (off || (!open && view.mayRetire));
+  useEffect(() => {
+    if (goesOn !== 'lock-on' || !offers) return;
+    setGoesOn(null);
+    dialogs.open({ kind: 'lock-on' });
+  }, [goesOn, offers, dialogs]);
 
   // Never where no lock is known: with Lock off nobody is asked before a press.
   useAskAgain(knows && read);
@@ -62,9 +73,7 @@ export function LockSection() {
         <Alert variant="destructive">{STOP_TEXT[view.unread]}</Alert>
       </SettingsSection>
     );
-  const off = view.state === 'off';
   if (!lockShown(view)) return null;
-  const open = view.state === 'open';
   return (
     <SettingsSection
       title={open ? lockTitle(rows) : 'Lock'}
@@ -74,12 +83,12 @@ export function LockSection() {
     >
       <UnlockHere className="self-center" />
       <SplitNotice />
-      {view.offered && (off || (!open && view.mayRetire)) && (
+      {offers && (
         <div>
           <TurnOn />
         </div>
       )}
-      <PasskeyList />
+      <PasskeyList goesOn={goesOn === 'add-passkey'} />
       <LockMachines />
     </SettingsSection>
   );

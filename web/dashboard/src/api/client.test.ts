@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { HttpApi, ProblemError, USER_HEADER, signInUrl, stepUpUrl, type Api, type Fetch } from './client';
 import type { WorkspaceState } from './types';
 import { reportTokenField, SCHEMA, WireError } from './wire';
@@ -65,6 +65,8 @@ const EVERY: Record<Exclude<keyof Api, 'me'>, (a: Api) => Promise<unknown>> = {
   sessions: (a) => a.sessions(),
   logoutAll: (a) => a.logoutAll(),
   logoutOthers: (a) => a.logoutOthers(),
+  trustBrowser: (a) => a.trustBrowser(),
+  untrustBrowser: (a) => a.untrustBrowser(),
   disconnectIdentity: (a) => a.disconnectIdentity('github'),
   ackNotices: (a) => a.ackNotices(1),
   relayUsage: (a) => a.relayUsage(),
@@ -185,6 +187,14 @@ describe('HttpApi: the user the page was built for', () => {
     const mine = other.replace('"u_2"', '"u_1"');
     expect((await bound(fake(200, mine), () => ended++).me())?.user.id).toBe('u_1');
     expect(ended).toBe(1);
+  });
+
+  it('asks nothing of a page that has ended, who is signed in included', async () => {
+    const seen: { url: string; init: RequestInit | undefined }[] = [];
+    const api = bound(fake(200, '{}', seen));
+    api.close();
+    await expect(api.me()).rejects.toThrow('This sign-in has ended.');
+    expect(seen).toEqual([]);
   });
 
   it('any other refusal leaves the page as it is', async () => {
@@ -366,5 +376,82 @@ describe('HttpApi: Retry-After', () => {
       expect(e, name).toBeInstanceOf(ProblemError);
       expect((e as ProblemError).retryAfter, name).toBe(name === 'createConnection' ? 240 : null);
     }
+  });
+});
+
+describe('HttpApi: the cookie changed as another tab trusted this browser', () => {
+  const answers = (...list: [number, string][]) => {
+    const seen: string[] = [];
+    const f: Fetch = async (url) => {
+      const [status, body] = list[Math.min(seen.length, list.length - 1)] ?? [500, ''];
+      seen.push(url);
+      return new Response(status === 204 ? null : body, { status });
+    };
+    return { f, seen };
+  };
+  const short = (f: Fetch) =>
+    new HttpApi(f).forUser(
+      'u_1',
+      () => {},
+      () => true,
+    );
+  const out: [number, string] = [401, problem(401, 'unauthenticated')];
+
+  it('what was refused with the old one is sent once more', async () => {
+    const list = answers(out, [200, JSON.stringify({ machines: [] })]);
+    expect(await short(list.f).machines()).toEqual({ machines: [] });
+    const put = answers(out, [200, JSON.stringify({ revision: 1 })]);
+    expect(await short(put.f).putWorkspace('u_1', 0, EMPTY)).toEqual({ kind: 'stored', revision: 1 });
+  });
+
+  it('and no more than once: then it is signed out', async () => {
+    const { f, seen } = answers(out);
+    await expect(short(f).machines()).rejects.toMatchObject({ problem: { code: 'unauthenticated' } });
+    expect(seen).toHaveLength(2);
+  });
+
+  it('in a trusted browser no tab can change it so: a 401 is the end at once', async () => {
+    const { f, seen } = answers(out);
+    await expect(bound(f).machines()).rejects.toMatchObject({ problem: { code: 'unauthenticated' } });
+    expect(seen).toHaveLength(1);
+  });
+
+  it('a refusal for want of a recent sign-in is not sent again', async () => {
+    const { f, seen } = answers([401, problem(401, 'reauth_required')]);
+    await expect(short(f).trustBrowser()).rejects.toMatchObject({ problem: { code: 'reauth_required' } });
+    expect(seen).toHaveLength(1);
+  });
+});
+
+describe('HttpApi: Not now', () => {
+  const refusing = () => {
+    const seen: string[] = [];
+    const f: Fetch = async (url) => {
+      seen.push(url);
+      return new Response(problem(401, 'unauthenticated'), { status: 401 });
+    };
+    return { f, seen };
+  };
+
+  it('is not sent again by itself: the session may have changed in between', async () => {
+    const { f, seen } = refusing();
+    await expect(
+      new HttpApi(f)
+        .forUser(
+          'u_1',
+          () => {},
+          () => true,
+        )
+        .untrustBrowser(),
+    ).rejects.toMatchObject({ problem: { code: 'unauthenticated' } });
+    expect(seen).toHaveLength(1);
+  });
+
+  it('outlives the page that sends it', async () => {
+    const f = vi.fn<Fetch>(async () => new Response(null, { status: 204 }));
+    await bound(f).untrustBrowser();
+    expect(f.mock.calls.map(([url, init]) => [url, init?.keepalive])).toEqual([
+      ['/v1/session/untrust', true],
+    ]);
   });
 });

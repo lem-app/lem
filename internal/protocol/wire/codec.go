@@ -153,6 +153,7 @@ func init() {
 		{"auth.logout.request", LogoutRequest{}}, {"machine.revoke.request", MachineRevokeRequest{}}, {"problem", Problem{}},
 		{"machine.rename.request", MachineRenameRequest{}},
 		{"auth.logout_all.request", LogoutAllRequest{}}, {"auth.logout_others.request", LogoutOthersRequest{}},
+		{"session.trust.request", SessionTrustRequest{}}, {"session.untrust.request", SessionUntrustRequest{}},
 		{"session.list.response", SessionListResponse{}},
 		{"identity.disconnect.request", IdentityDisconnectRequest{}},
 		{"relay.usage.response", RelayUsageResponse{}}, {"notice.ack.request", NoticeAckRequest{}},
@@ -186,7 +187,7 @@ func init() {
 		{"clear_failed", FrameClearFailed{}}, {"copy", FrameCopy{}}, {"focus", FrameFocus{}}, {"copy_ask", FrameCopyAsk{}}, {"open_ask", FrameOpenAsk{}}, {"open_answer", FrameOpenAnswer{}}, {"open_gone", FrameOpenGone{}},
 		{"keys", FrameKeys{}}, {"focus_out", FrameFocusOut{}}, {"copy_supported", FrameCopySupported{}}, {"view_size", FrameViewSize{}}, {"stream_end", FrameStreamEnd{}},
 		{"content", FrameContent{}}, {"title", FrameTitle{}}, {"bell", FrameBell{}}, {"link", FrameLink{}}, {"go", FrameGo{}}, {"at", FrameAt{}}, {"status", FrameStatus{}},
-		{"ping", FramePing{}}, {"pong", FramePong{}}, {"timings_ask", FrameTimingsAsk{}}, {"files", FrameFiles{}}, {"agent_ask", FrameAgentAsk{}}, {"agent_start", FrameAgentStart{}}, {"agent_started", FrameAgentStarted{}}, {"agent_setup", FrameAgentSetup{}}, {"agent", FrameAgent{}}, {"agent_bar", FrameAgentBar{}}, {"agent_others", FrameAgentOthers{}}, {"agent_layout", FrameAgentLayout{}}, {"sessions_ask", FrameSessionsAsk{}}, {"sessions", FrameSessions{}}, {"agent_push", FrameAgentPush{}}, {"agent_unpush", FrameAgentUnpush{}}, {"timings", FrameTimings{}}, {"wheel", FrameWheel{}}, {"touch", FrameTouch{}}, {"look", FrameLook{}},
+		{"ping", FramePing{}}, {"pong", FramePong{}}, {"timings_ask", FrameTimingsAsk{}}, {"files", FrameFiles{}}, {"agent_ask", FrameAgentAsk{}}, {"agent_start", FrameAgentStart{}}, {"agent_started", FrameAgentStarted{}}, {"agent_setup", FrameAgentSetup{}}, {"agent", FrameAgent{}}, {"agent_bar", FrameAgentBar{}}, {"agent_layout", FrameAgentLayout{}}, {"sessions_ask", FrameSessionsAsk{}}, {"sessions", FrameSessions{}}, {"agent_push", FrameAgentPush{}}, {"agent_unpush", FrameAgentUnpush{}}, {"timings", FrameTimings{}}, {"wheel", FrameWheel{}}, {"touch", FrameTouch{}}, {"look", FrameLook{}},
 	} {
 		reg(ChanFrame, r.name, r.v)
 	}
@@ -377,6 +378,8 @@ func (*MeResponse) UnmarshalJSON([]byte) error                 { return ErrUseDe
 func (*LogoutRequest) UnmarshalJSON([]byte) error              { return ErrUseDecode }
 func (*LogoutAllRequest) UnmarshalJSON([]byte) error           { return ErrUseDecode }
 func (*LogoutOthersRequest) UnmarshalJSON([]byte) error        { return ErrUseDecode }
+func (*SessionTrustRequest) UnmarshalJSON([]byte) error        { return ErrUseDecode }
+func (*SessionUntrustRequest) UnmarshalJSON([]byte) error      { return ErrUseDecode }
 func (*IdentityDisconnectRequest) UnmarshalJSON([]byte) error  { return ErrUseDecode }
 func (*NoticeAckRequest) UnmarshalJSON([]byte) error           { return ErrUseDecode }
 func (*WorkspaceResponse) UnmarshalJSON([]byte) error          { return ErrUseDecode }

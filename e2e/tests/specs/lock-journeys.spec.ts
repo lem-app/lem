@@ -143,12 +143,20 @@ const lockRow = (page: Page, m: MachineName): Locator =>
 const lockSection = (page: Page): Locator => page.getByRole('region', { name: /^Lock($| is on$|ed on )/ });
 
 /** pictured: takes the pictures of the way there too. */
-async function turnOn({ page, device }: Seat, { pictured = false, name = '' } = {}): Promise<void> {
+async function turnOn(seat: Seat, { pictured = false, name = '' } = {}): Promise<void> {
+  const { page } = seat;
   const shoot = (state: string, tall = false) => (pictured ? picture(page, state, { tall }) : undefined);
   await openSettings(page, 'Lock');
   await expect(lockSection(page).getByRole('button', { name: 'Turn on Lock' })).toBeVisible();
   await shoot('settings-off', true);
   await lockSection(page).getByRole('button', { name: 'Turn on Lock' }).click();
+  await finishTurningOn(seat, { shoot, name });
+}
+
+async function finishTurningOn(
+  { page, device }: Seat,
+  { shoot = () => undefined, name = '' }: { shoot?: (state: string, tall?: boolean) => Promise<void> | undefined; name?: string } = {},
+): Promise<void> {
   await expect(page.getByRole('dialog', { name: 'Turn on Lock' }).getByRole('list', { name: 'Machines' })).toBeVisible({
     timeout: 60_000,
   });
@@ -339,10 +347,16 @@ async function beforeNames(page: Page, body: () => Promise<void>): Promise<void>
 async function addAgain(page: Page, m: 'b', who: Person): Promise<void> {
   await go(page, `/machines/${await machineId(page, m)}`);
   await page.getByRole('button', { name: 'Remove machine' }).click();
-  await page
+  const remove = page
     .getByRole('alertdialog', { name: `Remove ${MACHINES[m]}` })
-    .getByRole('button', { name: `Remove ${MACHINES[m]}` })
-    .click();
+    .getByRole('button', { name: `Remove ${MACHINES[m]}` });
+  await remove.click();
+  // This control plane calls a sign-in recent for a minute, and this one is older or about to be.
+  await page.waitForURL((u) => u.href === `${D}/machines` || u.origin !== D);
+  if (new URL(page.url()).origin !== D) {
+    await page.locator(`button[data-sub="${who}"]`).click();
+    await remove.click();
+  }
   await expect(page).toHaveURL(`${D}/machines`);
   await ask(`reenrol ${m}-engine`);
   await addMachine(page, m, who);
@@ -1495,6 +1509,194 @@ test.describe('a passkey on this device', () => {
     await me.page.reload();
     await expect(me.page.getByRole('list', { name: 'Passkeys', exact: true })).toBeVisible();
     await expect(second()).toHaveCount(0);
+  });
+});
+
+test.describe('a browser the person does not trust', () => {
+  const stopTrusting = async (page: Page) => {
+    await openSettings(page, 'Security');
+    await page.getByRole('button', { name: 'Stop trusting' }).click();
+    await expect(page.getByRole('button', { name: 'Trust this browser' })).toBeVisible({ timeout: 15_000 });
+  };
+
+  /** Every page goes, and each cookie that a browser drops as it closes. What is on disk stays. */
+  async function closeBrowser(seat: Seat): Promise<void> {
+    const rest = (await seat.context.cookies()).filter((c) => c.expires !== -1);
+    await Promise.all(seat.context.pages().map((p) => p.close()));
+    await seat.context.clearCookies();
+    await seat.context.addCookies(rest);
+    seat.page = await seat.context.newPage();
+    await seat.device.ready(seat.page);
+  }
+
+  test('unlocked with a phone, it is in until it closes: whoever signs in there next needs the passkey', async ({
+    seat,
+    owner,
+  }) => {
+    test.setTimeout(420_000);
+    const home = await seat();
+    await turnOn(home);
+    const t = await createTerminal(home.page, await machineId(home.page, 'a'));
+
+    const theirs = await seat();
+    const phone = await Device.of(theirs.context, { phone: true });
+    await home.device.syncTo(phone);
+    await stopTrusting(theirs.page);
+    await openFromMachine(theirs.page, unnamed(t));
+    await expect(unlockCard(theirs.page)).toBeVisible({ timeout: 60_000 });
+    await go(theirs.page, '/');
+    await expect(unlockCard(theirs.page)).toContainText('after 12 hours at most');
+    await picture(theirs.page, 'unlock-untrusted');
+    await unlockButton(theirs.page).click();
+    await expect(unlockButton(theirs.page)).toHaveCount(0, { timeout: 30_000 });
+    await open(theirs.page, t);
+    const own = await ownTab(theirs, t);
+    await live(own);
+    const address = own.url();
+    await go(theirs.page, '/');
+    await expect(theirs.page.getByTestId('passkey-offer-here')).toHaveCount(0);
+    await openSettings(theirs.page, 'Lock');
+    await expect(theirs.page.getByRole('list', { name: 'Passkeys', exact: true })).toBeVisible();
+    await expect(theirs.page.getByTestId('passkey-offer-here')).toHaveCount(0);
+    await theirs.page.reload();
+    await expect(theirs.page.getByRole('list', { name: 'Passkeys', exact: true })).toBeVisible();
+    expect(await passes(theirs.page), 'the pass is kept over a reload').toBe(1);
+
+    const scans = phone.signed;
+    await closeBrowser(theirs);
+    await signIn(theirs.page, owner);
+    await expect.poll(() => passes(theirs.page), { message: 'passes kept for the next sign-in' }).toBe(0);
+    const a = door('a');
+    const tabPage = await theirs.context.newPage();
+    await tabPage.goto(address);
+    await expect(tabPage.getByTestId('tab-status')).not.toHaveAttribute('data-status', 'open');
+    await openFromMachine(theirs.page, unnamed(t));
+    await expect(unlockCard(theirs.page)).toBeVisible({ timeout: 60_000 });
+    await a.refused();
+    await expect(tab(theirs.page, t)).not.toHaveAttribute('data-status', 'open');
+    await expect(tabPage.getByTestId('tab-status')).not.toHaveAttribute('data-status', 'open');
+    a.letNobodyIn();
+    expect(phone.signed, 'a scan nobody pressed for').toBe(scans);
+    await unlock({ ...theirs, device: phone });
+    await open(theirs.page, t);
+
+    const touches = home.device.signed;
+    await closeBrowser(home);
+    await go(home.page, '/');
+    await open(home.page, t);
+    expect(home.device.signed, 'a touch in the browser they trust').toBe(touches);
+  });
+
+  const ownDevice = (page: Page) => page.getByRole('dialog', { name: 'Is this your own device?' });
+  const askToTurnOn = async (page: Page) => {
+    await openSettings(page, 'Lock');
+    await lockSection(page).getByRole('button', { name: 'Turn on Lock' }).click();
+    await expect(ownDevice(page)).toBeVisible();
+  };
+
+  test('their own after all: Lock is turned on once they have signed in again to trust it', async ({
+    seat,
+    owner,
+  }) => {
+    test.setTimeout(300_000);
+    const me = await seat();
+    await stopTrusting(me.page);
+    await askToTurnOn(me.page);
+    await picture(me.page, 'own-device', { widths: [320, 390, 1280] });
+    await ownDevice(me.page).getByRole('button', { name: 'Cancel' }).click();
+    await expect(me.page.getByRole('dialog')).toHaveCount(0);
+    await expect(lockSection(me.page).getByRole('button', { name: 'Turn on Lock' })).toBeVisible();
+    expect(await me.device.passkeys()).toEqual([]);
+
+    await askToTurnOn(me.page);
+    await ownDevice(me.page).getByRole('button', { name: "It's my device" }).click({ delay: 50 });
+    await me.page.locator(`button[data-sub="${owner}"]`).click({ timeout: 30_000 });
+    await expect(me.page.getByRole('dialog', { name: 'Turn on Lock' })).toBeVisible({ timeout: 30_000 });
+    await expect(ownDevice(me.page)).toHaveCount(0);
+    await picture(me.page, 'own-device-return', { widths: [320, 390, 1280] });
+    await finishTurningOn(me);
+    for (const m of ['a', 'b', 'c'] as const) await locks(m, 'on');
+    await me.page.reload();
+    await expect(lockSection(me.page).getByRole('button', { name: 'Turn off' })).toBeVisible({ timeout: 60_000 });
+    await expect(me.page.getByRole('dialog')).toHaveCount(0);
+  });
+
+  test('not theirs: the passkey goes to their phone, and what the device saved all the same is said', async ({
+    seat,
+  }) => {
+    test.setTimeout(300_000);
+    const me = await seat();
+    await stopTrusting(me.page);
+    // A device that saves it itself whatever it was asked for.
+    await me.page.evaluate(() => {
+      const { credentials } = navigator;
+      const create = credentials.create.bind(credentials);
+      credentials.create = (o) => {
+        delete o?.publicKey?.authenticatorSelection?.authenticatorAttachment;
+        return create(o);
+      };
+    });
+    const elsewhere = () => ownDevice(me.page).getByRole('button', { name: 'Use my phone or security key' }).click();
+    const create = () =>
+      me.page.getByRole('dialog', { name: 'Turn on Lock' }).getByRole('button', { name: 'Create passkey' }).click({ timeout: 70_000 });
+    await askToTurnOn(me.page);
+    await elsewhere();
+    await create();
+    const created = me.page.getByRole('dialog', { name: 'Passkey created' });
+    await expect(created).toContainText('This device saved the passkey', { timeout: 30_000 });
+    await picture(me.page, 'own-device-saved-here', { widths: [320, 390, 1280] });
+    await created.getByRole('button', { name: 'Cancel' }).click();
+    await expect(me.page.getByRole('dialog', { name: 'Lock is not on' })).toBeVisible();
+
+    await me.page.reload();
+    await me.device.drop();
+    const phone = await Device.of(me.context, { phone: true });
+    await askToTurnOn(me.page);
+    await elsewhere();
+    await create();
+    await expect(created).toBeVisible({ timeout: 30_000 });
+    await expect(created).not.toContainText('This device saved the passkey');
+    expect(await phone.passkeys()).toHaveLength(1);
+    await created.getByRole('button', { name: 'Use passkey' }).click();
+    const done = me.page.getByRole('dialog', { name: /^Lock/ }).getByRole('button', { name: 'Done' });
+    await expect(done).toBeVisible({ timeout: 60_000 });
+    await done.click();
+    for (const m of ['a', 'b', 'c'] as const) await locks(m, 'on');
+    await openSettings(me.page, 'Security');
+    await expect(me.page.getByRole('button', { name: 'Trust this browser' })).toBeVisible();
+    expect(await me.device.passkeys()).toEqual([]);
+  });
+
+  test('no longer trusted: its unlock of 30 days is over at once', async ({ seat }) => {
+    test.setTimeout(300_000);
+    const me = await seat();
+    await turnOn(me);
+    const t = await createTerminal(me.page, await machineId(me.page, 'a'));
+    await open(me.page, t);
+    const own = await ownTab(me, t);
+    await live(own);
+    const address = own.url();
+    await own.close();
+    await paneHead(me.page, t).getByRole('button', { name: 'Use here' }).click();
+    await expect(tab(me.page, t)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
+    await go(me.page, '/');
+    await expect(unlockButton(me.page)).toHaveCount(0);
+    await stopTrusting(me.page);
+    await go(me.page, '/');
+    await expect(unlockCard(me.page)).toBeVisible({ timeout: 60_000 });
+    expect(await passes(me.page), 'passes kept').toBe(0);
+    await me.page.reload();
+    await expect(unlockCard(me.page)).toBeVisible({ timeout: 60_000 });
+    const a = door('a');
+    await openFromMachine(me.page, unnamed(t));
+    await expect(unlockCard(me.page)).toBeVisible({ timeout: 60_000 });
+    await expect(tab(me.page, t)).not.toHaveAttribute('data-status', 'open');
+    const again = await me.context.newPage();
+    await again.goto(address);
+    await expect(again.getByRole('heading', { name: 'Signed out of Lem' })).toBeVisible({ timeout: 30_000 });
+    a.letNobodyIn();
+    await unlock(me);
+    await open(me.page, t);
   });
 });
 

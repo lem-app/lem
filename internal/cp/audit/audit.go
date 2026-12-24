@@ -21,6 +21,8 @@ const (
 	SignInFailed         Type = "session.sign_in_failed"
 	StepUpSucceeded      Type = "session.step_up"
 	StepUpFailed         Type = "session.step_up_failed"
+	SessionTrusted       Type = "session.trusted"
+	SessionUntrusted     Type = "session.untrusted"
 	SessionRevoked       Type = "session.revoked"
 	EnrollmentStarted    Type = "enrollment.started"
 	EnrollmentApproved   Type = "enrollment.approved"
@@ -83,7 +85,7 @@ const MaxSignUpRefusals = 1000
 
 var known = map[Type]bool{
 	UserCreated: true, SignInSucceeded: true, SignInFailed: true, StepUpSucceeded: true,
-	StepUpFailed: true, SessionRevoked: true, EnrollmentStarted: true, EnrollmentApproved: true,
+	StepUpFailed: true, SessionTrusted: true, SessionUntrusted: true, SessionRevoked: true, EnrollmentStarted: true, EnrollmentApproved: true,
 	EnrollmentDenied: true, EnrollmentCodeLocked: true, EnrollmentBadConfirm: true,
 	EnrollmentCodeFlood: true, EnrollmentStartFlood: true,
 	MachineEnrolled: true, MachineKeyReplaced: true, MachineRevoked: true, MachineRenamed: true, MachineCloneAlert: true,

@@ -103,9 +103,22 @@ screen. A frame never receives your session cookie or a permit.
 
 ### Sessions and step-up
 
-A session ends after 7 days without use and after 30 days at most. Adding a machine needs a
-sign-in within the last 10 minutes; removing one needs only a live session. The sign-ins page lists your sessions and has **Sign out everywhere**. Your account is only as safe as
-your sign-in provider's: turn on two-factor authentication there.
+After each sign-in Lem asks whether you trust the browser. Until you say so, the session ends when the
+browser closes and after 12 hours at most; a browser that reopens its last tabs may keep it until then.
+In a browser you trust, it ends after 7 days without use and after 30 days at most. **Sign out** in a
+browser you do not trust also removes what Lem kept there, what Lock kept included. Two things stay: a
+change to your lock that no machine has confirmed yet, with the lock's history and the machines' keys, and
+the data of apps opened in their own tab. It does not sign you out of your sign-in provider.
+
+Trusting a browser needs a step-up, a trip back to your sign-in provider, within the last 10 minutes. The
+dashboard makes one for every Trust; the control plane also takes one made for something else, such as
+sharing or adding a machine. A provider you are still signed in to there may let the step-up through
+without asking for anything.
+
+Adding or removing a machine needs a sign-in within the last 10 minutes; in a browser you do not trust,
+the sign-in that opened the session does not count. The sign-ins page lists your sessions and has
+**Sign out everywhere**. Your account is only as safe as your sign-in provider's: turn on two-factor
+authentication there.
 
 ### A lost or copied machine key
 

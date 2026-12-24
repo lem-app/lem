@@ -137,6 +137,8 @@ type tabCode struct {
 	spent                                                 bool
 	// Audited once, so resending a code grows the audit log by one row at most.
 	spentAudited bool
+	// Its sign-in's person stopped trusting the browser after it was minted.
+	withdrawn bool
 }
 
 type tabToken struct {
@@ -704,6 +706,9 @@ func (h *Hub) tabSession(w http.ResponseWriter, r *http.Request) {
 	case was.spent:
 		refuse(refusedSpent)
 		return
+	case was.withdrawn:
+		refuse(refusedAccess)
+		return
 	case !now.Before(was.expires):
 		refuse(refusedExpired)
 		return
@@ -743,7 +748,7 @@ func (h *Hub) tabSession(w http.ResponseWriter, r *http.Request) {
 		refuse(refusedAccess)
 		return
 	}
-	t, rekeyed, replaced, err := h.db.OpenTab(ctx, store.TabSession{ID: token.NewID("tab", now), ParentSID: was.sid,
+	t, from, replaced, err := h.db.OpenTab(ctx, store.TabSession{ID: token.NewID("tab", now), ParentSID: was.sid,
 		UserID: was.userID, MachineID: was.machineID, ResourceID: was.resource, ShareID: was.shareID, Host: host,
 		JKT: jkt, PublicKey: pub, Copy: was.copy}, now,
 		audit.Event{Type: audit.TabOpened, ActorID: was.userID, TenantID: p.Tenant.ID, SessionSID: was.sid,
@@ -761,14 +766,26 @@ func (h *Hub) tabSession(w http.ResponseWriter, r *http.Request) {
 	}
 	h.tabs.mu.Lock()
 	delete(h.tabs.frames, host)
+	withdrawn := c.withdrawn
 	h.tabs.mu.Unlock()
-	if rekeyed {
+	if withdrawn {
+		// The Untrust may have ended the sign-in's tabs before this one was written.
+		ended, err := h.db.EndTabs(ctx, []string{t.ID}, store.TabSignedOut, now)
+		if err != nil {
+			httpx.Internal(w, r, err)
+			return
+		}
+		h.tabsEnded(append(ended, replaced...))
+		refuse(refusedAccess)
+		return
+	}
+	if from != "" {
 		h.tabRekeyed(t.ID, jkt)
 	}
 	if len(replaced) > 0 {
 		h.tabsEnded(replaced)
 	}
-	h.replyToken(w, r, t.ID, was.sid, host, jkt)
+	h.replyToken(w, r, t.ID, was.sid, host, jkt, from)
 }
 
 func (h *Hub) principal(ctx context.Context, sid, user string) (auth.Principal, error) {
@@ -778,7 +795,7 @@ func (h *Hub) principal(ctx context.Context, sid, user string) (auth.Principal, 
 	return h.sessionAs(ctx, sid, user)
 }
 
-func (h *Hub) replyToken(w http.ResponseWriter, r *http.Request, tabID, sid, host, jkt string) {
+func (h *Hub) replyToken(w http.ResponseWriter, r *http.Request, tabID, sid, host, jkt, rekeyedFrom string) {
 	tok := token.Random(32)
 	now := h.now()
 	h.tabs.mu.Lock()
@@ -804,7 +821,7 @@ func (h *Hub) replyToken(w http.ResponseWriter, r *http.Request, tabID, sid, hos
 	h.tabs.mu.Unlock()
 	_ = h.db.TouchTab(r.Context(), tabID, now)
 	httpx.Reply(w, r, http.StatusOK, "tab.token.response", wire.TabTokenResponse{State: wire.TabLive,
-		Token: protocol.EncodeBase64URL(tok), ExpiresIn: int(TabTokenTTL / time.Second)})
+		Token: protocol.EncodeBase64URL(tok), ExpiresIn: int(TabTokenTTL / time.Second), RekeyedFrom: rekeyedFrom})
 }
 
 // A revoked parent is signed_out, never expired.
@@ -909,7 +926,7 @@ func (h *Hub) tabToken(w http.ResponseWriter, r *http.Request) {
 		httpx.Reply(w, r, http.StatusOK, "tab.token.response", wire.TabTokenResponse{State: end})
 		return
 	}
-	h.replyToken(w, r, st.ID, st.ParentSID, st.Host, st.JKT)
+	h.replyToken(w, r, st.ID, st.ParentSID, st.Host, st.JKT, "")
 }
 
 func (h *Hub) tabByToken(w http.ResponseWriter, r *http.Request) (store.TabState, bool) {
@@ -1033,13 +1050,6 @@ func (h *Hub) tabPresence(w http.ResponseWriter, r *http.Request) {
 			httpx.Internal(w, r, err)
 			return
 		}
-		// The tab's Agent view marks what a guest may have sent by this, as the dashboard does.
-		typed, err := h.db.TypistConnectedOn(r.Context(), st.UserID, st.MachineID, st.ResourceID)
-		if err != nil {
-			httpx.Internal(w, r, err)
-			return
-		}
-		out.TypistConnected = &typed
 	}
 	httpx.Reply(w, r, http.StatusOK, "presence.response", out)
 }
@@ -1393,6 +1403,18 @@ func (h *Hub) tabTeardown(match func(tabID, jkt string) bool, code int, reason s
 	h.revokeConns(context.Background(), cs, "revoked")
 	for _, b := range socks {
 		b.p.close(code, reason)
+	}
+}
+
+// WithdrawTabCodes refuses the tabs a sign-in is still opening. It comes before the Untrust is written,
+// so that a tab written after that finds its code withdrawn.
+func (h *Hub) WithdrawTabCodes(sid string) {
+	h.tabs.mu.Lock()
+	defer h.tabs.mu.Unlock()
+	for _, c := range h.tabs.codes {
+		if c.sid == sid {
+			c.withdrawn = true
+		}
 	}
 }
 

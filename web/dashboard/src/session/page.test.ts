@@ -11,7 +11,9 @@ import { NAMES_DB } from '@/machine/names-store';
 import { FakeIdb } from '@/test-idb';
 import { machine, terminal } from '@/test-layout';
 import { PageSignIn, pageTeardown } from './page';
-import { LOGOUT_KEY, resumeSignOut, signOut, type SignOutDeps } from './signout';
+import { ToldTrust } from './told';
+import { LOGOUT_KEY } from './origins';
+import { resumeSignOut, signOut, type SignOutDeps } from './signout';
 
 class FakeWS {
   static readonly OPEN = 1;
@@ -262,5 +264,38 @@ describe('PageSignIn: the account keys', () => {
     page.end();
     await page.accounts.keep(held);
     expect(kept()).toBeUndefined();
+  });
+});
+
+describe('PageSignIn: a request refused with 401', () => {
+  const sentTo = async (page: PageSignIn, sent: string[]) => {
+    const before = sent.length;
+    await expect(page.api.machines()).rejects.toThrow('Signed out');
+    return sent.length - before;
+  };
+
+  it('is sent once more only while another tab may trust the browser', async () => {
+    const sent: string[] = [];
+    const cp: Fetch = async (url) => {
+      sent.push(url);
+      const problem = { type: 'about:blank', title: 'Signed out', status: 401, code: 'unauthenticated' };
+      return new Response(JSON.stringify(problem), { status: 401 });
+    };
+    const page = new PageSignIn(
+      CFG,
+      new HttpApi(cp),
+      'u_1',
+      () => {},
+      null,
+      false,
+      undefined,
+      new ToldTrust({}),
+    );
+    expect(await sentTo(page, sent)).toBe(1);
+    page.told.tell({ short_session: { ends_at: Date.now() + 60_000 } });
+    expect(await sentTo(page, sent)).toBe(2);
+    page.told.tell({});
+    expect(await sentTo(page, sent)).toBe(1);
+    page.end();
   });
 });

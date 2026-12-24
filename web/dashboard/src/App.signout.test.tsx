@@ -4,10 +4,15 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
+import { HttpApi } from './api/client';
+import { SESSION_ENDED, SignalingSocket } from './api/signaling';
 import type { DashboardConfig } from './lib/config';
 import { pushEnv } from './runtime/push';
+import { LockKeeper } from './lock/core';
+import { WorkspaceSync } from './runtime/workspace-sync';
 import { captureInvitation, invitationToken } from './lib/sharing';
-import { LOGOUT_KEY, SESSION_CHANNEL } from './session/signout';
+import { LOGOUT_KEY } from './session/origins';
+import { SESSION_CHANNEL } from './session/signout';
 import { FakeIdb } from './test-idb';
 import { SHR, TOKEN } from './test-sharing';
 
@@ -316,6 +321,36 @@ describe('a session that ends under the page', () => {
     vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60 * 60_000);
     act(() => void window.dispatchEvent(new Event('focus')));
     await signedOut();
+  });
+
+  it('as the control plane closes its socket: the sign-in of the page ends with it', async () => {
+    let over = false;
+    let looks = 0;
+    serve(async () => (over ? (looks++, problem(401, 'unauthenticated')) : signedIn()));
+    const closed = new Set<(code: number, reopens: boolean) => void>();
+    vi.spyOn(SignalingSocket.prototype, 'onClose').mockImplementation((fn) => {
+      closed.add(fn);
+      return () => closed.delete(fn);
+    });
+    const ends = [
+      vi.spyOn(HttpApi.prototype, 'close'),
+      vi.spyOn(SignalingSocket.prototype, 'close'),
+      vi.spyOn(WorkspaceSync.prototype, 'stop'),
+      vi.spyOn(LockKeeper.prototype, 'close'),
+    ];
+    localStorage.setItem('lem.look.v1', '{}');
+    render(<App cfg={CFG} />);
+    await inShell();
+    await settle();
+    over = true;
+    act(() => closed.forEach((fn) => fn(1006, true)));
+    await settle();
+    for (const end of ends) expect(end).not.toHaveBeenCalled();
+    act(() => closed.forEach((fn) => fn(SESSION_ENDED, false)));
+    await signedOut();
+    for (const end of ends) expect(end).toHaveBeenCalledOnce();
+    expect(looks, 'its own answer sets off another look').toBe(1);
+    expect(localStorage.getItem('lem.look.v1'), 'a trusted browser keeps what it has').toBe('{}');
   });
 
   it('a 401 of a session that is still there (its cookie changed under the request) leaves the page', async () => {

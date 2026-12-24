@@ -5,6 +5,7 @@
 // lem-engine.service does not restart.
 
 import { randomBytes } from 'node:crypto';
+import type { Page } from '@playwright/test';
 import { test, expect } from '../lib/fixtures.ts';
 import {
   accountMenu,
@@ -12,11 +13,15 @@ import {
   signIn, tab, typeIn,
 } from '../lib/lem.ts';
 
+const fresh = async (page: Page) =>
+  ((await (await page.request.get(`${D}/v1/me`)).json()) as { step_up_fresh: boolean }).step_up_fresh;
+
 test('the owner removes a machine with a live terminal; the host stops, and enrols again as a new machine', async ({ page, browser, playwright }) => {
-  // Up to 2 minutes of it may be the wait for the enroll phase's session to
-  // pass the harness's 1-minute re-authentication window.
-  test.setTimeout(420_000);
+  // Up to 4 minutes of it may be waits for two sessions to pass the harness's 1-minute
+  // re-authentication window.
+  test.setTimeout(540_000);
   await signIn(page);
+  await expect.poll(() => fresh(page), { timeout: 2 * 60_000, intervals: [5_000] }).toBe(false);
   const old = await machineId(page, 'b');
   const t = await createTerminal(page, old);
   await open(page, t);
@@ -36,14 +41,16 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   const mpage = await page.context().newPage();
   await mpage.goto(`${D}/machines/${old}`);
   const confirm = mpage.getByRole('alertdialog', { name: `Remove ${MACHINES.b}` });
-  const removeIt = async () => {
-    await mpage.getByRole('button', { name: 'Remove machine' }).click();
-    await expect(confirm).toContainText(MACHINES.b);
-    await confirm.getByRole('button', { name: `Remove ${MACHINES.b}` }).click();
-  };
-  // A live session suffices: no re-authentication first.
+  const press = () => confirm.getByRole('button', { name: `Remove ${MACHINES.b}` }).click();
+  await mpage.getByRole('button', { name: 'Remove machine' }).click();
+  await expect(confirm).toContainText(MACHINES.b);
+  await press();
+  await mpage.locator('button[data-sub="alice"]').click();
+  // Back from the round trip, the dialog opens again and nothing is removed until it is pressed.
+  await expect(confirm).toBeVisible();
+  expect((await machines(page)).find((m) => m.machine_id === old)?.status, 'removed without a recent sign-in').toBe('active');
   const start = Date.now();
-  await removeIt();
+  await press();
   await expect(mpage).toHaveURL(`${D}/machines`);
   await expect(tab(page, t), 'the terminal outlived the removal').not.toHaveAttribute('data-status', 'open', { timeout: 10_000 });
   console.log(`terminal closed ${Date.now() - start} ms after the removal`);
@@ -82,8 +89,7 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   const staleCtx = await browser.newContext({ storageState: ENROLL_SESSION });
   const sp = await staleCtx.newPage();
   await sp.goto(D);
-  const fresh = async () => ((await (await sp.request.get(`${D}/v1/me`)).json()) as { step_up_fresh: boolean }).step_up_fresh;
-  await expect.poll(fresh, { timeout: 2 * 60_000, intervals: [5_000] }).toBe(false);
+  await expect.poll(() => fresh(sp), { timeout: 2 * 60_000, intervals: [5_000] }).toBe(false);
   const staleMe = await me(sp);
   const refused = await sp.request.post(`${D}/v1/links`, {
     headers: { Origin: D, 'Lem-User': staleMe.user.id },
@@ -94,15 +100,15 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   await sp.goto(`${D}/machines`);
   await sp.getByRole('button', { name: 'Add machine' }).first().click();
   const dialog = sp.getByRole('dialog', { name: 'Add machine' });
-  await expect(dialog.getByText('Adding a machine needs a recent sign-in.')).toBeVisible();
+  await expect(dialog.getByText('Sign in again to add a machine.')).toBeVisible();
   await expect(dialog.locator('code', { hasText: 'lem1_' }), 'the dialog showed a line past the window').toHaveCount(0);
   const cookieBefore = await sessionCookie(staleCtx);
-  await dialog.getByRole('link', { name: "Confirm it's you" }).click();
+  await dialog.getByRole('button', { name: "Confirm it's you" }).click();
   await sp.locator('button[data-sub="alice"]').click();
   // Back from the round trip, the dialog opens again with a line.
   const line = dialog.locator('code', { hasText: 'lem1_' });
   await expect(line).toBeVisible();
-  expect(await fresh(), 'fresh after the round trip').toBe(true);
+  expect(await fresh(sp), 'fresh after the round trip').toBe(true);
   expect(await sessionCookie(staleCtx), 'the re-authentication did not rotate the cookie').not.toBe(cookieBefore);
   expect((await me(sp)).session_id, 'the re-authentication kept the session').toBe(staleMe.session_id);
   const oldCookie = await playwright.request.newContext({ ignoreHTTPSErrors: true, extraHTTPHeaders: { cookie: `__Host-lem_session=${cookieBefore}` } });

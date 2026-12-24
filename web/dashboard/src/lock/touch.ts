@@ -10,7 +10,7 @@ import { verifyAssertion } from './assertion';
 import { edited, extend, openChain, type Chain, type Edit, type History, type OwnChain } from './chain';
 import { LockError, same } from './codec';
 import { decodeSigned, getOptions, lockOf, MAX_STATEMENT, signedStatement, type Asserted } from './passkey';
-import { keepsAll, MAX_LIFE, verifyPass, type State } from './state';
+import { keepsAll, verifyPass, type State } from './state';
 import {
   challenge,
   decodeFirst,
@@ -22,6 +22,7 @@ import {
   type Pass,
   type Passkey,
 } from './statements';
+import type { Term } from './trust';
 
 // navigator.credentials.get({ publicKey }), and what it answers.
 export type Touch = (
@@ -62,12 +63,16 @@ export interface Holder {
   browserKey: Uint8Array;
 }
 
-const passFor = (s: Pick<State, 'lockId' | 'accountId' | 'epoch'>, who: Holder, from: number): Pass => ({
+const passFor = (
+  s: Pick<State, 'lockId' | 'accountId' | 'epoch'>,
+  who: Holder,
+  { from, until }: Term,
+): Pass => ({
   lockId: s.lockId,
   accountId: s.accountId,
   browserKey: who.browserKey,
   issuedAt: from,
-  notAfter: from + MAX_LIFE,
+  notAfter: until,
   epoch: s.epoch,
 });
 
@@ -76,22 +81,20 @@ function checkHolder(s: State, who: Holder) {
   if (!s.locked) throw new LockError('not-locked');
 }
 
-// The first pass of a browser that holds this chain, or its next one. from is in whole Unix seconds.
-// A machine refuses a pass from more than two minutes ahead of its own clock, so give a time a few
-// minutes ago: a browser whose clock is that much fast is then not refused everywhere.
-export const newPass = async (c: OwnChain, who: Holder, from: number, touch: Touch): Promise<Uint8Array> =>
-  (await passOn(c, who, from, touch, c.state.passkeys)).signed;
+// The first pass of a browser that holds this chain, or its next one.
+export const newPass = async (c: OwnChain, who: Holder, term: Term, touch: Touch): Promise<Uint8Array> =>
+  (await passOn(c, who, term, touch, c.state.passkeys)).signed;
 
 async function passOn(
   c: Chain,
   who: Holder,
-  from: number,
+  term: Term,
   touch: Touch,
   only: readonly Passkey[],
 ): Promise<Answer> {
   checkHolder(c.state, who);
-  const pass = await ask(c.state, encodePass(passFor(c.state, who, from)), touch, only);
-  await verifyPass(c.state, pass.signed, from);
+  const pass = await ask(c.state, encodePass(passFor(c.state, who, term)), touch, only);
+  await verifyPass(c.state, pass.signed, term.from);
   return pass;
 }
 
@@ -101,7 +104,7 @@ export async function newChange(
   c: OwnChain,
   e: Edit,
   who: Holder,
-  from: number,
+  term: Term,
   touch: Touch,
 ): Promise<Uint8Array> {
   checkHolder(c.state, who);
@@ -113,7 +116,7 @@ export async function newChange(
   if (stay.length === 0) throw new LockError('no-passkey-stays');
   // Always by name: any other of this lock would be offered too, such as one that was removed or that
   // this Change adds, and no machine takes it.
-  const statement = next.locked ? encodeChangeWithPass(next, passFor(next, who, from)) : encodeChange(next);
+  const statement = next.locked ? encodeChangeWithPass(next, passFor(next, who, term)) : encodeChange(next);
   const { signed } = await ask(next, statement, touch, stay);
   await extend(c, [signed]);
   return signed;
@@ -153,12 +156,12 @@ export interface Newcomer extends Holder {
 export async function join(
   h: History,
   who: Newcomer,
-  from: number,
+  term: Term,
   touch: Touch,
   any = false,
 ): Promise<{ chain: OwnChain; pass: Uint8Array }> {
   const chain = await openChain(decodeFirst(decodeSigned(h.first).statement).lockId, h);
-  const { signed, said } = await passOn(chain, who, from, touch, any ? [] : chain.state.passkeys);
+  const { signed, said } = await passOn(chain, who, term, touch, any ? [] : chain.state.passkeys);
   if (!said && !(await hasSigned(chain, signed, who.origin))) throw new LockError('unsaid');
   return { chain: chain as OwnChain, pass: signed };
 }

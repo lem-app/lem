@@ -69,7 +69,7 @@ export async function addMachine(page: Page, m: MachineName, who?: Person): Prom
   await page.getByRole('button', { name: 'Add machine' }).first().click();
   const dialog = page.getByRole('dialog', { name: 'Add machine' });
   const line = dialog.locator('code', { hasText: 'lem1_' });
-  const confirm = dialog.getByRole('link', { name: "Confirm it's you" });
+  const confirm = dialog.getByRole('button', { name: "Confirm it's you" });
   await expect(line.or(confirm)).toBeVisible();
   if (who !== undefined && (await confirm.isVisible())) {
     await confirm.click();

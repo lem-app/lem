@@ -3,7 +3,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useLem } from '@/app-context';
-import { passkeys, type Outcome, type Passkeys } from '@/lock/keeper';
+import { LockStop, passkeys, type Outcome, type Passkeys } from '@/lock/keeper';
 import { createdPasskey } from '@/lock/passkey';
 import { called, defaultName } from '@/lock/passkey-kind';
 import type { Passkey } from '@/lock/statements';
@@ -63,6 +63,8 @@ export function useNewPasskey(
       await lock.made(id, here || created.authenticatorAttachment === 'platform');
       made.current = id;
       try {
+        if (!lock.view.trusted && created.authenticatorAttachment === 'platform')
+          throw new LockStop('refused');
         const passkey = createdPasskey(created, Math.floor(Date.now() / 1000));
         is = { passkey, name: await defaultName(passkey, created, lock.view.passkeys.map(called)) };
       } catch {

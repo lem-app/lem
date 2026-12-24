@@ -5,8 +5,17 @@
 
 import type { ShareItem } from '@/api/types';
 import { isAppShare, isOver } from '@/lib/sharing';
-import { forgetFramed, framedAt, readOrigins, recordOrigin, writeOrigins, type OriginEntry } from './origins';
-import { CLEAR_KEY, clearPending, pendingClears, unpend, whenNoFrames } from './signout';
+import {
+  CLEAR_KEY,
+  forgetFramed,
+  framedAt,
+  type OriginEntry,
+  pendingClears,
+  readOrigins,
+  recordOrigin,
+  writeOrigins,
+} from './origins';
+import { clearPending, unpend, whenNoFrames } from './signout';
 
 export interface GuestTidyDeps {
   storage: Storage;

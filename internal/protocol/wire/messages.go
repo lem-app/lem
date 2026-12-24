@@ -582,22 +582,19 @@ type ShareView struct {
 	Email           string         `json:"email,omitempty"`
 	Addressed       bool           `json:"addressed,omitempty"`
 	JoinedNotice    bool           `json:"joined_notice,omitempty"`
-	// To the owner only, in the owner's list, of a terminal share: whether a guest has ever
-	// connected under it while it let them type. Absent: not known.
-	TypistConnected *bool  `json:"typist_connected,omitempty"`
-	OwnerID         string `json:"owner_id"`
-	OwnerName       string `json:"owner_name"`
-	OwnerEmail      string `json:"owner_email,omitempty"`
-	OwnerProvider   string `json:"owner_provider"`
-	GranteeID       string `json:"grantee_id,omitempty"`
-	GranteeName     string `json:"grantee_name,omitempty"`
-	GranteeEmail    string `json:"grantee_email,omitempty"`
-	GranteeProvider string `json:"grantee_provider,omitempty"`
-	GranteeSince    *int64 `json:"grantee_since,omitempty"`
-	NotAfter        *int64 `json:"not_after,omitempty"`
-	Held            string `json:"held,omitempty"`
-	EndedAt         *int64 `json:"ended_at,omitempty"`
-	EndReason       string `json:"end_reason,omitempty"`
+	OwnerID         string         `json:"owner_id"`
+	OwnerName       string         `json:"owner_name"`
+	OwnerEmail      string         `json:"owner_email,omitempty"`
+	OwnerProvider   string         `json:"owner_provider"`
+	GranteeID       string         `json:"grantee_id,omitempty"`
+	GranteeName     string         `json:"grantee_name,omitempty"`
+	GranteeEmail    string         `json:"grantee_email,omitempty"`
+	GranteeProvider string         `json:"grantee_provider,omitempty"`
+	GranteeSince    *int64         `json:"grantee_since,omitempty"`
+	NotAfter        *int64         `json:"not_after,omitempty"`
+	Held            string         `json:"held,omitempty"`
+	EndedAt         *int64         `json:"ended_at,omitempty"`
+	EndReason       string         `json:"end_reason,omitempty"`
 }
 
 type ShareCreateRequest struct {
@@ -658,10 +655,6 @@ type PresenceResponse struct {
 	Online     bool           `json:"online"`
 	AttachedBy []PresenceItem `json:"attached_by"`
 	Shares     []TabShare     `json:"shares,omitempty"`
-
-	// With shares, to the owner's own tab only: whether a guest ever connected under a share of
-	// its terminal while it let them type.
-	TypistConnected *bool `json:"typist_connected,omitempty"`
 }
 
 type TabShare struct {
@@ -750,9 +743,10 @@ const (
 )
 
 type TabTokenResponse struct {
-	State     string `json:"state"`
-	Token     string `json:"token,omitempty"`
-	ExpiresIn int    `json:"expires_in,omitempty"`
+	State       string `json:"state"`
+	Token       string `json:"token,omitempty"`
+	ExpiresIn   int    `json:"expires_in,omitempty"`
+	RekeyedFrom string `json:"rekeyed_from,omitempty"`
 }
 
 type TabMeResponse struct {
@@ -886,7 +880,13 @@ type MeResponse struct {
 	AgentView           bool            `json:"agent_view,omitempty"`
 	// Kept for a dashboard loaded before LEM_PANES was retired, which would otherwise
 	// keep version 1.
-	Panes bool `json:"panes,omitempty"`
+	Panes        bool          `json:"panes,omitempty"`
+	ShortSession *ShortSession `json:"short_session,omitempty"`
+	CanTrust     bool          `json:"can_trust,omitempty"`
+}
+
+type ShortSession struct {
+	EndsAt int64 `json:"ends_at"`
 }
 
 type NoticeAckRequest struct {
@@ -1082,7 +1082,12 @@ type SessionInfo struct {
 	Network    string `json:"network,omitempty"`
 	Agent      string `json:"agent,omitempty"`
 	Current    bool   `json:"current"`
+	Short      bool   `json:"short,omitempty"`
 }
+
+type SessionTrustRequest struct{}
+
+type SessionUntrustRequest struct{}
 
 type LogoutAllRequest struct{}
 
@@ -1296,11 +1301,6 @@ type FrameAgent struct {
 }
 
 type FrameAgentBar struct {
-	FrameEnvelope
-	On bool `json:"on"`
-}
-
-type FrameAgentOthers struct {
 	FrameEnvelope
 	On bool `json:"on"`
 }

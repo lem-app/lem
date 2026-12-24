@@ -674,6 +674,16 @@ BEGIN
 	UPDATE shares SET shared_name = NULL WHERE id = NEW.id;
 END;
 `, "2c7e61f70b55688fe8009a4f6f99bb61d35617a062abdce9caad179cc216b146"},
+	{21, "short sessions", `
+-- A session in a browser the person does not trust ends sooner. Every session
+-- so far is a long one and stays so.
+-- A control plane of the version before may still be running, and does not know
+-- the column: the default lets it go on signing people in, to long sessions.
+ALTER TABLE sessions ADD COLUMN short INTEGER NOT NULL DEFAULT 0 CHECK (short IN (0, 1));
+-- Until when the person can answer that they trust the browser. An answer uses
+-- it up, so that whoever comes next cannot give another.
+ALTER TABLE sessions ADD COLUMN trust_until INTEGER;
+`, "67f00bf9abe8c1ddc6ef8bf2bf9481a9c84e36db6e6d7bcd594b0c5268d495a1"},
 }
 
 func checksum(m migration) []byte {

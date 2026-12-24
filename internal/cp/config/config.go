@@ -27,7 +27,13 @@ const (
 	DefaultSessionIdle     = 7 * 24 * time.Hour
 	DefaultSessionAbsolute = 30 * 24 * time.Hour
 	DefaultReauthWindow    = 10 * time.Minute
-	MinReauthWindow        = time.Minute
+	// A short session: the browser is not one the person trusts.
+	DefaultShortSessionAbsolute = 12 * time.Hour
+	// Whether a new sign-in is short until the person trusts the browser.
+	DefaultSignInShort = true
+	// How long after a step-up the person can say so.
+	TrustWindow     = 10 * time.Minute
+	MinReauthWindow = time.Minute
 	// Must match the dashboard's limit (lib/config.ts).
 	MaxIssuers = 16
 )
@@ -75,7 +81,10 @@ type Config struct {
 	PermitKeyFile     string
 	SessionIdle       time.Duration
 	SessionAbsolute   time.Duration
-	ReauthWindow      time.Duration
+	// Not configurable: here so that a test can set them.
+	ShortSessionAbsolute time.Duration
+	SignInShort          bool
+	ReauthWindow         time.Duration
 	// Enable only behind a proxy that overwrites X-Real-IP.
 	TrustProxyHeaders bool
 	Listen            string
@@ -580,6 +589,8 @@ func Load(env Env, readFile func(string) ([]byte, error)) (*Config, error) {
 	if f.Session != nil {
 		idleFile, absFile = f.Session.Idle, f.Session.Absolute
 	}
+	c.ShortSessionAbsolute = DefaultShortSessionAbsolute
+	c.SignInShort = DefaultSignInShort
 	c.SessionIdle = DefaultSessionIdle
 	if s := pick(EnvSessionIdle, idleFile); s != "" {
 		d, err := time.ParseDuration(s)
@@ -1001,7 +1012,7 @@ func (c *Config) Validate() error {
 		bad("session reauth_window %s must be between %s and %s (it can only be shortened)",
 			c.ReauthWindow, MinReauthWindow, DefaultReauthWindow)
 	}
-	if c.SessionIdle <= 0 || c.SessionAbsolute <= 0 {
+	if c.SessionIdle <= 0 || c.SessionAbsolute <= 0 || c.ShortSessionAbsolute <= 0 {
 		bad("session lifetimes must be positive")
 	} else if c.SessionIdle > c.SessionAbsolute {
 		bad("session idle lifetime %s exceeds the absolute lifetime %s", c.SessionIdle, c.SessionAbsolute)

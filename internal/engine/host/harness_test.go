@@ -951,6 +951,7 @@ type harnessOpts struct {
 	logToStderr bool
 	logTo       io.Writer // capture the engine's log (log.Logger serialises writes)
 	res         func(*fakeResources)
+	lockChanged func(what, head string, n int, done func())
 	// The resource side is the real one, over a holder of its own, with these controls of
 	// it taken away.
 	real   bool
@@ -1074,7 +1075,7 @@ func (h *harness) start() {
 		Dir: h.dir, Key: h.key, Enrollment: enr, Policy: pol, Resources: res,
 		EngineVersion: "lem-test", WallClock: h.o.wall,
 		BackoffMin: h.o.backoffMin, BackoffMax: h.o.backoffMax,
-		hooks: hk,
+		hooks: hk, LockChanged: h.o.lockChanged,
 	}
 	if h.o.logTo != nil {
 		cfg.Logger = log.New(h.o.logTo, "", 0)

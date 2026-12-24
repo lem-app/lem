@@ -84,6 +84,8 @@ export interface MeResponse {
   lock?: boolean;
   own_tab?: boolean;
   agent_view?: boolean;
+  // Read through session/trust.ts alone.
+  short_session?: { ends_at: number };
 }
 
 export type SharingLimit =
@@ -118,6 +120,7 @@ export interface SessionInfo {
   network?: string;
   agent?: string;
   current: boolean;
+  short?: boolean;
 }
 
 export interface MachineSummary {
@@ -384,8 +387,6 @@ export interface ShareItem {
   email?: string;
   addressed?: boolean;
   joined_notice?: boolean;
-  /** The owner's list only: a guest has connected under this terminal share while it let them type. */
-  typist_connected?: boolean;
   owner_id: string;
   owner_name: string;
   owner_email?: string;
@@ -448,8 +449,6 @@ export interface PresenceResponse {
   online: boolean;
   attached_by: PresenceEntry[];
   shares?: TabShare[];
-  /** The owner's own tab only: a guest has connected under a share of its terminal while it let them type. */
-  typist_connected?: boolean;
 }
 
 export interface TabShare {
@@ -582,7 +581,8 @@ export interface TabTokenRequest {
 
 export type TabEnd = 'signed_out' | 'expired' | 'share_ended' | 'gone' | 'replaced' | 'rekeyed';
 
-export type TabTokenResponse = { state: 'live'; token: string; expires_in: number } | { state: TabEnd };
+export type TabTokenResponse =
+  { state: 'live'; token: string; expires_in: number; rekeyed_from?: string } | { state: TabEnd };
 
 export interface TabMeResponse {
   user_id: string;
@@ -880,7 +880,6 @@ export type FrameOut =
   | { v: 1; t: 'agent_ask' }
   | { v: 1; t: 'agent_start'; do: AgentStart; agent?: AgentId; again?: true; text?: string }
   | { v: 1; t: 'agent_bar'; on: boolean }
-  | { v: 1; t: 'agent_others'; on: boolean }
   | { v: 1; t: 'sessions_ask'; on: boolean }
   | { v: 1; t: 'open_answer'; id: string; state: OpenState }
   | { v: 1; t: 'agent_push'; endpoint: string; p256dh: string; auth: string; key: string }

@@ -195,6 +195,13 @@ func nullUnix(n sql.NullInt64) *time.Time {
 	return &t
 }
 
+func unixPtr(t *time.Time) sql.NullInt64 {
+	if t == nil {
+		return sql.NullInt64{}
+	}
+	return sql.NullInt64{Int64: unix(*t), Valid: true}
+}
+
 func nullStr(s string) sql.NullString { return sql.NullString{String: s, Valid: s != ""} }
 
 func (d *DB) Record(ctx context.Context, e audit.Event) error {
@@ -507,20 +514,20 @@ type Session struct {
 	CreatedAgent     string
 	// The issuer of the identity that signed in.
 	Issuer string
+	// The browser is not one the person trusts.
+	Short bool
+	// Until when they can say that they do. Only a step-up sets it, and an answer clears it.
+	TrustUntil *time.Time
 }
 
 func (d *DB) CreateSession(ctx context.Context, tokenHash []byte, s Session, e audit.Event) error {
 	return d.tx(ctx, func(tx *sql.Tx) error {
-		var authTime sql.NullInt64
-		if s.AuthTime != nil {
-			authTime = sql.NullInt64{Int64: unix(*s.AuthTime), Valid: true}
-		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO sessions
 			(token_hash, sid, user_id, auth_time, last_auth_at, created_at, last_seen_at, idle_expires_at,
-			 absolute_expires_at, created_network, created_agent, issuer)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			tokenHash, s.SID, s.UserID, authTime, unix(s.LastAuthAt), unix(s.CreatedAt), unix(s.LastSeenAt),
-			unix(s.IdleExpiresAt), unix(s.AbsoluteExpireAt), s.CreatedNetwork, s.CreatedAgent, s.Issuer); err != nil {
+			 absolute_expires_at, created_network, created_agent, issuer, short, trust_until)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			tokenHash, s.SID, s.UserID, unixPtr(s.AuthTime), unix(s.LastAuthAt), unix(s.CreatedAt), unix(s.LastSeenAt),
+			unix(s.IdleExpiresAt), unix(s.AbsoluteExpireAt), s.CreatedNetwork, s.CreatedAgent, s.Issuer, s.Short, unixPtr(s.TrustUntil)); err != nil {
 			return err
 		}
 		return insertAudit(ctx, tx, s.CreatedAt, e)
@@ -528,30 +535,31 @@ func (d *DB) CreateSession(ctx context.Context, tokenHash []byte, s Session, e a
 }
 
 const sessionCols = `sid, user_id, auth_time, last_auth_at, created_at, last_seen_at, idle_expires_at,
-	absolute_expires_at, created_network, created_agent, issuer`
+	absolute_expires_at, created_network, created_agent, issuer, short, trust_until`
 
 func scanSession(row rowScanner) (Session, error) {
 	var s Session
-	var authTime sql.NullInt64
+	var authTime, trust sql.NullInt64
 	var lastAuth, created, seen, idle, abs int64
 	err := row.Scan(&s.SID, &s.UserID, &authTime, &lastAuth, &created, &seen, &idle, &abs,
-		&s.CreatedNetwork, &s.CreatedAgent, &s.Issuer)
+		&s.CreatedNetwork, &s.CreatedAgent, &s.Issuer, &s.Short, &trust)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, ErrNotFound
 	}
 	if err != nil {
 		return Session{}, err
 	}
-	s.AuthTime, s.LastAuthAt = nullUnix(authTime), fromUnix(lastAuth)
+	s.AuthTime, s.LastAuthAt, s.TrustUntil = nullUnix(authTime), fromUnix(lastAuth), nullUnix(trust)
 	s.CreatedAt, s.LastSeenAt = fromUnix(created), fromUnix(seen)
 	s.IdleExpiresAt, s.AbsoluteExpireAt = fromUnix(idle), fromUnix(abs)
 	return s, nil
 }
 
+const liveSessionQuery = `SELECT ` + sessionCols + ` FROM sessions
+	WHERE token_hash = ? AND revoked_at IS NULL AND idle_expires_at > ? AND absolute_expires_at > ?`
+
 func (d *DB) LiveSession(ctx context.Context, tokenHash []byte, now time.Time) (Session, error) {
-	return scanSession(d.db.QueryRowContext(ctx, `SELECT `+sessionCols+` FROM sessions
-		WHERE token_hash = ? AND revoked_at IS NULL AND idle_expires_at > ? AND absolute_expires_at > ?`,
-		tokenHash, unix(now), unix(now)))
+	return scanSession(d.db.QueryRowContext(ctx, liveSessionQuery, tokenHash, unix(now), unix(now)))
 }
 
 func (d *DB) LiveSessionBySID(ctx context.Context, sid string, now time.Time) (Session, error) {
@@ -567,23 +575,78 @@ func (d *DB) TouchSession(ctx context.Context, sid string, now time.Time, idle t
 	return err
 }
 
-// A new cookie hash stops the old cookie; the sid is kept because leases are tied to it.
-func (d *DB) StepUpSession(ctx context.Context, sid string, newTokenHash []byte, authTime *time.Time, now time.Time, e audit.Event) error {
-	return d.tx(ctx, func(tx *sql.Tx) error {
-		var at sql.NullInt64
-		if authTime != nil {
-			at = sql.NullInt64{Int64: unix(*authTime), Valid: true}
-		}
-		res, err := tx.ExecContext(ctx, `UPDATE sessions SET last_auth_at = ?, auth_time = ?, token_hash = ?
-			WHERE sid = ? AND revoked_at IS NULL`, unix(now), at, newTokenHash, sid)
+// TrustSession makes the session long, its limits counted from the step-up that allows it: only one
+// sets trust_until. The longer life goes to a new cookie, not to a copy of the old one. A long session
+// is refused: a copy of its cookie would gain the new one, and the browser it was copied from would be
+// signed out.
+func (d *DB) TrustSession(ctx context.Context, tokenHash, newTokenHash []byte, now time.Time, idle, absolute time.Duration, e audit.Event) (Session, error) {
+	var s Session
+	err := d.tx(ctx, func(tx *sql.Tx) error {
+		var err error
+		s, err = scanSession(tx.QueryRowContext(ctx, `UPDATE sessions SET short = 0, trust_until = NULL, token_hash = ?1,
+			idle_expires_at = min(?2, last_auth_at + ?3), absolute_expires_at = last_auth_at + ?3
+			WHERE token_hash = ?4 AND revoked_at IS NULL AND idle_expires_at > ?5 AND absolute_expires_at > ?5
+				AND short AND trust_until > ?5 AND last_auth_at <= ?5 RETURNING `+sessionCols,
+			newTokenHash, unix(now.Add(idle)), int64(absolute/time.Second), tokenHash, unix(now)))
 		if err != nil {
 			return err
 		}
-		if n, err := res.RowsAffected(); err != nil || n != 1 {
-			return ErrNotFound
+		e.SessionSID, e.ActorID = s.SID, s.UserID
+		return insertAudit(ctx, tx, now, e)
+	})
+	return s, err
+}
+
+// UntrustSession makes the session short and ends its tabs, whose own addresses would open again
+// after the browser closed. One that changes nothing of the session is not recorded: nothing limits
+// how often it is asked.
+func (d *DB) UntrustSession(ctx context.Context, tokenHash []byte, now time.Time, absolute time.Duration, e audit.Event) (Session, []TabSession, error) {
+	var s Session
+	var tabs []TabSession
+	err := d.tx(ctx, func(tx *sql.Tx) error {
+		var err error
+		s, err = scanSession(tx.QueryRowContext(ctx, liveSessionQuery, tokenHash, unix(now), unix(now)))
+		if err != nil {
+			return err
+		}
+		if tabs, err = d.endTabsWhere(ctx, tx, `parent_sid = ?`, TabSignedOut, now, s.SID); err != nil {
+			return err
+		}
+		if err := endTabsOfSessions(ctx, tx, now, map[string]string{s.SID: TabSignedOut}); err != nil {
+			return err
+		}
+		if s.Short && s.TrustUntil == nil {
+			return nil
+		}
+		s, err = scanSession(tx.QueryRowContext(ctx, `UPDATE sessions SET short = 1, trust_until = NULL,
+			idle_expires_at = min(idle_expires_at, ?1), absolute_expires_at = min(absolute_expires_at, ?1)
+			WHERE sid = ?2 RETURNING `+sessionCols, unix(now.Add(absolute)), s.SID))
+		if err != nil {
+			return err
+		}
+		e.SessionSID, e.ActorID = s.SID, s.UserID
+		return insertAudit(ctx, tx, now, e)
+	})
+	if err != nil {
+		return Session{}, nil, err
+	}
+	return s, tabs, nil
+}
+
+// A new cookie hash stops the old cookie; the sid is kept because leases are tied to it.
+func (d *DB) StepUpSession(ctx context.Context, sid string, newTokenHash []byte, authTime *time.Time, now, trustUntil time.Time, e audit.Event) (Session, error) {
+	var s Session
+	err := d.tx(ctx, func(tx *sql.Tx) error {
+		var err error
+		s, err = scanSession(tx.QueryRowContext(ctx, `UPDATE sessions SET last_auth_at = ?, auth_time = ?, token_hash = ?,
+			trust_until = ?
+			WHERE sid = ? AND revoked_at IS NULL RETURNING `+sessionCols, unix(now), unixPtr(authTime), newTokenHash, unix(trustUntil), sid))
+		if err != nil {
+			return err
 		}
 		return insertAudit(ctx, tx, now, e)
 	})
+	return s, err
 }
 
 func (d *DB) EndStaleSessions(ctx context.Context, now time.Time) ([]Session, error) {

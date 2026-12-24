@@ -754,8 +754,8 @@
     {
       "id": "pending-pass-of-another-key",
       "file": "lock/core.ts",
-      "find": " && same(passKey(pending), me.browserKey)",
-      "put": "",
+      "find": "return same(browserKey, mine.browserKey) && mayUse(me, this.browser) ? me : null;",
+      "put": "return mayUse(me, this.browser) ? me : null;",
       "test": {
         "file": "lock/core.test.ts",
         "name": "two tabs > never keep the pass of one key beside the other key"
@@ -764,8 +764,8 @@
     {
       "id": "pending-pass-unverified",
       "file": "lock/core.ts",
-      "find": "if (holds !== null && this.isIn) mine",
-      "put": "if (this.isIn || holds !== null) mine",
+      "find": "if (me !== null && holds !== null && this.isIn) mine",
+      "put": "if (me !== null && (this.isIn || holds !== null)) mine",
       "test": {
         "file": "lock/core.test.ts",
         "name": "a Change > that another ended before it was settled leaves the pass another tab made since"
@@ -774,8 +774,8 @@
     {
       "id": "pending-pass-signed-out",
       "file": "lock/core.ts",
-      "find": "if (holds !== null && this.isIn) mine",
-      "put": "if (holds !== null) mine",
+      "find": "if (me !== null && holds !== null && this.isIn) mine",
+      "put": "if (me !== null && holds !== null) mine",
       "test": {
         "file": "lock/core.test.ts",
         "name": "a Change > keeps no pass once the browser is signed out before it is settled"
@@ -784,7 +784,7 @@
     {
       "id": "pass-not-read-back",
       "file": "lock/core.ts",
-      "find": "      this.me = this.ofNow(await store.me(accountId));\n",
+      "find": "      this.me = await this.usable(await store.me(accountId));\n",
       "put": "",
       "test": {
         "file": "lock/core.test.ts",
@@ -1314,8 +1314,8 @@
     {
       "id": "pass-over-sign-out-read",
       "file": "lock/core.ts",
-      "find": "return me?.outs === this.outs ? me : null;",
-      "put": "return me;",
+      "find": "if (me === null || me.outs !== this.outs) return null;",
+      "put": "if (me === null) return null;",
       "test": {
         "file": "lock/core.test.ts",
         "name": "what this browser kept > is asked for a touch again after signing out, and a touch under way then leaves nothing"
@@ -2679,6 +2679,16 @@
       "test": {
         "file": "lock/phase-callers.test.ts",
         "name": "once a lock was turned off > a pane that waited for its machine since before goes on as that one says that it is off"
+      }
+    },
+    {
+      "id": "start-by-a-pass-of-ended-trust",
+      "file": "lock/core.ts",
+      "find": "    if (!mayUse(mine, this.browser)) return NOTHING;\n",
+      "put": "",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock of 30 days > starts Lock at no machine once the trust it came with is over, though a short one took its place on the way"
       }
     }
   ]

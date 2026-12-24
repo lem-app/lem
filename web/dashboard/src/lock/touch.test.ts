@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { edited, extend, loadChain, newLock, openChain, settle, type History } from './chain';
 import { concat, LockError, sha256, text } from './codec';
 import { signProof } from './proof';
-import { verifyPass } from './state';
+import { MAX_LIFE, verifyPass } from './state';
 import { encodeFirst, ES256, RS256, type Passkey } from './statements';
 import { begin, join, newChange, newPass, type Touch } from './touch';
 
@@ -16,6 +16,7 @@ const now = 1_800_000_000;
 const rpId = 'lem.example';
 const origin = 'https://lem.example';
 const accountId = 'u_1';
+const month = (from: number) => ({ from, until: from + MAX_LIFE });
 
 const pair = () =>
   crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
@@ -119,7 +120,7 @@ async function inside() {
   const { lock, phone, history } = await owned();
   const { key, browserKey } = await browser();
   const who = { accountId, browserKey, origin };
-  const { chain, pass } = await join(history, who, now, phone.touch);
+  const { chain, pass } = await join(history, who, month(now), phone.touch);
   return { lock, phone, history, key, who, chain, pass };
 }
 
@@ -128,10 +129,10 @@ describe('a browser that knows no lock', () => {
     const { phone, history } = await owned();
     const { browserKey } = await browser();
     const before = phone.touches();
-    const { chain, pass } = await join(history, { accountId, browserKey, origin }, now, phone.touch);
+    const { chain, pass } = await join(history, { accountId, browserKey, origin }, month(now), phone.touch);
     expect(phone.touches()).toBe(before + 1);
     expect((await verifyPass(chain.state, pass, now)).browserKey).toEqual(browserKey);
-    const again = await newPass(chain, { accountId, browserKey }, now + 5, phone.touch);
+    const again = await newPass(chain, { accountId, browserKey }, month(now + 5), phone.touch);
     expect((await verifyPass(chain.state, again, now + 5)).issuedAt).toBe(now + 5);
   });
 
@@ -141,7 +142,7 @@ describe('a browser that knows no lock', () => {
     const host = await authenticator(theirs.lockId);
     const shown = await turnOn(theirs, [host.entry, phone.entry], host.touch);
     const { browserKey } = await browser();
-    expect(await refusal(() => join(shown, { accountId, browserKey, origin }, now, phone.touch))).toBe(
+    expect(await refusal(() => join(shown, { accountId, browserKey, origin }, month(now), phone.touch))).toBe(
       'other-passkey',
     );
   });
@@ -149,37 +150,37 @@ describe('a browser that knows no lock', () => {
   it('asks for the passkeys of the lock it is shown, and for any only when told to', async () => {
     const { lock, phone, history } = await owned();
     const who = { accountId, browserKey: (await browser()).browserKey, origin };
-    expect(await refusal(() => join(history, who, now, phone.touch))).toBe('');
+    expect(await refusal(() => join(history, who, month(now), phone.touch))).toBe('');
     expect(phone.asked.at(-1)).toEqual([encodeBase64Url(phone.entry.credentialId)]);
-    expect(await refusal(() => join(history, who, now, phone.touch, true))).toBe('');
+    expect(await refusal(() => join(history, who, month(now), phone.touch, true))).toBe('');
     expect(phone.asked.at(-1)).toEqual([]);
     // Asked for any, a passkey has to say which lock it is of.
     for (const silence of [null, new ArrayBuffer(0)])
-      expect(await refusal(() => join(history, who, now, saying(phone.touch, silence), true))).toBe(
+      expect(await refusal(() => join(history, who, month(now), saying(phone.touch, silence), true))).toBe(
         'lock-id',
       );
     // One that is of the lock and not in its set.
     const removed = await authenticator(lock.lockId);
     for (const any of [false, true])
-      expect(await refusal(() => join(history, who, now, removed.touch, any))).toBe('not-signed');
+      expect(await refusal(() => join(history, who, month(now), removed.touch, any))).toBe('not-signed');
   });
 
   it("asks for no touch for another account's lock, or for one that is off", async () => {
     const { phone, history } = await owned();
     const { browserKey } = await browser();
-    const { chain } = await join(history, { accountId, browserKey, origin }, now, phone.touch);
-    const off = await newChange(chain, { off: true }, { accountId, browserKey }, now, phone.touch);
+    const { chain } = await join(history, { accountId, browserKey, origin }, month(now), phone.touch);
+    const off = await newChange(chain, { off: true }, { accountId, browserKey }, month(now), phone.touch);
     const before = phone.touches();
     const other = { accountId: 'u_2', browserKey, origin };
-    expect(await refusal(() => join(history, other, now, phone.touch))).toBe('other-account');
+    expect(await refusal(() => join(history, other, month(now), phone.touch))).toBe('other-account');
     const over = await extend(chain, [off]);
-    expect(await refusal(() => newPass(over, { accountId, browserKey }, now, phone.touch))).toBe(
+    expect(await refusal(() => newPass(over, { accountId, browserKey }, month(now), phone.touch))).toBe(
       'not-locked',
     );
-    expect(await refusal(() => newChange(chain, {}, other, now, phone.touch))).toBe('other-account');
-    expect(await refusal(() => newPass(chain, { accountId, browserKey }, now + 0.5, phone.touch))).toBe(
-      'number',
-    );
+    expect(await refusal(() => newChange(chain, {}, other, month(now), phone.touch))).toBe('other-account');
+    expect(
+      await refusal(() => newPass(chain, { accountId, browserKey }, month(now + 0.5), phone.touch)),
+    ).toBe('number');
     expect(phone.touches()).toBe(before);
   });
 });
@@ -194,7 +195,7 @@ describe('a passkey that does not say which lock it is of', () => {
     const who = await newcomer();
     for (const silence of [null, new ArrayBuffer(0)]) {
       const before = phone.touches();
-      const { chain, pass } = await join(history, who, now, saying(phone.touch, silence));
+      const { chain, pass } = await join(history, who, month(now), saying(phone.touch, silence));
       expect((await verifyPass(chain.state, pass, now)).browserKey).toEqual(who.browserKey);
       expect(phone.touches()).toBe(before + 1);
     }
@@ -203,13 +204,25 @@ describe('a passkey that does not say which lock it is of', () => {
   it('is believed for a lock it was added to once it has signed a Change of it, and not before', async () => {
     const { lock, phone, history, who, chain } = await inside();
     const laptop = await authenticator(lock.lockId);
-    const add = await newChange(chain, { passkeys: [phone.entry, laptop.entry] }, who, now, phone.touch);
+    const add = await newChange(
+      chain,
+      { passkeys: [phone.entry, laptop.entry] },
+      who,
+      month(now),
+      phone.touch,
+    );
     const two = { ...history, changes: [add] };
-    expect(await refusal(() => join(two, who, now, silent(laptop.touch)))).toBe('unsaid');
-    expect(await refusal(() => join(two, who, now, laptop.touch))).toBe('');
-    const next = await newChange(await extend(chain, [add]), { signOut: true }, who, now, laptop.touch);
+    expect(await refusal(() => join(two, who, month(now), silent(laptop.touch)))).toBe('unsaid');
+    expect(await refusal(() => join(two, who, month(now), laptop.touch))).toBe('');
+    const next = await newChange(
+      await extend(chain, [add]),
+      { signOut: true },
+      who,
+      month(now),
+      laptop.touch,
+    );
     const three = { ...history, changes: [add, next] };
-    expect(await refusal(() => join(three, who, now, silent(laptop.touch)))).toBe('');
+    expect(await refusal(() => join(three, who, month(now), silent(laptop.touch)))).toBe('');
   });
 
   it('is refused for a lock made up with it in the set', async () => {
@@ -217,7 +230,9 @@ describe('a passkey that does not say which lock it is of', () => {
     const theirs = await newLock();
     const host = await authenticator(theirs.lockId);
     const shown = await turnOn(theirs, [host.entry, phone.entry], host.touch);
-    expect(await refusal(async () => join(shown, await newcomer(), now, silent(phone.touch)))).toBe('unsaid');
+    expect(await refusal(async () => join(shown, await newcomer(), month(now), silent(phone.touch)))).toBe(
+      'unsaid',
+    );
   });
 
   it('is refused where its ID signed before under another key', async () => {
@@ -228,9 +243,9 @@ describe('a passkey that does not say which lock it is of', () => {
     const shown = await turnOn(theirs, [host.entry, forged.entry], forged.touch);
     const chain = await loadChain(theirs.lockId, shown);
     const passkeys = [host.entry, phone.entry];
-    const swap = await newChange(chain, { passkeys }, await newcomer(), now, host.touch);
+    const swap = await newChange(chain, { passkeys }, await newcomer(), month(now), host.touch);
     const swapped = { ...shown, changes: [swap] };
-    expect(await refusal(async () => join(swapped, await newcomer(), now, silent(phone.touch)))).toBe(
+    expect(await refusal(async () => join(swapped, await newcomer(), month(now), silent(phone.touch)))).toBe(
       'unsaid',
     );
   });
@@ -240,22 +255,28 @@ describe('a passkey that does not say which lock it is of', () => {
     const evil = 'https://evil.lem.example';
     const begun = await newLock();
     const first = await turnOn(begun, [phone.entry], silent(phone.touchAt(evil)), [origin, evil]);
-    expect(await refusal(async () => join(first, await newcomer(), now, silent(phone.touch)))).toBe('unsaid');
+    expect(await refusal(async () => join(first, await newcomer(), month(now), silent(phone.touch)))).toBe(
+      'unsaid',
+    );
 
     const theirs = await newLock();
     const host = await authenticator(theirs.lockId);
     const shown = await turnOn(theirs, [host.entry, phone.entry], host.touch, [origin, evil]);
     const chain = await loadChain(theirs.lockId, shown);
     const at = silent(phone.touchAt(evil));
-    const change = await newChange(chain, { signOut: true }, await newcomer(), now, at);
+    const change = await newChange(chain, { signOut: true }, await newcomer(), month(now), at);
     const grown = { ...shown, changes: [change] };
-    expect(await refusal(async () => join(grown, await newcomer(), now, silent(phone.touch)))).toBe('unsaid');
+    expect(await refusal(async () => join(grown, await newcomer(), month(now), silent(phone.touch)))).toBe(
+      'unsaid',
+    );
   });
 
   it('does not outweigh one that names another lock, whatever it signed before', async () => {
     const { phone, history } = await owned();
     const other = saying(phone.touch, new ArrayBuffer(32));
-    expect(await refusal(async () => join(history, await newcomer(), now, other))).toBe('other-passkey');
+    expect(await refusal(async () => join(history, await newcomer(), month(now), other))).toBe(
+      'other-passkey',
+    );
   });
 
   it("is not asked for a history that does not check, or another account's", async () => {
@@ -264,7 +285,7 @@ describe('a passkey that does not say which lock it is of', () => {
     const who = await newcomer();
     const before = phone.touches();
     const ask = (h: History, accountId = who.accountId) =>
-      refusal(() => join(h, { ...who, accountId }, now, silent(phone.touch)));
+      refusal(() => join(h, { ...who, accountId }, month(now), silent(phone.touch)));
     expect(await ask({ ...history, genesis })).toBe('genesis');
     expect(await ask({ ...history, changes: [history.first] })).not.toBe('');
     expect(await ask(history, 'u_2')).toBe('other-account');
@@ -275,19 +296,19 @@ describe('a passkey that does not say which lock it is of', () => {
 describe("a pass under the owner's own chain", () => {
   it('is asked of its passkeys alone, by name', async () => {
     const { lock, phone, who, chain } = await inside();
-    expect(await refusal(() => newPass(chain, who, now, phone.touch))).toBe('');
+    expect(await refusal(() => newPass(chain, who, month(now), phone.touch))).toBe('');
     expect(phone.asked.at(-1)).toEqual([encodeBase64Url(phone.entry.credentialId)]);
     // One that keeps its lock to itself is believed, for its signature is checked under this chain.
-    expect(await refusal(() => newPass(chain, who, now, saying(phone.touch, null)))).toBe('');
+    expect(await refusal(() => newPass(chain, who, month(now), saying(phone.touch, null)))).toBe('');
     const stranger = await authenticator(null);
-    expect(await refusal(() => newPass(chain, who, now, stranger.touch))).toBe('not-signed');
+    expect(await refusal(() => newPass(chain, who, month(now), stranger.touch))).toBe('not-signed');
     // One that names another lock never is, nor one of this lock that was removed.
     const other = new Uint8Array(32).fill(7);
-    expect(await refusal(() => newPass(chain, who, now, saying(phone.touch, buffer(other))))).toBe(
+    expect(await refusal(() => newPass(chain, who, month(now), saying(phone.touch, buffer(other))))).toBe(
       'other-passkey',
     );
     const removed = await authenticator(lock.lockId);
-    expect(await refusal(() => newPass(chain, who, now, removed.touch))).toBe('not-signed');
+    expect(await refusal(() => newPass(chain, who, month(now), removed.touch))).toBe('not-signed');
   });
 
   it('begins with the passkey just made, and asks for no other', async () => {
@@ -301,11 +322,11 @@ describe('a Change that may be lost', () => {
     // The same button on two browsers, from one state. The control plane drops the laptop's.
     const { phone, who: laptop, chain, pass } = await inside();
     const owner = { accountId, browserKey: (await browser()).browserKey };
-    const dropped = await newChange(chain, { signOut: true }, laptop, now, phone.touch);
-    const taken = await newChange(chain, { signOut: true }, owner, now, phone.touch);
+    const dropped = await newChange(chain, { signOut: true }, laptop, month(now), phone.touch);
+    const taken = await newChange(chain, { signOut: true }, owner, month(now), phone.touch);
     const believed = await extend(chain, [dropped]);
     const machine = (await extend(chain, [taken])).state;
-    const asked = await newPass(believed, laptop, now, phone.touch);
+    const asked = await newPass(believed, laptop, month(now), phone.touch);
     for (const held of [pass, dropped, asked])
       expect(await refusal(() => verifyPass(machine, held, now))).toBe('epoch');
     for (const held of [dropped, asked])
@@ -385,14 +406,14 @@ describe('a Change that may be lost', () => {
     const { lock, phone, who, chain, pass } = await inside();
     const laptop = await authenticator(lock.lockId);
     const add = { passkeys: [...chain.state.passkeys, laptop.entry] };
-    const two = await extend(chain, [await newChange(chain, add, who, now, phone.touch)]);
+    const two = await extend(chain, [await newChange(chain, add, who, month(now), phone.touch)]);
     expect(await refusal(() => verifyPass(two.state, pass, now))).toBe('');
-    const theirs = await newPass(two, who, now, laptop.touch);
+    const theirs = await newPass(two, who, month(now), laptop.touch);
     const passkeys = [phone.entry];
-    const one = await extend(two, [await newChange(two, { passkeys }, who, now, phone.touch)]);
+    const one = await extend(two, [await newChange(two, { passkeys }, who, month(now), phone.touch)]);
     expect(await refusal(() => verifyPass(one.state, pass, now))).toBe('epoch');
     // Nor does its pass come back with it.
-    const back = await extend(one, [await newChange(one, add, who, now, phone.touch)]);
+    const back = await extend(one, [await newChange(one, add, who, month(now), phone.touch)]);
     expect(await refusal(() => verifyPass(back.state, theirs, now))).toBe('epoch');
     // The same number of passkeys, and one of them another.
     const swapped = await edited(two.state, { passkeys: [phone.entry, (await authenticator(null)).entry] });
@@ -409,22 +430,22 @@ describe('a Change that may be lost', () => {
     const who = { accountId, browserKey: (await browser()).browserKey };
     // Neither line compiles without the marks: that is the control.
     // @ts-expect-error a chain nobody joined
-    expect(await refusal(() => newPass(chain, who, now, phone.touch))).toBe('other-passkey');
+    expect(await refusal(() => newPass(chain, who, month(now), phone.touch))).toBe('other-passkey');
     // @ts-expect-error a chain nobody joined
-    expect(await refusal(() => newChange(chain, {}, who, now, phone.touch))).toBe('other-passkey');
+    expect(await refusal(() => newChange(chain, {}, who, month(now), phone.touch))).toBe('other-passkey');
     // @ts-expect-error a chain nobody joined
     expect(await refusal(() => settle(chain, shown.first, chain))).toBe('');
     // Nor does it become the owner's by growing.
     const longer = await extend(chain, []);
     // @ts-expect-error a chain nobody joined
-    expect(await refusal(() => newPass(longer, who, now, phone.touch))).toBe('other-passkey');
+    expect(await refusal(() => newPass(longer, who, month(now), phone.touch))).toBe('other-passkey');
   });
 
   it('is sent again as it was, until a machine has it', async () => {
     const { lock, phone, history, who, chain, pass } = await inside();
     const laptop = await authenticator(lock.lockId);
     const passkeys = [...chain.state.passkeys, laptop.entry];
-    const pending = await newChange(chain, { passkeys, signOut: true }, who, now, phone.touch);
+    const pending = await newChange(chain, { passkeys, signOut: true }, who, month(now), phone.touch);
     const shown = (changes: Uint8Array[]) => openChain(lock.lockId, { ...history, changes });
 
     const lost = await settle(chain, pending, await shown([]));
@@ -433,44 +454,44 @@ describe('a Change that may be lost', () => {
 
     // Taken, and followed by another browser's.
     const one = await extend(chain, [pending]);
-    const more = await newChange(one, { origins: [origin, `${origin}:8443`] }, who, now, laptop.touch);
+    const more = await newChange(one, { origins: [origin, `${origin}:8443`] }, who, month(now), laptop.touch);
     const done = await settle(chain, pending, await shown([pending, more]));
     expect([done.what, done.pending, done.chain.changes]).toEqual(['taken', null, [pending, more]]);
     expect(await refusal(() => verifyPass(done.chain.state, pending, now))).toBe('');
     // A machine that was off is behind a chain that has it.
-    const next = await newChange(done.chain, {}, who, now, phone.touch);
+    const next = await newChange(done.chain, {}, who, month(now), phone.touch);
     expect((await settle(done.chain, next, await shown([]))).what).toBe('send');
   });
 
   it('is given up when another took its place', async () => {
     const { lock, phone, history, who, chain } = await inside();
-    const pending = await newChange(chain, { signOut: true }, who, now, phone.touch);
-    const other = await newChange(chain, { signOut: true }, who, now, phone.touch);
+    const pending = await newChange(chain, { signOut: true }, who, month(now), phone.touch);
+    const other = await newChange(chain, { signOut: true }, who, month(now), phone.touch);
     const theirs = await openChain(lock.lockId, { ...history, changes: [other] });
     const gone = await settle(chain, pending, theirs);
     expect(gone).toEqual({ what: 'lost', chain: theirs, pending: null });
     // Whoever had put the lost one in its chain would be stuck, and says so.
     const stuck = await extend(chain, [pending]);
-    const next = await newChange(stuck, {}, who, now, phone.touch);
+    const next = await newChange(stuck, {}, who, month(now), phone.touch);
     expect(await settle(stuck, next, theirs)).toEqual({ what: 'fork', chain: stuck, pending: next });
   });
 
   it('turns Lock off with no pass, by any passkey', async () => {
     const { phone, who, chain } = await inside();
-    const off = await extend(chain, [await newChange(chain, { off: true }, who, now, phone.touch)]);
+    const off = await extend(chain, [await newChange(chain, { off: true }, who, month(now), phone.touch)]);
     expect(off.state.locked).toBe(false);
-    expect(await refusal(() => newChange(off, {}, who, now, phone.touch))).toBe('not-locked');
+    expect(await refusal(() => newChange(off, {}, who, month(now), phone.touch))).toBe('not-locked');
   });
 
   it('asks only passkeys that stay, and before the touch', async () => {
     const { lock, phone, who, chain } = await inside();
     const laptop = await authenticator(lock.lockId);
     const add = { passkeys: [phone.entry, laptop.entry] };
-    const two = await extend(chain, [await newChange(chain, add, who, now, phone.touch)]);
+    const two = await extend(chain, [await newChange(chain, add, who, month(now), phone.touch)]);
     // By name: the one that is being added is of this lock too, and could answer in its place.
     expect(phone.asked.at(-1)).toEqual([encodeBase64Url(phone.entry.credentialId)]);
     const remove = { passkeys: [phone.entry] };
-    const by = (touch: Touch) => refusal(() => newChange(two, remove, who, now, touch));
+    const by = (touch: Touch) => refusal(() => newChange(two, remove, who, month(now), touch));
     expect(await by(phone.touch)).toBe('');
     expect(phone.asked.at(-1)).toEqual([encodeBase64Url(phone.entry.credentialId)]);
     // Were the one removed to answer all the same.
@@ -480,18 +501,22 @@ describe('a Change that may be lost', () => {
     expect(await by(saying(phone.touch, new ArrayBuffer(0)))).toBe('');
     expect(await by(saying(phone.touch, new ArrayBuffer(32)))).toBe('other-passkey');
     // Signing others out asks by name as well.
-    expect(await refusal(() => newChange(two, {}, who, now, phone.touch))).toBe('');
+    expect(await refusal(() => newChange(two, {}, who, month(now), phone.touch))).toBe('');
     expect(phone.asked.at(-1)).toEqual([phone, laptop].map((p) => encodeBase64Url(p.entry.credentialId)));
     // One that adds and removes: only the one that stays.
     const swap = { passkeys: [phone.entry, (await authenticator(lock.lockId)).entry] };
-    expect(await refusal(() => newChange(two, swap, who, now, phone.touch))).toBe('');
+    expect(await refusal(() => newChange(two, swap, who, month(now), phone.touch))).toBe('');
     expect(phone.asked.at(-1)).toEqual([encodeBase64Url(phone.entry.credentialId)]);
     const before = phone.touches();
     const stranger = { passkeys: [(await authenticator(lock.lockId)).entry] };
-    expect(await refusal(() => newChange(two, stranger, who, now, phone.touch))).toBe('no-passkey-stays');
+    expect(await refusal(() => newChange(two, stranger, who, month(now), phone.touch))).toBe(
+      'no-passkey-stays',
+    );
     expect(phone.touches()).toBe(before);
     // Turning Lock off takes no pass along, so whoever signs need not stay.
-    expect(await refusal(() => newChange(two, { ...stranger, off: true }, who, now, phone.touch))).toBe('');
+    expect(
+      await refusal(() => newChange(two, { ...stranger, off: true }, who, month(now), phone.touch)),
+    ).toBe('');
     expect(phone.asked.at(-1)).toEqual([phone, laptop].map((p) => encodeBase64Url(p.entry.credentialId)));
   });
 
@@ -503,11 +528,11 @@ describe('a Change that may be lost', () => {
       return { ...a, response: { ...a.response, userHandle: buffer(lock.lockId) } };
     });
     const { state } = await openChain(lock.lockId, again);
-    const later = await newChange(chain, { signOut: true }, who, now, phone.touch);
+    const later = await newChange(chain, { signOut: true }, who, month(now), phone.touch);
     for (const held of [pass, later])
       expect(await refusal(() => verifyPass(state, held, now))).toBe('other-lock');
     // The old passkey says which lock it is of, so the person learns why it will not do.
     const c = await loadChain(lock.lockId, again);
-    expect(await refusal(() => newPass(c, who, now, phone.touch))).toBe('other-passkey');
+    expect(await refusal(() => newPass(c, who, month(now), phone.touch))).toBe('other-passkey');
   });
 });

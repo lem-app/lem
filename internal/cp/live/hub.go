@@ -655,6 +655,9 @@ func (h *Hub) SessionRevoked(ctx context.Context, s store.Session) {
 	}
 }
 
+// TabsEnded closes what tab sessions that ended in the store still hold open.
+func (h *Hub) TabsEnded(ts []store.TabSession) { h.tabsEnded(ts) }
+
 func (h *Hub) MachineChanged(ctx context.Context, machineID string) {
 	m, err := h.db.MachineByID(ctx, machineID)
 	if err != nil {

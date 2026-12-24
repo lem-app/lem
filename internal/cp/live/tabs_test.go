@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/lem-app/lem/internal/cp/audit"
+	"github.com/lem-app/lem/internal/cp/config"
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/cp/live"
 	"github.com/lem-app/lem/internal/cp/token"
@@ -153,6 +154,7 @@ type tabClient struct {
 	host  string
 	key   *tabKey
 	token string
+	from  string // the key its open says it was re-keyed from
 	ip    string
 }
 
@@ -208,7 +210,7 @@ func land(t *testing.T, h *cptest.Harness, op *open) *tabClient {
 	if tr.State != wire.TabLive || tr.Token == "" || tr.ExpiresIn != 300 {
 		t.Fatalf("exchange answered %+v", tr)
 	}
-	c.token = tr.Token
+	c.token, c.from = tr.Token, tr.RekeyedFrom
 	return c
 }
 
@@ -1034,6 +1036,87 @@ func TestTabUseDoesNotExtendTheParentSession(t *testing.T) {
 	}
 }
 
+// The next person at the browser has the tab's own address, and the browser its key.
+func TestUntrustEndsTheSignInsTabs(t *testing.T) {
+	parallel(t)
+	w := tabWorld(t)
+	own := w.h.NewBrowser()
+	own.Login("idp", cptest.Alice.Subject)
+	kept := land(t, w.h, mint(t, own, w.aliceID, w.m.ID, trm, "", ""))
+	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
+	s := c.socket()
+	_, jti := tabConnect(t, w, c, s)
+	untrust := func() {
+		t.Helper()
+		if r := w.alice.Do(http.MethodPost, "/v1/session/untrust", nil); r.Status != http.StatusNoContent {
+			t.Fatalf("untrust: %d %s", r.Status, r.Body)
+		}
+	}
+	untrust()
+	if st, _, err := w.h.Core.DB.TabByKey(t.Context(), c.host, c.key.jkt); err != nil ||
+		st.EndedAt == nil || st.EndReason != wire.TabSignedOut {
+		t.Fatalf("the row after Untrust %+v %v", st.TabSession, err)
+	}
+	revokedPermit(t, w.ctl, jti)
+	if code := s.CloseCode(wait); code != wire.SignalingSessionEnded {
+		t.Fatalf("tab socket close %d", code)
+	}
+	if r := c.do(http.MethodGet, "/__lem/tab/me", nil, nil); r.Error() != "unauthenticated" {
+		t.Fatalf("the read token outlived Untrust: %d", r.Status)
+	}
+	if st := c.state(); st != wire.TabSignedOut {
+		t.Fatalf("the tab's address, opened again: %q", st)
+	}
+	if r := c.connectReq("auto"); r.Error() != "not_found" {
+		t.Fatalf("a connection after Untrust: %d", r.Status)
+	}
+	if st := kept.state(); st != wire.TabLive {
+		t.Fatalf("a tab of her other sign-in: %q", st)
+	}
+
+	later := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
+	if later.from != "" {
+		t.Fatal("opened again after Untrust, it goes on with what the tab before it had")
+	}
+	untrust()
+	if st := later.state(); st != wire.TabSignedOut {
+		t.Fatalf("a tab opened since, after another Untrust: %q", st)
+	}
+
+	w.h.Clock.Advance(time.Second)
+	w.alice.StepUp(cptest.Alice.Subject)
+	again := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
+	if r := w.alice.Do(http.MethodPost, "/v1/session/trust", nil); r.Status != http.StatusNoContent {
+		t.Fatalf("trust: %d %s", r.Status, r.Body)
+	}
+	if st := again.state(); st != wire.TabLive {
+		t.Fatalf("a tab after Trust: %q", st)
+	}
+}
+
+// A tab opened from a short session ends with it, however much both are used.
+func TestTabOfAShortSession(t *testing.T) {
+	parallel(t)
+	w := tabWorld(t)
+	if r := w.alice.Do(http.MethodPost, "/v1/session/untrust", nil); r.Status != http.StatusNoContent {
+		t.Fatalf("untrust: %d %s", r.Status, r.Body)
+	}
+	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
+	for range 3 {
+		w.h.Clock.Advance(config.DefaultShortSessionAbsolute / 4)
+		if st, _, _ := w.alice.Me(); st != http.StatusOK {
+			t.Fatalf("the dashboard before the end: %d", st)
+		}
+		if st := c.state(); st != wire.TabLive {
+			t.Fatalf("before the short session's end: %q", st)
+		}
+	}
+	w.h.Clock.Advance(config.DefaultShortSessionAbsolute / 4)
+	if st := c.state(); st != wire.TabExpired {
+		t.Fatalf("at the short session's end: %q, want %q", st, wire.TabExpired)
+	}
+}
+
 // Seen at the call, before any sweep ends the share.
 func TestGuestTabEndsAtTheSharesExpiry(t *testing.T) {
 	parallel(t)
@@ -1138,7 +1221,43 @@ func TestTabRekey(t *testing.T) {
 	if st := second.state(); st != wire.TabLive {
 		t.Fatalf("another sign-in's open re-keyed this one: %q", st)
 	}
-	_ = third
+	if first.from != "" || second.from != first.key.jkt || third.from != "" {
+		t.Fatalf("re-keyed from %q, %q, %q: want only the second open to name a key, %q",
+			first.from, second.from, third.from, first.key.jkt)
+	}
+}
+
+// A closed browser forgets its cookie, and the sign-in it named lives on. A tab that takes its key's
+// "live" for "still the same sign-in" hands the next person what the last one was let in to.
+func TestTabExchangeTellsTheNextSignInFromTheLast(t *testing.T) {
+	parallel(t)
+	w := tabWorld(t)
+	open := func(b *cptest.Browser) *tabClient {
+		return land(t, w.h, mint(t, b, w.aliceID, w.m.ID, trm, "", ""))
+	}
+	last := open(w.alice)
+	again := w.h.NewBrowser()
+	again.Login("idp", cptest.Alice.Subject)
+	next := open(again)
+	if st := last.state(); st != wire.TabLive {
+		t.Fatalf("the last sign-in's tab %q, want it live still", st)
+	}
+	if next.host != last.host || next.from != "" {
+		t.Fatalf("the next sign-in's first open, at %s and %s, was re-keyed from %q", last.host, next.host, next.from)
+	}
+	if r := again.Do(http.MethodPost, "/auth/logout", nil); r.Status != http.StatusNoContent {
+		t.Fatalf("logout %d", r.Status)
+	}
+	if st := next.state(); st != wire.TabSignedOut {
+		t.Fatalf("after its sign-out %q", st)
+	}
+	again.Login("idp", cptest.Alice.Subject)
+	if c := open(again); c.from != "" {
+		t.Fatalf("an open after a sign-out was re-keyed from %q", c.from)
+	}
+	if c := open(again); c.from == "" {
+		t.Fatal("the same sign-in's second open names no key")
+	}
 }
 
 func TestTabTokensPerSession(t *testing.T) {
@@ -1661,42 +1780,5 @@ func TestTabHostIconSaysNothing(t *testing.T) {
 	}
 	if csp := first.Header.Get("Content-Security-Policy"); csp != "default-src 'none'; frame-ancestors 'none'" {
 		t.Errorf("the icon's CSP %q", csp)
-	}
-}
-
-// The owner's tab is told whether a guest ever connected under a share of its terminal while it
-// let them type, as the owner's share list is, also after that share ended; a guest's tab never.
-func TestTabTypistConnected(t *testing.T) {
-	parallel(t)
-	w := tabWorld(t)
-	typist := w.give(w.bob, trm, "terminal.typist")
-	viewer := w.give(w.bob, trm2, "terminal.viewer")
-	w.snap(item(typist), item(viewer))
-	owner := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
-	other := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm2, "", ""))
-	told := func(c *tabClient) *bool {
-		t.Helper()
-		return cptest.Body[wire.PresenceResponse](t, c.do(http.MethodGet, "/__lem/tab/presence", nil, nil), "presence.response").TypistConnected
-	}
-	is := func(when string, c *tabClient, want bool) {
-		t.Helper()
-		if got := told(c); got == nil || *got != want {
-			t.Fatalf("%s: typist_connected %v, want %v", when, got, want)
-		}
-	}
-	is("nobody connected", owner, false)
-	sig := w.bob.Signal()
-	w.guest(sig, viewer)
-	is("a viewer connected", other, false)
-	w.guest(sig, typist)
-	is("the typist connected", owner, true)
-	is("another terminal", other, false)
-	if r := w.alice.Do(http.MethodPost, "/v1/shares/"+typist.ID+"/revoke", nil); r.Status != http.StatusNoContent {
-		t.Fatalf("revoke: %d %s", r.Status, r.Body)
-	}
-	is("the share revoked", owner, true)
-	guest := land(t, w.h, mint(t, w.bob, w.bobID, w.m.ID, trm2, viewer.ID, ""))
-	if r := guest.do(http.MethodGet, "/__lem/tab/presence", nil, nil); strings.Contains(string(r.Body), "typist_connected") {
-		t.Fatalf("a guest's tab is told: %s", r.Body)
 	}
 }

@@ -45,7 +45,7 @@ RUN node --input-type=module -e "import { build } from 'vite'; await build({ con
 FROM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS fakecp
 COPY internal/control/web /srv/runtime
 COPY internal/protocol/wire/schema.json /srv/schema.json
-COPY protocol/vectors/wire/workspace-v2.json /srv/workspace-v2.json
+COPY protocol/vectors/wire/workspace-v2.json protocol/vectors/return-to-v1.json /srv/
 COPY --from=dash-build /src/web/dashboard/dist /srv/dashboard
 COPY web/tests-runtime/fakecp /srv/fakecp
 USER 10001:10001
@@ -97,7 +97,7 @@ RUN apt-get update -qq \
 COPY --from=go-build /out/fakehost /usr/local/bin/fakehost
 COPY internal/control/web /srv/runtime
 COPY internal/protocol/wire/schema.json /srv/schema.json
-COPY protocol/vectors/wire/workspace-v2.json /srv/workspace-v2.json
+COPY protocol/vectors/wire/workspace-v2.json protocol/vectors/return-to-v1.json /srv/
 COPY --from=dash-build /src/web/dashboard/dist /srv/dashboard
 COPY web/tests-runtime/fakecp /srv/fakecp
 COPY web/tests-runtime/config/box-entry.sh web/tests-runtime/config/preview-entry.sh /usr/local/bin/
@@ -111,7 +111,7 @@ RUN apt-get update -qq \
 COPY --from=go-build /out/fakehost /usr/local/bin/fakehost
 COPY internal/control/web /srv/runtime
 COPY internal/protocol/wire/schema.json /srv/schema.json
-COPY protocol/vectors/wire/workspace-v2.json /srv/workspace-v2.json
+COPY protocol/vectors/wire/workspace-v2.json protocol/vectors/return-to-v1.json /srv/
 COPY --from=dash-build /src/web/dashboard/dist /srv/dashboard
 COPY web/tests-runtime/fakecp /srv/fakecp
 ENTRYPOINT []

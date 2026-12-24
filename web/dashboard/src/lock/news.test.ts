@@ -22,6 +22,7 @@ import { extend, type Edit, type OwnChain } from './chain';
 import type { LockKeeper } from './core';
 import { LockStop, type KeeperDeps } from './keeper';
 import type { Passkey } from './statements';
+import { MAX_LIFE } from './state';
 import { forgetPasses } from './store';
 import { newChange } from './touch';
 
@@ -127,7 +128,13 @@ async function stranger(
   const chain = machines[0]?.chain as OwnChain;
   const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
   const key = browserKey ?? new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
-  const c = await newChange(chain, e, { accountId: 'u_1', browserKey: key }, now, phone.touch);
+  const c = await newChange(
+    chain,
+    e,
+    { accountId: 'u_1', browserKey: key },
+    { from: now, until: now + MAX_LIFE },
+    phone.touch,
+  );
   for (const m of machines) {
     m.chain = await extend(m.chain as OwnChain, [c]);
     if (!m.chain.state.locked) m.state = 'off';

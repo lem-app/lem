@@ -6,6 +6,8 @@
 // browser's reply read and checked with that secret alone. Written from the protocol, not from the
 // dashboard's code, so the browser is checked by an independent reading.
 
+import { D } from './rt.ts';
+
 type Bytes = Uint8Array<ArrayBuffer>;
 
 const subtle = globalThis.crypto.subtle;
@@ -98,4 +100,14 @@ export async function readReply(
   }
   if (Object.keys(o).join() !== 'name,enrol') return null;
   return { name: o.name, enrol: o.enrol };
+}
+
+/** The address a machine not enrolled yet shows, its message already with the control plane. */
+export async function machineLink(): Promise<string> {
+  const rid = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const secret = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const hello = await machineHello(await linkKeys(rid, secret, true), rid, enrollingKeys(), 'build-box');
+  const r = await fetch(`${D}/__rt/links/hello`, { method: 'POST', body: JSON.stringify({ rid: b64(rid), shown: true, ...hello }) });
+  if (r.status !== 204) throw new Error(`the fake refused the machine: ${r.status}`);
+  return `/add#k=${b64(new Uint8Array([...rid, ...secret]))}`;
 }

@@ -3,7 +3,6 @@
 
 import { CheckIcon, CircleNotchIcon, KeyIcon } from '@phosphor-icons/react';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { stepUpUrl } from '@/api/client';
 import { useLem, useLock } from '@/app-context';
 import { CommandBox, Dot } from '@/components/brand';
 import { UnlockCard } from '@/components/lock/UnlockCard';
@@ -22,6 +21,8 @@ import { ENROL_TEXT, EnrolFlow, type EnrolState } from '@/machine/link';
 import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import { machinePath, navigate } from '@/lib/router';
+import { tabStorage } from '@/lib/sharing';
+import { stepUp } from '@/session/step-up';
 import { untold, UNTOLD } from '@/components/lock/standing';
 import { STANDING_TEXT } from '@/lock/keeper';
 import { useDialogs, type DialogProps } from './controller';
@@ -119,12 +120,14 @@ export function AddMachineDialog({ close }: DialogProps<'add-machine'>) {
         <DialogDescription>
           {added
             ? 'Its terminals and apps open from here.'
-            : unsure
-              ? UNSURE_TEXT
-              : 'Run this line in a terminal on the machine. It works once, for 10 minutes.'}
+            : state.s === 'reauth'
+              ? 'Sign in again to add a machine.'
+              : unsure
+                ? UNSURE_TEXT
+                : 'Run this line in a terminal on the machine. It works once, for 10 minutes.'}
         </DialogDescription>
       </DialogHeader>
-      {state.s !== 'unsure' && (
+      {state.s !== 'reauth' && state.s !== 'unsure' && (
         <DialogBody className="gap-4">
           <AddMachineBody state={state} sameName={sameName} onUnlocked={() => void flow?.resume()} />
         </DialogBody>
@@ -136,11 +139,9 @@ export function AddMachineDialog({ close }: DialogProps<'add-machine'>) {
           </Button>
         )}
         {state.s === 'reauth' && (
-          <Button asChild>
-            <a href={stepUpUrl(`${location.pathname}?${ADD_MACHINE_RESUME}`)}>
-              <KeyIcon aria-hidden="true" />
-              Confirm it&apos;s you
-            </a>
+          <Button onClick={() => stepUp(tabStorage(), `${location.pathname}?${ADD_MACHINE_RESUME}`)}>
+            <KeyIcon aria-hidden="true" />
+            Confirm it&apos;s you
           </Button>
         )}
         {state.s === 'added' ? (
@@ -213,11 +214,7 @@ function AddMachineBody({
         </>
       );
     case 'reauth':
-      return (
-        <Alert icon={KeyIcon} role="status">
-          Adding a machine needs a recent sign-in.
-        </Alert>
-      );
+      return null;
     case 'claimed':
       return (
         <Alert variant="destructive">

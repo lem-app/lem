@@ -24,7 +24,7 @@ import { ENROL_TEXT, type EnrolFlow, type EnrolState } from '@/machine/link';
 import { ADD_PATH, addLink, forgetAddLink } from '@/lib/add-link';
 import { useInventory } from '@/lib/inventory';
 import { machinePath, navigate } from '@/lib/router';
-import { tabStorage } from '@/lib/sharing';
+import { leavePage, tabStorage } from '@/lib/sharing';
 
 export const ADD_TEXT = {
   none: 'Open the link from your terminal again.',
@@ -68,12 +68,12 @@ function AddLink({
     if (DONE.has(s)) forgetAddLink(tabStorage());
     if (s === 'added') void reload.current();
     // The sign-in is too old to add a machine: renewed, and the person adds it on coming back.
-    if (s === 'reauth') location.assign(stepUpUrl(ADD_PATH));
+    if (s === 'reauth') leavePage.to(stepUpUrl(ADD_PATH));
   }, [s]);
 
   const add = () => {
     if (!fresh) {
-      location.assign(stepUpUrl(ADD_PATH));
+      leavePage.to(stepUpUrl(ADD_PATH));
       return;
     }
     void flow?.add();
@@ -127,6 +127,7 @@ function AddLink({
               {state.fingerprint}
             </p>
           )}
+          {!fresh && <p className="text-sm text-muted-foreground">You&apos;ll sign in again first.</p>}
           <Button size="lg" className="w-full" disabled={state.s !== 'confirm'} onClick={add}>
             {state.s === 'confirm' ? (
               <PlusIcon aria-hidden="true" />

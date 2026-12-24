@@ -2,6 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { concat, prefixed } from '@/lock/codec';
+import { encodePass, type Pass } from '@/lock/statements';
 import { actionFor, type Handover } from '@/lock/tab';
 import { encodeDomain } from '@lem/runtime/lem-protocol.js';
 
@@ -12,9 +13,21 @@ export function pinOnly(h: Omit<Handover, 'delegation' | 'lockKey' | 'action'>):
   return { ...h, action, delegation: null, lockKey: null };
 }
 
-/** Tests only: the same with a delegation of the right shape, which no machine would take. */
-export function delegated(h: Handover): Handover {
-  const parts = [new Uint8Array(8), h.tabKey, new Uint8Array(64)].map(prefixed);
+const PASS: Pass = {
+  lockId: new Uint8Array(32).fill(1),
+  accountId: 'u_1',
+  browserKey: new Uint8Array(65),
+  issuedAt: 1_800_000_000,
+  notAfter: 1_800_000_000 + 30 * 24 * 60 * 60,
+  epoch: new Uint8Array(32).fill(1),
+};
+
+/** Tests only: the same with a delegation of the right shape, which no machine would take. life: how long
+ * the pass under it lasts, in seconds. */
+export function delegated(h: Handover, life = PASS.notAfter - PASS.issuedAt): Handover {
+  const statement = encodePass({ ...PASS, browserKey: h.tabKey, notAfter: PASS.issuedAt + life });
+  const pass = concat(...[statement, ...Array.from({ length: 4 }, () => new Uint8Array(1))].map(prefixed));
+  const parts = [pass, h.tabKey, new Uint8Array(64)].map(prefixed);
   const delegation = concat(encodeDomain('lem-lock-delegated-v1'), ...parts);
   return { ...h, lockKey: h.tabKey, delegation };
 }
