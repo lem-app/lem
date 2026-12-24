@@ -194,8 +194,8 @@
     {
       "id": "still-takes-known-only",
       "file": "lock/core.ts",
-      "find": "new Set([...this.known.keys(), ...(this.listed ?? [])])",
-      "put": "new Set([...this.known.keys()])",
+      "find": "      for (const id of this.ids('known or listed')) {",
+      "put": "      for (const id of this.ids('known')) {",
       "test": {
         "file": "lock/core.test.ts",
         "name": "a Change > that removes a passkey names a listed machine that was never heard here, for it may still take it"
@@ -203,9 +203,9 @@
     },
     {
       "id": "still-takes-outdated",
-      "file": "lock/core.ts",
-      "find": "where === 'unknown' && !this.outdated.has(id);",
-      "put": "where === 'unknown';",
+      "file": "lock/questions.ts",
+      "find": "of: 'known or listed', by: 'last', silent: 'yes', tooOld: 'no' }",
+      "put": "of: 'known or listed', by: 'last', silent: 'yes', tooOld: 'yes' }",
       "test": {
         "file": "lock/core.test.ts",
         "name": "a Change > that removes a passkey names a listed machine that was never heard here, for it may still take it"
@@ -214,8 +214,8 @@
     {
       "id": "still-takes-by-head",
       "file": "lock/core.ts",
-      "find": "(forked || unheard ? ever : passkeysAt(chain, at))",
-      "put": "(unheard ? ever : passkeysAt(chain, at))",
+      "find": "(mayBeAny ? ever : passkeysAt(chain, at))",
+      "put": "(mayBeAny && !forked ? ever : passkeysAt(chain, at))",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "a Change > that removes a passkey names a machine whose other history cannot be read: it may still take it"
@@ -224,7 +224,7 @@
     {
       "id": "still-takes-no-branch",
       "file": "lock/core.ts",
-      "find": "(forked ? m?.branch?.passkeys : undefined) ??",
+      "find": "(forked ? pin.branch?.passkeys : undefined) ??",
       "put": "undefined ??",
       "test": {
         "file": "lock/core.test.ts",
@@ -404,8 +404,8 @@
     {
       "id": "view-known-and-listed",
       "file": "lock/core.ts",
-      "find": "new Set([...this.known.keys(), ...this.answers.keys()])",
-      "put": "new Set([...this.known.keys(), ...(this.listed ?? [])])",
+      "find": "for (const id of this.ids('known or answered'))",
+      "put": "for (const id of this.ids('known or listed'))",
       "test": {
         "file": "lock/core.test.ts",
         "name": "a lock that was taken off at the machines > lets a pane that waits for a touch go on, in another browser, by the word of its own machine only"
@@ -413,9 +413,9 @@
     },
     {
       "id": "new-passkey-by-last-word",
-      "file": "lock/core.ts",
-      "find": "filter((id) => this.where(id) === 'locked');",
-      "put": "filter((id) => { const m = this.known.get(id); return m !== undefined && this.placed(m) === 'locked'; });",
+      "file": "lock/questions.ts",
+      "find": "export const HAS_LOCK: Which = { of: 'known or answered', by: 'held',",
+      "put": "export const HAS_LOCK: Which = { of: 'known or answered', by: 'last',",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "a Change > is not shown as taken by a machine that another key answers for"
@@ -743,9 +743,9 @@
     },
     {
       "id": "split-by-head-alone",
-      "file": "lock/core.ts",
-      "find": "here !== undefined && !same(here, m.branch?.head ?? NONE)",
-      "put": "true",
+      "file": "lock/machines.ts",
+      "find": "      here !== undefined &&\n      !same(here, m.branch?.head ?? new Uint8Array())\n",
+      "put": "      true\n",
       "test": {
         "file": "lock/core.test.ts",
         "name": "a Change > a machine on another state whose history cannot be read is not said to be split"
@@ -964,8 +964,8 @@
     {
       "id": "still-takes-hidden-by-a-key",
       "file": "lock/core.ts",
-      "find": "const where = m === undefined ? this.where(id) : this.placed(m);",
-      "put": "const where = this.where(id);",
+      "find": "this.machines.placed(id) === 'fork' && this",
+      "put": "this.machines.where(id) === 'fork' && this",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "a Change > that removes a passkey names a machine whose other history cannot be read: it may still take it"
@@ -974,8 +974,8 @@
     {
       "id": "word-changed-last",
       "file": "lock/core.ts",
-      "find": "    if (where === 'identity') return 'changed';\n    if (this.up !== null && !this.up.has(machineId)) return 'offline';",
-      "put": "    if (this.up !== null && !this.up.has(machineId)) return 'offline';\n    if (where === 'identity') return 'changed';",
+      "find": "    if (where === 'identity') return 'changed';\n    const m = this.machines.at(machineId);\n    if (this.machines.hasOnline && !m.online) return 'offline';\n",
+      "put": "    const m = this.machines.at(machineId);\n    if (this.machines.hasOnline && !m.online) return 'offline';\n    if (where === 'identity') return 'changed';\n",
       "test": {
         "file": "lock/core.test.ts",
         "name": "another browser > says that a machine answers with another key, also once it is called offline, until its own is back"
@@ -984,7 +984,7 @@
     {
       "id": "word-silent",
       "file": "lock/core.ts",
-      "find": "    if (this.answers.get(machineId) === false) return 'offline';\n",
+      "find": "    if (m.answered === false) return 'offline';\n",
       "put": "",
       "test": {
         "file": "lock/core.test.ts",
@@ -994,7 +994,7 @@
     {
       "id": "word-outdated",
       "file": "lock/core.ts",
-      "find": "return this.outdated.has(machineId) ? 'unlocked' : 'offline';",
+      "find": "return m.outdated ? 'unlocked' : 'offline';",
       "put": "return 'offline';",
       "test": {
         "file": "lock/core.test.ts",
