@@ -89,6 +89,7 @@ function useEntryMenu(): {
   const [refused, setRefused] = useState(false);
   const itemsFor = (w: Item, i: number, n: number, mount: ListMount): MenuItem[] => {
     const row = mount === 'toolbar';
+    const asks = panesOf(w.root).length > 0;
     return [
       {
         label: 'Rename…',
@@ -118,9 +119,9 @@ function useEntryMenu(): {
           ]
         : []),
       {
-        label: n === 1 ? 'Close all panes' : 'Close workspace…',
+        label: asks ? 'Close workspace…' : 'Close workspace',
         icon: <XIcon aria-hidden="true" />,
-        onSelect: () => (n === 1 ? void workspace.closeWorkspace(w.id) : setClosing(w)),
+        onSelect: () => (asks ? setClosing(w) : void workspace.closeWorkspace(w.id)),
       },
     ];
   };
@@ -360,7 +361,7 @@ export function WorkspaceList({ mount, className }: { mount: ListMount; classNam
       >
         {t.workspaces.map((w, i) => {
           const label = workspaceLabel(w, tabs);
-          const current = onView && w.id === t.current.id;
+          const current = onView && w.id === t.current?.id;
           const count = panesOf(w.root).length;
           const needs = attention[i] === true;
           const suspended = hasSuspended(w, tabs);

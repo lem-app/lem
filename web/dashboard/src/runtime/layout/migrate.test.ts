@@ -40,9 +40,9 @@ function writable(l: Layout): void {
 }
 
 describe('migrate', () => {
-  it('empty: one workspace, w(""), holding the empty pane', () => {
+  it('empty: no workspaces', () => {
     const m = migrate(EMPTY_DOC);
-    expect(m.layout).toEqual({ workspaces: [{ id: derivedId(''), root: leaf(null) }], panes: [] });
+    expect(m.layout).toEqual({ workspaces: [], panes: [] });
     expect(m.dropped).toBe(0);
     expect(m.selected).toBeNull();
     writable(m.layout);
