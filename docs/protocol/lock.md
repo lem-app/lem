@@ -590,9 +590,8 @@ aside. Once `lock.json` exists the installer goes back to no engine that cannot 
 - A browser that has never seen a lock can be told that there is none.
 - A browser learns of a Change from the machines that have it. If such a machine is off, or its answer is
   held up on the way, the notice comes later. Until then the browser opens no machine whose passkeys
-  changed, except in a tab of a resource's own that was open already: that tab connects again without a
-  head. A machine whose Lock was turned off admits as it does without Lock, so that notice can come late
-  with no other sign.
+  changed, except in a tab of a resource's own, which shows no head. A machine whose Lock was turned off
+  admits as it does without Lock, so that notice can come late with no other sign.
 - Of two Changes signed on the same state and brought to different machines, a browser follows the one it
   hears first and can never follow the other, and it shows no notice of the other. Opening a machine that
   took the other says that it cannot use the lock.
