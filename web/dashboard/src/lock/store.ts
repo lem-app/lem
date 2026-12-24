@@ -11,7 +11,8 @@
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { same } from './codec';
 import type { History } from './chain';
-import type { Passkey } from './statements';
+import { decodeSigned } from './passkey';
+import { passIn, type Passkey } from './statements';
 
 // This browser's own key, which nothing can export, and the pass that names it.
 export interface Me {
@@ -82,8 +83,10 @@ export interface LockStore {
   // Calls when another page of this browser has written here. Every write below tells the other pages once
   // it is on the disk. The flag beside the database tells nobody: a page that needs it reads it.
   watch(fn: () => void): () => void;
-  // These two give back what is kept now, which is not always what was asked for.
-  keepChain(c: KeptChain): Promise<KeptChain>;
+  // These two give back what is kept now, which is not always what was asked for. me: the pass that came with
+  // the history and holds on it, kept in one transaction with it and only where the history kept is that very
+  // one, so that no tab finds the one without the other. A later pass for the same state stays.
+  keepChain(c: KeptChain, me?: Me): Promise<KeptChain>;
   keepMachine(m: KnownMachine): Promise<KnownMachine>;
   // One at a time: 'other' where another tab's is still on its way. on: the history it was made on. 'over'
   // where the one kept has gone on since: another tab may have moved it during the touch, and no machine
@@ -91,7 +94,9 @@ export interface LockStore {
   keepPending(account: string, change: Uint8Array, on: Kept): Promise<'kept' | 'other' | 'over'>;
   // Only the one that was settled. What is over stays so, so this needs no look at the history.
   dropPending(account: string, change: Uint8Array): Promise<void>;
-  keepMe(account: string, me: Me): Promise<void>;
+  // Not where the history kept is another than on: a tab that took it further kept the pass that goes with it,
+  // and this one is over. Looked at in one transaction with the write.
+  keepMe(account: string, me: Me, on: Kept): Promise<boolean>;
   // Every account's key and pass. Chains and pins stay: they are no secret and let nobody in, and
   // without them the next sign-in here would believe whatever lock it is shown. So does a pending
   // Change: it counts by its passkey and not by who hands it over, and somebody who removed a stolen
@@ -112,6 +117,19 @@ export function longer(kept: KeptChain | null, next: KeptChain): KeptChain {
     next.changes.length > kept.changes.length &&
     kept.changes.every((c, i) => same(c, next.changes[i] ?? new Uint8Array()));
   return follows ? next : kept;
+}
+
+// Another tab had a touch since, on the state that this pass is for.
+export function outdone(kept: Me | null, me: Me): boolean {
+  if (kept === null || kept.outs !== me.outs) return false;
+  const pass = (m: Me) => passIn(decodeSigned(m.pass).statement);
+  try {
+    const [a, b] = [pass(kept), pass(me)];
+    return same(a.lockId, b.lockId) && same(a.epoch, b.epoch) && a.issuedAt > b.issuedAt;
+  } catch {
+    // What cannot be read opens nothing.
+    return false;
+  }
 }
 
 export function replaced(kept: KeptChain | null, next: KeptChain, over: Uint8Array | null): KeptChain {
@@ -237,7 +255,6 @@ export class IdbLockStore implements LockStore {
   pending = (account: string) => this.get<Uint8Array>(PENDING, account);
   me = (account: string) => this.get<Me>(ME, account);
   machine = (account: string, id: string) => this.get<KnownMachine>(MACHINES, [account, id]);
-  keepChain = (c: KeptChain) => this.put<KeptChain>(CHAINS, c.account, (kept) => longer(kept, c));
   keepMachine = (m: KnownMachine) =>
     this.put<KnownMachine>(MACHINES, [m.account, m.machineId], (kept) => later(kept, m));
 
@@ -302,8 +319,27 @@ export class IdbLockStore implements LockStore {
     });
   }
 
-  async keepMe(account: string, me: Me): Promise<void> {
-    await this.put<Me>(ME, account, () => me);
+  keepChain(c: KeptChain, me?: Me): Promise<KeptChain> {
+    return this.runAll([CHAINS, ME], 'readwrite', async (tx) => {
+      const chains = tx.objectStore(CHAINS);
+      const next = longer(((await request(chains.get(c.account))) as KeptChain | undefined) ?? null, c);
+      await request(chains.put(next, c.account));
+      if (me !== undefined && sameHistory(next, c)) {
+        const mes = tx.objectStore(ME);
+        const kept = ((await request(mes.get(c.account))) as Me | undefined) ?? null;
+        if (!outdone(kept, me)) await request(mes.put(me, c.account));
+      }
+      return next;
+    });
+  }
+
+  keepMe(account: string, me: Me, on: Kept): Promise<boolean> {
+    return this.runAll([CHAINS, ME], 'readwrite', async (tx) => {
+      const chain = (await request(tx.objectStore(CHAINS).get(account))) as KeptChain | undefined;
+      if (!sameHistory(chain ?? null, on)) return false;
+      await request(tx.objectStore(ME).put(me, account));
+      return true;
+    });
   }
 
   async forgetMe(): Promise<void> {

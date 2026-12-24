@@ -16,6 +16,7 @@ import {
   decodeFirst,
   head,
   isChangeWithPass,
+  passIn,
   type Passkey,
   type Trust,
 } from './statements';
@@ -25,6 +26,8 @@ import { keptTransports } from './transports';
 export const madeOn = (signed: Uint8Array): Uint8Array => changeIn(signed).prev;
 
 export const hasPass = (signed: Uint8Array): boolean => isChangeWithPass(decodeSigned(signed).statement);
+// The browser key that the pass in it names.
+export const passKey = (signed: Uint8Array): Uint8Array => passIn(decodeSigned(signed).statement).browserKey;
 
 export function changeIn(signed: Uint8Array): Trust {
   const { statement } = decodeSigned(signed);

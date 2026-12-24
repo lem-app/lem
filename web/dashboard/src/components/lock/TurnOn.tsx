@@ -21,7 +21,7 @@ import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import { tidyLabel } from '@/lock/label';
 import { defaultName } from '@/lock/passkey-kind';
-import { LockStop, passkeys, STANDING_TEXT, STOP_TEXT, type LockView } from '@/lock/keeper';
+import { LockStop, passkeys, STANDING_TEXT, STOP_TEXT, type LockView, type Standing } from '@/lock/keeper';
 import { FAILED, failure, OUTCOME_TEXT, useAttempt } from './attempt';
 import { KeepShares, useKeepShares } from './KeepShares';
 import { Names } from './Names';
@@ -56,7 +56,7 @@ type Step =
   | { s: 'stopped'; why: string }
   | { s: 'locked'; made: boolean }
   // The very machines that were asked and are shown: one listed later is not locked unseen.
-  | { s: 'ready'; machines: MachineSummary[]; offline: ReadonlySet<string> }
+  | { s: 'ready'; machines: MachineSummary[]; away: ReadonlyMap<string, Standing> }
   | { s: 'creating' }
   | { s: 'created'; again: (called?: string) => void }
   | { s: 'using' }
@@ -104,9 +104,11 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
         // These are not locked by the touches, so the person hears of them before the first.
         const ids = machines.map((m) => m.machine_id);
         const stands = (id: string) => lock.view.machines.get(id)?.stands ?? 'offline';
-        const offline = new Set(ids.filter((id) => stands(id) === 'offline'));
-        if (live) setEnds(ids.filter((id) => !offline.has(id)));
-        show({ s: 'ready', machines, offline });
+        const away = new Map(
+          ids.map((id) => [id, stands(id)] as const).filter(([, s]) => s === 'offline' || s === 'changed'),
+        );
+        if (live) setEnds(ids.filter((id) => !away.has(id)));
+        show({ s: 'ready', machines, away });
       },
       (e: unknown) => show({ s: 'stopped', why: e instanceof LockStop ? e.message : SILENT }),
     );
@@ -170,7 +172,7 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
   const handing = step.s === 'using' && signed(view);
 
   const ready = step.s === 'ready' ? step : null;
-  const names = ready?.machines.map((m) => `${rowName(m)} ${ready.offline.has(m.machine_id)}`).join('\n');
+  const names = ready?.machines.map((m) => `${rowName(m)} ${ready.away.get(m.machine_id)}`).join('\n');
   const { armed, guard, say } = useArming(
     `${step.s}\n${names ?? ''}`,
     step.s !== 'ready' && step.s !== 'created',
@@ -240,7 +242,7 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
         {step.s === 'creating' && <Busy>Waiting for your passkey…</Busy>}
         {step.s === 'using' && <Busy>Turning on Lock…</Busy>}
         {step.s === 'stopped' && <Alert variant="warning">{step.why}</Alert>}
-        {ready !== null && <Machines machines={ready.machines} offline={ready.offline} />}
+        {ready !== null && <Machines machines={ready.machines} away={ready.away} />}
         <fieldset
           className="min-w-0"
           disabled={step.s !== 'ready'}
@@ -340,20 +342,23 @@ function Busy({ children }: { children: string }) {
   );
 }
 
-function Machines({ machines, offline }: { machines: MachineSummary[]; offline: ReadonlySet<string> }) {
+function Machines({ machines, away }: { machines: MachineSummary[]; away: ReadonlyMap<string, Standing> }) {
   return (
     <ul className="divide-y divide-border rounded-lg border border-border" aria-label="Machines">
-      {machines.map((m) => (
-        <li
-          key={m.machine_id}
-          className="flex flex-wrap items-center justify-between gap-x-3 px-3.5 py-2.5 text-sm"
-        >
-          <Text wrap value={rowName(m)} className="min-w-0 font-medium" />
-          {offline.has(m.machine_id) && (
-            <span className="text-xs text-muted-foreground">{STANDING_TEXT.offline}</span>
-          )}
-        </li>
-      ))}
+      {machines.map((m) => {
+        const stands = away.get(m.machine_id);
+        return (
+          <li
+            key={m.machine_id}
+            className="flex flex-wrap items-center justify-between gap-x-3 px-3.5 py-2.5 text-sm"
+          >
+            <Text wrap value={rowName(m)} className="min-w-0 font-medium" />
+            {stands !== undefined && (
+              <span className="text-xs text-muted-foreground">{STANDING_TEXT[stands]}</span>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }

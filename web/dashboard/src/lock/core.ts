@@ -22,6 +22,7 @@ import {
   kindOf,
   madeOn,
   making,
+  passKey,
   passkeysAt,
   passkeyViews,
   saved,
@@ -349,7 +350,7 @@ export class LockKeeper implements Lock {
       }
       if (this.over) return;
       this.chain = chain;
-      this.me = me?.outs === this.outs ? me : null;
+      this.me = this.ofNow(me);
       this.pending = pending;
       this.ended = old;
       if (this.note === null || text !== this.noteText) this.note = parseNote(text);
@@ -362,6 +363,11 @@ export class LockKeeper implements Lock {
     this.noteText = text;
     this.hasRead = true;
     await this.refresh();
+  }
+
+  // Not one from before a sign-out.
+  private ofNow(me: Me | null): Me | null {
+    return me?.outs === this.outs ? me : null;
   }
 
   // A lock is in force, as far as this browser knows.
@@ -750,9 +756,11 @@ export class LockKeeper implements Lock {
   }
 
   private word(machineId: string, where: Where, off: boolean): Standing {
+    // First: whoever names another key also says who is there, and could hide it so.
+    if (where === 'identity') return 'changed';
     if (this.up !== null && !this.up.has(machineId)) return 'offline';
     if (where === 'unknown') return this.outdated.has(machineId) ? 'unlocked' : 'offline';
-    if (where === 'identity' || this.answers.get(machineId) === false) return 'offline';
+    if (this.answers.get(machineId) === false) return 'offline';
     return off ? 'unlocked' : 'locked';
   }
 
@@ -1036,13 +1044,21 @@ export class LockKeeper implements Lock {
     const { store, accountId } = this.d;
     const { pending } = this;
     let next: OwnChain;
+    let mine: Me | undefined;
     if (pending !== null) {
       const s = await settle(ours, pending, theirs);
       if (s.what === 'send' || s.what === 'fork') return;
       next = s.chain;
-      if (s.what === 'taken' && this.me !== null && hasPass(pending) && this.isIn)
-        await this.keepMe({ ...this.me, pass: pending });
-      if (s.what === 'taken' && !next.state.locked) keepOffAt(next.state.lockId, this.now());
+      if (s.what === 'taken') {
+        const { me } = this;
+        // Another tab's touch may have brought another key meanwhile, and this pass is not for that one.
+        if (me !== null && hasPass(pending) && same(passKey(pending), me.browserKey)) {
+          // A Change after it may have ended every pass, this one too.
+          const holds = await verifyPass(next.state, pending, this.now()).catch(() => null);
+          if (holds !== null && this.isIn) mine = { ...me, pass: pending };
+        }
+        if (!next.state.locked) keepOffAt(next.state.lockId, this.now());
+      }
       if (s.what === 'lost') await this.losing(ours, pending);
     } else if (compare(ours, theirs) === 'ahead') {
       next = await extend(ours, theirs.changes.slice(ours.changes.length));
@@ -1050,15 +1066,17 @@ export class LockKeeper implements Lock {
     // Kept before this page goes by it, so that no Change is ever made on a state that is not in the
     // store. The history first: a Change still pending that it holds is dropped by the next page.
     const { first, genesis, changes, state } = next;
-    const mine: KeptChain = { account: accountId, lockId: state.lockId, first, genesis, changes };
-    if (sameHistory(await store.keepChain(mine), mine)) {
+    const longer: KeptChain = { account: accountId, lockId: state.lockId, first, genesis, changes };
+    if (sameHistory(await store.keepChain(longer, mine), longer)) {
       this.chain = next;
       this.pending = null;
+      this.me = this.ofNow(await store.me(accountId));
       if (pending !== null) await store.dropPending(accountId, pending);
     } else {
       // Another tab was further, or has another lock by now. This page goes by that, or the next Change made
       // here would be on a state that is over already.
       await this.load();
+      if (mine !== undefined && !this.live && this.isIn) await this.keepLive(mine);
     }
     if (this.chain?.state.locked === false) setFlag(accountId, 'over');
   }
@@ -1122,11 +1140,14 @@ export class LockKeeper implements Lock {
     if (this.left.has(b64(credentialId))) throw new LockStop('storage');
   }
 
-  private async keepMe(m: Omit<Me, 'outs'>): Promise<void> {
+  // False where another tab has taken the history further than on: what it kept beside it then stands.
+  private async keepMe(m: Omit<Me, 'outs'>, on: OwnChain): Promise<boolean> {
     this.stillIn();
     const me = { ...m, outs: this.outs };
+    const at = { lockId: on.state.lockId, changes: on.changes };
+    if (!(await this.d.store.keepMe(this.d.accountId, me, at))) return false;
     this.me = me;
-    await this.d.store.keepMe(this.d.accountId, me);
+    return true;
   }
 
   // Before anything about a machine: what this browser knows has been read, or it goes no further.
@@ -1144,7 +1165,7 @@ export class LockKeeper implements Lock {
       // The owner's own machine offered as somebody else's, or as another account's: the way round a pin.
       const all = await this.d.store.anyones(machineId);
       if (guest ? all.length > 0 : all.some((m) => m.account !== this.d.accountId))
-        throw new LockStop('identity');
+        throw new LockStop('owner');
     }
     if (guest || (!this.on && !this.mislaid)) return null;
     const isNamed = (m: KnownMachine) =>
@@ -1418,15 +1439,18 @@ export class LockKeeper implements Lock {
   }
 
   // Not one that is over already: another tab may have put a good one there.
-  private async keepLive(me: Omit<Me, 'outs'>): Promise<void> {
-    if (this.chain === null) return;
+  private async keepLive(me: Omit<Me, 'outs'>, again = true): Promise<void> {
+    const { chain } = this;
+    if (chain === null) return;
     try {
-      await verifyPass(this.chain.state, me.pass, this.now());
+      await verifyPass(chain.state, me.pass, this.now());
     } catch (e) {
       if (e instanceof LockError) return;
       throw e;
     }
-    await this.keepMe(me);
+    if ((await this.keepMe(me, chain)) || !again) return;
+    await this.load();
+    await this.keepLive(me, false);
   }
 
   // Only for a chain that a touch has just shown to be the owner's, or that was just made. Pins stay. False
@@ -1695,7 +1719,7 @@ export class LockKeeper implements Lock {
           if (kept !== 'kept') return this.load();
           this.pending = made;
           if (begins && edit.namesKeyId !== undefined) await this.beginNames(edit.namesKeyId, listed);
-          if (this.me === null && hasPass(made)) await this.keepMe({ ...mine, pass: made });
+          if (this.me === null && hasPass(made)) await this.keepMe({ ...mine, pass: made }, chain);
           await this.refresh();
         }),
       );
@@ -1970,12 +1994,12 @@ export class LockKeeper implements Lock {
     return this.inForce || (this.chain === null && this.shown.length > 0);
   }
 
-  async look(machines: readonly MachineSummary[]): Promise<'none' | 'locked' | 'silent'> {
+  async look(machines: readonly MachineSummary[], each = false): Promise<'none' | 'locked' | 'silent'> {
     await this.ready();
     const there = machines.filter((m) => m.online).map((m) => m.machine_id);
     this.away(new Set(there));
     if (machines.length > 0 && there.length === 0) return 'silent';
-    const said = await this.lookAt(there);
+    const said = await this.lookAt(there, each);
     if (said === 'silent' && there.length > 0 && there.every((id) => this.outdated.has(id)))
       throw new LockStop('old');
     return said;
@@ -1988,7 +2012,7 @@ export class LockKeeper implements Lock {
     return answered ? 'none' : 'silent';
   }
 
-  private async lookAt(there: readonly string[]): Promise<'none' | 'locked' | 'silent'> {
+  private async lookAt(there: readonly string[], each = false): Promise<'none' | 'locked' | 'silent'> {
     const asked = there.map((id) => this.consult(id));
     const one = new Promise<'locked'>((resolve) => {
       asked.forEach((p, i) => {
@@ -1999,7 +2023,10 @@ export class LockKeeper implements Lock {
         }).catch(() => {});
       });
     });
-    const all = Promise.all(asked).then((a) => this.said(a.length === 0 || a.some((s) => s !== null)));
+    const all = Promise.all(asked).then((a) => {
+      const heard = a.filter((s, i) => s !== null && (!each || this.trusted(there[i] ?? ''))).length;
+      return this.said(heard === a.length || (!each && heard > 0));
+    });
     return Promise.race([one, all]);
   }
 

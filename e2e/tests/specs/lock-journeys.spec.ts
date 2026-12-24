@@ -46,7 +46,7 @@ import {
   type Person,
   type Res,
 } from '../lib/lem.ts';
-import { addMachine, addMachines, damageLock, lockOf, lockStatus, lockOffAt } from '../lib/lock.ts';
+import { addMachine, addMachines, damageLock, lockOf, lockStatus, lockOffAt, runLine } from '../lib/lock.ts';
 import { Device, holdTouch, ignoreNames, keepSilent, presses, type Credential } from '../lib/passkeys.ts';
 import { picture } from '../lib/pictures.ts';
 import { hookContext } from '../lib/term-hook.ts';
@@ -71,7 +71,7 @@ const TAKEN = join(tmpdir(), 'lem-lock-owners');
 // once for each account, or twice where a journey removes it.
 const ACCOUNTS_BETWEEN_RESTARTS = 6;
 
-const test = base.extend<{ owner: Person; seat: (who?: Person, device?: { synced: boolean }) => Promise<Seat>; asked: Asked }>({
+const test = base.extend<{ added: MachineName[]; owner: Person; seat: (who?: Person, device?: { synced: boolean }) => Promise<Seat>; asked: Asked }>({
   asked: async ({}, use) => {
     const asked: Asked = { browsers: 0, at: [], refused: [] };
     await use(asked);
@@ -82,8 +82,9 @@ const test = base.extend<{ owner: Person; seat: (who?: Person, device?: { synced
         `${asked.refused.length} refused (${test.info().title})`,
     );
   },
-  // The account each journey has to itself, with the three machines added to it anew.
-  owner: async ({ browser }: { browser: Browser }, use) => {
+  added: [['a', 'b', 'c'], { option: true }],
+  // The account each journey has to itself, with these machines added to it anew.
+  owner: async ({ browser, added }: { browser: Browser; added: MachineName[] }, use) => {
     appendFileSync(TAKEN, '.');
     const taken = readFileSync(TAKEN, 'utf8').length;
     const who: Person = `owner-${taken}`;
@@ -100,7 +101,7 @@ const test = base.extend<{ owner: Person; seat: (who?: Person, device?: { synced
     await ask('reenrol all', 180_000);
     const page = await context.newPage();
     await signIn(page, who);
-    await addMachines(page);
+    await addMachines(page, added);
     await context.close();
     await use(who);
   },
@@ -204,10 +205,15 @@ const codeOf = async (m: MachineName) => /^ {2}machine key: +(\S+)$/m.exec((awai
 async function verify(page: Page, m: MachineName, { wrong }: { wrong: MachineName }): Promise<void> {
   const code = await codeOf(m);
   expect(code).not.toBe('');
-  await lockRow(page, m)
-    .getByRole('button', { name: /^More: / })
-    .click();
-  await page.getByRole('menuitem', { name: 'Verify', exact: true }).click();
+  // Beside a key that changed, in the menu of any other.
+  const beside = lockRow(page, m).getByRole('button', { name: /^Verify / });
+  if (await beside.isVisible()) await beside.click();
+  else {
+    await lockRow(page, m)
+      .getByRole('button', { name: /^More: / })
+      .click();
+    await page.getByRole('menuitem', { name: 'Verify', exact: true }).click();
+  }
   const dialog = page.getByRole('dialog', { name: /^Verify/ });
   await expect(dialog).toContainText('lem lock status');
   await picture(page, 'verify');
@@ -1492,10 +1498,44 @@ test.describe('a passkey on this device', () => {
   });
 });
 
+test.describe('a machine added from a browser that never met the lock', () => {
+  test.use({ added: ['a', 'b'] });
+
+  test('nothing is added while Lock cannot be checked, then the passkey is asked for and the machine joins the lock', async ({
+    seat,
+  }) => {
+    test.setTimeout(400_000);
+    const me = await seat();
+    await turnOn(me);
+    const next = await seat();
+    await me.device.syncTo(next.device);
+    const { page } = next;
+    await page.route('**/v1/locks', (route) => route.abort());
+    const dialog = await runLine(page, 'c');
+    await expect(dialog.getByRole('heading', { name: 'Lock could not be checked' })).toBeVisible({ timeout: 90_000 });
+    await picture(page, 'add-unchecked');
+    await page.unroute('**/v1/locks');
+    await dialog.getByRole('button', { name: 'Try again' }).click();
+    const use = dialog.getByRole('button', { name: 'Use passkey', exact: true });
+    await expect(use).toBeVisible({ timeout: 60_000 });
+    await picture(page, 'add-passkey-first');
+    const added = dialog.getByText('Added to your machines');
+    await expect(added).toHaveCount(0);
+    await use.click();
+    await expect(added).toBeVisible({ timeout: 60_000 });
+    await allOnline(page);
+    await locks('c', 'on');
+    expect(await lockId('c')).toBe(await lockId('a'));
+  });
+});
+
 // What happens at the same time in two places. The passkey is a prompt that a person answers when they
 // like, so each of these holds one open while the other place goes on.
 test.describe('two at once', () => {
-  test('two tabs of one browser turn Lock on: one lock, on every machine and in both tabs', async ({ seat }) => {
+  test('two tabs of one browser turn Lock on, and later unlock: one lock, on every machine and in both tabs', async ({
+    owner,
+    seat,
+  }) => {
     test.setTimeout(400_000);
     const me = await seat();
     const page = await me.context.newPage();
@@ -1537,19 +1577,77 @@ test.describe('two at once', () => {
     // or loads it again, and in this test nobody ever leaves either.
     await page.reload();
     await open(page, t);
+
+    // Signed out, this browser has no pass and no key: each tab makes its own.
+    await signOut(me.page);
+    await signIn(me.page, owner);
+    const unlocks = [];
+    for (const p of tabs) {
+      await p.goto(`${D}/`);
+      await expect(unlockButton(p)).toBeVisible({ timeout: 60_000 });
+      const held = await holdTouch(p);
+      await unlockButton(p).click();
+      await held.asked();
+      unlocks.push(held);
+    }
+    await Promise.all(unlocks.map((x) => x.give()));
+    for (const p of tabs) await expect(unlockButton(p)).toHaveCount(0, { timeout: 60_000 });
+
+    const signed = me.device.signed;
+    for (const p of tabs) {
+      await p.reload();
+      await open(p, t);
+      await marked(p, t);
+      await p.goto(`${D}/`);
+    }
+    expect(me.device.signed, 'no tab asked again').toBe(signed);
   });
 });
 
 test.describe('the code of a machine', () => {
-  test("for whoever compares it: the one lem lock status prints there is taken, another machine's is refused", async ({
+  test("for whoever compares it: the one lem lock status prints there is taken, another machine's is refused, also where the key this browser knows is another", async ({
     seat,
   }) => {
-    test.setTimeout(180_000);
+    test.setTimeout(300_000);
     const me = await seat();
     await turnOn(me);
     await openSettings(me.page, 'Lock');
     await verify(me.page, 'b', { wrong: 'a' });
     await expect(lockRow(me.page, 'b')).toContainText('Locked');
+
+    const id = await machineId(me.page, 'a');
+    const t = await createTerminal(me.page, id);
+    await me.page.goto(`${D}/`);
+    // The browser's side of it, for no machine here can be given another key and keep its ID.
+    await me.page.evaluate(async (id) => {
+      const done = <T>(r: IDBRequest<T>) =>
+        new Promise<T>((resolve, reject) => {
+          r.onsuccess = () => resolve(r.result);
+          r.onerror = () => reject(r.error ?? new Error('failed'));
+        });
+      const db = await done(indexedDB.open('lem-lock'));
+      const s = db.transaction('machines', 'readwrite').objectStore('machines');
+      const key = (await done(s.getAllKeys())).find((k) => Array.isArray(k) && k[1] === id);
+      if (key === undefined) throw new Error('the machine is not kept');
+      const m = (await done(s.get(key))) as { machineKey: Uint8Array };
+      m.machineKey[0] = (m.machineKey[0] ?? 0) ^ 1;
+      await done(s.put(m, key));
+      db.close();
+    }, id);
+    const a = door('a');
+    await me.page.reload();
+    await openFromMachine(me.page, t);
+    await expect(workspace(me.page).getByText("This machine's identity doesn't match.").first()).toBeVisible({
+      timeout: 60_000,
+    });
+    await openSettings(me.page, 'Lock');
+    await expect(lockRow(me.page, 'a')).toContainText('Machine key changed', { timeout: 60_000 });
+    await expect(lockRow(me.page, 'b')).toContainText('Locked');
+    await picture(me.page, 'key-changed', { tall: true });
+    a.letNobodyIn();
+    await verify(me.page, 'a', { wrong: 'b' });
+    await expect(lockRow(me.page, 'a')).toContainText('Locked', { timeout: 60_000 });
+    await open(me.page, t);
   });
 });
 

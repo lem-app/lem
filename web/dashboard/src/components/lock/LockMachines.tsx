@@ -20,6 +20,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { MenuButton } from '@/components/ui/menu';
+import { cn } from '@/lib/utils';
 import { failure } from './attempt';
 import { useActive, useLockRows } from './MachineNames';
 import { Names } from './Names';
@@ -79,8 +80,9 @@ function Row({
       .catch((e: unknown) => setFailed(failure(e)))
       .finally(() => setBusy(false));
   };
+  const changed = row.stands === 'changed';
   const items = [
-    ...(row.stands !== 'offline' ? [{ label: 'Verify', onSelect: verify }] : []),
+    ...(['locked', 'unlocked'].includes(row.stands) ? [{ label: 'Verify', onSelect: verify }] : []),
     // It was removed from the account, so nothing else takes it off this list.
     ...(listed ? [] : [{ label: 'Forget', onSelect: () => run(() => lock.forget(row.id)) }]),
   ];
@@ -94,13 +96,18 @@ function Row({
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <Text value={row.name} className="font-medium" />
-        <span className="text-xs text-muted-foreground">{text}</span>
+        <span className={cn('text-xs text-muted-foreground', changed && 'text-red-700')}>{text}</span>
         {failed !== null && (
           <span role="alert" className="text-xs text-red-700">
             {failed}
           </span>
         )}
       </div>
+      {changed && (
+        <Button size="sm" variant="outline" aria-label={`Verify ${row.name}`} onClick={verify}>
+          Verify
+        </Button>
+      )}
       {lockable && (
         <Button
           size="sm"

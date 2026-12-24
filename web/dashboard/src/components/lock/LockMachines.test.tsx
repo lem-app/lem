@@ -80,6 +80,13 @@ describe('machines and Lock', () => {
     expect(screen.queryAllByRole('button')).toHaveLength(0);
   });
 
+  it('a machine that answers with another key says so, and offers to compare it', async () => {
+    await draw({ m_a: at('changed') });
+    expect(row('alpha').textContent).toBe('alphaMachine key changedVerify');
+    await act(async () => button('Verify alpha').click());
+    expect(screen.getByRole('dialog', { name: 'Verify machine' })).toBeTruthy();
+  });
+
   it('a browser that is not unlocked can lock nothing', async () => {
     await draw({ m_b: at('unlocked', { off: true }) }, { state: 'locked' });
     expect(screen.queryByRole('button', { name: 'Lock beta' })).toBeNull();

@@ -34,6 +34,7 @@ import { decodeFirst, encodeFirst, ES256, type Passkey } from '@/lock/statements
 import {
   later,
   longer,
+  outdone,
   putAway,
   replaced,
   sameHistory,
@@ -621,9 +622,11 @@ export class MemoryLockStore implements LockStore {
     this.pendings.delete(c.account);
     return c;
   };
-  keepChain = async (c: KeptChain) => {
+  keepChain = async (c: KeptChain, me?: Me) => {
     const next = longer(this.chains.get(c.account) ?? null, c);
     this.chains.set(c.account, next);
+    if (me !== undefined && sameHistory(next, c) && !outdone(this.mes.get(c.account) ?? null, me))
+      this.mes.set(c.account, me);
     return next;
   };
   keepMachine = async (m: KnownMachine) => {
@@ -642,7 +645,11 @@ export class MemoryLockStore implements LockStore {
     const kept = this.pendings.get(a);
     if (kept !== undefined && same(kept, change)) this.pendings.delete(a);
   };
-  keepMe = async (a: string, me: Me) => void this.mes.set(a, me);
+  keepMe = async (a: string, me: Me, on: Pick<KeptChain, 'lockId' | 'changes'>) => {
+    if (!sameHistory(this.chains.get(a) ?? null, on)) return false;
+    this.mes.set(a, me);
+    return true;
+  };
   dropMachine = async (a: string, id: string) => void this.known.delete(this.at(a, id));
   watch = (fn: () => void) => {
     this.watchers.add(fn);
