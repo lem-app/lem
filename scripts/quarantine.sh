@@ -10,8 +10,10 @@
 #                             [--cause product|unknown | --cause test --fix <n>] '<id>'
 #
 # The id is `runtime › <chromium|firefox|webkit> › <file> › <title>`, as the
-# run's log has it behind PASSED ONLY ON RETRY. --run is where it failed; two,
-# where a pass on retry was reported and stopped nobody. The cause is unknown
+# run's log has it behind PASSED ONLY ON RETRY. --run is one where it failed and
+# passed on a commit main has: a queue run that merged, a run of runtime-e2e.yml
+# on main (gh workflow run runtime-e2e.yml --ref main starts one) or the flake
+# watch. A pull request's own run shows nothing. The cause is unknown
 # unless given, and unknown or product holds back a stable release. --fix is the
 # pull request that mends the test. Without --issue one is opened, once the
 # proof holds. Prints the pull request's number; scripts/queue.sh lands it.
