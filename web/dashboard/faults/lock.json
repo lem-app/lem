@@ -1760,6 +1760,16 @@
         "file": "lock/every-machine.test.ts",
         "name": "by itself a page > asks a machine for news no second time at once, where only another key answered"
       }
+    },
+    {
+      "id": "unsure-by-the-offer-alone",
+      "file": "machine/link.ts",
+      "find": "if (!offered && kept === 'none') return false;",
+      "put": "if (!offered) return false;",
+      "test": {
+        "file": "machine/link.test.ts",
+        "name": "EnrolFlow > a browser that knows no lock > asks where it knew a lock and lost what it kept of it, though a machine says there is none: the control plane leaves out that it offers one"
+      }
     }
   ]
 }
