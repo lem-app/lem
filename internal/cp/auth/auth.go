@@ -293,7 +293,13 @@ func (s *Service) StepUpFresh(sess store.Session) bool {
 	age := s.now().Sub(sess.LastAuthAt)
 	// A last callback in the future (the clock stepped back) is not fresh, or it would stay
 	// fresh for as long as the clock error.
-	return age >= 0 && age <= s.cfg.ReauthWindow
+	return age >= 0 && age <= s.cfg.ReauthWindow && vouchedFor(sess)
+}
+
+// A browser its person does not trust may be in other hands a minute after the sign-in. There only a
+// step-up counts, and only until the next answer, which clears TrustUntil.
+func vouchedFor(sess store.Session) bool {
+	return !sess.Short || sess.TrustUntil != nil && sess.LastAuthAt.After(sess.CreatedAt)
 }
 
 func StepUpURL(returnTo string) string {
@@ -438,23 +444,27 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 	// Until the attempt is read, a sign-in at the provider of the path.
 	f := flowSignIn
 	name, known := s.pageProvider(slug)
+	end := func(reason string) {
+		s.ProblemOr(w, r, "bad_request", callbackPage(f, name, known, reason, r.URL.Query().Get("error")))
+	}
 	fail := func(typ audit.Type, reason string, actor, sid string) {
 		if err := s.db.Record(ctx, audit.Event{Type: typ, Reason: reason, ActorID: actor, SessionSID: sid, ClientIP: ipAddr}); err != nil {
 			slog.Error("cp: audit", "err", err)
 		}
-		s.ProblemOr(w, r, "bad_request", callbackPage(f, name, known, reason, r.URL.Query().Get("error")))
+		end(reason)
 	}
 
+	// Without an attempt nothing is recorded: anyone can send such a request, as often as they like.
 	clearCookie(w, PreauthCookie)
 	pre, ok := cookieValue(r, PreauthCookie)
 	if !ok {
-		fail(audit.SignInFailed, "preauth.missing", "", "")
+		end("preauth.missing")
 		return
 	}
 	// Single use: the row is deleted now, whatever happens next.
 	a, err := s.db.ConsumeLoginAttempt(ctx, token.HashString(pre), now)
 	if errors.Is(err, store.ErrNotFound) {
-		fail(audit.SignInFailed, "preauth.unknown", "", "")
+		end("preauth.unknown")
 		return
 	}
 	if err != nil {
@@ -483,11 +493,12 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Before the code is spent: a link completes only in the session that started it, so a
-	// callback carried into another session (another user signed in meanwhile) attaches nothing.
+	// callback carried into another session (another user signed in meanwhile) attaches nothing, and
+	// neither does one whose browser its person has since said they do not trust.
 	var linker Principal
 	if a.LinkSID != "" {
 		lp, err := s.Authenticate(r)
-		if err != nil || !linkSessionMatches(lp, a.LinkSID) {
+		if err != nil || !linkSessionMatches(lp, a.LinkSID) || !vouchedFor(lp.Session) {
 			fail(failType, "session", "", failSID)
 			return
 		}
