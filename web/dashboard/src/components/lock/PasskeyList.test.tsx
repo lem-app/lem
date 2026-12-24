@@ -350,7 +350,9 @@ describe('what the owner calls them', () => {
     expect(screen.getByRole('dialog').textContent).toContain('The machines that know the names are offline.');
     expect(field().disabled).toBe(true);
     act(() => lock.show({ names: { waitsFor: [], away: 'none' } }));
-    expect(screen.getByRole('dialog').textContent).toContain('If there is none, they are lost.');
+    expect(screen.getByRole('dialog').textContent).toContain(
+      'In a browser that still shows them, verify a machine.',
+    );
     expect(field().disabled).toBe(true);
     act(() => lock.show({ names: { waitsFor: [], away: null } }));
     expect(field().disabled).toBe(false);

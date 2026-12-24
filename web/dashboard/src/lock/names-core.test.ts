@@ -430,6 +430,30 @@ describe('with the first name the key goes', () => {
     expect(fake?.namesKey).toBeNull();
   });
 
+  it('to none that said only once the passkey dialog was up that it is locked', async () => {
+    const { cp, b, phone, all, machines } = await old('mch_1');
+    const fake = await LockedMachine.make('mch_9');
+    cp.machines.set('mch_9', fake);
+    const both = [...all, ...listed('mch_9')];
+    b.lock.online(both);
+    await b.lock.look(both);
+    await vi.waitFor(() => expect(b.lock.view.machines.get('mch_9')?.off).toBe(true));
+    const slow = Object.assign(Object.create(phone) as FakeAuthenticator, {
+      touch: async (o: PublicKeyCredentialRequestOptions) => {
+        const chain = machines[0]?.chain;
+        if (chain == null) throw new Error('no chain');
+        await fake.lock(chain.state.lockId, chain);
+        await b.lock.look(both);
+        await vi.waitFor(() => expect(b.lock.view.machines.get('mch_9')?.stands).toBe('locked'));
+        return phone.touch(o);
+      },
+    });
+    expect(await rename(b.lock, slow, 'Family', both)).toBe('done');
+    await asks(b, both);
+    expect(machines[0]?.namesKey).not.toBeNull();
+    expect(fake.namesKey).toBeNull();
+  });
+
   it('to none that had no lock then, whoever gave it one since', async () => {
     const { cp, b, phone, all, machines } = await old('mch_1');
     const two = await LockedMachine.make('mch_2');
@@ -587,6 +611,36 @@ describe('the key to the names', () => {
     const create = cp.api.createLock.bind(cp.api);
     cp.api.createLock = (q) => create({ ...q, names: undefined });
     await b.lock.look(all);
+    await vi.waitFor(() => expect(b.lock.view.names.away).toBe('offline'));
+  });
+
+  it('comes back to a machine that lost it, from a browser that shows the names and verifies it', async () => {
+    const { cp, phone, all, machines } = await named('Mac', 'mch_1');
+    const [m] = machines;
+    if (m === undefined) throw new Error('no machine');
+    await vi.waitFor(() => expect(m.namesKey).not.toBeNull());
+    const b = new Browser(cp);
+    await b.lock.look(all);
+    await b.lock.unlock(phone);
+    await vi.waitFor(() => expect(shows(b.lock)).toEqual(['Mac']));
+    m.namesKey = null;
+    await asks(b, all);
+    expect(m.namesKey).toBeNull();
+    expect(await b.lock.trust('mch_1', await humanFingerprint(m.machineKey))).toBe(true);
+    await vi.waitFor(() => expect(m.namesKey).not.toBeNull());
+  });
+
+  it('is not called lost where no machine is listed to ask', async () => {
+    const { cp, phone, all, machines } = await named('Mac', 'mch_1');
+    const [m] = machines;
+    await vi.waitFor(() => expect(m?.namesKey).not.toBeNull());
+    if (m !== undefined) m.namesKey = null;
+    const b = new Browser(cp);
+    await b.lock.look(all);
+    await b.lock.unlock(phone);
+    b.lock.online(all);
+    await vi.waitFor(() => expect(b.lock.view.names.away).toBe('none'));
+    b.lock.online([]);
     await vi.waitFor(() => expect(b.lock.view.names.away).toBe('offline'));
   });
 

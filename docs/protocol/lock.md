@@ -113,8 +113,8 @@ there is no other copy. It hands the key to a machine:
 - alone, after a report signed by that machine that it is on, at the head this browser holds. Never with
   `lock.start`: that is sealed to a secret from before, which the control plane may have been given.
 - only if a person vouched for the machine in this browser: added it here, locked it from here or compared its
-  key; or if this browser gave the lock its first name, and the machine was in the person's list when they
-  pressed, held to its key under this lock. That holds for this names key alone: not for that of a browser
+  key; or if this browser gave the lock its first name, and the machine was in the person's list, held
+  to its key and under this lock, before they pressed. That holds for this names key alone: not for that of a browser
   whose first name was taken instead. Any other machine is one that the control plane named, and could be its
   own.
 

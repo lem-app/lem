@@ -25,7 +25,7 @@ export const OUTCOME_TEXT: Record<Exclude<Outcome, 'done'>, string> = {
 
 // No machine has them, and whether another browser does nobody can say.
 export const NO_NAMES_LEFT =
-  'None of your machines has the passkey names. Open Lem in a browser that still shows them. If there is none, they are lost.';
+  'No machine in your list has the passkey names. In a browser that still shows them, verify a machine. Without one, they are lost.';
 
 export const FAILED = 'That did not work. Try again.';
 

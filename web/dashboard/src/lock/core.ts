@@ -492,12 +492,11 @@ export class LockKeeper implements Lock {
     });
   }
 
-  // The lock's names begin here, and these machines were in the person's list as they pressed.
+  // The lock's names begin here, and these machines were in the person's list, under the lock, as they pressed.
   private async beginNames(begun: Uint8Array, listed: readonly KnownMachine[]): Promise<void> {
     for (const { machineId } of listed) {
       const m = this.known.get(machineId);
-      if (m !== undefined && ['locked', 'behind', 'joining'].includes(this.placed(m)))
-        await this.keep({ ...m, begun });
+      if (m !== undefined) await this.keep({ ...m, begun });
     }
   }
 
@@ -1359,10 +1358,10 @@ export class LockKeeper implements Lock {
     const who = { accountId: this.d.accountId, browserKey: mine.browserKey };
     const begins = chain.state.namesKeyId === undefined && this.waitsFor.length === 0;
     const namesKey = begins ? newNamesKey() : this.names.key(chain.state);
-    // Before the touch: whatever the control plane lists while the passkey dialog is up, nobody has seen.
-    const listed = machines.flatMap((m) =>
-      m.status === 'revoked' ? [] : (this.known.get(m.machine_id) ?? []),
-    );
+    // Before the touch: what a machine is while the passkey dialog is up, nobody has seen.
+    const listed = machines
+      .flatMap((m) => (m.status === 'revoked' ? [] : (this.known.get(m.machine_id) ?? [])))
+      .filter((m) => ['locked', 'behind', 'joining'].includes(this.placed(m)));
     this.lost = null;
     let made = NONE;
     let kept = 'over' as 'kept' | 'other' | 'over';
@@ -1609,10 +1608,13 @@ export class LockKeeper implements Lock {
     if (s === null) throw this.silence(machineId);
     const plain = (x: string) => x.toUpperCase().replace(/[^A-Z2-7]/g, '');
     if (plain(code) !== plain(await humanFingerprint(s.machineKey))) return false;
-    if (this.believed(machineId)) {
-      await this.vouch(machineId);
-      return true;
-    }
+    if (this.believed(machineId)) await this.vouch(machineId);
+    else await this.repin(machineId, s);
+    void this.giveNames(machineId).catch(() => {});
+    return true;
+  }
+
+  private async repin(machineId: string, s: Seen): Promise<void> {
     await this.turn(async () => {
       this.stillIn();
       const m = this.fresh(machineId, s.machineKey, s.keyVersion);
@@ -1622,7 +1624,6 @@ export class LockKeeper implements Lock {
       await this.judge(machineId, s);
       await this.refresh();
     });
-    return true;
   }
 
   async forget(machineId: string): Promise<void> {
