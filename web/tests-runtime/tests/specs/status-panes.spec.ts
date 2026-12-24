@@ -192,7 +192,7 @@ test('a bell while the user is on another page of the dashboard is not lost: the
   await open(page, RES.termA);
   const fa = await keysTo(page, RES.termA);
   const list = page.getByTestId('workspace-list-sidebar');
-  await (await accountItem(page, 'Settings & security')).click();
+  await (await accountItem(page, 'Settings')).click();
   await expect(page).toHaveURL(/\/settings$/);
   await fa.evaluate((d) => window.parent.postMessage({ v: 1, t: 'bell' }, d), D);
   await expect(list.getByTestId('ws-attention')).toBeVisible();

@@ -161,7 +161,7 @@ describe('the Activity dialog', () => {
       within(rows[0] as HTMLElement)
         .getByRole('link', { name: 'Not you?' })
         .getAttribute('href'),
-    ).toBe('/settings');
+    ).toBe('/settings/security');
     await within(d).findByRole('list', { name: 'Needs you' });
     expect(api.ackNotices).not.toHaveBeenCalled();
     // Got it on the older (the cursor's): the newer still waits.

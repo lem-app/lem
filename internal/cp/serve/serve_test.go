@@ -220,8 +220,9 @@ func TestHeadersPerRole(t *testing.T) {
 	if r := get(t, h, cptest.Host, "/enroll", nil); r.status != 200 || !strings.Contains(r.body, "dashboard") {
 		t.Errorf("client route: %d %q", r.status, r.body)
 	}
-	// A workspace's address, and a malformed one, which the dashboard sends Home.
-	for _, p := range []string{"/workspaces/work_0001/pane_0001", "/workspaces/a.b"} {
+	// A workspace's address, a malformed one, which the dashboard sends Home, and each page of Settings.
+	for _, p := range []string{"/workspaces/work_0001/pane_0001", "/workspaces/a.b",
+		"/settings/account", "/settings/security", "/settings/lock", "/settings/sharing", "/settings/appearance", "/settings/notifications"} {
 		if r := get(t, h, cptest.Host, p, nil); r.status != 200 || !strings.Contains(r.body, "dashboard") {
 			t.Errorf("%s: %d %q", p, r.status, r.body)
 		}

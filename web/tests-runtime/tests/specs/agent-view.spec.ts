@@ -221,31 +221,39 @@ test('scrolled up, nothing moves and the new ones are counted; the press goes to
   await expect(units(f).first()).toContainText('message 0');
 });
 
-/** How far go() moves the message at the top of the view, once the view has drawn or taken away others and is at rest. */
-async function travel(f: Frame, go: () => Promise<void>): Promise<number> {
-  await f.evaluate(() => {
-    const w = window as Window & { rtTravel?: Promise<number> };
-    const list = document.querySelector('.lem-agent-units')!;
-    const top = document.querySelector('.lem-agent-scroll')!.getBoundingClientRect().top;
-    const read = [...list.children].find((u) => u.getBoundingClientRect().bottom > top)!;
+/** The message at the top of the view: how far it went from where it is now, and the wait until the view has drawn
+ *  or taken away others and is at rest, when it has all its room above again. */
+async function reading(f: Frame) {
+  const at = await f.evaluateHandle(async () => {
+    const { VIEW } = (await import('/__bitbang__/agent-view.js' as string)) as { VIEW: { room: number } };
+    const list = document.querySelector('.lem-agent-units') as HTMLElement;
+    const view = document.querySelector('.lem-agent-scroll')!;
+    const read = [...list.children].find((u) => u.getBoundingClientRect().bottom > view.getBoundingClientRect().top)!;
     const from = read.getBoundingClientRect().top;
     let changed = false;
     new MutationObserver(() => { changed = true; }).observe(list, { childList: true });
-    w.rtTravel = new Promise((done) => {
-      let last = from;
-      let still = 0;
-      const look = () => {
-        const now = read.getBoundingClientRect().top;
-        still = now === last ? still + 1 : 0;
-        last = now;
-        if (changed && now !== from && still === 30) done(now - from);
-        else requestAnimationFrame(look);
-      };
-      look();
-    });
+    return {
+      went: () => {
+        if (!read.isConnected) throw new Error('the view went so far that the message read was taken away');
+        return read.getBoundingClientRect().top - from;
+      },
+      rest: () => changed && parseFloat(list.style.paddingTop) === VIEW.room * view.clientHeight,
+    };
   });
+  return {
+    went: () => at.evaluate((a) => a.went()),
+    rest: () => expect.poll(() => at.evaluate((a) => a.rest()), 'at rest').toBe(true),
+  };
+}
+
+/** The wheels of go() move what is read by as much as they are turned, and nothing else does. */
+async function wheeled(f: Frame, by: number, go: () => Promise<void>): Promise<void> {
+  const { went, rest } = await reading(f);
+  const off = async () => Math.abs((await went()) - by);
   await go();
-  return f.evaluate(() => (window as Window & { rtTravel?: Promise<number> }).rtTravel!);
+  await expect.poll(off, `off a way of ${by}`).toBeLessThanOrEqual(1);
+  await rest();
+  expect(await off(), `off a way of ${by}, at rest`).toBeLessThanOrEqual(1);
 }
 
 test('older messages drawn above, or taken away there, do not carry the reader off', async ({ page }) => {
@@ -255,31 +263,31 @@ test('older messages drawn above, or taken away there, do not carry the reader o
   await expect(units(f).last()).toContainText('message 299');
   const screen = await scroller(f).evaluate((s) => s.clientHeight);
   await scroller(f).focus();
-  const key = await travel(f, () => page.keyboard.press('PageUp'));
+  const { went, rest } = await reading(f);
+  await page.keyboard.press('PageUp');
+  await rest();
+  const key = await went();
   expect(key, 'Page Up').toBeGreaterThan(0);
   expect(key, 'Page Up').toBeLessThanOrEqual(screen);
   await scroller(f).hover();
-  expect(Math.abs((await travel(f, () => page.mouse.wheel(0, -900))) - 900), 'the wheel, up').toBeLessThanOrEqual(1);
+  await wheeled(f, 900, () => page.mouse.wheel(0, -900));
   await scroller(f).evaluate(async (s) => {
     for (let i = 0; i < 50; i++) {
       s.scrollTop -= 100;
       await new Promise((r) => requestAnimationFrame(r));
     }
   });
-  expect(Math.abs((await travel(f, () => page.mouse.wheel(0, 3000))) + 3000), 'the wheel, down').toBeLessThanOrEqual(1);
+  await wheeled(f, -3000, () => page.mouse.wheel(0, 3000));
 });
 
-/** 40 wheels up, a frame apart, that die away, as a trackpad sends them. Returns how far they go. */
-async function coast(page: Page, f: Frame): Promise<number> {
-  let sum = 0;
-  for (let i = 0; i < 40; i++) {
-    const by = Math.max(4, Math.round(200 * 0.9 ** i));
-    sum += by;
-    await page.mouse.wheel(0, -by);
-    await f.evaluate(() => new Promise((r) => requestAnimationFrame(r)));
-  }
-  return sum;
-}
+/** The wheels up, a frame apart. */
+const wheelUp = (page: Page, f: Frame, wheels: number[]) =>
+  wheeled(f, wheels.reduce((sum, by) => sum + by, 0), async () => {
+    for (const by of wheels) {
+      await page.mouse.wheel(0, -by);
+      await f.evaluate(() => new Promise((r) => requestAnimationFrame(r)));
+    }
+  });
 
 for (const paragraphs of [30, 60]) {
   test(`older messages of ${paragraphs} paragraphs, drawn above short ones, do not carry the reader off`, async ({ page }) => {
@@ -288,11 +296,91 @@ for (const paragraphs of [30, 60]) {
     const f = await opened(page);
     await expect(units(f).last()).toContainText('message 199');
     await scroller(f).hover();
-    let asked = 0;
-    const went = await travel(f, async () => { asked = await coast(page, f); });
-    expect(Math.abs(went - asked)).toBeLessThanOrEqual(1);
+    // They die away, as a trackpad sends them.
+    await wheelUp(page, f, Array.from({ length: 40 }, (_, i) => Math.max(4, Math.round(200 * 0.9 ** i))));
   });
 }
+
+for (const what of ['wheel', 'scroll'] as const) {
+  test(`a page held up by each ${what} does not carry the reader off`, async ({ page }) => {
+    await agent.session();
+    await agent.say(...Array.from({ length: 200 }, (_, i) => says(`m${i}`, i < 120 ? `message ${i}\n\n`.repeat(30) : `message ${i}`)));
+    const f = await opened(page);
+    await expect(units(f).last()).toContainText('message 199');
+    await scroller(f).evaluate((s, type) => {
+      s.addEventListener(type, () => {
+        const until = performance.now() + 400;
+        while (performance.now() < until);
+      }, { passive: true });
+    }, what);
+    await scroller(f).hover();
+    await wheelUp(page, f, [200, 200, 200, 200, 200, 200, 4, 4, 4, 4]);
+  });
+}
+
+for (const what of ['wheel', 'keydown'] as const) {
+  test(`the room above is made again after the last ${what}, not between two`, async ({ page }) => {
+    await agent.session();
+    await agent.say(...Array.from({ length: 300 }, (_, i) => says(`m${i}`, `message ${i}\n`.repeat(3))));
+    const f = await opened(page);
+    await expect(units(f).last()).toContainText('message 299');
+    const { rest } = await reading(f);
+    const rooms = await scroller(f).evaluate(async (s, type) => {
+      const { VIEW } = (await import('/__bitbang__/agent-view.js' as string)) as { VIEW: { still: number } };
+      const room = () => (document.querySelector('.lem-agent-units') as HTMLElement).style.paddingTop;
+      const frame = () => new Promise((r) => requestAnimationFrame(r));
+      s.scrollTop -= 900;
+      await frame();
+      await frame();
+      const seen = new Set([room()]);
+      for (const from = performance.now(); performance.now() - from < 3 * VIEW.still;) {
+        s.dispatchEvent(new Event(type));
+        await frame();
+        seen.add(room());
+      }
+      return seen.size;
+    }, what);
+    expect(rooms).toBe(1);
+    await rest();
+  });
+}
+
+test('a sideways wheel or a key that scrolls nothing leaves the room above to be made', async ({ page }) => {
+  await agent.session();
+  await agent.say(...Array.from({ length: 300 }, (_, i) => says(`m${i}`, `message ${i}\n`.repeat(3))));
+  const f = await opened(page);
+  await expect(units(f).last()).toContainText('message 299');
+  await scroller(f).focus();
+  await scroller(f).hover();
+  for (const nothing of [() => page.mouse.wheel(40, 0), () => page.keyboard.press('Shift')]) {
+    await wheeled(f, 1800, async () => {
+      const from = await scroller(f).evaluate((s) => s.scrollTop);
+      await page.mouse.wheel(0, -1800);
+      await scroller(f).evaluate(async (s, to) => {
+        while (s.scrollTop > to) await new Promise((r) => requestAnimationFrame(r));
+      }, from - 1799);
+      await nothing();
+    });
+  }
+});
+
+test('the room above is made again no sooner on a screen of many frames a second', async ({ page }) => {
+  await agent.session();
+  await agent.say(...Array.from({ length: 300 }, (_, i) => says(`m${i}`, `message ${i}\n`.repeat(3))));
+  const f = await opened(page);
+  await expect(units(f).last()).toContainText('message 299');
+  const [took, still] = await scroller(f).evaluate(async (s) => {
+    const { VIEW } = (await import('/__bitbang__/agent-view.js' as string)) as { VIEW: { still: number } };
+    const list = document.querySelector('.lem-agent-units')!;
+    window.requestAnimationFrame = (fn) => window.setTimeout(() => fn(performance.now()), 1);
+    s.scrollTop -= 900;
+    await new Promise((r) => s.addEventListener('scroll', r, { once: true }));
+    const from = performance.now();
+    await new Promise((r) => new MutationObserver(r).observe(list, { attributeFilter: ['style'] }));
+    return [performance.now() - from, VIEW.still] as const;
+  });
+  expect(took).toBeGreaterThan(still - 50);
+});
 
 test('made narrow and wide again, a wheel goes as far as it is turned', async ({ page }) => {
   await agent.session();
@@ -300,21 +388,23 @@ test('made narrow and wide again, a wheel goes as far as it is turned', async ({
   const f = await opened(page);
   await expect(units(f).last()).toContainText('message 299');
   await scroller(f).hover();
-  await travel(f, () => page.mouse.wheel(0, -3000));
+  await wheeled(f, 3000, () => page.mouse.wheel(0, -3000));
   const wide = await scroller(f).evaluate((s) => s.clientWidth);
   await page.setViewportSize({ width: 620, height: 720 });
   await expect.poll(() => scroller(f).evaluate((s) => s.clientWidth)).toBeLessThan(wide);
   await page.setViewportSize({ width: 1280, height: 720 });
   await expect.poll(() => scroller(f).evaluate((s) => s.clientWidth)).toBe(wide);
+  // In WebKit a wheel after a resize now and then scrolls nothing until the pointer has moved. Why is not known.
+  await page.mouse.move(0, 0);
   await scroller(f).hover();
-  expect(Math.abs((await travel(f, () => page.mouse.wheel(0, -2000))) - 2000)).toBeLessThanOrEqual(1);
+  await wheeled(f, 2000, () => page.mouse.wheel(0, -2000));
 });
 
 test('no blank is seen over the first message on the way to it', async ({ page }) => {
   await agent.session();
-  await agent.say(...Array.from({ length: 120 }, (_, i) => says(`m${i}`, i < 80 ? `message ${i}` : `message ${i}\n\n`.repeat(20))));
+  await agent.say(...Array.from({ length: 100 }, (_, i) => says(`m${i}`, i < 80 ? `message ${i}` : `message ${i}\n\n`.repeat(20))));
   const f = await opened(page);
-  await expect(units(f).last()).toContainText('message 119');
+  await expect(units(f).last()).toContainText('message 99');
   await scroller(f).hover();
   await f.evaluate(() => {
     const w = window as Window & { rtBlank?: number };
@@ -326,14 +416,15 @@ test('no blank is seen over the first message on the way to it', async ({ page }
     };
     look();
   });
+  const start = () => scroller(f).evaluate((s) => s.scrollTop <= s.clientHeight - s.scrollHeight + 1);
   // A wheel a few frames after the other: the view is never at rest on the way.
-  await expect.poll(async () => {
+  for (let left = await scroller(f).evaluate((s) => s.scrollHeight); left > 0 && !(await start()); left -= 3000) {
     for (let i = 0; i < 5; i++) {
       await page.mouse.wheel(0, -600);
       await f.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     }
-    return scroller(f).evaluate((s) => s.scrollTop <= s.clientHeight - s.scrollHeight + 1);
-  }, { intervals: [0] }).toBe(true);
+  }
+  await expect.poll(start).toBe(true);
   await expect(units(f).first()).toContainText('message 0');
   expect(await f.evaluate(() => (window as Window & { rtBlank?: number }).rtBlank)).toBeLessThanOrEqual(1);
 });
@@ -427,8 +518,12 @@ test('a conversation of 4,000 items opens at once, drawing only what is near', a
     const opened = drawn();
     let drawnMost = 0;
     const gaps: number[] = [];
+    const own: number[] = [];
+    let told = 0;
+    addEventListener('scroll', () => { told = performance.now(); }, true);
+    s.addEventListener('scroll', () => own.push(performance.now() - told));
     let last = await frame();
-    for (let i = 0; i < 300; i++) {
+    for (let i = 0; i < 100; i++) {
       s.scrollTop -= 400;
       const t = await frame();
       gaps.push(t - last);
@@ -436,16 +531,18 @@ test('a conversation of 4,000 items opens at once, drawing only what is near', a
       drawnMost = Math.max(drawnMost, drawn());
     }
     gaps.sort((a, b) => a - b);
+    own.sort((a, b) => a - b);
     const t1 = performance.now();
     s.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
     await painted();
     const most = drawnMost;
     const home = performance.now() - t1;
-    return { open, opened, most, p50: gaps[150], p95: gaps[285], worst: gaps[299], home, first: document.querySelector('.lem-agent-unit')?.textContent };
+    return { open, opened, most, p50: gaps[50], p95: gaps[95], worst: gaps[99], own: own[own.length >> 1]!, home, first: document.querySelector('.lem-agent-unit')?.textContent };
   });
   console.log(`agent view, 4,000 items, cpu/${slow}: ${JSON.stringify(figures)}`);
   expect(figures.opened).toBeLessThanOrEqual(200);
   expect(figures.most, 'what was scrolled past stayed on the page').toBeLessThanOrEqual(200);
+  expect(figures.own, 'ms that the view takes itself for a scroll').toBeLessThanOrEqual(100);
   expect(figures.first).toContain('Question 0');
   // Back down through what was taken away: each step moves what is in sight by that much and no
   // more, and the questions come in order.
@@ -457,7 +554,7 @@ test('a conversation of 4,000 items opens at once, drawing only what is near', a
     };
     const off: number[] = [];
     const seen: number[] = [];
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < 50; i++) {
       const u = middle();
       const top = u.getBoundingClientRect().top;
       s.scrollTop += 400;

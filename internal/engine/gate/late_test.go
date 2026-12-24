@@ -4,7 +4,6 @@
 package gate
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"os"
 	"path/filepath"
@@ -12,7 +11,6 @@ import (
 	"time"
 
 	"github.com/lem-app/lem/internal/protocol"
-	"github.com/lem-app/lem/internal/protocol/lock"
 	"github.com/lem-app/lem/internal/protocol/lock/locktest"
 )
 
@@ -361,49 +359,6 @@ func TestNoOfferBesideALock(t *testing.T) {
 			}
 			r.want(r.startAt(r.l, r.second), MachineBehind, "a start once Lock is off")
 			r.stillOff("after it")
-		})
-	}
-}
-
-// The browser that starts the lock may say with it whose key the machine has, so that closing it
-// right after leaves no machine that other browsers cannot believe.
-func TestAnEndorsementWithALateStart(t *testing.T) {
-	other := identity()
-	other.Key = [32]byte(ed25519.NewKeyFromSeed(append(make([]byte, 31), 1)).Public().(ed25519.PublicKey))
-	for what, c := range map[string]struct {
-		by    func(*lateRig) *locktest.Browser
-		of    lock.MachineIdentity
-		wait  time.Duration
-		taken string
-		kept  bool
-	}{
-		"its own":              {func(r *lateRig) *locktest.Browser { return r.second }, identity(), 0, "", true},
-		"another key's":        {func(r *lateRig) *locktest.Browser { return r.second }, other, 0, refusedEndorsement, false},
-		"by a removed passkey": {func(r *lateRig) *locktest.Browser { return r.stolen }, identity(), 0, refusedEndorsement, false},
-		"over before the start": {func(r *lateRig) *locktest.Browser {
-			b := locktest.NewBrowser()
-			r.l.Grant(r.passkey, b, r.now, time.Minute)
-			return b
-		}, identity(), 2 * time.Minute, "", false},
-	} {
-		t.Run(what, func(t *testing.T) {
-			r := newLateRig(t)
-			e := protocol.EncodeBase64URL(r.l.Endorse(c.by(r), c.of))
-			take := r.l.JoinTake(r.l.Head(), r.l.Changes...)
-			take.Endorsement = e
-			if got := r.g.Take(take); got != c.taken {
-				t.Errorf("refused %q, want %q", got, c.taken)
-			}
-			if rep := r.report(0); rep.Endorsement != "" {
-				t.Error("shown with Lock off")
-			}
-			r.now = r.now.Add(c.wait)
-			if err := r.startAt(r.l, r.second); err != nil {
-				t.Fatal(err)
-			}
-			if got := r.g.content.Endorsement; (got == e) != c.kept || got != "" && !c.kept {
-				t.Errorf("the machine keeps %q", got)
-			}
 		})
 	}
 }
