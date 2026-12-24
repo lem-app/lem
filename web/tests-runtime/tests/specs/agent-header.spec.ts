@@ -101,7 +101,7 @@ test.describe('on a phone', () => {
       const f = await opened(page);
       await expect(views(page)).toBeVisible();
       await agent.say(state('waiting', { waiting_for: 'dialog' }));
-      await expect(f.getByText('Claude is asking something in the terminal')).toBeVisible();
+      await expect(f.getByText('Claude is asking')).toBeVisible();
       const t0 = Date.now();
       await switchTo(page, 'Terminal').tap();
       await expect.poll(() => lit(page)).toEqual(['Terminal']);

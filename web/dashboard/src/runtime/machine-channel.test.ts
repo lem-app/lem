@@ -91,6 +91,13 @@ describe('MachineChannels', () => {
     expect(x.made).toHaveLength(1);
   });
 
+  it('waits for no pane where the page opens none', async () => {
+    const x = channels([[A, [aTerminal('1')]]], false);
+    x.c.ask(A.machine_id, 'sessions', asker().a);
+    await later(0);
+    expect(x.made).toHaveLength(1);
+  });
+
   // Planted: a timer that fires a millisecond early, and a clock that reaches the time while the
   // page is still at it, after any number of looks at the clock.
   it.each([
@@ -201,22 +208,68 @@ describe('MachineChannels', () => {
   });
 
   // Planted: a host that is not who it says it is.
-  it('does not go back to a machine whose identity check failed', async () => {
+  it.each(['identity_failed', 'stale'] as const)('does not go back to a machine after %s', async (status) => {
     const x = channels([[A, [aTerminal('1')]]]);
     const a = asker();
     x.c.ask(A.machine_id, 'sessions', a.a);
     await later(START_MS);
-    x.made[0]?.set('identity_failed');
+    x.made[0]?.set(status);
     x.setMachines([[{ ...A, online: false }, [aTerminal('1')]]]);
     x.setMachines([[A, [aTerminal('1')]]]);
     await later(RETRY_MAX_MS * 4);
     expect(x.made).toHaveLength(1);
-    expect(a.states.at(-1)).toBe('failed');
+    expect(a.states).not.toContain('failed');
+    expect(a.states.at(-1)).toBe('stopped');
+  });
+
+  it.each([
+    ['identity_failed', undefined, 'stopped'],
+    ['failed', 'identity', 'stopped'],
+    ['failed', 'unlock', 'locked'],
+  ] as const)('says once that a pane was stopped (%s, %s), and asks anew', async (status, lock, state) => {
+    const x = channels([[A, [aTerminal('1'), aTerminal('2')]]]);
+    const good = new FakeLink(A.machine_id, 'trm_1', 'open');
+    const bad = new FakeLink(A.machine_id, 'trm_2', 'connecting');
+    x.setPanes([x.pane(good), x.pane(bad)]);
+    const a = asker();
+    x.c.ask(A.machine_id, 'sessions', a.a);
+    good.say(LIST);
+    bad.set(status, lock === undefined ? {} : { lock });
+    expect(a.states).toEqual(['waiting', 'open', state, 'open']);
+    good.say(LIST);
+    bad.set(status, lock === undefined ? {} : { lock });
+    expect(a).toMatchObject({ states: ['waiting', 'open', state, 'open'], said: ['list', 'list'] });
+  });
+
+  it('keeps a working connection when a pane finds the page too old', async () => {
+    const x = channels([[A, [aTerminal('1')]]]);
+    const a = asker();
+    x.c.ask(A.machine_id, 'sessions', a.a);
+    await later(START_MS);
+    const [own] = x.made as [FakeLink];
+    own.set('open');
+    own.say(LIST);
+    const pane = new FakeLink(A.machine_id, 'trm_1', 'connecting');
+    x.setPanes([x.pane(pane)]);
+    pane.set('stale');
+    expect(a).toMatchObject({ states: ['waiting', 'open'], said: ['list'] });
+    expect(x.live()).toEqual([own]);
+  });
+
+  it('tries a machine later whose access was revoked', async () => {
+    const x = channels([[A, [aTerminal('1')]]]);
+    const a = asker();
+    x.c.ask(A.machine_id, 'sessions', a.a);
+    await later(START_MS);
+    x.made[0]?.set('closed', { revoked: true });
+    expect(a.states).toEqual(['waiting', 'stopped', 'failed']);
+    await later(RETRY_MS);
+    expect(x.live()).toHaveLength(1);
   });
 
   // Planted: another key named for a machine this browser knows, and a browser not unlocked.
   it.each([
-    ['identity', 'failed'],
+    ['identity', 'stopped'],
     ['unlock', 'locked'],
   ] as const)(
     'stopped by Lock for %s, goes back to a machine once that is put right and no sooner',

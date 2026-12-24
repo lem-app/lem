@@ -9,6 +9,7 @@
 // and keeps this one element for as long as the terminal is open: another layout moves the element
 // and never makes a second. typed tells that page each change of the draft, to keep for a reload.
 
+import { UNKNOWN_AGENT, agentNames } from './agent-names.js';
 import { LAST_PATH, plain, unquote } from './paths.js';
 
 // One action is one line of at most 256 KiB to the engine, its id and quoting included.
@@ -30,18 +31,19 @@ const MODES = Object.freeze({
     },
 });
 // The codes that say for sure it did not happen.
-const WHY = Object.freeze({
+const WHY = (agent) => ({
     failed: 'Not sent',
     gone: 'Not sent: the conversation has ended',
     busy: 'Not sent: the session is busy',
-    stopped: 'Not sent. Claude takes messages again once something is typed in the terminal',
+    stopped: `Not sent. ${agent} takes messages again once something is typed in the terminal`,
     invalid: 'Not sent: the session refused it',
     unsupported: 'Not sent: the session does not take this',
 });
+const REFUSALS = Object.keys(WHY(''));
 
 // Of a first message, which the terminal itself has to take.
-const FIRST = Object.freeze({
-    ...WHY,
+const FIRST = (agent) => ({
+    ...WHY(agent),
     invalid: 'Not sent: there is unsent text in the terminal',
     unsupported: 'Not sent: send the first message in the terminal',
 });
@@ -223,7 +225,7 @@ export function enterMeans(e, coarse) {
 export function outcomeOf(o) {
     if (o !== null && typeof o === 'object') {
         if (o.ok === true) return { ok: true, code: '' };
-        if (o.ok === false && Object.hasOwn(WHY, o.code)) return { ok: false, code: o.code };
+        if (o.ok === false && REFUSALS.includes(o.code)) return { ok: false, code: o.code };
     }
     return { ok: false, code: 'unknown' };
 }
@@ -256,7 +258,7 @@ export function choices(kind, agent, current, given) {
         });
     const offered = list.length > 0;
     if (typeof current !== 'string' || current === '') return { list, at: -1, offered };
-    const [value, label] = kind === 'model' ? modelName(current) : [current, plain(current, 60)];
+    const [value, label] = kind === 'model' && agent === 'claude-code' ? modelName(current) : [current, plain(current, 60)];
     let at = list.findIndex(([v]) => v === current);
     if (at < 0) at = list.findIndex(([v]) => v === value);
     if (at < 0) return { list: [[current, ...words(current, label)], ...list], at: 0, offered };
@@ -622,7 +624,7 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, typed = (
                 entry.lost = true;
                 return;
             }
-            const why = o.code === 'unknown' ? UNKNOWN : (session?.id === 'home' ? FIRST : WHY)[o.code];
+            const why = o.code === 'unknown' ? UNKNOWN : (session?.id === 'home' ? FIRST : WHY)(agentNames(agent()).short)[o.code];
             if (o.ok || (o.code === 'unknown' && entry.came)) drop(entry, true);
             else if (o.code !== 'unknown' && field.value === '' && !composing && attached.length === 0 && !asked) {
                 drop(entry);
@@ -982,7 +984,8 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, typed = (
         if (stopHad && stop.hidden) focus();
         for (const { again } of outbox) if (again !== null) again.style.visibility = writable() ? '' : 'hidden';
         rows.hidden = asked || [...rows.children].every((r) => r.hidden);
-        const name = agent() === 'claude-code' ? 'Message Claude' : 'Message';
+        const names = agentNames(agent());
+        const name = names === UNKNOWN_AGENT ? 'Message' : `Message ${names.short}`;
         field.setAttribute('aria-label', name);
         field.placeholder = `${name}…`;
         model.draw();

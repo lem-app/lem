@@ -126,7 +126,7 @@ func (a *agentState) take(e map[string]any) {
 	e["seq"] = a.seq
 	id := str(e, "id")
 	switch str(e, "kind") {
-	case "state", "commands":
+	case "state", "commands", "choices":
 		a.last[str(e, "kind")] = e
 	case "delta":
 		if it := a.items[id]; it != nil {

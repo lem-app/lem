@@ -80,6 +80,13 @@ test('an item sent again keeps its place, and what is not known is passed over',
     assert.equal({}.text, undefined);
 });
 
+test('a question takes no words of one\'s own only where it says exactly that', () => {
+    const { s, say } = setup();
+    const asked = (only) => ({ question: 'Run it?', header: '', multi: false, only, options: [{ label: 'Yes', description: '' }] });
+    say(START, READY, { kind: 'question', seq: 1, id: 'q', at: 1, tool: '', state: 'open', questions: [true, false, undefined, 'true', 1].map(asked) });
+    assert.deepEqual(s.model.items.get('q').questions.map((q) => q.only), [true, false, false, false, false]);
+});
+
 test('a result changes its tool, and a tool sent again keeps it', () => {
     const { s, say } = setup();
     const tool = { kind: 'tool', seq: 1, id: 't', at: 1, name: 'Edit', input: {}, state: 'running' };

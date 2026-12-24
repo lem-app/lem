@@ -118,7 +118,7 @@ done <<<"$CU_ALL"
 cu_missing() { # DIR: the scripts that hold a clean-up and are not in the list
   local f
   for f in $(grep -l '^cleanup() {' "$1"/*.sh); do
-    awk '/^cleanup\(\) \{/,/^}/' "$f" | grep -qE 'docker|lem_(clean|ended|teardown)' && ! grep -q "^${f##*/}|" <<<"$CU_ALL" && echo "${f##*/}"
+    awk '/^cleanup\(\) \{/,/^}/' "$f" | grep -E 'docker|lem_(clean|ended|teardown)' >/dev/null && ! grep -q "^${f##*/}|" <<<"$CU_ALL" && echo "${f##*/}"
   done
 }
 check "clean-ups: each script that has one is tried here [$(cu_missing scripts | paste -sd' ')]" test -z "$(cu_missing scripts)"
