@@ -12,7 +12,15 @@ SF_CLASSES='release-build|go race-engine harness installer macos bundle|internal
 release|go race-engine harness installer macos|install.sh lem-release.pub internal/install/update.go internal/units/lem-engine.service internal/canary/a.go scripts/installer-test.sh docker/release.Dockerfile docker/installer.Dockerfile docker/macos-x e2e/installer/cases.sh e2e/macos/install.sh internal/engine/pty/pty_darwin.go
 relay-config|go harness e2e samesite probe cut bundle|deploy/coturn/turnserver.conf deploy/pins.env
 deploy|go harness bundle|deploy/nginx/lem.conf deploy/bin/lem-green deploy/control/compose.yaml deploy/host/provision.sh internal/deploytest/a.go scripts/bundle-test.sh
-pipeline|every|scripts/ci-table.txt scripts/ci-paths.sh scripts/queue-entries.sh scripts/main-open.sh scripts/ci-full-green.sh .github/workflows/gate.yml .github/workflows/full.yml .github/workflows/ci.yml .github/workflows/dashboard.yml .github/workflows/go.yml .github/workflows/runtime-e2e.yml .github/workflows/e2e.yml .github/workflows/bundle.yml .github/workflows/installer.yml .github/workflows/macos.yml .github/workflows/macos-installer.yml
+pipeline|every|scripts/ci-table.txt scripts/ci-paths.sh scripts/queue-entries.sh scripts/main-open.sh scripts/ci-main-red.sh scripts/ci-full-green.sh .github/workflows/gate.yml .github/workflows/full.yml
+ci-static|harness|.github/workflows/ci.yml
+ci-web|web harness|.github/workflows/dashboard.yml
+ci-go|go race-cp race-engine race-holder harness|.github/workflows/go.yml
+ci-page|page page-ffwk harness|.github/workflows/runtime-e2e.yml
+ci-e2e|e2e probe samesite cut lock ffwk harness|.github/workflows/e2e.yml
+ci-bundle|bundle harness|.github/workflows/bundle.yml
+ci-installer|installer harness|.github/workflows/installer.yml
+ci-macos|macos harness|.github/workflows/macos.yml .github/workflows/macos-installer.yml
 ci|go harness smoke|.github/workflows/release-check.yml scripts/queue.sh scripts/gate.sh docker/go.Dockerfile .claude/settings.json
 lock-go|web go race-cp race-engine page page-ffwk smoke lock|internal/protocol/lock/chain.go internal/engine/gate/gate.go internal/engine/host/lock.go internal/cp/live/locks.go cmd/lem/lock.go
 lock|web page page-ffwk smoke lock|web/dashboard/src/lock/core.ts web/dashboard/src/components/lock/UnlockCard.tsx web/dashboard/src/lib/root-lock.ts web/dashboard/src/components/settings/LockPage.tsx e2e/tests/specs/lock-base.spec.ts e2e/tests/lib/lock.ts e2e/tests/lib/passkeys.ts
@@ -63,6 +71,23 @@ sf_in_gate() {
   printf '%s\n' scripts/ci-table.txt >"$CP/files"
   while read -r j; do grep -qxE "  ${j%% / *}:" .github/workflows/gate.yml && [ "${j%% / *}" != static ] || { echo "$j is no job of a Gate run" >&2; return 1; }; done < <(bash scripts/ci-paths.sh --jobs --files "$CP/files")
 }
+# A suite's own workflow file runs that suite, as the table names its jobs, and the harness tests.
+sf_own_suite() { # the table
+  local call="" wf s got n=0
+  while read -r wf; do
+    case "$wf" in *:) call="${wf%:}"; continue ;; esac
+    n=$((n + 1)) wf="${wf##*/}"
+    got=" $(CI_TABLE="$1" suites ".github/workflows/$wf") "
+    for s in harness $(sed -nE "s#^job both +([^ ]+) +$call / .*#\1#p" "$1" | sort -u | grep -vx static); do
+      [[ "$got" == *" $s "* || "$(CI_TABLE="$1" sf_late)" == *" $s "* ]] || { echo "$wf does not run $s" >&2; return 1; }
+    done
+  done < <(grep -E '^  [a-z0-9-]+:$|^    uses: \./' .github/workflows/full.yml)
+  [ "$n" -ge 9 ] || { echo "full.yml's calls could not be read" >&2; return 1; }
+}
+sf_late() { ! grep -qx 'browsers-before-merge no' "$CI_TABLE" || echo ' page-ffwk ffwk '; }
+check "security first: each suite's own workflow file runs that suite and the harness tests" sf_own_suite scripts/ci-table.txt
+sed -E 's/^(class ci-e2e .*)probe,/\1/' scripts/ci-table.txt >"$CP/sf-own"
+check "security first guard: ... one that leaves out a part of its suite is caught" eval '! cmp -s scripts/ci-table.txt "$CP/sf-own" && ! sf_own_suite "$CP/sf-own" 2>/dev/null'
 check "security first: a class of every suite asks for no job a Gate run does not have" sf_in_gate
 # Firefox and WebKit before the merge are one line of the table. `no` takes
 # those two suites, and nothing else, from every class but one that runs all.

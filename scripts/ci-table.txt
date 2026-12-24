@@ -91,7 +91,15 @@ class release-build        security go,race-engine,harness,installer,macos,bundl
 class release              security go,race-engine,harness,installer,macos             ^(install\.sh|lem-release\.pub)$|^internal/(install|units|canary)/|^scripts/installer-|^docker/(release|installer|macos-)|^e2e/(installer|macos)/|_darwin(_test)?\.go$
 class relay-config         security go,harness,e2e,samesite,probe,cut,bundle           ^deploy/(coturn/|pins\.env$)
 class deploy               security go,harness,bundle                                  ^deploy/|^internal/deploytest/|^scripts/bundle-test\.sh$
-class pipeline             security every                                              ^scripts/(ci-table\.txt|(ci-paths|queue-entries|main-open|ci-full-green)\.sh)$|^\.github/workflows/(gate|full|ci|dashboard|go|runtime-e2e|e2e|bundle|installer|macos|macos-installer)\.yml$
+class pipeline             security every                                              ^scripts/(ci-table\.txt|(ci-paths|queue-entries|main-open|ci-main-red|ci-full-green)\.sh)$|^\.github/workflows/(gate|full)\.yml$
+class ci-static            security harness                                            ^\.github/workflows/ci\.yml$
+class ci-web               security web,harness                                        ^\.github/workflows/dashboard\.yml$
+class ci-go                security go,race-cp,race-engine,race-holder,harness         ^\.github/workflows/go\.yml$
+class ci-page              security page,page-ffwk,harness                             ^\.github/workflows/runtime-e2e\.yml$
+class ci-e2e               security e2e,probe,samesite,cut,lock,ffwk,harness           ^\.github/workflows/e2e\.yml$
+class ci-bundle            security bundle,harness                                     ^\.github/workflows/bundle\.yml$
+class ci-installer         security installer,harness                                  ^\.github/workflows/installer\.yml$
+class ci-macos             security macos,harness                                      ^\.github/workflows/macos(-installer)?\.yml$
 class ci                   security go,harness,smoke                                   ^(\.github|scripts|docker|\.claude)/
 class dashboard-guard-test review   web                                                ^web/dashboard/src/((App|SignedOut)|(runtime|session|tab|api|admin|lock|machine|components/(lock|own-tab|sharing|workspace|shell|dialogs))/).*\.test\.tsx?$
 class dashboard-test       open     web                                                ^web/dashboard/src/(([^/]+/)*[^/]+\.test\.tsx?|test-[^/]+\.tsx?)$

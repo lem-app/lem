@@ -94,7 +94,7 @@ if [ "${1:-}" = --classify ]; then
     [ -n "$f" ] || continue
     class_of "$f" || exit 1
     case "${class_name[K]}:${class_kind[K]}:${class_suites[K]}" in
-      ci:* | pipeline:*) w=ci ;;
+      ci:* | ci-*:* | pipeline:*) w=ci ;;
       *:security:* | *:review:*) w=reviewed ;;
       quarantine:* | *test* | spec:* | page-harness:*) w=tests ;;
       docs*:* | *:) w=docs ;;

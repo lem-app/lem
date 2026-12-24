@@ -97,7 +97,7 @@ check "ci-paths: an unknown base fails, with no plan" test -z "$(in_git no-such-
 # What queue.sh orders by.
 sorted_as() { printf '%s\n' "$2" >"$CP/files"; [ "$(bash scripts/ci-paths.sh --classify "$CP/files")" = "$1 $2" ]; }
 for c in "docs docs/a.md" "tests web/dashboard/src/lib/a.test.ts" "reviewed web/dashboard/src/lock/a.test.ts" "tests quarantine.json" "code web/dashboard/src/components/MachineView.tsx" \
-  "reviewed internal/cp/auth/auth.go" "reviewed internal/control/web/draw.js" "ci scripts/gate.sh" "ci scripts/ci-table.txt"; do
+  "reviewed internal/cp/auth/auth.go" "reviewed internal/control/web/draw.js" "ci scripts/gate.sh" "ci scripts/ci-table.txt" "ci .github/workflows/e2e.yml"; do
   check "ci-paths --classify: ${c#* } is ${c% *}" sorted_as "${c% *}" "${c#* }"
 done
 
