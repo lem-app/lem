@@ -106,6 +106,8 @@ describe('Lock in Settings', () => {
   it('says that this browser cannot read what it kept, and never that Lock is off', async () => {
     await show({ offered: true, kept: 'unreadable' });
     expect(screen.getByText(STOP_TEXT.storage)).toBeTruthy();
+    await show({ offered: true, kept: 'unreadable', unread: 'newer' });
+    expect(screen.getByText(STOP_TEXT.newer)).toBeTruthy();
     expect(has('Turn on Lock')).toBe(false);
   });
 

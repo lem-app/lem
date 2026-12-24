@@ -132,7 +132,7 @@ function Over({ close }: { close: () => void }) {
         <DialogTitle>{untold(view) ? UNTOLD : offTitle(rows)}</DialogTitle>
         <DialogDescription role="status">
           {untold(view)
-            ? STOP_TEXT.storage
+            ? STOP_TEXT[view.unread]
             : // A list that was not read may hold a machine this browser does not know.
               inv.machines.state === 'ok' && rows.length > 0 && left.length === 0
               ? 'You can now delete the passkeys for Lock from your password manager.'

@@ -26,7 +26,9 @@ export type Stop =
   | 'busy'
   | 'refused'
   // This browser knows a lock and cannot read what it kept of it. That is never "no lock".
-  | 'storage';
+  | 'storage'
+  // It cannot, as a later release wrote it. The page that is open may be the older one.
+  | 'newer';
 
 // The stops that a press in a card of the dashboard's own can end.
 export type CardStop = Extract<Stop, 'unlock' | 'account'>;
@@ -46,6 +48,7 @@ export const STOP_TEXT: Record<Stop, string> = {
   busy: 'Too many requests at once. Try again in a moment.',
   refused: 'The machine refused.',
   storage: 'This browser cannot read its Lock data. Reload the page, then try again.',
+  newer: "This browser's Lock data is from a newer Lem. Reload the page.",
 };
 
 export class LockStop extends Error {
