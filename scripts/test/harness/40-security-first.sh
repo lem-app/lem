@@ -40,19 +40,19 @@ terminal|web go page page-ffwk smoke|internal/control/web.go internal/control/we
 sign-in|web page page-ffwk e2e ffwk lock|web/dashboard/src/components/ProviderButtons.tsx web/dashboard/src/components/SecurityLists.tsx web/dashboard/src/components/settings/SignIns.tsx web/dashboard/src/components/settings/SignInProviders.tsx web/dashboard/src/components/settings/SecurityPage.tsx web/dashboard/src/components/settings/AccountPage.tsx web/dashboard/src/components/settings/AccountSection.tsx web/dashboard/src/components/settings/ThisBrowser.tsx web/dashboard/src/lib/router.ts web/dashboard/src/lib/arming.ts
 machine|web page page-ffwk e2e ffwk lock cut lock-net|web/dashboard/src/machine/link.ts web/dashboard/src/machine/operate.ts web/dashboard/src/components/AddPage.tsx web/dashboard/src/components/UpdateMachine.tsx web/dashboard/src/components/MachineNotices.tsx web/dashboard/src/components/settings/MachineChanges.tsx web/dashboard/src/components/dialogs/AddMachineDialog.tsx web/dashboard/src/lib/add-link.ts web/dashboard/src/lib/machine-update.ts
 account|web page page-ffwk e2e samesite ffwk|web/dashboard/src/components/dialogs/ActivityDialog.tsx web/dashboard/src/components/shell/AccountMenu.tsx'
-sf_ok() ( # the table, [one class alone]
-  local name want paths f s i kinds=() names=() asks=() res=()
+sf_ok() ( # the table
+  local name want paths f s i rc=0 kinds=() names=() asks=() res=()
   [ "$(awk '$1 == "class" && $3 == "security" {print $2}' "$1" | sort -u)" = "$(cut -d'|' -f1 <<<"$SF_CLASSES" | sort)" ] ||
     { echo "the security classes are not those pinned" >&2; return 1; }
   while read -r _ f s want name; do names+=("$f") kinds+=("$s") asks+=(",$want,") res+=("$name"); done < <(grep '^class ' "$1")
   while IFS='|' read -r name want paths; do
-    [ -z "${2:-}" ] || [ "$2" = "$name" ] || continue
     for f in $paths; do
       for i in "${!res[@]}"; do ! [[ "$f" =~ ${res[i]} ]] || break; done
       [ "${names[i]} ${kinds[i]}" = "$name security" ] || { echo "$f is not of class $name" >&2; return 1; }
-      for s in $want; do [[ "${asks[i]}" == *",$s,"* ]] || { echo "$f does not run $s" >&2; return 1; }; done
+      for s in $want; do [[ "${asks[i]}" == *",$s,"* ]] || { echo "$f does not run $s" >&2; rc=1; }; done
     done
   done <<<"$SF_CLASSES"
+  return "$rc"
 )
 sf_planner_ok() ( # the table: ci-paths.sh plans a path of each class so too, but for what the table leaves until after the merge
   local name want paths got s after late=""
@@ -128,19 +128,16 @@ sf_browsers maybe
 check "security first: ... anything else is no plan" eval '! sf_suites docs/a.md 2>/dev/null'
 sed '/^browsers-before-merge /d' scripts/ci-table.txt >"$CP/sf-browsers"
 check "security first: ... nor is nothing" eval '! sf_suites docs/a.md 2>/dev/null'
-sf_plant() { # sed script on the table, what it is caught for, [the class to look at]
+sf_plant() { # sed script on the table, what it is caught for
   sed -E "$1" scripts/ci-table.txt >"$CP/sf-table"
-  ! cmp -s scripts/ci-table.txt "$CP/sf-table" && ! sf_ok "$CP/sf-table" "${3:-}" 2>"$CP/sf-why" && grep -q "$2" "$CP/sf-why"
+  ! cmp -s scripts/ci-table.txt "$CP/sf-table" && ! sf_ok "$CP/sf-table" 2>"$CP/sf-why" && grep -q "$2" "$CP/sf-why"
 }
-# Each suite of each class, taken out of its rows, one at a time.
+# Every suite of every class taken out of its rows at once: each one is told, of
+# each path.
 sf_each() {
-  local name want s
-  while IFS='|' read -r name want _; do
-    for s in $want; do
-      sf_plant "/^class $name +security /s/(security +([^ ]*,)?)$s([ ,])/\\1none\\3/" "does not run $s\$" "$name" ||
-        { echo "$name without $s is not caught: $(cat "$CP/sf-why")" >&2; return 1; }
-    done
-  done <<<"$SF_CLASSES"
+  local name want paths f s
+  sf_plant 's/^(class [^ ]+ +security +)[^ ]+/\1none/' 'does not run' &&
+    diff <(while IFS='|' read -r name want paths; do for f in $paths; do for s in $want; do echo "$f does not run $s"; done; done; done <<<"$SF_CLASSES") "$CP/sf-why" >&2
 }
 check "security first guard: any suite taken out of any security row is caught" sf_each
 check "security first guard: a security class made open is caught" sf_plant 's/^(class engine +)security/\1open/' 'not those pinned'
