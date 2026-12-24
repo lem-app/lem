@@ -219,7 +219,7 @@ jobs:
           LEM_RETRIED_PASS: ${{ needs.plan.outputs.retried_pass }}
           LEM_RETRIED_OUT: ${{ runner.temp }}/retried
         run: ./scripts/check-lost-status.sh
-      - name: Upload what an image build needed a retry for
+      - name: Upload what passed only on its retry
         if: ${{ always() && needs.plan.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
