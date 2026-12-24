@@ -2280,6 +2280,126 @@
         "file": "lock/phase-callers.test.ts",
         "name": "once a lock was turned off > a pane that waited for its machine since before goes on as that one says that it is off"
       }
+    },
+    {
+      "id": "opened-any-lock",
+      "file": "lock/offer.ts",
+      "find": "opened !== null && same(opened.lockId, lockId) ? opened : null",
+      "put": "opened",
+      "test": {
+        "file": "lock/offer.test.ts",
+        "name": "a passkey on this device > not in a new lock for what opened the one before"
+      }
+    },
+    {
+      "id": "opened-after-close",
+      "file": "lock/offer.ts",
+      "find": "    if (this.page.isOver()) return;\n",
+      "put": "",
+      "test": {
+        "file": "lock/offer.test.ts",
+        "name": "a passkey on this device > not in a page that was closed before this device said whether it can make one"
+      }
+    },
+    {
+      "id": "reviewing-stays",
+      "file": "lock/news.ts",
+      "find": "    this.reviewing = null;\n    if (marked)",
+      "put": "    if (marked)",
+      "test": {
+        "file": "lock/news.test.ts",
+        "name": "the note > marks what each look was for, and is looked at no more once that was seen"
+      }
+    },
+    {
+      "id": "marked-replaced",
+      "file": "lock/news.ts",
+      "find": "this.marked = [...this.marked, ...this.freshIn",
+      "put": "this.marked = [...this.freshIn",
+      "test": {
+        "file": "lock/news.test.ts",
+        "name": "the note > marks what each look was for, and is looked at no more once that was seen"
+      }
+    },
+    {
+      "id": "take-always-parses",
+      "file": "lock/news.ts",
+      "find": "if (this.note === null || text !== this.noteText) this.note",
+      "put": "this.note",
+      "test": {
+        "file": "lock/news.test.ts",
+        "name": "the note > that cannot be written holds in this page though another tab changes the lock"
+      }
+    },
+    {
+      "id": "hold-over-ignored",
+      "file": "lock/leftovers.ts",
+      "find": "    if (this.page.isOver()) {\n      void letGo();\n      throw new LockStop('storage');\n    }\n",
+      "put": "",
+      "test": {
+        "file": "lock/made.test.ts",
+        "name": "made to be added > and nothing was signed for it > is not noted by a page that ended as it was made, which holds up no other"
+      }
+    },
+    {
+      "id": "hold-over-keeps",
+      "file": "lock/leftovers.ts",
+      "find": "      void letGo();\n      throw",
+      "put": "      throw",
+      "test": {
+        "file": "lock/made.test.ts",
+        "name": "made to be added > and nothing was signed for it > is not noted by a page that ended as it was made, which holds up no other"
+      }
+    },
+    {
+      "id": "learn-not-live",
+      "file": "lock/names-key.ts",
+      "find": "!this.page.isLive() || !this.nameless",
+      "put": "!this.nameless",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "the key to the names > is learned from a machine that gives its secret > and only while this browser is in"
+      }
+    },
+    {
+      "id": "learn-after-signout",
+      "file": "lock/names-key.ts",
+      "find": "key === null || !this.page.isIn() ||",
+      "put": "key === null ||",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "the key to the names > is learned from a machine that gives its secret > and is not kept once the person signed out meanwhile"
+      }
+    },
+    {
+      "id": "learn-any-version",
+      "file": "lock/names-key.ts",
+      "find": "s === null || s.keyVersion !== keyVersion",
+      "put": "s === null",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "the key to the names > is learned from a machine that gives its secret > and not by a secret of another key than the one that answered"
+      }
+    },
+    {
+      "id": "names-of-old-machine",
+      "file": "lock/names-key.ts",
+      "find": "m === null || !readsNames(m) || m.named)",
+      "put": "m === null || m.named)",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "the key to the names > goes to no machine that went back to an engine from before them"
+      }
+    },
+    {
+      "id": "removed-machine-lost",
+      "file": "lock/changes.ts",
+      "find": "acceptedBy: [...was.acceptedBy, id]",
+      "put": "acceptedBy: was.acceptedBy",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a Change > that removes a passkey names every machine that may still take it"
+      }
     }
   ]
 }

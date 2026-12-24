@@ -1441,6 +1441,20 @@ describe('a Change', () => {
     expect(gone()).toBeUndefined();
   });
 
+  it('that removes a passkey names every machine that may still take it', async () => {
+    const { b, cp, all, phone } = await locked('mch_1', 'mch_2', 'mch_3');
+    const { passkey } = await anotherPasskey(b);
+    expect(await b.lock.change({ add: passkey, name: '' }, phone, all)).toBe('done');
+    b.lock.online(all);
+    await b.lock.look(all);
+    cp.machines.delete('mch_2');
+    cp.machines.delete('mch_3');
+    expect(await b.lock.change({ remove: passkey.credentialId }, phone, all)).toBe('done');
+    const gone = b.lock.view.passkeys.find((p) => same(p.credentialId, passkey.credentialId));
+    expect(gone?.state).toBe('removed');
+    expect([...(gone?.acceptedBy ?? [])].sort()).toEqual(['mch_2', 'mch_3']);
+  });
+
   it('is not waited for by an answer that was under way before', async () => {
     const { b, cp, m, all } = await locked();
     m.shares = [given];
