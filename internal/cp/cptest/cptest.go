@@ -131,17 +131,19 @@ func New(t testing.TB, opts ...func(*Setup)) *Harness {
 	gh.SetClock(clock.Now)
 	dir := t.TempDir()
 	cfg := &config.Config{
-		PublicOrigin:      Origin,
-		OriginSuffix:      Suffix,
-		DatabasePath:      filepath.Join(dir, "cp.db"),
-		PermitKeyFile:     filepath.Join(dir, "permit.key"),
-		SessionIdle:       config.DefaultSessionIdle,
-		SessionAbsolute:   config.DefaultSessionAbsolute,
-		ReauthWindow:      config.DefaultReauthWindow,
-		TrustProxyHeaders: true,
-		LogLevel:          "info",
-		TURN:              config.TURN{TTL: config.DefaultTURNTTL},
-		SignUp:            config.SignUpOpen,
+		PublicOrigin:    Origin,
+		OriginSuffix:    Suffix,
+		DatabasePath:    filepath.Join(dir, "cp.db"),
+		PermitKeyFile:   filepath.Join(dir, "permit.key"),
+		SessionIdle:     config.DefaultSessionIdle,
+		SessionAbsolute: config.DefaultSessionAbsolute,
+		// Sign-ins are long here whatever the default: WithShortSignIns is for the tests of short ones.
+		ShortSessionAbsolute: config.DefaultShortSessionAbsolute,
+		ReauthWindow:         config.DefaultReauthWindow,
+		TrustProxyHeaders:    true,
+		LogLevel:             "info",
+		TURN:                 config.TURN{TTL: config.DefaultTURNTTL},
+		SignUp:               config.SignUpOpen,
 		Issuers: []config.Issuer{
 			{Slug: "idp", URL: idp.Issuer(), ClientID: ClientID, ClientSecret: ClientSecret, EmailVerifiedTrusted: true, DisplayName: "IdP"},
 			{Slug: "other", URL: other.Issuer(), ClientID: ClientID, ClientSecret: ClientSecret, DisplayName: "Other"},
@@ -373,6 +375,8 @@ func (b *Browser) PageUser() string {
 }
 
 const UserHeader = server.UserHeader
+
+func WithShortSignIns(s *Setup) { s.Config.SignInShort = true }
 
 func (h *Harness) NewBrowser() *Browser {
 	return &Browser{H: h, Jar: map[string]string{}, Origin: Origin}

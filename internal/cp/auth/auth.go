@@ -74,6 +74,8 @@ type Options struct {
 	ProviderTimeout     time.Duration
 	Now                 func() time.Time
 	OnSessionRevoked    RevocationListener
+	OnUntrust           func(sid string)
+	OnTabsEnded         func([]store.TabSession)
 	LatestEngineVersion string
 	// nil: off for everyone.
 	AgentView func(ctx context.Context, userID string) bool
@@ -82,14 +84,16 @@ type Options struct {
 }
 
 type Service struct {
-	cfg       *config.Config
-	db        *store.DB
-	client    *http.Client
-	now       func() time.Time
-	onRevoked RevocationListener
-	latest    string
-	agentView func(ctx context.Context, userID string) bool
-	pages     pageStyle
+	cfg         *config.Config
+	db          *store.DB
+	client      *http.Client
+	now         func() time.Time
+	onRevoked   RevocationListener
+	onUntrust   func(sid string)
+	onTabsEnded func([]store.TabSession)
+	latest      string
+	agentView   func(ctx context.Context, userID string) bool
+	pages       pageStyle
 
 	mu        sync.Mutex
 	providers map[string]*provider
@@ -116,15 +120,17 @@ func (p *provider) github() bool { return p.iss.Kind == config.KindGitHub }
 // Providers are discovered on first use, so an unreachable one fails its sign-in, not the server's start.
 func New(o Options) *Service {
 	s := &Service{
-		cfg:       o.Config,
-		db:        o.DB,
-		client:    providerClient(o.HTTPClient, o.ProviderTimeout),
-		now:       o.Now,
-		onRevoked: o.OnSessionRevoked,
-		latest:    o.LatestEngineVersion,
-		agentView: o.AgentView,
-		providers: map[string]*provider{},
-		pages:     newPageStyle(o.Config.PublicOrigin, o.Fonts),
+		cfg:         o.Config,
+		db:          o.DB,
+		client:      providerClient(o.HTTPClient, o.ProviderTimeout),
+		now:         o.Now,
+		onRevoked:   o.OnSessionRevoked,
+		onUntrust:   o.OnUntrust,
+		onTabsEnded: o.OnTabsEnded,
+		latest:      o.LatestEngineVersion,
+		agentView:   o.AgentView,
+		providers:   map[string]*provider{},
+		pages:       newPageStyle(o.Config.PublicOrigin, o.Fonts),
 	}
 	if s.now == nil {
 		s.now = time.Now
@@ -201,6 +207,16 @@ func setCookie(w http.ResponseWriter, name, value string, maxAge time.Duration) 
 		Name: name, Value: value, Path: "/", Secure: true, HttpOnly: true,
 		SameSite: http.SameSiteLaxMode, MaxAge: int(maxAge / time.Second),
 	})
+}
+
+// A short session's cookie names no end, so the browser drops it when it closes. A browser may keep
+// it all the same, which is why the server's own limits never depend on it.
+func setSessionCookie(w http.ResponseWriter, value string, sess store.Session, now time.Time) {
+	lasts := sess.AbsoluteExpireAt.Sub(now)
+	if sess.Short {
+		lasts = 0
+	}
+	setCookie(w, SessionCookie, value, lasts)
 }
 
 func clearCookie(w http.ResponseWriter, name string) {
@@ -283,7 +299,14 @@ func (s *Service) StepUpFresh(sess store.Session) bool {
 	age := s.now().Sub(sess.LastAuthAt)
 	// A last callback in the future (the clock stepped back) is not fresh, or it would stay
 	// fresh for as long as the clock error.
-	return age >= 0 && age <= s.cfg.ReauthWindow
+	return age >= 0 && age <= s.cfg.ReauthWindow && VouchedFor(sess)
+}
+
+// VouchedFor is StepUpFresh without the time limit. A browser its person does not trust may be in
+// other hands a minute after the sign-in: there only a step-up counts, which sets TrustUntil, and
+// only until the next answer, which clears it.
+func VouchedFor(sess store.Session) bool {
+	return !sess.Short || sess.TrustUntil != nil
 }
 
 func StepUpURL(returnTo string) string {
@@ -473,11 +496,12 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Before the code is spent: a link completes only in the session that started it, so a
-	// callback carried into another session (another user signed in meanwhile) attaches nothing.
+	// callback carried into another session (another user signed in meanwhile) attaches nothing, and
+	// neither does one whose browser its person has since said they do not trust.
 	var linker Principal
 	if a.LinkSID != "" {
 		lp, err := s.Authenticate(r)
-		if err != nil || !linkSessionMatches(lp, a.LinkSID) {
+		if err != nil || !linkSessionMatches(lp, a.LinkSID) || !VouchedFor(lp.Session) {
 			fail(failType, "session", "", failSID)
 			return
 		}
@@ -616,14 +640,19 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.Lo
 			}
 		}
 	}
+	absolute := s.cfg.SessionAbsolute
+	if s.cfg.SignInShort {
+		absolute = s.shortAbsolute()
+	}
 	value := token.Secret()
 	sess := store.Session{
 		SID: token.RandomID16(), UserID: u.ID, AuthTime: c.AuthTime, LastAuthAt: now, CreatedAt: now, LastSeenAt: now,
 		IdleExpiresAt:    now.Add(s.cfg.SessionIdle),
-		AbsoluteExpireAt: now.Add(s.cfg.SessionAbsolute),
+		AbsoluteExpireAt: now.Add(absolute),
 		CreatedNetwork:   httpx.Network(ip, 24, 48),
 		CreatedAgent:     AgentSummary(r.UserAgent()),
 		Issuer:           c.Issuer,
+		Short:            s.cfg.SignInShort,
 	}
 	if sess.IdleExpiresAt.After(sess.AbsoluteExpireAt) {
 		sess.IdleExpiresAt = sess.AbsoluteExpireAt
@@ -634,7 +663,7 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.Lo
 		s.internalOr(w, r, err, callbackPage(flowSignIn, iss.DisplayName, iss.Slug, "", ""))
 		return
 	}
-	setCookie(w, SessionCookie, value, s.cfg.SessionAbsolute)
+	setSessionCookie(w, value, sess, now)
 	http.Redirect(w, r, a.ReturnTo, http.StatusFound)
 }
 
@@ -664,13 +693,14 @@ func (s *Service) finishStepUp(w http.ResponseWriter, r *http.Request, a store.L
 	}
 	// Same sid (leases are tied to it), new cookie value: a privilege change rotates the bearer.
 	value := token.Secret()
-	if err := s.db.StepUpSession(ctx, a.StepUpSID, token.HashString(value), c.AuthTime, now, audit.Event{
+	sess, err := s.db.StepUpSession(ctx, a.StepUpSID, token.HashString(value), c.AuthTime, now, s.trustUntil(now), audit.Event{
 		Type: audit.StepUpSucceeded, ActorID: p.User.ID, SessionSID: a.StepUpSID, ClientIP: ip, Reason: reason,
-	}); err != nil {
+	})
+	if err != nil {
 		fail(audit.StepUpFailed, "session", p.User.ID, a.StepUpSID)
 		return
 	}
-	setCookie(w, SessionCookie, value, p.Session.AbsoluteExpireAt.Sub(now))
+	setSessionCookie(w, value, sess, now)
 	http.Redirect(w, r, a.ReturnTo, http.StatusFound)
 }
 
@@ -764,7 +794,9 @@ func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
 		Lock:                s.cfg.Lock(),
 		AgentView:           s.agentView != nil && s.agentView(r.Context(), p.User.ID),
 		// Always true: a dashboard loaded before panes became the only view would refuse a stored version 2 without it.
-		Panes: true,
+		Panes:        true,
+		ShortSession: shortSession(p.Session),
+		CanTrust:     canTrust(p.Session, s.now()),
 	})
 }
 

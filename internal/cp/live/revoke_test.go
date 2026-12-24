@@ -116,3 +116,22 @@ func TestMachineRevokeNeedsARecentSignIn(t *testing.T) {
 		t.Fatalf("%d machine.revoked events", n)
 	}
 }
+
+// The next person at a borrowed browser, minutes after its owner signed in and answered Not now.
+func TestMachineRevokeFromAnUntrustedBrowser(t *testing.T) {
+	parallel(t)
+	w := setup(t)
+	if r := w.b.Do(http.MethodPost, "/v1/session/untrust", nil); r.Status != http.StatusNoContent {
+		t.Fatalf("untrust: %d %s", r.Status, r.Body)
+	}
+	if r := w.b.Do(http.MethodPost, revokePath(w.m.ID), nil); r.Status != http.StatusUnauthorized || r.Error() != "reauth_required" {
+		t.Errorf("before a step-up: %d %s, want 401 reauth_required", r.Status, r.Body)
+	}
+	if m, err := w.h.Core.DB.MachineByID(t.Context(), w.m.ID); err != nil || m.Status != "active" {
+		t.Fatalf("an untrusted browser removed the machine: %+v %v", m, err)
+	}
+	w.b.StepUp(cptest.Alice.Subject)
+	if r := w.b.Do(http.MethodPost, revokePath(w.m.ID), nil); r.Status != http.StatusNoContent {
+		t.Fatalf("after a step-up: %d %s", r.Status, r.Body)
+	}
+}
