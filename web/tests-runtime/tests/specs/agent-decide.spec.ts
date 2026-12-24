@@ -74,6 +74,11 @@ async function opened(page: Page, can = ['send', 'queue', 'interrupt', 'decide']
 test('an approval lies on the box, whole; a press before it could be seen and Enter in the box answer nothing', async ({ page }) => {
   const f = await opened(page);
   const t0 = Date.now();
+  // However long the test takes to press, the card has only just come up.
+  await f.evaluate(() => {
+    const at = performance.now();
+    performance.now = () => at;
+  });
   await agent.say(approval(), waiting);
   await expect(panel(f)).toBeVisible();
   // The whole command, never cut: what does not fit scrolls.
@@ -91,7 +96,11 @@ test('an approval lies on the box, whole; a press before it could be seen and En
   await page.keyboard.press('Enter');
   await expect(f.locator('.lem-agent-box button:visible')).toHaveCount(1);
   await expect(f.locator('.lem-agent-box').getByRole('button', { name: 'Stop' })).toBeVisible();
-  await page.waitForTimeout(900);
+  expect(await agent.actions(t0)).toEqual([]);
+  await f.evaluate(() => {
+    delete (performance as { now?: unknown }).now;
+  });
+  await expect(press(f, 'Deny and send')).toBeEnabled();
   await page.keyboard.press('Enter');
   expect(await agent.actions(t0)).toEqual([]);
   await toEnd(f);
