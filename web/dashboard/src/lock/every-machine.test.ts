@@ -429,6 +429,23 @@ describe('turning Lock on again', () => {
     expect(b.lock.view.state).toBe('off');
   });
 
+  it.each(['is not there any more', 'is called too old since'])(
+    'is stopped as too old where the one new engine %s',
+    async (what) => {
+      const { cp, all, at } = await world('mch_1', 'mch_2');
+      at('mch_1').old = true;
+      const { lock } = new Browser(cp);
+      await hear(lock, all);
+      const gone = what === 'is not there any more';
+      if (!gone) cp.refuse = (q) => (q.machine_id === 'mch_2' ? 'engine_outdated' : null);
+      const now = gone ? all.map((m) => ({ ...m, online: m.machine_id === 'mch_1' })) : all;
+      await hear(lock, now);
+      const phone = new FakeAuthenticator();
+      expect(await stop(lock.turnOn(phone, 'Lem', now, go))).toBe('old');
+      expect(phone.created).toBeNull();
+    },
+  );
+
   it('asks for no touch where only another key answers for the one machine, which has another lock since', async () => {
     const { b, cp, all, phone, at, planted } = await locked('mch_1');
     expect(await b.lock.change({ off: true }, phone, all)).toBe('done');

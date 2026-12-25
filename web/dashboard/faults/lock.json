@@ -252,6 +252,26 @@
       }
     },
     {
+      "id": "new-enough-of-heard",
+      "file": "lock/questions.ts",
+      "find": "export const newEnough = (ids: Ids): Question => ({\n  of: ids,\n  by: 'visit',\n  silent: 'left out',\n  tooOld: 'left out',\n  nobody: true,\n  list: 'not needed',\n});",
+      "put": "export const newEnough = (ids: Ids): Question => ({\n  of: 'heard',\n  by: 'visit',\n  silent: 'left out',\n  tooOld: 'left out',\n  nobody: true,\n  list: 'not needed',\n});",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "turning Lock on again > is stopped as too old where the one new engine is not there any more"
+      }
+    },
+    {
+      "id": "new-enough-outdated-counts",
+      "file": "lock/core.ts",
+      "find": "    const ids = there.filter((id) => !this.machines.at(id).outdated);\n    if (!this.machines.some(newEnough(ids), ({ heard }) => heard !== null && readsNames(heard.report)))",
+      "put": "    const ids = there;\n    if (!this.machines.some(newEnough(ids), ({ heard }) => heard !== null && readsNames(heard.report)))",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "turning Lock on again > is stopped as too old where the one new engine is called too old since"
+      }
+    },
+    {
       "id": "new-enough-any-key",
       "file": "lock/questions.ts",
       "find": "  of: ids,\n  by: 'visit',",
