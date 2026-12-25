@@ -302,6 +302,16 @@
       }
     },
     {
+      "id": "verify-goes-with-its-list",
+      "file": "components/lock/LockMachines.tsx",
+      "find": "      {verify !== null && <VerifyDialog",
+      "put": "      {rows.length > 0 && verify !== null && <VerifyDialog",
+      "test": {
+        "file": "components/lock/real-keeper.test.tsx",
+        "name": "with Lock off, machines that only another key answers for are not called offline, and can be verified"
+      }
+    },
+    {
       "id": "verify-offers-try-again",
       "file": "components/lock/TurnOn.tsx",
       "find": "{!verify && (step.s === 'not-on'",
