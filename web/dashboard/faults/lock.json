@@ -118,17 +118,27 @@
       "put": "of: 'listed, else known', by: 'last', silent: 'yes', tooOld: 'yes' }",
       "test": {
         "file": "lock/every-machine.test.ts",
-        "name": "the first name of a lock > known accident A3: does not wait for a machine that was never heard and is called too old"
+        "name": "the first name of a lock > does not wait for a machine that was never heard and is called too old"
       }
     },
     {
-      "id": "who-has-names-no-outdated",
+      "id": "may-listed-else-known",
       "file": "lock/questions.ts",
-      "find": "export const MAY_HAVE_NAMES: Which = { of: 'listed', by: 'last', silent: 'yes', tooOld: 'yes' }",
-      "put": "export const MAY_HAVE_NAMES: Which = { of: 'listed', by: 'last', silent: 'yes', tooOld: 'left out' }",
+      "find": "export const MAY_HAVE_NAMES: Which = { of: 'listed', by: 'last', silent: 'yes', tooOld: 'left out' };",
+      "put": "export const MAY_HAVE_NAMES: Which = { of: 'listed, else known', by: 'last', silent: 'yes', tooOld: 'left out' };",
       "test": {
         "file": "lock/every-machine.test.ts",
-        "name": "the first name of a lock > known accident A3: but the names are never called lost beside such a machine"
+        "name": "the key to the names > is not called lost before there is a list of the machines"
+      }
+    },
+    {
+      "id": "who-has-names-outdated",
+      "file": "lock/questions.ts",
+      "find": "export const MAY_HAVE_NAMES: Which = { of: 'listed', by: 'last', silent: 'yes', tooOld: 'left out' }",
+      "put": "export const MAY_HAVE_NAMES: Which = { of: 'listed', by: 'last', silent: 'yes', tooOld: 'yes' }",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "the first name of a lock > and with such a machine on the list the names are called lost all the same"
       }
     },
     {
@@ -1964,8 +1974,8 @@
     {
       "id": "may-have-names-held",
       "file": "lock/questions.ts",
-      "find": "export const MAY_HAVE_NAMES: Which = { of: 'listed', by: 'last', silent: 'yes', tooOld: 'yes' };",
-      "put": "export const MAY_HAVE_NAMES: Which = { of: 'listed', by: 'held', silent: 'yes', tooOld: 'yes' };",
+      "find": "export const MAY_HAVE_NAMES: Which = { of: 'listed', by: 'last', silent: 'yes', tooOld: 'left out' };",
+      "put": "export const MAY_HAVE_NAMES: Which = { of: 'listed', by: 'held', silent: 'yes', tooOld: 'left out' };",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "the key to the names > is called lost though another key answers for a machine that is off"
@@ -1974,8 +1984,8 @@
     {
       "id": "may-have-names-known",
       "file": "lock/questions.ts",
-      "find": "export const MAY_HAVE_NAMES: Which = { of: 'listed', by: 'last', silent: 'yes', tooOld: 'yes' };",
-      "put": "export const MAY_HAVE_NAMES: Which = { of: 'known or listed', by: 'last', silent: 'yes', tooOld: 'yes' };",
+      "find": "export const MAY_HAVE_NAMES: Which = { of: 'listed', by: 'last', silent: 'yes', tooOld: 'left out' };",
+      "put": "export const MAY_HAVE_NAMES: Which = { of: 'known or listed', by: 'last', silent: 'yes', tooOld: 'left out' };",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "the key to the names > is called lost by the machines on the list, and not before there is one, whatever else this browser knows"

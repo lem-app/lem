@@ -644,7 +644,7 @@ describe('the first name of a lock', () => {
     expect(at('mch_1').chain?.state.namesKeyId).toBeUndefined();
   });
 
-  it('known accident A3: does not wait for a machine that was never heard and is called too old', async () => {
+  it('does not wait for a machine that was never heard and is called too old', async () => {
     const { b, cp, all } = await nameless('mch_1');
     cp.refuse = (q) => (q.machine_id === 'mch_9' ? 'engine_outdated' : null);
     b.lock.online([...all, ...listed('mch_9')]);
@@ -652,7 +652,7 @@ describe('the first name of a lock', () => {
     expect(b.lock.view.names.waitsFor).toEqual([]);
   });
 
-  it('known accident A3: but the names are never called lost beside such a machine', async () => {
+  it('and with such a machine on the list the names are called lost all the same', async () => {
     const { cp, all, phone, at } = await locked('mch_1');
     await vi.waitFor(() => expect(at('mch_1').namesKey).not.toBeNull());
     at('mch_1').namesKey = null;
@@ -666,11 +666,24 @@ describe('the first name of a lock', () => {
     c.lock.online(both);
     await hear(c.lock, both);
     expect(row(c.lock, 'mch_9')?.stands).toBe('unlocked');
-    expect(c.lock.view.names.away).toBe('offline');
+    expect(c.lock.view.names.away).toBe('none');
   });
 });
 
 describe('the key to the names', () => {
+  it('is not called lost before there is a list of the machines', async () => {
+    const { cp, all, phone, at } = await locked('mch_1');
+    await vi.waitFor(() => expect(at('mch_1').namesKey).not.toBeNull());
+    at('mch_1').namesKey = null;
+    const c = new Browser(cp);
+    await hear(c.lock, all);
+    expect(await c.lock.unlock(phone)).toBe('done');
+    await hear(c.lock, all);
+    expect(c.lock.view.names.away).toBe('offline');
+    c.lock.online(all);
+    await vi.waitFor(() => expect(c.lock.view.names.away).toBe('none'));
+  });
+
   it('is not called lost by the word of another key than the machine has', async () => {
     const { cp, all, phone, at, planted } = await locked('mch_1');
     await vi.waitFor(() => expect(at('mch_1').namesKey).not.toBeNull());

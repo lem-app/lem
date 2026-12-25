@@ -71,11 +71,10 @@ export const heardEnough = (gaveWord: readonly boolean[], each: boolean): boolea
 
 /* The names of the passkeys. */
 
-// Whom the first name waits for. Accident A3: not for one that was never heard and is too old, though
-// MAY_HAVE_NAMES counts it.
+// Whom the first name waits for. Not for one that was never heard and is too old for Lock.
 export const WAITS_FOR: Which = { of: 'listed, else known', by: 'last', silent: 'yes', tooOld: 'left out' };
 
-export const MAY_HAVE_NAMES: Which = { of: 'listed', by: 'last', silent: 'yes', tooOld: 'yes' };
+export const MAY_HAVE_NAMES: Which = { of: 'listed', by: 'last', silent: 'yes', tooOld: 'left out' };
 
 export const haveNoNames = (ids: Ids): Question => ({
   of: ids,
