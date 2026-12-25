@@ -1629,7 +1629,9 @@ export class LockKeeper implements Lock {
     const lacks =
       this.chain === null
         ? []
-        : this.machines.which(lacking(of, this.phase() === 'held'), ({ where }) => where === 'behind');
+        : this.machines.which(lacking(of, this.phase() === 'held'), ({ where }) =>
+            ['behind', 'joining'].includes(where),
+          );
     return this.ids(of).filter(
       (id) =>
         (all && this.machines.at(id).pin !== null) || this.namesKey.lacksNames(id) || lacks.includes(id),

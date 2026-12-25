@@ -647,6 +647,50 @@ func TestJoiningOnABranchThatEndsOff(t *testing.T) {
 	}
 }
 
+// Lock was turned off while the machine was away: one that still waits for the lock it was added with ends
+// as one that has it and is behind.
+func TestALockTurnedOffWhileTheMachineWasAway(t *testing.T) {
+	for what, take := range map[string]func(*rig, *locktest.Lock) wire.LockTake{
+		"one that is behind": func(r *rig, l *locktest.Lock) wire.LockTake {
+			if got := r.g.Take(l.JoinTake(l.Head())); got != "" {
+				t.Fatal(got)
+			}
+			off := l.Change(r.passkey, locktest.TurnOff)
+			_, err := r.g.Connection(conn(), "", "")
+			r.want(err, PassRequired, "a permit alone, with Lock on")
+			return locktest.Take(l.Head(), off)
+		},
+		"one that waits": func(r *rig, l *locktest.Lock) wire.LockTake {
+			off := l.Change(r.passkey, locktest.TurnOff)
+			r.waits("until it has the chain")
+			return l.JoinTake(l.Head(), off)
+		},
+	} {
+		r := newRig(t)
+		l := r.newLock()
+		r.join(l)
+		if got := r.g.Take(take(r, l)); got != "" {
+			t.Fatalf("%s: the chain that ends off: %q", what, got)
+		}
+		for _, when := range []string{"at once", "after a restart"} {
+			a, err := r.g.Connection(conn(), "", "")
+			if !r.g.Off() || err != nil || r.g.Holds(a) != nil {
+				t.Errorf("%s, %s: a permit alone: %v", what, when, err)
+			}
+			if err := errors.Join(r.g.Operation(r.opened("k"), ""), r.g.SecretRequest([32]byte{}, "")); err != nil {
+				t.Errorf("%s, %s: %v", what, when, err)
+			}
+			if rep := r.report(0); rep.State != "off" || rep.Seq != 2 {
+				t.Errorf("%s, %s: reported %+v", what, when, rep)
+			}
+			if st, err := Inspect(r.dir, account); err != nil || st.On || st.Joining {
+				t.Errorf("%s, %s: lem lock status has %+v %v", what, when, st, err)
+			}
+			r.open()
+		}
+	}
+}
+
 // A browser on the other side of a split, with a true history of this lock, comes first.
 func TestJoiningKeepsNoHistoryWithoutItsHead(t *testing.T) {
 	r := newRig(t)

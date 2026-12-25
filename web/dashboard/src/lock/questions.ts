@@ -124,8 +124,7 @@ export const REMOVED: Question = {
 // Which can tell of Changes that this browser can take.
 export const tellsNews = (ids: Ids): Which => ({ of: ids, by: 'last', silent: 'no', tooOld: 'no' });
 
-// Which lack what this browser holds. While Lock is on, one that was never heard may. Accident A5: one that is
-// joining lacks it too, and the caller leaves it out.
+// Which lack what this browser holds. While Lock is on, one that was never heard may.
 export const lacking = (of: Of, on: boolean): Which => ({
   of,
   by: 'held',

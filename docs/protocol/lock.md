@@ -685,10 +685,11 @@ key's fingerprint. A lock ID and a head are shown by their own first 100 bits. T
 the same (`protocol/lock-names-v1.json`).
 
 Turning Lock on and a new epoch, which every removal of a passkey brings, each make a new operation
-secret, and end every session from before. Turning Lock off makes a new secret too, so that nobody who asks for it then can
-open what was sealed while Lock was on. A session also ends when its pass does, by the machine's own
-clock, which is looked at once a minute. An added passkey ends nothing. Turning Lock off ends nothing
-and keeps the chain, for the owner's other machines.
+secret, and end every session from before. Turning Lock off makes a new secret too, so that nobody who
+asks for it then can open what was sealed while Lock was on, except on a machine still waiting for its
+lock: that one made its secret as it began to wait, and gave it to nobody. A session also ends when its
+pass does, by the machine's own clock, which is looked at once a minute. An added passkey ends nothing.
+Turning Lock off ends nothing and keeps the chain, for the owner's other machines.
 
 ### On disk
 
