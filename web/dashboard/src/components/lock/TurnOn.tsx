@@ -55,7 +55,7 @@ export function TurnOn() {
 type Step =
   | { s: 'checking' }
   // Whether there is a lock already could not be found out, so none may be made.
-  | { s: 'stopped'; why: string }
+  | { s: 'stopped'; why: string; verify?: MachineSummary[] }
   | { s: 'locked'; made: boolean }
   // The very machines that were asked and are shown: one listed later is not locked unseen.
   | { s: 'ready'; machines: MachineSummary[]; away: ReadonlyMap<string, Standing> }
@@ -63,12 +63,17 @@ type Step =
   | { s: 'created'; again: (called?: string) => void }
   | { s: 'using' }
   // why: null where it threw, which useAttempt has the words for.
-  | { s: 'not-on'; why: string | null; made: boolean }
+  | { s: 'not-on'; why: string | null; verify?: MachineSummary[]; made: boolean }
   | { s: 'over' };
 
 const NO_MACHINE = 'Add a machine first.';
 const UNREAD = 'Your machines could not be read.';
 const SILENT = OUTCOME_TEXT['no-machine'];
+const unheard = (view: Pick<LockView, 'machines'>, machines: readonly MachineSummary[]) => {
+  const verify = machines.filter((m) => view.machines.get(m.machine_id)?.stands === 'changed');
+  if (verify.length === 0) return { why: SILENT };
+  return { why: `Verify ${verify.length === 1 ? 'this machine' : 'these machines'} first.`, verify };
+};
 const SAVED_HERE =
   'This device saved the passkey, so anyone who can unlock it could use it. Once Lock is on, add a passkey on your phone or a security key, then remove this one.';
 
@@ -106,7 +111,7 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
       (found) => {
         if (untold(lock.view)) return show({ s: 'stopped', why: STOP_TEXT[lock.view.unread] });
         if (found === 'locked') return show({ s: 'locked', made: made.current });
-        if (found === 'silent') return show({ s: 'stopped', why: SILENT });
+        if (found === 'silent') return show({ s: 'stopped', ...unheard(lock.view, machines) });
         // These are not locked by the touches, so the person hears of them before the first.
         const ids = machines.map((m) => m.machine_id);
         const stands = (id: string) => lock.view.machines.get(id)?.stands ?? 'offline';
@@ -162,7 +167,11 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
         return setStep({ s: 'over' });
       }
       if (out === 'locked') return setStep({ s: 'locked', made: made.current });
-      setStep({ s: 'not-on', why: out === null ? null : OUTCOME_TEXT[out], made: made.current });
+      const why =
+        out === 'no-machine'
+          ? unheard(lock.view, machines)
+          : { why: out === null ? null : OUTCOME_TEXT[out] };
+      setStep({ s: 'not-on', ...why, made: made.current });
     });
   };
 
@@ -179,6 +188,7 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
   const handing = step.s === 'using' && signed(view);
 
   const ready = step.s === 'ready' ? step : null;
+  const verify = (step.s === 'stopped' || step.s === 'not-on') && step.verify;
   const names = ready?.machines.map((m) => `${rowName(m)} ${ready.away.get(m.machine_id)}`).join('\n');
   const { armed, guard, say } = useArming(
     `${step.s}\n${names ?? ''}`,
@@ -251,6 +261,9 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
         {step.s === 'creating' && <Busy>Waiting for your passkey…</Busy>}
         {step.s === 'using' && <Busy>Turning on Lock…</Busy>}
         {step.s === 'stopped' && <Alert variant="warning">{step.why}</Alert>}
+        {verify && (
+          <Machines machines={verify} away={new Map(verify.map((m) => [m.machine_id, 'changed']))} />
+        )}
         {ready !== null && <Machines machines={ready.machines} away={ready.away} />}
         <fieldset
           className="min-w-0"
@@ -278,10 +291,10 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
           </Button>
         ) : handing ? null : (
           <Button variant="outline" onClick={leave}>
-            {step.s === 'not-on' ? 'Close' : 'Cancel'}
+            {step.s === 'not-on' || verify ? 'Close' : 'Cancel'}
           </Button>
         )}
-        {(step.s === 'not-on' || (step.s === 'stopped' && step.why !== NO_MACHINE)) && (
+        {!verify && (step.s === 'not-on' || (step.s === 'stopped' && step.why !== NO_MACHINE)) && (
           <Button
             onClick={() => {
               if (listed.state === 'error') void inv.reload();

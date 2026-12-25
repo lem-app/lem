@@ -415,6 +415,19 @@ describe('turning Lock on again', () => {
     expect(next.created).toBeNull();
   });
 
+  it('asks for no touch where only another key answers for the one machine, which has another lock since', async () => {
+    const { b, cp, all, phone, at, planted } = await locked('mch_1');
+    expect(await b.lock.change({ off: true }, phone, all)).toBe('done');
+    await anotherLock(cp, 'mch_1');
+    expect(at('mch_1').state).toBe('on');
+    b.here();
+    await planted('mch_1');
+    const next = new FakeAuthenticator();
+    expect(await b.lock.turnOn(next, 'Lem', all, go)).toBe('no-machine');
+    expect(next.touches).toBe(0);
+    expect(b.lock.view.state).toBe('off');
+  });
+
   it('tells of a machine by what it signed last, and not where it fell silent since', async () => {
     const { cp, all, silent } = await world('mch_1', 'mch_2');
     const { lock } = new Browser(cp);
@@ -436,13 +449,41 @@ describe('turning Lock on again', () => {
 });
 
 describe('looking', () => {
-  it('known accident A2: takes an "off" under another key for no lock, but not where a machine is to be added', async () => {
+  it('takes an "off" under another key for silence, also where a machine is to be added', async () => {
     const { b, all, phone, planted } = await locked('mch_1');
     expect(await b.lock.change({ off: true }, phone, all)).toBe('done');
     await planted('mch_1');
-    expect(await b.lock.look(all)).toBe('none');
+    expect(await b.lock.look(all)).toBe('silent');
     expect(row(b.lock, 'mch_1')?.stands).toBe('changed');
     expect(await b.lock.look(all, true)).toBe('silent');
+  });
+
+  it.each([
+    ['mch_1', 'mch_2'],
+    ['mch_2', 'mch_1'],
+  ])(
+    'goes by the word of %s where another key answers for %s, unless a machine is to be added',
+    async (own, other) => {
+      const { b, all, phone, planted } = await locked('mch_1', 'mch_2');
+      expect(await b.lock.change({ off: true }, phone, all)).toBe('done');
+      await planted(other);
+      expect(await b.lock.look(all)).toBe('none');
+      expect(row(b.lock, own)?.stands).toBe('unlocked');
+      expect(row(b.lock, other)?.stands).toBe('changed');
+      expect(await b.lock.look(all, true)).toBe('silent');
+    },
+  );
+
+  it('stops for no silent machine, unless one is to be added: that one may have a lock', async () => {
+    const { cp, all, at, silent } = await world('mch_1', 'mch_2');
+    const made = await makeLock({ now });
+    await at('mch_2').lock(made.lockId, made.history);
+    silent.add('mch_2');
+    const { lock } = new Browser(cp);
+    expect(await lock.look(all)).toBe('none');
+    expect(await lock.look(all, true)).toBe('silent');
+    silent.clear();
+    expect(await lock.look(all, true)).toBe('locked');
   });
 
   it.each<[string, (lock: LockKeeper, silent: Set<string>) => unknown]>([

@@ -1580,11 +1580,8 @@ export class LockKeeper implements Lock {
       });
     });
     const all = Promise.all(asked).then((a) => {
-      const told = a.map((s, i) => {
-        if (s === null) return 'nothing';
-        return this.machines.trusted(there[i] ?? '') ? 'its word' : "another key's";
-      });
-      return this.said(heardEnough(told, each));
+      const gaveWord = a.map((s, i) => s !== null && this.machines.trusted(there[i] ?? ''));
+      return this.said(heardEnough(gaveWord, each));
     });
     return Promise.race([one, all]);
   }

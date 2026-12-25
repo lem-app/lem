@@ -309,11 +309,12 @@ export interface Lock {
   ): Promise<{ handover: Uint8Array } | 'off' | null>;
 
   // Whether there is a lock, by what machines say now and never by what this browser remembers. silent: none
-  // answered that settles it. While no lock is known here a made-up answer counts like any other: one that says
-  // "on" stops Lock from being turned on, as silence would, and one that says "off" is what turning Lock on for
-  // the first time has to rest on. Throws 'old' where every machine that is there is too old for Lock, and 'busy'
-  // where the control plane takes no more for now, as every method here that asks a machine may.
-  // each: 'none' only where every one of them that is there said so, under the key it is held to.
+  // answered that settles it, under the key it is held to. While no lock is known here a made-up answer counts
+  // like any other: one that says "on" stops Lock from being turned on, as silence would, and one that says "off"
+  // is what turning Lock on for the first time has to rest on. Throws 'old' where every machine that is there is
+  // too old for Lock, and 'busy' where the control plane takes no more for now, as every method here that asks a
+  // machine may.
+  // each: 'none' only where every one of them that is there said so.
   look(machines: readonly MachineSummary[], each?: boolean): Promise<'none' | 'locked' | 'silent'>;
   // The page's machine list, each time it is read. Asks only where something is due, so that a press can go
   // straight to the dialog and a Change reaches a machine that was away: a screen that has to notice a change on

@@ -272,13 +272,93 @@
       }
     },
     {
-      "id": "look-trusted",
-      "file": "lock/questions.ts",
-      "find": "each ? told.every((t) => t === 'its word') : told.length === 0 || told.some((t) => t !== 'nothing');",
-      "put": "each ? told.every((t) => t === 'its word') : told.length === 0 || told.some((t) => t === 'its word');",
+      "id": "look-first-machine-key",
+      "file": "lock/core.ts",
+      "find": "s !== null && this.machines.trusted(there[i] ?? '')",
+      "put": "s !== null && this.machines.trusted(there[0] ?? '')",
       "test": {
         "file": "lock/every-machine.test.ts",
-        "name": "looking > known accident A2: takes an \"off\" under another key for no lock, but not where a machine is to be added"
+        "name": "looking > goes by the word of mch_1 where another key answers for mch_2, unless a machine is to be added"
+      }
+    },
+    {
+      "id": "look-first-word",
+      "file": "lock/questions.ts",
+      "find": "gaveWord.length === 0 || gaveWord.some(Boolean)",
+      "put": "gaveWord.length === 0 || gaveWord[0] === true",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "looking > goes by the word of mch_2 where another key answers for mch_1, unless a machine is to be added"
+      }
+    },
+    {
+      "id": "look-always-each",
+      "file": "lock/core.ts",
+      "find": "await this.lookAt(there, each)",
+      "put": "await this.lookAt(there, true)",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "looking > stops for no silent machine, unless one is to be added: that one may have a lock"
+      }
+    },
+    {
+      "id": "off-hides-changed",
+      "file": "components/lock/LockMachines.tsx",
+      "find": "r.on || r.stands === 'changed'",
+      "put": "r.on",
+      "test": {
+        "file": "components/lock/real-keeper.test.tsx",
+        "name": "with Lock off, machines that only another key answers for are not called offline, and can be verified"
+      }
+    },
+    {
+      "id": "verify-goes-with-its-list",
+      "file": "components/lock/LockMachines.tsx",
+      "find": "      {verify !== null && <VerifyDialog",
+      "put": "      {rows.length > 0 && verify !== null && <VerifyDialog",
+      "test": {
+        "file": "components/lock/real-keeper.test.tsx",
+        "name": "with Lock off, machines that only another key answers for are not called offline, and can be verified"
+      }
+    },
+    {
+      "id": "verify-offers-try-again",
+      "file": "components/lock/TurnOn.tsx",
+      "find": "{!verify && (step.s === 'not-on'",
+      "put": "{(step.s === 'not-on'",
+      "test": {
+        "file": "components/lock/real-keeper.test.tsx",
+        "name": "with Lock off, machines that only another key answers for are not called offline, and can be verified"
+      }
+    },
+    {
+      "id": "changed-called-offline-at-look",
+      "file": "components/lock/TurnOn.tsx",
+      "find": "...unheard(lock.view, machines) });",
+      "put": "why: SILENT });",
+      "test": {
+        "file": "components/lock/real-keeper.test.tsx",
+        "name": "with Lock off, machines that only another key answers for are not called offline, and can be verified"
+      }
+    },
+    {
+      "id": "changed-called-offline-at-press",
+      "file": "components/lock/TurnOn.tsx",
+      "find": "? unheard(lock.view, machines)",
+      "put": "? { why: SILENT }",
+      "test": {
+        "file": "components/lock/real-keeper.test.tsx",
+        "name": "with Lock off, machines that only another key answers for are not called offline, and can be verified"
+      }
+    },
+    {
+      "id": "look-any-key",
+      "file": "lock/core.ts",
+      "find": "s !== null && this.machines.trusted(there[i] ?? '')",
+      "put": "s !== null && (!each || this.machines.trusted(there[i] ?? ''))",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "turning Lock on again > asks for no touch where only another key answers for the one machine, which has another lock since"
       }
     },
     {
@@ -873,19 +953,19 @@
     },
     {
       "id": "look-each-not",
-      "file": "lock/questions.ts",
-      "find": "each ? told.every((t) => t === 'its word') : told.length === 0 || told.some((t) => t !== 'nothing');",
-      "put": "each ? told.every((t) => t !== 'nothing') : told.length === 0 || told.some((t) => t !== 'nothing');",
+      "file": "lock/core.ts",
+      "find": "s !== null && this.machines.trusted(there[i] ?? '')",
+      "put": "s !== null && (each || this.machines.trusted(there[i] ?? ''))",
       "test": {
         "file": "lock/every-machine.test.ts",
-        "name": "looking > known accident A2: takes an \"off\" under another key for no lock, but not where a machine is to be added"
+        "name": "looking > takes an \"off\" under another key for silence, also where a machine is to be added"
       }
     },
     {
       "id": "look-one-is-enough",
       "file": "lock/questions.ts",
-      "find": "each ? told.every((t) => t === 'its word') : told.length === 0 || told.some((t) => t !== 'nothing');",
-      "put": "told.some((t) => t === 'its word' || (!each && t !== 'nothing'));",
+      "find": "each ? gaveWord.every(Boolean) : gaveWord.length === 0 || gaveWord.some(Boolean);",
+      "put": "gaveWord.some(Boolean);",
       "test": {
         "file": "machine/link.test.ts",
         "name": "EnrolFlow > a browser that knows no lock > takes one that is called too old for one that said nothing, whatever another says"
@@ -894,8 +974,8 @@
     {
       "id": "look-by-the-record",
       "file": "lock/core.ts",
-      "find": "        if (s === null) return 'nothing';",
-      "put": "        if (this.machines.at(there[i] ?? '').answered !== true) return 'nothing';",
+      "find": "s !== null && this.machines.trusted(there[i] ?? '')",
+      "put": "this.machines.at(there[i] ?? '').answered === true && this.machines.trusted(there[i] ?? '')",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "looking > known accident A9: goes by what a machine said to it, though that one is called offline before the last has answered"
