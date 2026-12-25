@@ -105,9 +105,9 @@ for (const [width, height] of [
     await world(page);
     await page.goto(`${D}/settings/lock`);
     await page.getByRole('button', { name: 'Turn on Lock' }).click();
-    await expect(page.getByText("identity doesn't match")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText('Verify this machine first.')).toBeVisible({ timeout: 30_000 });
     await page.screenshot({ path: `./results/screens/preview/lock-verify-dialog-${width}.png` });
-    await page.getByRole('button', { name: 'Cancel' }).click();
+    await page.getByRole('dialog').getByText('Close', { exact: true }).click();
     await expect(page.getByRole('button', { name: /^Verify / })).toBeVisible();
     await page.waitForTimeout(400); // wait-ok: screenshots only
     await page.screenshot({ path: `./results/screens/preview/lock-verify-settings-${width}.png` });

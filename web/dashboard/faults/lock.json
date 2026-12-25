@@ -298,27 +298,37 @@
       "put": "r.on",
       "test": {
         "file": "components/lock/real-keeper.test.tsx",
-        "name": "with Lock off, a machine that only another key answers for is not called offline, and can be verified"
+        "name": "with Lock off, machines that only another key answers for are not called offline, and can be verified"
+      }
+    },
+    {
+      "id": "verify-offers-try-again",
+      "file": "components/lock/TurnOn.tsx",
+      "find": "{!verify && (step.s === 'not-on'",
+      "put": "{(step.s === 'not-on'",
+      "test": {
+        "file": "components/lock/real-keeper.test.tsx",
+        "name": "with Lock off, machines that only another key answers for are not called offline, and can be verified"
       }
     },
     {
       "id": "changed-called-offline-at-look",
       "file": "components/lock/TurnOn.tsx",
-      "find": "why: unheard(lock.view, machines) });",
+      "find": "...unheard(lock.view, machines) });",
       "put": "why: SILENT });",
       "test": {
         "file": "components/lock/real-keeper.test.tsx",
-        "name": "with Lock off, a machine that only another key answers for is not called offline, and can be verified"
+        "name": "with Lock off, machines that only another key answers for are not called offline, and can be verified"
       }
     },
     {
       "id": "changed-called-offline-at-press",
       "file": "components/lock/TurnOn.tsx",
-      "find": "out === 'no-machine' ? unheard(lock.view, machines) : out === null",
-      "put": "out === null",
+      "find": "? unheard(lock.view, machines)",
+      "put": "? { why: SILENT }",
       "test": {
         "file": "components/lock/real-keeper.test.tsx",
-        "name": "with Lock off, a machine that only another key answers for is not called offline, and can be verified"
+        "name": "with Lock off, machines that only another key answers for are not called offline, and can be verified"
       }
     },
     {

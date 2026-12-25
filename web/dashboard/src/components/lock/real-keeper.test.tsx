@@ -20,7 +20,6 @@ import {
   memoryStorage,
   MemoryLockStore,
 } from '@/test-lock';
-import { STOP_TEXT } from '@/lock/keeper';
 import { ALPHA, BETA, button } from '@/test-lock-screens';
 import { list, renderSignedIn } from '@/test-utils';
 import { LockMachines } from './LockMachines';
@@ -163,19 +162,19 @@ it('a machine that starts late is asked again, and Locked is said only once it h
   await waitFor(() => expect(said()).toBe('Locked'), { timeout: 12_000 });
 }, 30_000);
 
-it('with Lock off, a machine that only another key answers for is not called offline, and can be verified', async () => {
+it('with Lock off, machines that only another key answers for are not called offline, and can be verified', async () => {
   const phone = new FakeAuthenticator();
   const create = (o: { publicKey: PublicKeyCredentialCreationOptions }) => phone.create(o.publicKey);
   vi.stubGlobal('navigator', { ...navigator, credentials: { create } });
-  const beta = await LockedMachine.make('m_b');
-  const cp = new FakeControlPlane([beta], clock);
+  const cp = new FakeControlPlane([await LockedMachine.make('m_a'), await LockedMachine.make('m_b')], clock);
   const store = new MemoryLockStore();
   const before = lockPage(cp, { store, clock, timers });
-  await before.turnOn(phone, 'Lem', [BETA], (again) => again());
-  expect(await before.change({ off: true }, phone, [BETA])).toBe('done');
+  await before.turnOn(phone, 'Lem', BOTH, (again) => again());
+  expect(await before.change({ off: true }, phone, BOTH)).toBe('done');
   before.close();
-  const other = await LockedMachine.make('m_b');
-  cp.machines.set('m_b', other);
+  const others = { alpha: await LockedMachine.make('m_a'), beta: await LockedMachine.make('m_b') };
+  cp.machines.set('m_a', others.alpha);
+  cp.machines.set('m_b', others.beta);
   const lock = lockPage(cp, { store, clock, timers });
   renderSignedIn(
     <>
@@ -183,26 +182,38 @@ it('with Lock off, a machine that only another key answers for is not called off
       <LockMachines />
     </>,
     {
-      api: { machines: async () => ({ machines: [BETA] }), resources: async (id: string) => list(id, []) },
+      api: { machines: async () => ({ machines: BOTH }), resources: async (id: string) => list(id, []) },
       lem: { lock },
     },
   );
+  const toVerify = () =>
+    within(screen.getByRole('list', { name: 'Machines' }))
+      .getAllByRole('listitem')
+      .map((r) => r.textContent);
+  const close = () => within(screen.getByRole('dialog')).getByText('Close').click();
   await act(async () => (await screen.findByRole('button', { name: 'Turn on Lock' })).click());
-  expect(await screen.findByText(STOP_TEXT.identity, {}, { timeout: 8000 })).toBeTruthy();
-  await act(async () => button('Cancel').click());
-  await act(async () => button('Verify beta').click());
-  const code = screen.getByLabelText('Machine key');
-  const key = await humanFingerprint(other.machineKey);
-  await act(async () => void fireEvent.change(code, { target: { value: key } }));
-  await act(async () => button('Verify').click());
-  await waitFor(() => expect(screen.queryByRole('list', { name: 'Machines and Lock' })).toBeNull());
+  expect(await screen.findByText('Verify these machines first.', {}, { timeout: 8000 })).toBeTruthy();
+  expect(toVerify()).toEqual(['alphaMachine key changed', 'betaMachine key changed']);
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  await act(async () => close());
+  for (const [name, { machineKey }] of Object.entries(others)) {
+    await act(async () => button(`Verify ${name}`).click());
+    const value = await humanFingerprint(machineKey);
+    await act(async () => void fireEvent.change(screen.getByLabelText('Machine key'), { target: { value } }));
+    await act(async () => button('Verify').click());
+    await waitFor(() => expect(screen.queryByRole('button', { name: `Verify ${name}` })).toBeNull());
+  }
+  expect(screen.queryByRole('list', { name: 'Machines and Lock' })).toBeNull();
   await act(async () => button('Turn on Lock').click());
   expect(await screen.findByRole('button', { name: 'Create passkey' })).toBeTruthy();
   await waitFor(() => expect(button('Create passkey').getAttribute('aria-disabled')).toBe('false'), {
     timeout: ARM_MS * 3,
   });
+  cp.machines.delete('m_a');
   cp.machines.set('m_b', await LockedMachine.make('m_b'));
   await act(async () => button('Create passkey').click());
   await screen.findByText('Lock is not on', {}, { timeout: 8000 });
-  expect(screen.getByText(STOP_TEXT.identity)).toBeTruthy();
+  expect(screen.getByText('Verify this machine first.')).toBeTruthy();
+  expect(toVerify()).toEqual(['betaMachine key changed']);
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
 }, 30_000);
