@@ -4,6 +4,7 @@
 /** The screens on the real keeper, with a control plane that lies: what a fake lock would answer says
  * nothing of what the real one does. */
 
+import { humanFingerprint } from '@lem/runtime/lem-protocol.js';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
@@ -19,10 +20,12 @@ import {
   memoryStorage,
   MemoryLockStore,
 } from '@/test-lock';
+import { STOP_TEXT } from '@/lock/keeper';
 import { ALPHA, BETA, button } from '@/test-lock-screens';
 import { list, renderSignedIn } from '@/test-utils';
 import { LockMachines } from './LockMachines';
 import { NEW_TEXT, NewLocked } from '@/components/dialogs/AddMachineDialog';
+import { TurnOn } from './TurnOn';
 import { PasskeyList } from './PasskeyList';
 import { SignOutOthersDialog } from './SignOutOthers';
 
@@ -158,4 +161,48 @@ it('a machine that starts late is asked again, and Locked is said only once it h
   expect(said()).toBe(NEW_TEXT);
   if (beta !== undefined) cp.machines.set('m_b', beta);
   await waitFor(() => expect(said()).toBe('Locked'), { timeout: 12_000 });
+}, 30_000);
+
+it('with Lock off, a machine that only another key answers for is not called offline, and can be verified', async () => {
+  const phone = new FakeAuthenticator();
+  const create = (o: { publicKey: PublicKeyCredentialCreationOptions }) => phone.create(o.publicKey);
+  vi.stubGlobal('navigator', { ...navigator, credentials: { create } });
+  const beta = await LockedMachine.make('m_b');
+  const cp = new FakeControlPlane([beta], clock);
+  const store = new MemoryLockStore();
+  const before = lockPage(cp, { store, clock, timers });
+  await before.turnOn(phone, 'Lem', [BETA], (again) => again());
+  expect(await before.change({ off: true }, phone, [BETA])).toBe('done');
+  before.close();
+  const other = await LockedMachine.make('m_b');
+  cp.machines.set('m_b', other);
+  const lock = lockPage(cp, { store, clock, timers });
+  renderSignedIn(
+    <>
+      <TurnOn />
+      <LockMachines />
+    </>,
+    {
+      api: { machines: async () => ({ machines: [BETA] }), resources: async (id: string) => list(id, []) },
+      lem: { lock },
+    },
+  );
+  await act(async () => (await screen.findByRole('button', { name: 'Turn on Lock' })).click());
+  expect(await screen.findByText(STOP_TEXT.identity, {}, { timeout: 8000 })).toBeTruthy();
+  await act(async () => button('Cancel').click());
+  await act(async () => button('Verify beta').click());
+  const code = screen.getByLabelText('Machine key');
+  const key = await humanFingerprint(other.machineKey);
+  await act(async () => void fireEvent.change(code, { target: { value: key } }));
+  await act(async () => button('Verify').click());
+  await waitFor(() => expect(screen.queryByRole('list', { name: 'Machines and Lock' })).toBeNull());
+  await act(async () => button('Turn on Lock').click());
+  expect(await screen.findByRole('button', { name: 'Create passkey' })).toBeTruthy();
+  await waitFor(() => expect(button('Create passkey').getAttribute('aria-disabled')).toBe('false'), {
+    timeout: ARM_MS * 3,
+  });
+  cp.machines.set('m_b', await LockedMachine.make('m_b'));
+  await act(async () => button('Create passkey').click());
+  await screen.findByText('Lock is not on', {}, { timeout: 8000 });
+  expect(screen.getByText(STOP_TEXT.identity)).toBeTruthy();
 }, 30_000);

@@ -30,8 +30,8 @@ export function LockMachines() {
   const view = useLock();
   const all = useLockRows();
   const off = view.state === 'off';
-  // With Lock off, those it has not reached.
-  const rows = off ? all.filter((r) => r.on) : all;
+  // With Lock off, those it has not reached, and those that have to be verified before it can be on again.
+  const rows = off ? all.filter((r) => r.on || r.stands === 'changed') : all;
   const listed = new Set(useActive().map((m) => m.machine_id));
   const [verify, setVerify] = useState<LockRow | null>(null);
   if (rows.length === 0) return null;

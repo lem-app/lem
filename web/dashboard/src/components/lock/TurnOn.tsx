@@ -69,6 +69,8 @@ type Step =
 const NO_MACHINE = 'Add a machine first.';
 const UNREAD = 'Your machines could not be read.';
 const SILENT = OUTCOME_TEXT['no-machine'];
+const unheard = (view: Pick<LockView, 'machines'>, machines: readonly MachineSummary[]): string =>
+  machines.some((m) => view.machines.get(m.machine_id)?.stands === 'changed') ? STOP_TEXT.identity : SILENT;
 const SAVED_HERE =
   'This device saved the passkey, so anyone who can unlock it could use it. Once Lock is on, add a passkey on your phone or a security key, then remove this one.';
 
@@ -106,7 +108,7 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
       (found) => {
         if (untold(lock.view)) return show({ s: 'stopped', why: STOP_TEXT[lock.view.unread] });
         if (found === 'locked') return show({ s: 'locked', made: made.current });
-        if (found === 'silent') return show({ s: 'stopped', why: SILENT });
+        if (found === 'silent') return show({ s: 'stopped', why: unheard(lock.view, machines) });
         // These are not locked by the touches, so the person hears of them before the first.
         const ids = machines.map((m) => m.machine_id);
         const stands = (id: string) => lock.view.machines.get(id)?.stands ?? 'offline';
@@ -162,7 +164,9 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
         return setStep({ s: 'over' });
       }
       if (out === 'locked') return setStep({ s: 'locked', made: made.current });
-      setStep({ s: 'not-on', why: out === null ? null : OUTCOME_TEXT[out], made: made.current });
+      const why =
+        out === 'no-machine' ? unheard(lock.view, machines) : out === null ? null : OUTCOME_TEXT[out];
+      setStep({ s: 'not-on', why, made: made.current });
     });
   };
 

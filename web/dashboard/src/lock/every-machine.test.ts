@@ -458,6 +458,34 @@ describe('looking', () => {
     expect(await b.lock.look(all, true)).toBe('silent');
   });
 
+  it.each([
+    ['mch_1', 'mch_2'],
+    ['mch_2', 'mch_1'],
+  ])(
+    'goes by the word of %s where another key answers for %s, unless a machine is to be added',
+    async (own, other) => {
+      const { b, all, phone, planted } = await locked('mch_1', 'mch_2');
+      expect(await b.lock.change({ off: true }, phone, all)).toBe('done');
+      await planted(other);
+      expect(await b.lock.look(all)).toBe('none');
+      expect(row(b.lock, own)?.stands).toBe('unlocked');
+      expect(row(b.lock, other)?.stands).toBe('changed');
+      expect(await b.lock.look(all, true)).toBe('silent');
+    },
+  );
+
+  it('stops for no silent machine, unless one is to be added: that one may have a lock', async () => {
+    const { cp, all, at, silent } = await world('mch_1', 'mch_2');
+    const made = await makeLock({ now });
+    await at('mch_2').lock(made.lockId, made.history);
+    silent.add('mch_2');
+    const { lock } = new Browser(cp);
+    expect(await lock.look(all)).toBe('none');
+    expect(await lock.look(all, true)).toBe('silent');
+    silent.clear();
+    expect(await lock.look(all, true)).toBe('locked');
+  });
+
   it.each<[string, (lock: LockKeeper, silent: Set<string>) => unknown]>([
     [
       'is called offline',

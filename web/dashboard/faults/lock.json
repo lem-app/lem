@@ -262,6 +262,66 @@
       }
     },
     {
+      "id": "look-first-machine-key",
+      "file": "lock/core.ts",
+      "find": "s !== null && this.machines.trusted(there[i] ?? '')",
+      "put": "s !== null && this.machines.trusted(there[0] ?? '')",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "looking > goes by the word of mch_1 where another key answers for mch_2, unless a machine is to be added"
+      }
+    },
+    {
+      "id": "look-first-word",
+      "file": "lock/questions.ts",
+      "find": "gaveWord.length === 0 || gaveWord.some(Boolean)",
+      "put": "gaveWord.length === 0 || gaveWord[0] === true",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "looking > goes by the word of mch_2 where another key answers for mch_1, unless a machine is to be added"
+      }
+    },
+    {
+      "id": "look-always-each",
+      "file": "lock/core.ts",
+      "find": "await this.lookAt(there, each)",
+      "put": "await this.lookAt(there, true)",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "looking > stops for no silent machine, unless one is to be added: that one may have a lock"
+      }
+    },
+    {
+      "id": "off-hides-changed",
+      "file": "components/lock/LockMachines.tsx",
+      "find": "r.on || r.stands === 'changed'",
+      "put": "r.on",
+      "test": {
+        "file": "components/lock/real-keeper.test.tsx",
+        "name": "with Lock off, a machine that only another key answers for is not called offline, and can be verified"
+      }
+    },
+    {
+      "id": "changed-called-offline-at-look",
+      "file": "components/lock/TurnOn.tsx",
+      "find": "why: unheard(lock.view, machines) });",
+      "put": "why: SILENT });",
+      "test": {
+        "file": "components/lock/real-keeper.test.tsx",
+        "name": "with Lock off, a machine that only another key answers for is not called offline, and can be verified"
+      }
+    },
+    {
+      "id": "changed-called-offline-at-press",
+      "file": "components/lock/TurnOn.tsx",
+      "find": "out === 'no-machine' ? unheard(lock.view, machines) : out === null",
+      "put": "out === null",
+      "test": {
+        "file": "components/lock/real-keeper.test.tsx",
+        "name": "with Lock off, a machine that only another key answers for is not called offline, and can be verified"
+      }
+    },
+    {
       "id": "look-any-key",
       "file": "lock/core.ts",
       "find": "s !== null && this.machines.trusted(there[i] ?? '')",
