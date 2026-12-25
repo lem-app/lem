@@ -19,7 +19,8 @@ import { PasskeyOffer } from './PasskeyOffer';
 import { RemovePasskeyDialog } from './RemovePasskey';
 import { RenamePasskeyDialog } from './RenamePasskey';
 
-export function PasskeyList() {
+// goesOn: the person said that this is their device, to add a passkey, and came back from trusting it.
+export function PasskeyList({ goesOn = false }: { goesOn?: boolean }) {
   const view = useLock();
   const [dialog, setDialog] = useState<'add' | { what: 'rename' | 'remove'; passkey: PasskeyView } | null>(
     null,
@@ -28,7 +29,11 @@ export function PasskeyList() {
   const several = view.passkeys.filter((p) => p.state === 'in').length > 1;
   const stranded = useStranded();
   const open = view.state === 'open' && !stranded;
-  const close = () => setDialog(null);
+  const [returned, setReturned] = useState(goesOn);
+  const close = () => {
+    setReturned(false);
+    setDialog(null);
+  };
   const isNew = (p: PasskeyView) => p.state === 'in' && view.fresh.includes(encodeBase64Url(p.credentialId));
   const news = view.passkeys.filter(isNew).length;
   return (
@@ -79,7 +84,7 @@ export function PasskeyList() {
           )}
         </Card>
       )}
-      {dialog === 'add' && <AddPasskeyDialog close={close} />}
+      {(dialog === 'add' || (returned && open)) && <AddPasskeyDialog close={close} />}
       {dialog !== null && dialog !== 'add' && dialog.what === 'rename' && (
         <RenamePasskeyDialog passkey={dialog.passkey} close={close} />
       )}

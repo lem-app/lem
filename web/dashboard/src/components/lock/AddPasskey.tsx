@@ -22,6 +22,7 @@ import { tidyLabel } from '@/lock/label';
 import type { Passkey } from '@/lock/statements';
 import { failure, OUTCOME_TEXT } from './attempt';
 import { MachineNames, useActive, useNotTaken } from './MachineNames';
+import { OwnDeviceQuestion, useOwnDevice } from './OwnDevice';
 import { useNewPasskey } from './new-passkey';
 import { canBeCalled, PasskeyNameField } from './PasskeyName';
 
@@ -38,6 +39,7 @@ const MADE = 'Now confirm with a passkey you already had. The new one opens noth
 const READY = {
   here: 'Create one on this device. Then confirm with a passkey you already have.',
   any: 'Create one on this device, a phone or a security key. Then confirm with a passkey you already have.',
+  elsewhere: 'Create one on a phone or a security key. Then confirm with a passkey you already have.',
 } as const;
 
 const canName = ({ names: n }: LockView) => n.waitsFor.length === 0 && !n.away;
@@ -58,6 +60,7 @@ export function AddPasskeyDialog({ here = false, close }: { here?: boolean; clos
   const view = useLock();
   const inv = useInventory();
   const active = useActive();
+  const own = useOwnDevice('add-passkey');
   const [step, setStep] = useState<Step>({ s: 'checking' });
   const [note, setNote] = useState<string | null>(null);
   const [name, setName] = useState('');
@@ -70,7 +73,7 @@ export function AddPasskeyDialog({ here = false, close }: { here?: boolean; clos
 
   // A passkey added elsewhere has to be known first: the device that holds it would put the new one in
   // its place.
-  const checking = step.s === 'checking' && inv.machines.state !== 'loading';
+  const checking = step.s === 'checking' && !own.asks && inv.machines.state !== 'loading';
   useEffect(() => {
     if (!checking) return;
     let live = true;
@@ -135,6 +138,8 @@ export function AddPasskeyDialog({ here = false, close }: { here?: boolean; clos
   const isMade = step.s === 'made';
   const { armed, guard, say } = useArming(step.s, busy || (step.s !== 'ready' && !isMade));
 
+  const early = step.s === 'checking' || step.s === 'stopped' || step.s === 'ready';
+  if (early && !busy && own.asks) return <OwnDeviceQuestion own={own} close={close} />;
   if (step.s === 'signed') {
     const isIn = view.passkeys.some((p) => p.state === 'in' && same(p.credentialId, step.id));
     return <Ended is={isIn ? 'in' : view.lost === 'add' ? 'lost' : 'waiting'} close={close} />;
@@ -147,7 +152,9 @@ export function AddPasskeyDialog({ here = false, close }: { here?: boolean; clos
       <DialogHeader>
         <DialogTitle>{isMade ? 'Passkey created' : 'Add passkey'}</DialogTitle>
         {!isOver && (
-          <DialogDescription role="status">{isMade ? MADE : READY[here ? 'here' : 'any']}</DialogDescription>
+          <DialogDescription role="status">
+            {isMade ? MADE : READY[here ? 'here' : view.trusted ? 'any' : 'elsewhere']}
+          </DialogDescription>
         )}
       </DialogHeader>
       <DialogBody>

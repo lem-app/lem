@@ -6,7 +6,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Pusher, PushState } from '@/runtime/push';
 import { ADD_TO_HOME, PushNotifications } from './PushNotifications';
 
-vi.mock('@/app-context', () => ({ useLem: () => ({ session: { user: { id: 'u_1' } } }) }));
+const trust = vi.hoisted(() => ({ trusted: true }));
+vi.mock('@/app-context', () => ({
+  useLem: () => ({ session: { user: { id: 'u_1' } } }),
+  useTrust: () => trust,
+}));
 
 function pusher(state: PushState) {
   const p = {
@@ -32,6 +36,13 @@ describe('Push notifications', () => {
     render(<PushNotifications pusher={pusher('homescreen') as unknown as Pusher} />);
     expect(screen.getByText(ADD_TO_HOME)).toBeTruthy();
     expect(screen.queryByRole('switch')).toBeNull();
+  });
+
+  it.each(['off', 'homescreen'] as const)('is not offered in a browser that is not trusted: %s', (state) => {
+    trust.trusted = false;
+    const { container } = render(<PushNotifications pusher={pusher(state) as unknown as Pusher} />);
+    trust.trusted = true;
+    expect(container.textContent).toBe('');
   });
 
   it('asks only on a press, and a press on it while on turns it off', () => {

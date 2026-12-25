@@ -19,6 +19,8 @@ import { IdbLockStore } from '@/lock/store';
 import { Workspaces } from '@/runtime/workspace';
 import { V2 } from '@/runtime/workspace-format';
 import { WorkspaceSync, type SyncHandle } from '@/runtime/workspace-sync';
+import { ToldTrust } from './told';
+import type { Trust } from './trust';
 
 export class PageSignIn {
   readonly userId: string;
@@ -29,6 +31,7 @@ export class PageSignIn {
   readonly sync: SyncHandle;
   readonly lock: LockKeeper;
   readonly names: Names;
+  readonly told: ToldTrust;
   private over = false;
 
   constructor(
@@ -39,6 +42,7 @@ export class PageSignIn {
     store?: Storage | null,
     lockOffered = false,
     user?: MeResponse['user'],
+    told = new ToldTrust({}),
   ) {
     const foreign = () => {
       // The other user's page empties the rest: only this one's own is this page's to remove.
@@ -47,7 +51,8 @@ export class PageSignIn {
     };
     this.accounts = new AccountStore({ cpOrigin: cfg.cpOrigin, id: userId });
     this.userId = userId;
-    this.api = meApi.forUser(userId, foreign);
+    this.told = told;
+    this.api = meApi.forUser(userId, foreign, () => !this.trust.trusted);
     this.signaling = new SignalingSocket(cfg.cpOrigin, userId, foreign);
     const rpId = new URL(cfg.cpOrigin).hostname;
     this.lock = new LockKeeper({
@@ -58,6 +63,8 @@ export class PageSignIn {
       rpId,
       offered: lockOffered,
       store: new IdbLockStore(),
+      trust: told,
+      untrusted: (machineId) => this.names.drop(machineId),
       run: (machineId, doc) => runOperation(this.api, this.signaling, this.workspace, machineId, doc),
       names: this.accounts,
       secret: (machineId) => this.secret(machineId),
@@ -93,6 +100,10 @@ export class PageSignIn {
     });
     this.workspace.setHold((on) => sync.hold(on));
     this.sync = sync;
+  }
+
+  get trust(): Trust {
+    return this.told.trust;
   }
 
   private async secret(machineId: string): Promise<HeldSecret> {

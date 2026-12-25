@@ -11,6 +11,8 @@ import { hasAnswered, keepAnswer } from './store';
 import type { Touch } from './touch';
 
 export interface Place {
+  // The person trusts this browser.
+  trusted: boolean;
   // This browser has a pass that is still good.
   open: boolean;
   // A machine has just said that there is no newer history.
@@ -26,8 +28,17 @@ export interface Place {
 
 /** Whether a passkey may be offered in this browser, and which: every condition is here. A security key is
  * another device too, and its passkeys cannot sync. */
-export function mayOffer({ open, checked, pending, passkeys, by, makesHere, answered }: Place): Offer | null {
-  if (!open || pending) return null;
+export function mayOffer({
+  trusted,
+  open,
+  checked,
+  pending,
+  passkeys,
+  by,
+  makesHere,
+  answered,
+}: Place): Offer | null {
+  if (!trusted || !open || pending) return null;
   const elsewhere = by?.attachment === 'cross-platform' && by.syncable;
   if (elsewhere && makesHere && passkeys.length < MOST && !answered('here')) return 'here';
   const alone = checked && passkeys.length === 1 && passkeys[0]?.syncable === false;
@@ -37,6 +48,8 @@ export function mayOffer({ open, checked, pending, passkeys, by, makesHere, answ
 // What it goes by of the page.
 export interface Page {
   isOver(): boolean;
+  // The person trusts this browser.
+  isTrusted(): boolean;
   // This browser has a pass that is still good.
   isLive(): boolean;
   // A machine has answered since the page opened.
@@ -66,6 +79,7 @@ export class Offers {
     const by = opened !== null && same(opened.lockId, lockId) ? opened : null;
     const { accountId } = this.d;
     return mayOffer({
+      trusted: this.page.isTrusted(),
       open: this.page.phase() === 'held' && this.page.isLive(),
       checked: this.page.isChecked(),
       pending: this.page.pending() !== null,

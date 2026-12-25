@@ -29,6 +29,9 @@ export interface PendingOpen {
 export interface Held {
   handover: Handover;
   key: CryptoKey | null;
+  // Hashed: the run of the browser it came in, the only one it is good in where the person does not
+  // trust that.
+  run?: string;
 }
 
 export interface CurrentKey {

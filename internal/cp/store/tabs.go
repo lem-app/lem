@@ -43,12 +43,14 @@ type TabSession struct {
 	LastUsedAt time.Time
 	EndedAt    *time.Time
 	EndReason  string
+	RunHash    []byte
 }
 
 type TabState struct {
 	TabSession
 	Current        bool
 	ParentRevoked  bool
+	ParentShort    bool
 	IdleExpiresAt  time.Time
 	AbsoluteExpiry time.Time
 	LastAuthAt     time.Time
@@ -56,7 +58,7 @@ type TabState struct {
 }
 
 const tabCols = `t.id, t.parent_sid, t.user_id, t.machine_id, t.resource_id, t.share_id, t.host, t.jkt, t.public_key,
-	t.copy, t.created_at, t.last_used_at, t.ended_at, t.end_reason`
+	t.copy, t.created_at, t.last_used_at, t.ended_at, t.end_reason, t.run_hash`
 
 var tabColsBare = strings.ReplaceAll(tabCols, "t.", "")
 
@@ -66,7 +68,7 @@ func scanTab(sc interface{ Scan(...any) error }, extra ...any) (TabSession, erro
 	var created, used int64
 	var ended sql.NullInt64
 	dest := append([]any{&t.ID, &t.ParentSID, &t.UserID, &t.MachineID, &t.ResourceID, &share, &t.Host, &t.JKT,
-		&t.PublicKey, &t.Copy, &created, &used, &ended, &reason}, extra...)
+		&t.PublicKey, &t.Copy, &created, &used, &ended, &reason, &t.RunHash}, extra...)
 	if err := sc.Scan(dest...); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return t, ErrNotFound
@@ -79,13 +81,13 @@ func scanTab(sc interface{ Scan(...any) error }, extra ...any) (TabSession, erro
 }
 
 const tabStateQuery = `SELECT ` + tabCols + `, s.revoked_at IS NOT NULL, s.idle_expires_at, s.absolute_expires_at,
-	s.last_auth_at, u.status = 'active'
+	s.last_auth_at, u.status = 'active', s.short
 	FROM tab_sessions t JOIN sessions s ON s.sid = t.parent_sid JOIN users u ON u.id = t.user_id `
 
 func scanTabState(row *sql.Row) (TabState, error) {
 	var st TabState
 	var idle, abs, auth int64
-	t, err := scanTab(row, &st.ParentRevoked, &idle, &abs, &auth, &st.UserActive)
+	t, err := scanTab(row, &st.ParentRevoked, &idle, &abs, &auth, &st.UserActive, &st.ParentShort)
 	if err != nil {
 		return st, err
 	}
@@ -128,7 +130,9 @@ func (d *DB) TabResourceOfHost(ctx context.Context, host string) (string, error)
 	return r, err
 }
 
-func (d *DB) OpenTab(ctx context.Context, t TabSession, now time.Time, e audit.Event) (out TabSession, rekeyed bool, replaced []TabSession, err error) {
+// untrusts is the session's when the open began: an Untrust since then ended it.
+// was: the key of the tab session that this sign-in already had at the host; empty where it had none.
+func (d *DB) OpenTab(ctx context.Context, t TabSession, untrusts int64, now time.Time, e audit.Event) (out TabSession, was string, replaced []TabSession, err error) {
 	err = d.tx(ctx, func(tx *sql.Tx) error {
 		var n int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM tab_session_keys WHERE host = ? AND jkt = ?`,
@@ -138,8 +142,8 @@ func (d *DB) OpenTab(ctx context.Context, t TabSession, now time.Time, e audit.E
 		if n > 0 {
 			return ErrTabKeyKnown
 		}
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE sid = ? AND revoked_at IS NULL`,
-			t.ParentSID).Scan(&n); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE sid = ? AND revoked_at IS NULL AND untrusts = ?`,
+			t.ParentSID, untrusts).Scan(&n); err != nil {
 			return err
 		}
 		if n == 0 {
@@ -149,19 +153,19 @@ func (d *DB) OpenTab(ctx context.Context, t TabSession, now time.Time, e audit.E
 			WHERE parent_sid = ? AND host = ? AND ended_at IS NULL`, t.ParentSID, t.Host))
 		switch {
 		case err == nil:
-			rekeyed = true
+			was = cur.JKT
 			if _, err := tx.ExecContext(ctx, `UPDATE tab_sessions SET jkt = ?, public_key = ?, copy = ?, share_id = ?,
-				machine_id = ?, resource_id = ?, last_used_at = ? WHERE id = ?`,
-				t.JKT, t.PublicKey, t.Copy, nullStr(t.ShareID), t.MachineID, t.ResourceID, unix(now), cur.ID); err != nil {
+				machine_id = ?, resource_id = ?, last_used_at = ?, run_hash = ? WHERE id = ?`,
+				t.JKT, t.PublicKey, t.Copy, nullStr(t.ShareID), t.MachineID, t.ResourceID, unix(now), t.RunHash, cur.ID); err != nil {
 				return err
 			}
 			t.ID, t.CreatedAt = cur.ID, cur.CreatedAt
 		case errors.Is(err, ErrNotFound):
 			t.CreatedAt = now
 			if _, err := tx.ExecContext(ctx, `INSERT INTO tab_sessions (id, parent_sid, user_id, machine_id,
-				resource_id, share_id, host, jkt, public_key, copy, created_at, last_used_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, t.ID, t.ParentSID, t.UserID, t.MachineID, t.ResourceID,
-				nullStr(t.ShareID), t.Host, t.JKT, t.PublicKey, t.Copy, unix(now), unix(now)); err != nil {
+				resource_id, share_id, host, jkt, public_key, copy, created_at, last_used_at, run_hash)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, t.ID, t.ParentSID, t.UserID, t.MachineID, t.ResourceID,
+				nullStr(t.ShareID), t.Host, t.JKT, t.PublicKey, t.Copy, unix(now), unix(now), t.RunHash); err != nil {
 				return err
 			}
 		default:
@@ -172,7 +176,7 @@ func (d *DB) OpenTab(ctx context.Context, t TabSession, now time.Time, e audit.E
 			VALUES (?, ?, ?, ?, ?)`, t.Host, t.JKT, t.ID, t.PublicKey, unix(now)); err != nil {
 			return err
 		}
-		if !rekeyed {
+		if was == "" {
 			rows, err := tx.QueryContext(ctx, `SELECT `+tabCols+` FROM tab_sessions t
 				WHERE parent_sid = ? AND ended_at IS NULL ORDER BY last_used_at, rowid`, t.ParentSID)
 			if err != nil {
@@ -200,7 +204,7 @@ func (d *DB) OpenTab(ctx context.Context, t TabSession, now time.Time, e audit.E
 		}
 		return insertAudit(ctx, tx, now, e)
 	})
-	return t, rekeyed, replaced, err
+	return t, was, replaced, err
 }
 
 func (d *DB) TouchTab(ctx context.Context, id string, now time.Time) error {

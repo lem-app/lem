@@ -33,13 +33,18 @@ interface Row {
   keys: Map<string, CryptoKey>;
   current: string;
   state: Exclude<TabEnd, 'rekeyed'> | 'live';
+  run: string | undefined;
 }
 
 export class FakeTabCp implements TabApiLike {
   readonly calls: { route: string; body: unknown }[] = [];
   readonly codes = new Map<string, { b: string; spent: boolean }>();
   readonly nonces = new Set<string>();
+  // Of the sign-in the browser is in now, and of those before it.
   row: Row | null = null;
+  private earlier: Row[] = [];
+  // Whether the person trusts the browser they signed in with.
+  short = false;
   tokens = new Set<string>();
   meBody: TabMeResponse = {
     user_id: 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U1',
@@ -60,8 +65,12 @@ export class FakeTabCp implements TabApiLike {
     return code;
   }
 
+  private rowOf(jkt: string): Row | undefined {
+    return [this.row, ...this.earlier].find((r) => r?.keys.has(jkt)) ?? undefined;
+  }
+
   private async verify(jkt: string, purpose: Purpose, fields: string[], sig: string): Promise<boolean> {
-    const key = this.row?.keys.get(jkt);
+    const key = this.rowOf(jkt)?.keys.get(jkt);
     if (key === undefined) return false;
     return crypto.subtle.verify(
       { name: 'ECDSA', hash: 'SHA-256' },
@@ -69,6 +78,10 @@ export class FakeTabCp implements TabApiLike {
       decodeBase64Url(sig),
       new TextEncoder().encode(signedString(purpose, this.origin, fields)),
     );
+  }
+
+  private otherRun(row: Row | undefined, run: string | undefined): boolean {
+    return this.short && (run === undefined || run !== row?.run);
   }
 
   private spend(nonce: string): void {
@@ -104,10 +117,15 @@ export class FakeTabCp implements TabApiLike {
       new TextEncoder().encode(signedString('session', this.origin, [await codeHash(req.code)])),
     );
     if (!ok) throw problem(404, 'not_found');
-    if (this.row === null) this.row = { keys: new Map(), current: jkt, state: 'live' };
+    if (this.short && req.run === undefined) throw problem(404, 'not_found');
+    const was = this.row?.state === 'live' ? this.row : null;
+    if (was === null && this.row !== null) this.earlier.push(this.row);
+    this.row = was ?? { keys: new Map(), current: jkt, state: 'live', run: req.run };
     this.row.keys.set(jkt, pub);
+    const from = was?.current;
     this.row.current = jkt;
-    return this.issue();
+    this.row.run = req.run;
+    return { ...this.issue(), ...(from === undefined ? {} : { rekeyed_from: from }) };
   }
 
   async token(req: TabTokenRequest): Promise<TabTokenResponse> {
@@ -115,11 +133,12 @@ export class FakeTabCp implements TabApiLike {
     this.spend(req.nonce);
     // A key no row holds: the token route's own code; a held key's
     // signature that does not verify: the uniform not_found.
-    const row = this.row;
-    if (row === null || !row.keys.has(req.jkt)) throw problem(404, 'unknown_key');
+    const row = this.rowOf(req.jkt);
+    if (row === undefined) throw problem(404, 'unknown_key');
     if (!(await this.verify(req.jkt, 'token', [req.nonce], req.sig))) throw problem(404, 'not_found');
-    if (row.state !== 'live') return { state: row.state };
     if (row.current !== req.jkt) return { state: 'rekeyed' };
+    if (row.state !== 'live') return { state: row.state };
+    if (this.otherRun(row, req.run)) return { state: 'signed_out' };
     return this.issue();
   }
 
@@ -148,15 +167,28 @@ export class FakeTabCp implements TabApiLike {
       req.transport,
       ...(req.replaces === undefined ? [] : [req.replaces]),
     ];
-    if (!(await this.verify(req.jkt, 'connect', fields, req.sig))) throw problem(404, 'not_found');
+    if (
+      this.otherRun(this.rowOf(req.jkt), req.run) ||
+      !(await this.verify(req.jkt, 'connect', fields, req.sig))
+    )
+      throw problem(404, 'not_found');
     throw problem(503, 'unavailable');
   }
 
   async revoke(shareId: string, req: TabRevokeRequest): Promise<void> {
     this.calls.push({ route: 'revoke', body: { shareId, ...req } });
     this.spend(req.nonce);
-    if (!(await this.verify(req.jkt, 'revoke', [req.nonce, shareId], req.sig)))
+    if (
+      this.otherRun(this.rowOf(req.jkt), req.run) ||
+      !(await this.verify(req.jkt, 'revoke', [req.nonce, shareId], req.sig))
+    )
       throw problem(404, 'not_found');
+  }
+
+  /** The cookie is gone and someone signs in again: the last sign-in's row stays as it is. */
+  nextSignIn(): void {
+    if (this.row !== null) this.earlier.push(this.row);
+    this.row = null;
   }
 
   /** The row ends. */

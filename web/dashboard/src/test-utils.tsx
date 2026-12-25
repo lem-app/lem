@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { Toasts } from '@/components/Toasts';
 import { PresenceContext, type PresenceStore } from '@/lib/presence-store';
 import { ToastContext, type ToastStore } from '@/lib/toasts';
 import { render } from '@testing-library/react';
-import { vi } from 'vitest';
+import { expect, vi } from 'vitest';
 import { useEffect, type ComponentProps, type ReactNode } from 'react';
 import { Actions } from '@/api/operations';
 import type { Api } from '@/api/client';
@@ -16,6 +18,7 @@ import { DialogsProvider } from '@/components/dialogs/DialogHost';
 import { InventoryContext, InventoryStore } from '@/lib/inventory';
 import { NoticesStore } from '@/lib/notices';
 import { SharingContext, type SharingStore } from '@/lib/share-store';
+import { takeTrip } from '@/session/step-up';
 import { fakeLock } from '@/test-lock';
 import { OpenRate } from '@/runtime/open-ask';
 import { ProgramCopy } from '@/runtime/program-copy';
@@ -94,6 +97,7 @@ export function renderSignedIn(
     signOutTo: () => {},
     machineNotices: new NoticesStore(api as Api, { notices: [], more: false }),
     lock: fakeLock(),
+    takePressedFor: () => null,
     ...lem,
   } as unknown as Lem;
   const store = new InventoryStore(api as Api);
@@ -142,6 +146,26 @@ export function app(id: string, label: string, port: number, over: Partial<AppIt
     reachability: 'reachable',
     ...over,
   };
+}
+
+/** The control plane's rule for an address it goes back to. */
+export const SAFE_RETURN_TO = new RegExp(
+  (
+    JSON.parse(readFileSync(resolve(process.cwd(), '../../protocol/vectors/return-to-v1.json'), 'utf8')) as {
+      pattern: string;
+    }
+  ).pattern,
+);
+
+/** As the control plane: where a step-up that was completed leaves the person. */
+export function backFrom(url: string): string {
+  const to = new URL(url, location.origin);
+  expect(to.pathname).toBe('/auth/step-up');
+  const back = to.searchParams.get('return_to') ?? '';
+  expect(back).toMatch(SAFE_RETURN_TO);
+  history.replaceState(null, '', back);
+  takeTrip(sessionStorage);
+  return location.pathname + location.search;
 }
 
 export function OpenDialog({ request }: { request: DialogRequest }) {

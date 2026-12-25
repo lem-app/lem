@@ -46,12 +46,12 @@ func (w *tabWorld) session(t *testing.T, sid string) {
 	}
 }
 
-func (w *tabWorld) open(t *testing.T, id, sid, host, jkt string) (store.TabSession, bool, []store.TabSession, error) {
+func (w *tabWorld) open(t *testing.T, id, sid, host, jkt string) (store.TabSession, string, []store.TabSession, error) {
 	t.Helper()
 	return w.db.OpenTab(context.Background(), store.TabSession{
 		ID: id, ParentSID: sid, UserID: w.user, MachineID: "m_1", ResourceID: "term_1", Host: host,
 		JKT: jkt, PublicKey: []byte("pub-" + jkt), Copy: "allow",
-	}, w.now, audit.Event{Type: audit.TabOpened, ActorID: w.user, SessionSID: sid})
+	}, 0, w.now, audit.Event{Type: audit.TabOpened, ActorID: w.user, SessionSID: sid})
 }
 
 // The earlier key stays known, as not current; a key any row at the host held is
@@ -61,11 +61,11 @@ func TestTabOpenRekeys(t *testing.T) {
 	w.session(t, "sid_1")
 	ctx := context.Background()
 	a, rk, _, err := w.open(t, "tab_1", "sid_1", "tx.h", "k1")
-	if err != nil || rk || a.ID != "tab_1" {
+	if err != nil || rk != "" || a.ID != "tab_1" {
 		t.Fatalf("open %+v %v %v", a, rk, err)
 	}
 	b, rk, _, err := w.open(t, "tab_2", "sid_1", "tx.h", "k2")
-	if err != nil || !rk || b.ID != "tab_1" {
+	if err != nil || rk != "k1" || b.ID != "tab_1" {
 		t.Fatalf("re-key %+v %v %v", b, rk, err)
 	}
 	st, pub, err := w.db.TabByKey(ctx, "tx.h", "k1")
@@ -89,7 +89,7 @@ func TestTabOpenRekeys(t *testing.T) {
 	}
 	w.session(t, "sid_2")
 	c, rk, _, err := w.open(t, "tab_4", "sid_2", "tx.h", "k4")
-	if err != nil || rk || c.ID != "tab_4" {
+	if err != nil || rk != "" || c.ID != "tab_4" {
 		t.Fatalf("second parent %+v %v %v", c, rk, err)
 	}
 }
@@ -300,13 +300,13 @@ func TestTabCopyAndEndings(t *testing.T) {
 	}
 	_, _, _, err := w.db.OpenTab(ctx, store.TabSession{ID: "tab_g", ParentSID: "sid_1", UserID: w.user, MachineID: "m_1",
 		ResourceID: "term_1", ShareID: "sh_1", Host: "tg.h", JKT: "kg", PublicKey: []byte("p"), Copy: "ask"},
-		w.now, audit.Event{Type: audit.TabOpened, ActorID: w.user})
+		0, w.now, audit.Event{Type: audit.TabOpened, ActorID: w.user})
 	if err == nil {
 		t.Fatal("a guest's tab stored with copy on")
 	}
 	if _, _, _, err := w.db.OpenTab(ctx, store.TabSession{ID: "tab_g", ParentSID: "sid_1", UserID: w.user, MachineID: "m_1",
 		ResourceID: "term_1", ShareID: "sh_1", Host: "tg.h", JKT: "kg", PublicKey: []byte("p"), Copy: "off"},
-		w.now, audit.Event{Type: audit.TabOpened, ActorID: w.user}); err != nil {
+		0, w.now, audit.Event{Type: audit.TabOpened, ActorID: w.user}); err != nil {
 		t.Fatal(err)
 	}
 	ended, err := w.db.EndTabsOfShares(ctx, []string{"sh_1"}, w.now)

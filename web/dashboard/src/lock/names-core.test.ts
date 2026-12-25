@@ -255,7 +255,10 @@ describe('a rename', () => {
         return a;
       },
     });
+    const drop = vi.spyOn(b.names, 'dropLockNamesKey');
     expect(await rename(b.lock, slow, 'Mine', all)).toBe('lost');
+    // The key is still the lock's, and may be here alone.
+    expect(drop).not.toHaveBeenCalled();
     expect(b.lock.view.lost).toBe('rename');
     await vi.waitFor(() => expect(shows(b.lock)).toEqual(['Theirs']));
   });

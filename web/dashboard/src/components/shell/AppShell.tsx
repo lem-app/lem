@@ -4,6 +4,7 @@
 import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { agentViewOn, LemContext, useLem, type Lem } from '@/app-context';
 import { AddMachineResume } from '@/components/dialogs/AddMachineDialog';
+import { EndingSoon } from '@/components/EndingSoon';
 import { DialogsProvider } from '@/components/dialogs/DialogHost';
 import { AddPage } from '@/components/AddPage';
 import { MachineList } from '@/components/MachineList';
@@ -210,6 +211,7 @@ function Layout() {
         >
           <div className={cn(notices, 'max-md:[&>*~*]:hidden')}>
             <LockNotice />
+            <EndingSoon />
             <MachineNotices />
             <LockNotice count />
           </div>

@@ -642,36 +642,6 @@
       }
     },
     {
-      "id": "note-unread-is-none",
-      "file": "lock/local.ts",
-      "find": "export const mustRead = (key: string): string | null => localStorage.getItem(key);",
-      "put": "export const mustRead = (key: string): string | null => read<string | null>(key, null, (t) => t);",
-      "test": {
-        "file": "lock/local.test.ts",
-        "name": "a storage that is closed to the page > never has a flag taken for written, nor the note of a passkey for absent or gone"
-      }
-    },
-    {
-      "id": "flag-unwritten-is-kept",
-      "file": "lock/store.ts",
-      "find": "if (f === null || flagOf(account) !== f) mustWrite(FLAG + account, f);",
-      "put": "if (f === null) mustWrite(FLAG + account, f);\n  else if (flagOf(account) !== f) write(FLAG + account, f);",
-      "test": {
-        "file": "lock/local.test.ts",
-        "name": "a storage that is closed to the page > never has a flag taken for written, nor the note of a passkey for absent or gone"
-      }
-    },
-    {
-      "id": "offer-unread-is-open",
-      "file": "lock/store.ts",
-      "find": "read(offerKey(account, o), true, ",
-      "put": "read(offerKey(account, o), false, ",
-      "test": {
-        "file": "lock/local.test.ts",
-        "name": "a storage that is closed to the page > has every offer answered, for one that cannot be sent away is worse than none"
-      }
-    },
-    {
       "id": "unsign-though-kept",
       "file": "lock/core.ts",
       "find": "if (added !== null && kept !== 'kept') this.leftovers.unsign(added);",
@@ -783,8 +753,8 @@
     },
     {
       "id": "pending-pass-of-another-key",
-      "file": "lock/core.ts",
-      "find": " && same(passKey(pending), me.browserKey)",
+      "file": "lock/pass.ts",
+      "find": "  if (!same(browserKey, mine.browserKey)) return null;\n",
       "put": "",
       "test": {
         "file": "lock/core.test.ts",
@@ -794,8 +764,8 @@
     {
       "id": "pending-pass-unverified",
       "file": "lock/core.ts",
-      "find": "if (holds !== null && this.isIn) mine",
-      "put": "if (this.isIn || holds !== null) mine",
+      "find": "(await mayKeep(me, on, this",
+      "put": "(await mayKeep(me, null, this",
       "test": {
         "file": "lock/core.test.ts",
         "name": "a Change > that another ended before it was settled leaves the pass another tab made since"
@@ -804,8 +774,8 @@
     {
       "id": "pending-pass-signed-out",
       "file": "lock/core.ts",
-      "find": "if (holds !== null && this.isIn) mine",
-      "put": "if (holds !== null) mine",
+      "find": "me, on, this.now(), this.signInNow)",
+      "put": "me, on, this.now(), () => this.signIn)",
       "test": {
         "file": "lock/core.test.ts",
         "name": "a Change > keeps no pass once the browser is signed out before it is settled"
@@ -814,7 +784,7 @@
     {
       "id": "pass-not-read-back",
       "file": "lock/core.ts",
-      "find": "      this.me = this.ofNow(await store.me(accountId));\n",
+      "find": "      await this.use(await store.me(accountId));\n",
       "put": "",
       "test": {
         "file": "lock/core.test.ts",
@@ -824,7 +794,7 @@
     {
       "id": "pass-dropped",
       "file": "lock/core.ts",
-      "find": "      if (mine !== undefined && !this.live && this.isIn) await this.keepLive(mine);\n",
+      "find": "      if (mine !== undefined && !this.live && mayUse(mine, this.signInNow())) await this.keepPass(mine);\n",
       "put": "",
       "test": {
         "file": "lock/core.test.ts",
@@ -1343,9 +1313,9 @@
     },
     {
       "id": "pass-over-sign-out-read",
-      "file": "lock/core.ts",
-      "find": "return me?.outs === this.outs ? me : null;",
-      "put": "return me;",
+      "file": "lock/pass.ts",
+      "find": "if (now === null || me.outs !== now.outs) return false;",
+      "put": "if (now === null) return false;",
       "test": {
         "file": "lock/core.test.ts",
         "name": "what this browser kept > is asked for a touch again after signing out, and a touch under way then leaves nothing"
@@ -1354,8 +1324,8 @@
     {
       "id": "pass-over-sign-out-write",
       "file": "lock/core.ts",
-      "find": "    this.stillIn();\n    const me = { ...m, outs: this.outs };",
-      "put": "    const me = { ...m, outs: this.outs };",
+      "find": "    this.stillIn();\n    const { store, accountId } = this.d;\n    if (await",
+      "put": "    const { store, accountId } = this.d;\n    if (await",
       "test": {
         "file": "lock/core.test.ts",
         "name": "what this browser kept > is asked for a touch again after signing out, and a touch under way then leaves nothing"
@@ -1364,8 +1334,8 @@
     {
       "id": "adopt-over-sign-out",
       "file": "lock/core.ts",
-      "find": "    this.stillIn();\n    const { store, accountId } = this.d;",
-      "put": "    const { store, accountId } = this.d;",
+      "find": "    this.stillIn();\n    const { store, accountId } = this.d;\n    const { first",
+      "put": "    const { store, accountId } = this.d;\n    const { first",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "signing out while the passkey dialog is up > leaves no lock in a browser that was about to open it for the first time"
@@ -1574,8 +1544,8 @@
     {
       "id": "keep-live-unverified",
       "file": "lock/core.ts",
-      "find": "await verifyPass(chain.state, me.pass, this.now());\n    } catch (e) {",
-      "put": "void verifyPass;\n    } catch (e) {",
+      "find": "mayKeep(me, before ? null : on.state,",
+      "put": "mayKeep(me, null,",
       "test": {
         "file": "lock/core.test.ts",
         "name": "two tabs > never put a shorter history in the place of a longer one, nor a pass that is over"
@@ -1864,8 +1834,8 @@
     {
       "id": "keep-me-though-further",
       "file": "lock/core.ts",
-      "find": "if (!(await this.d.store.keepMe(this.d.accountId, me, at))) return false;",
-      "put": "await this.d.store.keepMe(this.d.accountId, me, at);",
+      "find": "if (await store.keepMe(accountId, me, { lockId: on.state.lockId, changes: on.changes })) this.me = me;",
+      "put": "if ((await store.keepMe(accountId, me, { lockId: on.state.lockId, changes: on.changes })) || true) this.me = me;",
       "test": {
         "file": "lock/core.test.ts",
         "name": "two tabs > of which one adds a passkey during a touch in the other both list it after that, with no word between them"
@@ -2712,6 +2682,316 @@
       }
     },
     {
+      "id": "start-by-a-pass-of-ended-trust",
+      "file": "lock/core.ts",
+      "find": "    if (!mayUse(mine, this.signIn)) return NOTHING;\n",
+      "put": "",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock of 30 days > starts Lock at no machine once the trust it came with is over, though a short one took its place on the way"
+      }
+    },
+    {
+      "id": "start-stops-at-a-sign-out",
+      "file": "lock/core.ts",
+      "find": "    if (!mayUse(mine, this.signIn)) return NOTHING;\n",
+      "put": "    if (!mayUse(mine, this.signInNow())) return NOTHING;\n",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "a machine that is handed what it lacks in several parts > known accident A10: though the person signed out in another tab meanwhile > is given all of it (off)"
+      }
+    },
+    {
+      "id": "pass-long-in-a-short-sign-in",
+      "file": "lock/pass.ts",
+      "find": "  return me.session === browser.session && termOf(me.pass).notAfter <= browser.endsAt;\n",
+      "put": "  return me.session == null || me.session === browser.session;\n",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock of 30 days > is deleted by the next page, where the person stopped trusting the browser with none open"
+      }
+    },
+    {
+      "id": "pass-of-no-sign-in-in-a-short-one",
+      "file": "lock/pass.ts",
+      "find": "return me.session === browser.session &&",
+      "put": "return (me.session ?? browser.session) === browser.session &&",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock of 30 days > from before a pass named its sign-in opens nothing where they do not, though it ends before that does"
+      }
+    },
+    {
+      "id": "pass-short-of-another-short-sign-in",
+      "file": "lock/pass.ts",
+      "find": "return me.session === browser.session && termOf",
+      "put": "return termOf",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock in a browser the person does not trust > opens nothing under another sign-in of the same account: short"
+      }
+    },
+    {
+      "id": "pass-past-the-sign-in",
+      "file": "lock/pass.ts",
+      "find": " && termOf(me.pass).notAfter <= browser.endsAt;",
+      "put": ";",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "how long an unlock lasts > opens nothing once the sign-in is to end before it"
+      }
+    },
+    {
+      "id": "pass-short-in-a-later-trusted-sign-in",
+      "file": "lock/pass.ts",
+      "find": "return me.session == null || me.session === browser.session;",
+      "put": "return true;",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock in a browser the person does not trust > opens nothing under another sign-in of the same account: trusted"
+      }
+    },
+    {
+      "id": "pass-short-bound-to-no-sign-in",
+      "file": "lock/pass.ts",
+      "find": "notAfter - issuedAt > SHORT_LIFE ? null : browser.session;",
+      "put": "notAfter && issuedAt ? null : null;",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock in a browser the person does not trust > is still there after a reload"
+      }
+    },
+    {
+      "id": "pass-longer-than-the-sign-in",
+      "file": "lock/trust.ts",
+      "find": "Math.min(from + SHORT_LIFE, t.endsAt)",
+      "put": "from + SHORT_LIFE",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "how long an unlock lasts > and never longer than the sign-in"
+      }
+    },
+    {
+      "id": "pass-longer-than-half-a-day",
+      "file": "lock/trust.ts",
+      "find": "Math.min(from + SHORT_LIFE, t.endsAt)",
+      "put": "t.endsAt",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "how long an unlock lasts > in any other, 12 hours at most"
+      }
+    },
+    {
+      "id": "trust-by-this-page-alone",
+      "file": "lock/core.ts",
+      "find": "return trustNow(this.d.accountId, this.d.trust.now());",
+      "put": "return this.d.trust.now();",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock of 30 days in a page that no one told > opens nothing from the moment another tab stopped trusting the browser"
+      }
+    },
+    {
+      "id": "pass-of-ended-trust-not-dropped",
+      "file": "lock/core.ts",
+      "find": "    if (!may && kept?.outs === this.outs) await this.d.store.dropMe(this.d.accountId, kept).catch(() => {});\n",
+      "put": "",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock in a browser the person does not trust > is deleted under another sign-in, even where nothing was cleared"
+      }
+    },
+    {
+      "id": "pass-of-ended-trust-read",
+      "file": "lock/core.ts",
+      "find": "const may = kept !== null && mayUse(kept, this.signIn);",
+      "put": "const may = kept?.outs === this.outs;",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock of 30 days > is deleted where they do not"
+      }
+    },
+    {
+      "id": "pass-of-ended-trust-live",
+      "file": "lock/core.ts",
+      "find": "this.now() < until && mayUse(me, this.signIn);",
+      "put": "this.now() < until;",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock of 30 days in a page that no one told > opens nothing from the moment another tab stopped trusting the browser"
+      }
+    },
+    {
+      "id": "pass-kept-though-trust-ended",
+      "file": "lock/core.ts",
+      "find": "() => this.signIn)))",
+      "put": "() => ({ ...this.signIn, browser: { is: 'trusted', session: this.browser.session } }))))",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "how long an unlock lasts > a long one signed while the person took their trust back is never kept"
+      }
+    },
+    {
+      "id": "pending-pass-though-trust-ended",
+      "file": "lock/core.ts",
+      "find": "() => this.signIn)))",
+      "put": "() => before ? ({ ...this.signIn, browser: { is: 'trusted', session: this.browser.session } }) : this.signIn)))",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "the key of a pass of 30 days, once the browser is no longer trusted > nor where it went during a Change that is still on its way"
+      }
+    },
+    {
+      "id": "settled-pass-though-trust-ended",
+      "file": "lock/core.ts",
+      "find": "me, on, this.now(), this.signInNow)",
+      "put": "me, on, this.now(), () => ({ ...this.signIn, browser: { is: 'trusted', session: this.browser.session } }))",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "a Change still on its way > brings none either to a page that no one told, though what it has could not be deleted"
+      }
+    },
+    {
+      "id": "key-of-a-pass-of-ended-trust",
+      "file": "lock/core.ts",
+      "find": "if (this.me !== null && mayUse(this.me, this.signIn)) return",
+      "put": "if (this.me !== null) return",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "the key of a pass of 30 days, once the browser is no longer trusted > nor in a page that has not yet dropped it"
+      }
+    },
+    {
+      "id": "key-of-a-pass-not-kept",
+      "file": "lock/core.ts",
+      "find": "    const on = before ?? this.chain;\n    this.spare = null;\n",
+      "put": "    const on = before ?? this.chain;\n",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "the key of a pass of 30 days, once the browser is no longer trusted > nor where the trust went while Lock was being turned on"
+      }
+    },
+    {
+      "id": "key-of-a-change-on-its-way",
+      "file": "lock/core.ts",
+      "find": "          this.pending = made;\n          this.spare = null;\n",
+      "put": "          this.pending = made;\n",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "the key of a pass of 30 days, once the browser is no longer trusted > nor where another tab unlocked during that Change"
+      }
+    },
+    {
+      "id": "secrets-stay-though-trust-ended",
+      "file": "lock/core.ts",
+      "find": "if (noteTrust(d.accountId, d.trust.now())) this.secretsToGo = true;",
+      "put": "noteTrust(d.accountId, d.trust.now());",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock of 30 days > is over at once, and deleted, when the person stops trusting the browser"
+      }
+    },
+    {
+      "id": "new-passkey-here-though-not-trusted",
+      "file": "lock/core.ts",
+      "find": "    if (this.browser.is !== 'trusted') return 'elsewhere';\n",
+      "put": "",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "a passkey on this device > is not what Add passkey asks for there"
+      }
+    },
+    {
+      "id": "offer-though-not-trusted",
+      "file": "lock/offer.ts",
+      "find": "if (!trusted || !open",
+      "put": "if (!open",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "a passkey on this device > is not offered in any other until they do"
+      }
+    },
+    {
+      "id": "forget-leaves-the-pass",
+      "file": "lock/store.ts",
+      "find": "for (const s of [ME, ENDED])",
+      "put": "for (const s of [ENDED])",
+      "test": {
+        "file": "lock/store.test.ts",
+        "name": "what is kept of Lock > of one account goes with its key and its pass, with a Change on its way: true"
+      }
+    },
+    {
+      "id": "forget-leaves-the-history",
+      "file": "lock/store.ts",
+      "find": "      await request(tx.objectStore(CHAINS).delete(account));\n",
+      "put": "",
+      "test": {
+        "file": "lock/store.test.ts",
+        "name": "what is kept of Lock > of one account goes with its key and its pass, with a Change on its way: false"
+      }
+    },
+    {
+      "id": "forget-a-change-on-its-way",
+      "file": "lock/store.ts",
+      "find": "if ((await request(tx.objectStore(PENDING).get(account))) !== undefined) return true;",
+      "put": "await request(tx.objectStore(PENDING).delete(account));",
+      "test": {
+        "file": "lock/store.test.ts",
+        "name": "what is kept of Lock > of one account goes with its key and its pass, with a Change on its way: true"
+      }
+    },
+    {
+      "id": "not-cleared-at-the-next-sign-in",
+      "file": "lock/trust.ts",
+      "find": "if (session !== null && noted(account)?.session === session) continue;",
+      "put": "if (session !== null) continue;",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "what is left in a browser the person does not trust > is nothing of Lock, with the next sign-in"
+      }
+    },
+    {
+      "id": "cleared-though-the-names-stay",
+      "file": "session/lock-left.ts",
+      "find": "if (names) cleared(account);",
+      "put": "cleared(account);",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "what is left in a browser the person does not trust > has the names deleted at a later visit too, where another page held on to them"
+      }
+    },
+    {
+      "id": "note-unread-is-none",
+      "file": "lock/local.ts",
+      "find": "export const mustRead = (key: string): string | null => localStorage.getItem(key);",
+      "put": "export const mustRead = (key: string): string | null => read<string | null>(key, null, (t) => t);",
+      "test": {
+        "file": "lock/local.test.ts",
+        "name": "a storage that is closed to the page > never has a flag taken for written, nor the note of a passkey for absent or gone"
+      }
+    },
+    {
+      "id": "flag-unwritten-is-kept",
+      "file": "lock/store.ts",
+      "find": "if (f === null || flagOf(account) !== f) mustWrite(FLAG + account, f);",
+      "put": "if (f === null) mustWrite(FLAG + account, f);\n  else if (flagOf(account) !== f) write(FLAG + account, f);",
+      "test": {
+        "file": "lock/local.test.ts",
+        "name": "a storage that is closed to the page > never has a flag taken for written, nor the note of a passkey for absent or gone"
+      }
+    },
+    {
+      "id": "offer-unread-is-open",
+      "file": "lock/store.ts",
+      "find": "read(offerKey(account, o), true, ",
+      "put": "read(offerKey(account, o), false, ",
+      "test": {
+        "file": "lock/local.test.ts",
+        "name": "a storage that is closed to the page > has every offer answered, for one that cannot be sent away is worse than none"
+      }
+    },
+    {
       "id": "opened-any-lock",
       "file": "lock/offer.ts",
       "find": "opened !== null && same(opened.lockId, lockId) ? opened : null",
@@ -2829,6 +3109,246 @@
       "test": {
         "file": "lock/core.test.ts",
         "name": "a Change > that removes a passkey names every machine that may still take it"
+      }
+    },
+    {
+      "id": "pass-after-a-sign-out-in-a-short-sign-in",
+      "file": "lock/pass.ts",
+      "find": "if (now === null || me.outs !== now.outs) return false;",
+      "put": "if (now === null || (now.browser.is === 'trusted' && me.outs !== now.outs)) return false;",
+      "test": {
+        "file": "lock/pass.test.ts",
+        "name": "a pass > counts for nothing after a sign-out, in the same sign-in too: short"
+      }
+    },
+    {
+      "id": "pass-in-a-closed-page",
+      "file": "lock/pass.ts",
+      "find": "if (now === null || me.outs !== now.outs) return false;",
+      "put": "if (now === null) return true;\n  if (me.outs !== now.outs) return false;",
+      "test": {
+        "file": "lock/pass.test.ts",
+        "name": "a pass > is not for a page that is closed"
+      }
+    },
+    {
+      "id": "pass-a-minute-past-the-sign-in",
+      "file": "lock/pass.ts",
+      "find": "termOf(me.pass).notAfter <= browser.endsAt",
+      "put": "termOf(me.pass).notAfter <= browser.endsAt + 60",
+      "test": {
+        "file": "lock/pass.test.ts",
+        "name": "a pass > ends no later than the sign-in, to the second"
+      }
+    },
+    {
+      "id": "pass-short-bound-by-trust",
+      "file": "lock/pass.ts",
+      "find": "notAfter - issuedAt > SHORT_LIFE ? null",
+      "put": "browser.is === 'trusted' ? null",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "a pass that is kept > is bound to its sign-in where the person trusted the browser during a Change"
+      }
+    },
+    {
+      "id": "pass-asked-about-before-the-check",
+      "file": "lock/pass.ts",
+      "find": "  try {\n    if (on !== null) await verifyPass(on, me.pass, at);\n  } catch (e) {\n    if (e instanceof LockError) return false;\n    throw e;\n  }\n  return mayUse(me, now());\n}\n",
+      "put": "  const may = mayUse(me, now());\n  try {\n    if (on !== null) await verifyPass(on, me.pass, at);\n  } catch (e) {\n    if (e instanceof LockError) return false;\n    throw e;\n  }\n  return may;\n}\n",
+      "test": {
+        "file": "lock/pass.test.ts",
+        "name": "a pass to keep > is not kept where the person signs out while it is checked"
+      }
+    },
+    {
+      "id": "pass-unchecked-is-over",
+      "file": "lock/pass.ts",
+      "find": "    throw e;\n",
+      "put": "    return false;\n",
+      "test": {
+        "file": "lock/pass.test.ts",
+        "name": "a pass to keep > is not called over where it could not be checked"
+      }
+    },
+    {
+      "id": "pass-kept-past-its-end",
+      "file": "lock/pass.ts",
+      "find": "verifyPass(on, me.pass, at)",
+      "put": "verifyPass(on, me.pass, Math.min(at, termOf(me.pass).notAfter - 1))",
+      "test": {
+        "file": "lock/pass.test.ts",
+        "name": "a pass to keep > is over at its end, though the sign-in goes on"
+      }
+    },
+    {
+      "id": "settled-pass-in-a-closed-page",
+      "file": "lock/core.ts",
+      "find": "this.over ? null : { outs: signOuts(), browser: this.browser };",
+      "put": "({ outs: signOuts(), browser: this.browser });",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "a pass that is kept > comes from no page that was closed while it was checked"
+      }
+    },
+    {
+      "id": "pass-of-a-later-page-dropped",
+      "file": "lock/core.ts",
+      "find": "if (!may && kept?.outs === this.outs) await",
+      "put": "if (!may && kept !== null) await",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "a pass that is kept > since a sign-out stays, whatever a page from before it reads"
+      }
+    },
+    {
+      "id": "pass-of-ended-trust-taken-up",
+      "file": "lock/core.ts",
+      "find": "this.me = may ? kept : null;",
+      "put": "this.me = may || kept?.outs === this.outs ? kept : null;",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "a pass that is kept > comes with a Change, where the one before it ended with the trust and could not be deleted"
+      }
+    },
+    {
+      "id": "settled-pass-taken-up-unasked",
+      "file": "lock/core.ts",
+      "find": "      await this.use(await store.me(accountId));\n",
+      "put": "      this.me = await store.me(accountId);\n",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "a pass that is kept > comes with a Change, where the one before it ended with the trust and could not be deleted"
+      }
+    },
+    {
+      "id": "pending-pass-checked-on-the-old-state",
+      "file": "lock/core.ts",
+      "find": "mayKeep(me, before ? null : on.state,",
+      "put": "mayKeep(me, on.state,",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "a pass that is kept > is there while its Change is on its way, where there was none"
+      }
+    },
+    {
+      "id": "pass-over-sign-out-asked-first",
+      "file": "lock/core.ts",
+      "find": "    if (!(await mayKeep(me, before ? null : on.state, this.now(), () => this.signIn))) return;\n    this.stillIn();\n",
+      "put": "    this.stillIn();\n    if (!(await mayKeep(me, before ? null : on.state, this.now(), () => this.signIn))) return;\n",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "a pass that is kept > is not written once the person signed out while it was checked"
+      }
+    },
+    {
+      "id": "unlock-bound-after-the-touch",
+      "file": "lock/core.ts",
+      "find": "this.keepPass(passFor(mine, pass, signIn))",
+      "put": "this.keepPass(passFor(mine, pass, this.signIn))",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "a pass that is kept > is never bound to the sign-in that began during the touch: an unlock"
+      }
+    },
+    {
+      "id": "join-bound-after-the-touch",
+      "file": "lock/core.ts",
+      "find": "passFor(mine, joined.pass, signIn)",
+      "put": "passFor(mine, joined.pass, this.signIn)",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "a pass that is kept > is never bound to the sign-in that began during the touch: the first here"
+      }
+    },
+    {
+      "id": "turn-on-bound-after-the-touch",
+      "file": "lock/core.ts",
+      "find": "passFor(mine, signed, signIn)",
+      "put": "passFor(mine, signed, this.signIn)",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "a pass that is kept > is never bound to the sign-in that began during the touch: turning Lock on"
+      }
+    },
+    {
+      "id": "pending-pass-tried-again",
+      "file": "lock/core.ts",
+      "find": "else if (again && !before) {",
+      "put": "else if (again) {",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "a pass that is kept > that came with a Change is tried once, where another tab has the history further"
+      }
+    },
+    {
+      "id": "touch-for-a-pass-that-is-over",
+      "file": "lock/core.ts",
+      "find": "    if (until <= this.now()) throw new LockStop('clock');\n",
+      "put": "",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "a pass that is kept > is asked for no more once the sign-in is over"
+      }
+    },
+    {
+      "id": "settled-change-hangs-on-its-pass",
+      "file": "lock/core.ts",
+      "find": "this.signInNow).catch(() => false));",
+      "put": "this.signInNow));",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "a pass that is kept > does not come with a Change that a machine took where it could not be checked, and the Change stands"
+      }
+    },
+    {
+      "id": "forget-leaves-what-was-made",
+      "file": "lock/store.ts",
+      "find": "  forgetMade(account);\n",
+      "put": "",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "what is left in a browser the person does not trust > is nothing of Lock, with nobody signed in"
+      }
+    },
+    {
+      "id": "forget-leaves-the-transports",
+      "file": "lock/store.ts",
+      "find": "  forgetTransports();\n",
+      "put": "",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "what is left in a browser the person does not trust > is nothing of Lock, with nobody signed in"
+      }
+    },
+    {
+      "id": "offer-by-this-page-alone",
+      "file": "lock/core.ts",
+      "find": "isTrusted: () => this.browser.is === 'trusted',",
+      "put": "isTrusted: () => this.d.trust.now().is === 'trusted',",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "a passkey on this device > nor in a page that no one told that the person took their trust back"
+      }
+    },
+    {
+      "id": "names-key-of-the-lock-dropped-with-a-lost-change",
+      "file": "lock/names-key.ts",
+      "find": "if (!same(made.namesKeyId ?? NONE, chain.state.namesKeyId ?? NONE)) await",
+      "put": "await",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "a rename > that another Change came before is lost, and the name is the old one"
+      }
+    },
+    {
+      "id": "trust-by-the-sign-in-of-the-note",
+      "file": "lock/trust.ts",
+      "find": "session: told.session, endsAt: note.endsAt",
+      "put": "session: note.session, endsAt: note.endsAt",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock of 30 days in a page that no one told > goes by its own sign-in, and by the end that the other tab noted"
       }
     }
   ]

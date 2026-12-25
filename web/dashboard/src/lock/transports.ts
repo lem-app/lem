@@ -5,7 +5,8 @@
 // that yet. Another browser asks without, and nothing is guessed in its place.
 
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
-import { read, write } from './local';
+import { mustWrite, read, write } from './local';
+import type { Created } from './passkey';
 import { TRANSPORTS, type Passkey } from './statements';
 
 const KEY = 'lem.passkey-transports.v1';
@@ -50,6 +51,14 @@ export function keepTransports({
   write(KEY, JSON.stringify(next));
 }
 
+// On the device this browser runs on, as far as it says. What saved the passkey in the browser's place may
+// leave out where it was.
+export function onThisDevice(c: Created): boolean {
+  if (c.authenticatorAttachment != null) return c.authenticatorAttachment === 'platform';
+  const { getTransports } = c.response as Partial<AuthenticatorAttestationResponse>;
+  return getTransports?.call(c.response).includes('internal') === true;
+}
+
 export const keptTransports = (credentialId: BufferSource): number =>
   transportBits(kept().find(([k]) => k === idOf(credentialId))?.[1] ?? []);
 
@@ -57,3 +66,5 @@ export const madeHere = (credentialId: BufferSource): boolean => {
   const id = idOf(credentialId);
   return kept().some(([k]) => k === id);
 };
+
+export const forgetTransports = (): void => mustWrite(KEY, null);

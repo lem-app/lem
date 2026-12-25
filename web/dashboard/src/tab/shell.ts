@@ -12,7 +12,7 @@ import { SCHEMA } from '@/api/wire';
 import { PresenceStore } from '@/lib/presence-store';
 import { guestMachine, plain } from '@/lib/sharing';
 import { STOP_TEXT } from '@/lock/stop';
-import { tabLock } from '@/lock/tab';
+import { isShort, tabLock } from '@/lock/tab';
 import { ResourceConnection } from '@/runtime/connection';
 import { FrameHost } from '@/runtime/frame-host';
 import { ProgramCopy } from '@/runtime/program-copy';
@@ -367,6 +367,10 @@ export class TabShell {
     let held: Held | null;
     try {
       held = await this.d.store.held();
+      if (held !== null && isShort(held.handover) && held.run !== (await this.session.run.hash())) {
+        await this.d.store.letGo();
+        held = await this.d.store.held();
+      }
     } catch {
       // It may hold a key that the machine named here does not have.
       return this.set({ s: 'failed', text: FAILED_TEXT.storage });

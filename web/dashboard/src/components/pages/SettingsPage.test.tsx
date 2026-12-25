@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LemContext, type Lem } from '@/app-context';
 import { HttpApi, ProblemError, type Api } from '@/api/client';
 import type { MachineNotice, RelayUsageResponse, SessionListResponse, ShareItem } from '@/api/types';
-import { NO_NOTIFICATIONS } from '@/components/BrowserNotifications';
+import { NO_NOTIFICATIONS, ONLY_TRUSTED } from '@/components/BrowserNotifications';
 import { DialogsProvider } from '@/components/dialogs/DialogHost';
 import { noticeText } from '@/components/MachineNotices';
 import { InventoryContext, InventoryStore } from '@/lib/inventory';
@@ -79,6 +79,9 @@ function renderWith({
   fresh = true,
   agentView = false,
   lock = fakeLock(),
+  endsAt = null,
+  untrustBrowser = async () => {},
+  sessionChanged = async () => {},
 }: {
   page?: SettingsPageId;
   address?: string;
@@ -94,9 +97,12 @@ function renderWith({
   fresh?: boolean;
   agentView?: boolean;
   lock?: FakeLock;
+  endsAt?: number | null;
+  untrustBrowser?: () => Promise<void>;
+  sessionChanged?: () => Promise<void>;
 } = {}) {
   const lem = {
-    api: { sessions, relayUsage, disconnectIdentity } as unknown as Api,
+    api: { sessions, relayUsage, disconnectIdentity, untrustBrowser } as unknown as Api,
     cfg: {
       staging,
       providers: [
@@ -105,6 +111,7 @@ function renderWith({
       ],
     },
     session: {
+      session_id: 'sd_1',
       user: {
         id: 'u_1',
         issuer: 'https://id.example',
@@ -114,9 +121,11 @@ function renderWith({
       tenant: { id: 't_1', name: 'Ada' },
       step_up_fresh: fresh,
       ...(agentView ? { agent_view: true } : {}),
+      ...(endsAt === null ? {} : { short_session: { ends_at: endsAt } }),
     },
     signOut,
     signOutEverywhere,
+    sessionChanged,
     lock,
   } as unknown as Lem;
   const sharing =
@@ -531,6 +540,72 @@ describe('the new terminal renderer', () => {
     expect(screen.queryByRole('switch', { name: 'New terminal renderer' })).toBeNull();
     expect(newRendererOn(false)).toBe(false);
     localStorage.clear();
+  });
+});
+
+describe('Settings: whether this browser is trusted', () => {
+  const TONIGHT = new Date(2026, 11, 22, 21, 40).getTime();
+  const at = new Date(TONIGHT).toLocaleTimeString(undefined, { timeStyle: 'short' });
+
+  it('trusted: says so, and Stop trusting works at once', async () => {
+    const calls: string[] = [];
+    renderWith({
+      page: 'security',
+      untrustBrowser: async () => void calls.push('untrust'),
+      sessionChanged: async () => void calls.push('read again'),
+    });
+    expect(screen.getByText('You trust this browser.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop trusting' }));
+    await waitFor(() => expect(calls).toEqual(['untrust', 'read again']));
+    expect(screen.queryByRole('link', { name: 'Trust this browser' })).toBeNull();
+  });
+
+  it('not trusted: says until when, and trusting goes through the provider', () => {
+    const to = vi.spyOn(leavePage, 'to').mockImplementation(() => {});
+    renderWith({ page: 'security', endsAt: TONIGHT });
+    expect(
+      screen.getByText(`You're signed in here until ${at}, or until you close this browser.`),
+    ).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Stop trusting' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Trust this browser' }));
+    expect(to.mock.calls).toEqual([
+      [expect.stringMatching(/^\/auth\/step-up\?return_to=%2Fsettings%2Fsecurity%3Fback%3D[0-9a-f-]{36}$/)],
+    ]);
+    to.mockRestore();
+    sessionStorage.clear();
+  });
+
+  it('not trusted: where the press cannot be kept it goes nowhere, and says so', () => {
+    const to = vi.spyOn(leavePage, 'to').mockImplementation(() => {});
+    vi.stubGlobal('sessionStorage', undefined);
+    renderWith({ page: 'security', endsAt: TONIGHT });
+    fireEvent.click(screen.getByRole('button', { name: 'Trust this browser' }));
+    expect(screen.getByRole('alert').textContent).toBe("This browser couldn't be trusted. Try again.");
+    expect(to).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+    to.mockRestore();
+  });
+
+  it('not trusted: no notifications are offered', () => {
+    vi.stubGlobal('Notification', { permission: 'default', requestPermission: vi.fn() });
+    try {
+      renderWith({ page: 'notifications', endsAt: TONIGHT, agentView: true });
+      expect(screen.getByText(ONLY_TRUSTED)).toBeTruthy();
+      expect(screen.queryByRole('switch')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('the sign-ins of trusted browsers are marked', async () => {
+    const [first, second] = LIST.sessions;
+    if (first === undefined || second === undefined) throw new Error('two sessions');
+    renderWith({
+      page: 'security',
+      sessions: async () => ({ ...LIST, sessions: [{ ...first, short: true }, second] }),
+    });
+    const rows = within(await screen.findByRole('list', { name: 'Sessions' })).getAllByRole('listitem');
+    expect(rows.map((r) => within(r).queryByText('Trusted') !== null)).toEqual([true, false]);
   });
 });
 

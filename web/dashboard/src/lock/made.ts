@@ -45,6 +45,8 @@ export function allMade(account: string): string[] {
   return keysFrom(key).map((k) => k.slice(key.length));
 }
 
+export const forgetMade = (account: string): void => allMade(account).forEach((id) => dropMade(account, id));
+
 // Whether another account has any, as one has that is turning Lock on now.
 export const othersMade = (account: string): boolean => keysFrom(KEY).some((k) => !k.startsWith(of(account)));
 

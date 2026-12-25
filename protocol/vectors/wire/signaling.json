@@ -1032,6 +1032,12 @@
       "note": "one version per channel"
     },
     {
+      "id": "tab.auth-run",
+      "name": "tab.auth",
+      "json": "{\"v\":1,\"type\":\"tab.auth\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"jkt\":\"TBa1A-47a30moT34KqiluCLinCUJ0KCtOR6AXWQlhzk\",\"sig\":\"SPVMOnpsUY5H5jnW8QggEaLvedFWzgSB_zxEb0j2NBm24CTtBjt4ZY2tiU1Wd9wu0WFpBWWye5vM9jMEx2h0Eg\",\"run\":\"twI0YrccvuTXfsBcq6WHog\"}",
+      "ok": true
+    },
+    {
       "id": "tab.copy-off",
       "name": "tab.copy",
       "json": "{\"v\":1,\"type\":\"tab.copy\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"copy\":\"off\"}",

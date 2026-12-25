@@ -143,7 +143,9 @@ async function signed(m: LockedMachine, passkeys: readonly Passkey[], phone: Fak
   const who = { accountId: 'u_1', browserKey };
   let own = await loadChain(state.lockId, chain);
   for (let i = 0; i < n; i++)
-    own = await extend(own, [await newChange(own, { passkeys }, who, now - 60, phone.touch)]);
+    own = await extend(own, [
+      await newChange(own, { passkeys }, who, { from: now - 60, until: now + MAX_LIFE - 60 }, phone.touch),
+    ]);
   await m.lock(state.lockId, own);
 }
 

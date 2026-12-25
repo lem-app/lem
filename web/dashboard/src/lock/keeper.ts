@@ -17,6 +17,7 @@ import type { KnownMachine, LockStore, Offer } from './store';
 import type { Passkey } from './statements';
 import type { ConnectionAsk, ConnectionLock } from './tab';
 import type { Touch } from './touch';
+import type { Trusting } from './trust';
 
 import { LockStop, STOP_TEXT, type Stop } from './stop';
 import { keepTransports, transportBits } from './transports';
@@ -170,6 +171,8 @@ export interface LockView {
   // off: no lock is known here, or the one that was is over. locked: there is one, and this browser has no
   // pass that is good now, also where the one kept here is over and a machine has another. open: it has.
   state: 'off' | 'locked' | 'open';
+  // Whether the person trusts this browser. Where not, a pass ends with the sign-in, after 12 hours at most.
+  trusted: boolean;
   // The pass's end by this browser's own store, in Unix seconds, while open.
   until: number | null;
   // A machine has signed a report since this page opened. Before that all below is as it was last.
@@ -237,6 +240,7 @@ export interface KeeperDeps extends AskDeps {
   // me.lock. Without it a browser that knows no lock says nothing of Lock.
   offered: boolean;
   store: LockStore;
+  trust: Trusting;
   // Runs one operation, proven like any other.
   run: (machineId: string, doc: OperationDoc) => Promise<OperationOutcome>;
   // What opens the names of a lock's passkeys, for as long as this browser is signed in.
@@ -255,6 +259,9 @@ export interface KeeperDeps extends AskDeps {
   // report, a public key made from the secret, which is 32 random bytes: whoever reads it can test no
   // guess, and learns only that the secret changed, as the epoch beside every sealed secret says already.
   renewed?: (machineId: string) => void;
+  // The person has just said that they do not trust this browser: what it keeps of this machine from before
+  // goes too.
+  untrusted?: (machineId: string) => void;
   // In milliseconds, this browser's own clock. Never a time that the control plane gave.
   now?: () => number;
 }
@@ -287,8 +294,9 @@ export interface Lock {
   unlock(k: Pick<Passkeys, 'touch'>, machineId?: string): Promise<Outcome>;
   // Two touches: a new passkey, and its first use. Nothing is locked before the second. name: what the
   // password manager shows beside the passkey. created: the passkey is there, and the second touch
-  // waits for a press of its own, which calls again with what it is to be called. A lock that was made is no machine locked: each is
-  // named in the answer, and shows in the view as soon as it is locked.
+  // waits for a press of its own, which calls again with what it is to be called. A lock that was made is no
+  // machine locked: each is named in the answer, and shows in the view as soon as it is locked. In a browser
+  // the person does not trust the passkey is asked for on another device.
   turnOn(
     k: Passkeys,
     name: string,
@@ -311,7 +319,7 @@ export interface Lock {
   // For another passkey of this lock: what to create it with. It is in the set once change() has added
   // it. Not async, for a press must lead to the browser's dialog at once: await look() when the dialog
   // that offers it opens, or a passkey added elsewhere may be overwritten.
-  // here: on this device only.
+  // here: on this device only. In a browser the person does not trust, never on this device.
   newPasskey(name: string, here?: boolean): PublicKeyCredentialCreationOptions;
   // It is there. Await this before change(): from here until leave() no other page takes it for a leftover.
   // here: this device has it, which answers the offer once it is added.
@@ -380,6 +388,7 @@ export const OFF: LockView = {
   kept: 'none',
   unread: 'storage',
   state: 'off',
+  trusted: true,
   until: null,
   checked: false,
   asking: false,

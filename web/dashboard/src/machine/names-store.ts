@@ -262,22 +262,22 @@ export class AccountStore {
 }
 
 // At sign-out, everything goes. Another tab's connection closes on versionchange; the wait is
-// capped, so sign-out never hangs on it.
-export function forgetAccounts(waitMs = FORGET_WAIT_MS): Promise<void> {
+// capped, so sign-out never hangs on it. False where it may still be there.
+export function forgetAccounts(waitMs = FORGET_WAIT_MS): Promise<boolean> {
   const idb = factory();
-  if (idb === undefined) return Promise.resolve();
+  if (idb === undefined) return Promise.resolve(true);
   return new Promise((resolve) => {
-    const timer = setTimeout(resolve, waitMs);
-    const end = () => {
+    const end = (gone: boolean) => {
       clearTimeout(timer);
-      resolve();
+      resolve(gone);
     };
+    const timer = setTimeout(() => end(false), waitMs);
     try {
       const r = idb.deleteDatabase(NAMES_DB);
-      r.onsuccess = end;
-      r.onerror = end;
+      r.onsuccess = () => end(true);
+      r.onerror = () => end(false);
     } catch {
-      end();
+      end(false);
     }
   });
 }

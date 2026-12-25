@@ -13,7 +13,16 @@ import { SharingStore } from '@/lib/share-store';
 import { ToastStore } from '@/lib/toasts';
 import { leavePage } from '@/lib/sharing';
 import type { Tab } from '@/runtime/workspace';
-import { app, list, machine, OpenDialog, renderSignedIn, terminal, TestPaneHeader } from '@/test-utils';
+import {
+  app,
+  backFrom,
+  list,
+  machine,
+  OpenDialog,
+  renderSignedIn,
+  terminal,
+  TestPaneHeader,
+} from '@/test-utils';
 import { HOSTILE, SHR, share, shareN, TRM } from '@/test-sharing';
 import { ShareResume } from './OwnerSharing';
 import { SharedLine } from './Presence';
@@ -164,16 +173,13 @@ describe('A held app: Continue sharing', () => {
 
   it('reauth_required: straight to the step-up, back to this share', async () => {
     const to = vi.spyOn(leavePage, 'to').mockImplementation(() => {});
-    history.replaceState(null, '', '/apps');
+    history.replaceState(null, '', '/');
     const d = await heldDialog(
       fakeApi({ repinShare: vi.fn(async () => Promise.reject(refused(401, 'reauth_required'))) }),
     );
     fireEvent.click(within(d).getByRole('button', { name: 'Continue sharing' }));
-    await waitFor(() =>
-      expect(to).toHaveBeenCalledWith(
-        `/auth/step-up?return_to=${encodeURIComponent(`/apps?repin=${held.id}`)}`,
-      ),
-    );
+    await waitFor(() => expect(to).toHaveBeenCalled());
+    expect(backFrom(to.mock.calls[0]?.[0] ?? '')).toBe(`/?repin=${held.id}`);
     to.mockRestore();
   });
 
@@ -224,11 +230,8 @@ describe('A held app: Continue sharing', () => {
     await render(<SharedLine tab={ownTab()} shown />, fakeApi({ owned: [held, held2], repinShare: repin }));
     const owner = await screen.findByTestId('held-owner');
     fireEvent.click(within(owner).getByRole('button', { name: 'Continue sharing' }));
-    await waitFor(() =>
-      expect(to).toHaveBeenCalledWith(
-        `/auth/step-up?return_to=${encodeURIComponent(`/workspace?repin=${held2.id}`)}`,
-      ),
-    );
+    await waitFor(() => expect(to).toHaveBeenCalled());
+    expect(backFrom(to.mock.calls[0]?.[0] ?? '')).toBe(`/workspace?repin=${held2.id}`);
     expect(repin.mock.calls.map((c) => c[0])).toEqual([held.id, held2.id]);
     to.mockRestore();
   });

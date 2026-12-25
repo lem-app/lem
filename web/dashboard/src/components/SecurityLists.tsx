@@ -55,7 +55,10 @@ export function SessionList({
                 <code className="font-mono text-[11px]">{s.session_id}</code>
               </span>
             </div>
-            {s.current && <Badge variant="success">This session</Badge>}
+            <span className="flex shrink-0 flex-wrap justify-end gap-1.5 max-sm:flex-col max-sm:items-end">
+              {s.short !== true && <Badge variant="muted">Trusted</Badge>}
+              {s.current && <Badge variant="success">This session</Badge>}
+            </span>
             {s.current && own !== undefined && <div className="basis-full pl-[3.125rem]">{own}</div>}
           </li>
         );

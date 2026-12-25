@@ -84,6 +84,8 @@ export interface MeResponse {
   lock?: boolean;
   own_tab?: boolean;
   agent_view?: boolean;
+  // Read through session/trust.ts alone.
+  short_session?: { ends_at: number };
 }
 
 export type SharingLimit =
@@ -118,6 +120,7 @@ export interface SessionInfo {
   network?: string;
   agent?: string;
   current: boolean;
+  short?: boolean;
 }
 
 export interface MachineSummary {
@@ -568,17 +571,20 @@ export interface TabJwk {
   key_ops?: string[];
 }
 
-export type TabSessionRequest = { code: string } | { code: string; o: string; jwk: TabJwk; sig: string };
+export type TabSessionRequest =
+  { code: string } | { code: string; o: string; jwk: TabJwk; sig: string; run?: string };
 
 export interface TabTokenRequest {
   nonce: string;
   jkt: string;
   sig: string;
+  run?: string;
 }
 
 export type TabEnd = 'signed_out' | 'expired' | 'share_ended' | 'gone' | 'replaced' | 'rekeyed';
 
-export type TabTokenResponse = { state: 'live'; token: string; expires_in: number } | { state: TabEnd };
+export type TabTokenResponse =
+  { state: 'live'; token: string; expires_in: number; rekeyed_from?: string } | { state: TabEnd };
 
 export interface TabMeResponse {
   user_id: string;
@@ -605,12 +611,14 @@ export interface TabConnectionCreateRequest {
   nonce: string;
   jkt: string;
   sig: string;
+  run?: string;
 }
 
 export interface TabRevokeRequest {
   nonce: string;
   jkt: string;
   sig: string;
+  run?: string;
 }
 
 export interface HttpBodies {
@@ -697,7 +705,7 @@ export type SignalingIn = Envelope &
   );
 
 export type SignalingOut =
-  | { type: 'tab.auth'; jkt: string; sig: string }
+  | { type: 'tab.auth'; jkt: string; sig: string; run?: string }
   | { type: 'connection.open'; cid: string }
   | { type: 'connection.restart'; cid: string }
   | { type: 'connection.answer'; cid: string; sdp: string; lock?: string }

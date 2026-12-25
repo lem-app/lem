@@ -13,11 +13,12 @@ import type { LockReport, MachineSummary } from '@/api/types';
 import { lockBrief, lockRows, lockTitle, offTitle, rowText, standingText } from '@/components/lock/standing';
 import { lockShown } from '@/lib/settings-pages';
 import type { Answer, Hand } from '@/lock/ask';
-import { extend, loadChain, openChain, type Chain } from '@/lock/chain';
+import { edited, extend, loadChain, openChain, type Chain } from '@/lock/chain';
 import { LockStop } from '@/lock/keeper';
 import { noteMade } from '@/lock/made';
-import { createdPasskey } from '@/lock/passkey';
-import { newChange } from '@/lock/touch';
+import { createdPasskey, getOptions, signedStatement } from '@/lock/passkey';
+import { MAX_LIFE } from '@/lock/state';
+import { challenge, encodeChangeWithPass } from '@/lock/statements';
 import { setFlag, type KeptChain, type KnownMachine, type Me } from '@/lock/store';
 import {
   FakeAuthenticator,
@@ -137,8 +138,12 @@ async function made({ over = false, nameless = false } = {}): Promise<Made> {
   const chain = await openChain(kept.lockId, kept);
   if (chain.heads.length !== (over ? 4 : 3)) throw new Error('the lock of the table was not made');
   const before = await loadChain(kept.lockId, { ...kept, changes: kept.changes.slice(0, 1) });
-  const who = { accountId: ACCOUNT, browserKey: me.browserKey };
-  const side = await extend(before, [await newChange(before, { signOut: true }, who, NOW, phone.touch)]);
+  const next = await edited(before.state, { signOut: true });
+  const { lockId, rpId, epoch, passkeys } = next;
+  const pass = { lockId, accountId: ACCOUNT, browserKey: me.browserKey, issuedAt: NOW, epoch };
+  const statement = encodeChangeWithPass(next, { ...pass, notAfter: NOW + MAX_LIFE });
+  const touched = await phone.touch(getOptions(rpId, await challenge(statement), passkeys));
+  const side = await extend(before, [signedStatement(statement, touched)]);
   return { kept, chain, me, pin, names, pending, side };
 }
 

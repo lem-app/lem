@@ -17,12 +17,14 @@ export interface NewPasskey {
   // Those already in the set. An authenticator holding one makes no second, which with the same
   // user ID would take its place.
   existing: readonly Pick<Passkey, 'credentialId'>[];
-  // Only on this device, and not on a phone or a security key.
-  here?: boolean;
+  // On this device, or only on a phone or a security key. Without: on any.
+  where?: 'here' | 'elsewhere';
 }
 
 const descriptors = (set: readonly Pick<Passkey, 'credentialId'>[]): PublicKeyCredentialDescriptor[] =>
   set.map((p) => ({ type: 'public-key', id: new Uint8Array(p.credentialId) }));
+
+const ATTACHMENT = { here: 'platform', elsewhere: 'cross-platform' } as const;
 
 // For navigator.credentials.create({ publicKey }). Nothing is read back from the challenge: a new
 // passkey proves nothing until one already trusted, or the machine's owner, puts it in the set.
@@ -38,7 +40,7 @@ export function createOptions(p: NewPasskey): PublicKeyCredentialCreationOptions
     ],
     excludeCredentials: descriptors(p.existing),
     authenticatorSelection: {
-      ...(p.here ? { authenticatorAttachment: 'platform' as const } : {}),
+      ...(p.where ? { authenticatorAttachment: ATTACHMENT[p.where] } : {}),
       residentKey: 'required',
       requireResidentKey: true,
       userVerification: 'required',

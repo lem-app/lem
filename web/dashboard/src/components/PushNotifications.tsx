@@ -5,7 +5,7 @@
 // (Pusher.turnOn). Where the browser has no push for Lem there is no switch.
 
 import { useId, useSyncExternalStore } from 'react';
-import { useLem } from '@/app-context';
+import { useLem, useTrust } from '@/app-context';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 import { pusherFor, type Pusher } from '@/runtime/push';
@@ -15,10 +15,11 @@ export const ADD_TO_HOME = 'For notifications with Lem closed, add Lem to the Ho
 
 export function PushNotifications({ pusher }: { pusher?: Pusher }) {
   const lem = useLem();
+  const { trusted } = useTrust();
   const p = pusher ?? pusherFor(lem.session.user.id);
   const state = useSyncExternalStore(p.subscribe, p.snapshot);
   const id = useId();
-  if (state === 'unsupported') return null;
+  if (!trusted || state === 'unsupported') return null;
   if (state === 'homescreen') return <p className="text-sm text-muted-foreground">{ADD_TO_HOME}</p>;
   const blocked = state === 'blocked' ? 'Notifications are blocked in this browser' : undefined;
   return (

@@ -82,6 +82,14 @@ const press = async () => {
 const calls = (lock: ReturnType<typeof fakeLock>, what: string) => lock.calls.filter((c) => c.what === what);
 
 describe('when it shows', () => {
+  it('is not there in a browser the person does not trust, whose unlock is always about to end', async () => {
+    await show(pass(12 * HOUR, { trusted: false }));
+    expect(row()).toBeNull();
+    cleanup();
+    await show(pass(12 * HOUR));
+    expect(row()).not.toBeNull();
+  });
+
   it('from three days before the end to the end, a weekday and then a time', () => {
     const end = NOW / 1000;
     const text = (left: number) => reminderText(end, NOW - left);

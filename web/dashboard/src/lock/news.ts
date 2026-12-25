@@ -8,7 +8,7 @@ import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import type { Chain } from './chain';
 import { passkeysAt } from './changes';
 import type { LockView } from './keeper';
-import { read, write } from './local';
+import { mustWrite, read, write } from './local';
 import type { Phase } from './phase';
 import { keepsAll } from './state';
 import type { Passkey } from './statements';
@@ -53,6 +53,8 @@ export function readNote(account: string): string | null {
 export function writeNote(account: string, text: string): boolean {
   return write(KEY + account, text);
 }
+
+export const forgetNote = (account: string): void => mustWrite(KEY + account, null);
 
 export function watchNote(account: string, fn: () => void): () => void {
   if (typeof window === 'undefined') return () => {};

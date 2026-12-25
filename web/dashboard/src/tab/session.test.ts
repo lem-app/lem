@@ -4,7 +4,7 @@
 // @vitest-environment node
 
 import { readFileSync } from 'node:fs';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError } from '@/api/client';
 import type { TabSessionRequest, TabShare } from '@/api/types';
 import { originCore } from '@lem/runtime/lem-label.js';
@@ -53,6 +53,8 @@ class MemStorage {
     this.m.delete(k);
   }
 }
+
+beforeEach(() => vi.stubGlobal('document', { cookie: '' }));
 
 function world() {
   const cp = new FakeTabCp(ORIGIN);
@@ -178,7 +180,7 @@ describe('an open', () => {
       TabSessionRequest,
       { o: string }
     >;
-    expect(Object.keys(req).sort()).toEqual(['code', 'jwk', 'o', 'sig']);
+    expect(Object.keys(req).sort()).toEqual(['code', 'jwk', 'o', 'run', 'sig']);
     expect(req.code).toBe(code);
     expect(await codeHash(code)).toHaveLength(43);
     expect(w.store.pending.size).toBe(0);

@@ -12,7 +12,7 @@ import { concat, same, sha256, text } from './codec';
 import { namesKeyId, sealLabel } from './label';
 import { createdPasskey, decodeSigned } from './passkey';
 import { operationMessage, signProof } from './proof';
-import type { State } from './state';
+import { MAX_LIFE, type State } from './state';
 import { newChange, newPass } from './touch';
 import { browserPair, FakeAuthenticator, headOf, LockedMachine, makeLock, type MadeLock } from '@/test-lock';
 
@@ -43,6 +43,8 @@ const { now, machine, account_id, cases } = vectors('lock-moves-v1.json') as {
   account_id: string;
   cases: { id: string; moves: Move[] }[];
 };
+
+const lasting = (from: number) => ({ from, until: from + MAX_LIFE });
 
 const newMachine = () =>
   LockedMachine.make(machine.machine_id, {
@@ -133,7 +135,7 @@ async function changed(l: SeededLock, letter: string, on: OwnChain, who: Pair): 
   const edit = await edits[letter]?.();
   if (edit === undefined) throw new Error(`no Change ${letter}`);
   const holder = { accountId: account_id, browserKey: who.browserKey };
-  return extend(on, [await newChange(on, edit, holder, now, l.made.phone.touch)]);
+  return extend(on, [await newChange(on, edit, holder, lasting(now), l.made.phone.touch)]);
 }
 
 async function seededLock(letters: string, who: Pair): Promise<SeededLock> {
@@ -218,7 +220,9 @@ async function started(
   const holder = { accountId: account_id, browserKey: who.browserKey };
   // Nobody signs a pass for a lock that is off.
   const pass =
-    isFirst || !chain.state.locked ? chain.first : await newPass(chain, holder, m.now(), made.phone.touch);
+    isFirst || !chain.state.locked
+      ? chain.first
+      : await newPass(chain, holder, lasting(m.now()), made.phone.touch);
   const asked = { requestHash: await sha256(text(`${i}`)), key: `op_${i}`, notAfter: (m.now() + 60) * 1000 };
   const message = await operationMessage({
     cpOrigin: machine.cp_origin,

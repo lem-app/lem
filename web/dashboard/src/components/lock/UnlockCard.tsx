@@ -127,7 +127,9 @@ export function UnlockCard({
           {other
             ? 'This machine has a different lock. If you turned Lock on again, use the passkey you created then.'
             : 'Lock is on. Use your passkey to open your machines from this browser.'}{' '}
-          You won&apos;t be asked here again for 30 days.
+          {view.trusted
+            ? "You won't be asked here again for 30 days."
+            : "You'll be asked again after you close it, and after 12 hours at most."}
         </p>
         {opens !== undefined && (
           <div className="mx-auto max-w-full">

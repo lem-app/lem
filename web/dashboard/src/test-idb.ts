@@ -36,12 +36,14 @@ export class FakeIdb {
         conns.delete(db);
         for (const f of this.waiting.splice(0)) f();
       },
-      transaction: (s: string) => {
-        const data = stores.get(s);
-        if (data === undefined) throw new Error(`no store ${s}`);
-        // A key made of several is the same key whichever array holds it.
-        const at = (k: unknown) =>
-          Array.isArray(k) ? ([...data.keys()].find((x) => JSON.stringify(x) === JSON.stringify(k)) ?? k) : k;
+      transaction: (names: string | string[]) => {
+        const [first] = [names].flat();
+        const dataOf = (s: string | undefined) => {
+          const data = stores.get(s ?? '');
+          if (data === undefined) throw new Error(`no store ${s}`);
+          return data;
+        };
+        [names].flat().forEach(dataOf);
         let left = 0;
         let asked = 0;
         const tx = {
@@ -49,18 +51,31 @@ export class FakeIdb {
           oncomplete: null as Handler,
           onerror: null as Handler,
           onabort: null as Handler,
-          objectStore: () => ({
-            get: (k: unknown) => ask(data.get(at(k))),
-            getAllKeys: () => ask([...data.keys()]),
-            put: (v: unknown, k: unknown) => {
-              data.set(at(k), v);
-              return ask(k);
-            },
-            delete: (k: unknown) => {
-              data.delete(at(k));
-              return ask(undefined);
-            },
-          }),
+          objectStore: (s = first) => {
+            const data = dataOf(s);
+            // A key made of several is the same key whichever array holds it.
+            const at = (k: unknown) =>
+              Array.isArray(k)
+                ? ([...data.keys()].find((x) => JSON.stringify(x) === JSON.stringify(k)) ?? k)
+                : k;
+            return {
+              get: (k: unknown) => ask(data.get(at(k))),
+              getAll: () => ask([...data.values()]),
+              getAllKeys: () => ask([...data.keys()]),
+              put: (v: unknown, k: unknown) => {
+                data.set(at(k), v);
+                return ask(k);
+              },
+              delete: (k: unknown) => {
+                data.delete(at(k));
+                return ask(undefined);
+              },
+              clear: () => {
+                data.clear();
+                return ask(undefined);
+              },
+            };
+          },
         };
         const ask = (result: unknown) => {
           left++;

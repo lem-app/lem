@@ -30,7 +30,7 @@ const (
 	// A short session: the browser is not one the person trusts.
 	DefaultShortSessionAbsolute = 12 * time.Hour
 	// Whether a new sign-in is short until the person trusts the browser.
-	DefaultSignInShort = false
+	DefaultSignInShort = true
 	// How long after a step-up the person can say so.
 	TrustWindow     = 10 * time.Minute
 	MinReauthWindow = time.Minute

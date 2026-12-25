@@ -86,10 +86,19 @@ async function answered(
       machineId: h.machineId,
       resourceId: h.resource,
     });
-    return core === myCore ? { handover: h, key: mine.key } : undefined;
+    if (core !== myCore) return undefined;
+    return { handover: h, key: mine.key };
   } catch {
     return undefined;
   }
+}
+
+// What one sign-in let the tab do is not the next one's, who may have been asked for no passkey.
+// from: the key this sign-in had here until now.
+async function letGoOfTheLast(store: TabStore, from: string | undefined): Promise<void> {
+  const held = await store.held();
+  if (held === null || held.handover.delegation === null) return;
+  if (from === undefined || from !== (await store.current())?.jkt) await store.letGo();
 }
 
 export type Landed = { state: 'live'; path: string | null } | { state: 'refused' } | { state: 'no_record' };
@@ -129,14 +138,16 @@ export async function land(
   try {
     return await locked(d.locks, 'exclusive', async (held) => {
       const sig = await sign(rec.key, 'session', d.origin, [await codeHash(code)]);
-      const r = await d.api.session({ code, o: rec.o, jwk: rec.jwk, sig });
+      const run = d.session.run.note();
+      const r = await d.api.session({ code, o: rec.o, jwk: rec.jwk, sig, run });
       if (r.state !== 'live') return { state: 'refused' } as const;
       // Let go at LOCK_HOLD_MS: another window's later exchange may have made its key current
       // since, which this one must not overwrite.
       if (!held()) throw new LockHeldTooLong();
+      if (hold === undefined || hold === 'kept') await letGoOfTheLast(d.store, r.rekeyed_from);
       await d.store.setCurrent(
         { key: rec.key, jkt: rec.jkt, since: d.now },
-        hold === 'kept' ? undefined : hold,
+        hold === 'kept' ? undefined : hold && { ...hold, run: await codeHash(run) },
         name,
       );
       d.session.take(r);
