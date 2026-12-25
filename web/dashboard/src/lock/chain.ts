@@ -53,20 +53,16 @@ export async function newLock(): Promise<{
   };
 }
 
-// This shows that the history is the one lock's with that ID, not that the lock is the owner's. That
-// the browser knows only from a chain it held before, or from its passkey after a touch: join does
-// both in order, for a browser that holds none.
+// This shows that the history is the one lock's with that ID, not that the lock is the owner's.
 export async function openChain(lockId: Uint8Array, h: History): Promise<Chain> {
   const [first, genesis] = [new Uint8Array(h.first), new Uint8Array(h.genesis)];
   const state = await start(lockId, first, genesis);
   return extend({ first, genesis, changes: [], state, heads: [await head(state)] }, h.changes);
 }
 
-// Only for what this browser stored itself, or for a lock it has just made.
 export const loadChain = async (lockId: Uint8Array, h: History): Promise<OwnChain> =>
   (await openChain(lockId, h)) as OwnChain;
 
-// All of the changes, or none. The owner's chain stays the owner's.
 export async function extend<C extends Chain>(c: C, changes: readonly Uint8Array[]): Promise<C> {
   let state = c.state;
   const heads = [...c.heads];
@@ -83,7 +79,6 @@ export interface Edit {
   // For a lock whose passkeys have no names yet.
   namesKeyId?: Uint8Array;
   origins?: Trust['origins'];
-  // Turns Lock off.
   off?: boolean;
   // Ends every pass there is, as an edit that removes a passkey does anyway. The epoch is made here
   // and is nobody's to choose: two browsers that sign out the others from one state must not make the
@@ -91,7 +86,6 @@ export interface Edit {
   signOut?: boolean;
 }
 
-// The Change that makes this edit, to be shown and signed.
 export async function edited(s: State, e: Edit): Promise<Trust> {
   const passkeys = e.passkeys ?? s.passkeys;
   const namesKeyId = s.namesKeyId ?? e.namesKeyId;
@@ -110,8 +104,8 @@ export async function edited(s: State, e: Edit): Promise<Trust> {
   };
 }
 
-// Where theirs stands beside ours. Behind: they lack our changes from their heads.length - 1 on.
-// Fork: two changes were made for one state, and neither side can take the other's.
+// Where theirs stands beside ours. Fork: two changes were made for one state, and neither side can take the
+// other's.
 export function compare(ours: Chain, theirs: Chain): 'same' | 'behind' | 'ahead' | 'fork' {
   if (!same(ours.state.lockId, theirs.state.lockId)) throw new LockError('other-lock');
   const [a, b] = [ours.heads.length, theirs.heads.length];
@@ -122,13 +116,8 @@ export function compare(ours: Chain, theirs: Chain): 'same' | 'behind' | 'ahead'
   return b < a ? 'behind' : 'ahead';
 }
 
-// What became of a Change this browser signed. Until it is taken or lost the chain is without it, and
-// the pass from before stays in use: were the Change lost, a browser that had put it in its chain
-// would stand alone on a branch.
 export interface Settled {
-  // taken: machines have the Change, and the pass signed with it is this browser's now. send: this
-  // machine has not, or stands on a branch of its own; the same signed Change goes to the machines
-  // again, for a new one would be a second branch. lost: another Change was made in its place.
+  // send: the machine lacks it, and is given the same signed Change again, for a new one would be a second branch.
   what: 'taken' | 'send' | 'lost';
   chain: OwnChain;
 }

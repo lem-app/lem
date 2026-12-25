@@ -31,8 +31,8 @@ export const REPLACED: Question = {
   list: 'not needed',
 };
 
-// No machine is under it any more. Accident A1: the known ones are asked too, though docs/protocol/lock.md
-// speaks of the list alone.
+// No machine is under it any more. The known ones are asked too: the list is the control plane's, and can leave
+// one out.
 export const NOWHERE: Question = {
   of: 'known or listed',
   by: 'now',

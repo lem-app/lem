@@ -11,11 +11,9 @@ import { hasAnswered, keepAnswer } from './store';
 import type { Touch } from './touch';
 
 export interface Place {
-  // The person trusts this browser.
   trusted: boolean;
-  // This browser has a pass that is still good.
   open: boolean;
-  // A machine has just said that there is no newer history.
+  // A machine has answered since the page opened, so the passkeys are not from before.
   checked: boolean;
   pending: boolean;
   passkeys: readonly Pick<Passkey, 'syncable'>[];
@@ -45,14 +43,10 @@ export function mayOffer({
   return alone && !answered('second') ? 'second' : null;
 }
 
-// What it goes by of the page.
 export interface Page {
   isOver(): boolean;
-  // The person trusts this browser.
   isTrusted(): boolean;
-  // This browser has a pass that is still good.
   isLive(): boolean;
-  // A machine has answered since the page opened.
   isChecked(): boolean;
   chain(): OwnChain | null;
   pending(): Uint8Array | null;
@@ -61,7 +55,6 @@ export interface Page {
 }
 
 export class Offers {
-  // What opened the lock on this page last.
   private opened: (NonNullable<Place['by']> & { lockId: Uint8Array; makesHere: boolean }) | null = null;
   // The offers that were answered on this page, for a storage that keeps nothing.
   private readonly refused = new Set<string>();
