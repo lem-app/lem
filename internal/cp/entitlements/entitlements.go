@@ -22,6 +22,8 @@ const Free = "free"
 
 const MaxGrantDays = 90
 
+const agentViewDefault = true
+
 // The wire's u53.
 const maxBytes = int64(1) << 53
 
@@ -50,7 +52,7 @@ type Entitlements struct {
 	// Its own pool, so that a shared app cannot spend what the user's own machines need.
 	SharedRelayBytes int64
 
-	// Never a plan's: only an override turns it on, for one account.
+	// Never a plan's: only an override turns it off, for one account.
 	AgentView bool
 }
 
@@ -114,7 +116,7 @@ var Keys = []Key{
 	key("relay", Bytes, "relay to their own machines per UTC month (to cut a user, set relay_shared too)", func(e *Entitlements) *int64 { return &e.RelayBytes }),
 	key("relay_shared", Bytes, "relay for what is shared with them per UTC month",
 		func(e *Entitlements) *int64 { return &e.SharedRelayBytes }),
-	{Name: agentViewKey, Kind: Switch, Doc: "agent view (set per user, never by a plan)",
+	{Name: agentViewKey, Kind: Switch, Doc: "agent view, on unless turned off for the user (never set by a plan)",
 		get: func(e *Entitlements) int64 { return boolInt(e.AgentView) },
 		set: func(e *Entitlements, v int64) { e.AgentView = v == 1 }},
 }
@@ -237,6 +239,8 @@ func FreePlan(relay int64) Entitlements {
 
 		RelayBytes:       relay,
 		SharedRelayBytes: relay,
+
+		AgentView: agentViewDefault,
 	}
 }
 
@@ -262,6 +266,8 @@ func Unconfigured(relay int64) Entitlements {
 
 		RelayBytes:       relay,
 		SharedRelayBytes: relay,
+
+		AgentView: agentViewDefault,
 	}
 }
 
@@ -388,7 +394,8 @@ func (l *Lookup) For(ctx context.Context, userID string) (Entitlements, error) {
 }
 
 // The one answer to whether the agent view is on for an account. Off when it cannot be read: a
-// failed read must neither turn it on nor fail the sign-in or connection that asked.
+// failed read must neither turn it back on where it was turned off nor fail the sign-in or
+// connection that asked.
 func (l *Lookup) AgentView(ctx context.Context, userID string) bool {
 	if l == nil {
 		return false

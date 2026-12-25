@@ -43,24 +43,31 @@ func TestAgentViewPerAccount(t *testing.T) {
 	parallel(t)
 	w := sharingSetup(t, false)
 	bobs := cptest.EnrollMachine(t, w.bob, w.h.NewEngine("192.0.2.11"))
-	if w.meAgentView(w.alice) || w.engineTold(w.m) {
-		t.Fatal("on by default")
+	if !w.meAgentView(w.alice) || !w.engineTold(w.m) {
+		t.Fatal("off by default")
 	}
-	out := w.h.MustAdmin("entitle", w.aliceID, "agent_view=on", "--note", "test")
-	if !strings.Contains(out, "agent_view is on (it was off)") || strings.Contains(out, "nothing in this release enforces") {
+	out := w.h.MustAdmin("entitle", w.aliceID, "agent_view=off", "--note", "test")
+	if !strings.Contains(out, "agent_view is off (it was on)") || strings.Contains(out, "nothing in this release enforces") {
 		t.Fatalf("entitle: %s", out)
 	}
-	if !w.meAgentView(w.alice) || !w.engineTold(w.m) {
-		t.Fatal("not on for the account it was turned on for")
+	if w.meAgentView(w.alice) || w.engineTold(w.m) {
+		t.Fatal("still on for the account it was turned off for")
 	}
-	// Bob, a guest who may type on Alice's terminal, gets nothing of it, nor does his own machine.
-	w.guest(w.bob.Signal(), w.share(trm, "terminal.typist"))
-	if w.meAgentView(w.bob) || w.engineTold(bobs) {
-		t.Fatal("on for another account")
+	if !w.meAgentView(w.bob) || !w.engineTold(bobs) {
+		t.Fatal("off for another account")
 	}
 	w.h.MustAdmin("entitle", w.aliceID, "agent_view=default")
-	if w.meAgentView(w.alice) || w.engineTold(w.m) {
-		t.Fatal("still on after it was turned off")
+	if !w.meAgentView(w.alice) || !w.engineTold(w.m) {
+		t.Fatal("still off after the override was removed")
+	}
+	// Bob, a guest who may type on Alice's terminal, gets nothing of hers where his own is off.
+	w.h.MustAdmin("entitle", w.bobID, "agent_view=off", "--note", "test")
+	w.guest(w.bob.Signal(), w.share(trm, "terminal.typist"))
+	if w.meAgentView(w.bob) || w.engineTold(bobs) {
+		t.Fatal("on for a guest who had it turned off")
+	}
+	if !w.meAgentView(w.alice) {
+		t.Fatal("off for the owner whose guest had it turned off")
 	}
 }
 
@@ -68,7 +75,6 @@ func TestAgentViewPerAccount(t *testing.T) {
 func TestAgentViewNotToldToAnOlderEngine(t *testing.T) {
 	parallel(t)
 	w := sharingSetup(t, false)
-	w.h.MustAdmin("entitle", w.aliceID, "agent_view=on", "--note", "test")
 	w.ctl = w.m.Update().Connect(t, w.h)
 	if w.m.Negotiated != wire.VersionUpdate {
 		t.Fatalf("negotiated %d", w.m.Negotiated)

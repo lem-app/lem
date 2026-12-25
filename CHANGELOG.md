@@ -15,6 +15,12 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 - A machine whose terminals still run an older version of Lem says so on its page, with what a
   restart brings, such as the Agent view. **Restart terminals** closes them and starts the new version.
 
+### Changed
+
+- The Agent view, and with it Sessions and New session, is on for every account. Whoever runs the
+  control plane can turn it off for one with `lem-admin entitle USER agent_view=off --note WHY`, and
+  undo that with `lem-admin entitle USER agent_view=default`.
+
 ## [0.3.0] - 2026-12-25
 
 **Upgrade the control plane first, then the machines.** Until a machine runs Lem Engine 0.3.0, its
