@@ -130,7 +130,7 @@ fixed|networks:\n  ok:\n    ipam:\n      config:\n        - subnet: ${N:?}.0/24\
 EOF
 bn_wired() {
   grep -qF '  scripts/check-networks.sh >>"$LOGS/always.log" 2>&1 &&' scripts/gate.sh &&
-    sed -n '/^  license-headers:$/,/^  [a-z]/p' .github/workflows/gate.yml | grep -xF '        run: ./scripts/check-networks.sh' >/dev/null
+    sed -n '/^  static:$/,/^  [a-z]/p' .github/workflows/gate.yml | grep -xF '        run: ./scripts/check-networks.sh' >/dev/null
 }
 check "check-networks: run by the gate, here and in CI" bn_wired
 rm -rf "$BN" web/tests-runtime

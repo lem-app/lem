@@ -333,9 +333,9 @@ export function decodePass(b: Uint8Array): Pass {
   return p;
 }
 
-function decodeTrust(kind: Kind, b: Uint8Array): Trust {
+export function decodeChange(b: Uint8Array): Trust {
   const r = reader(b);
-  const named = version(r, kind);
+  const named = version(r, 'lem-lock-change');
   const t: Trust = {
     lockId: r.take(32),
     accountId: r.text(),
@@ -346,12 +346,9 @@ function decodeTrust(kind: Kind, b: Uint8Array): Trust {
     ...readSet(r, named),
   };
   r.done();
-  encode(kind, t);
+  encodeChange(t);
   return t;
 }
-
-export const decodeChange = (b: Uint8Array): Trust => decodeTrust('lem-lock-change', b);
-export const decodeTrustState = (b: Uint8Array): Trust => decodeTrust('lem-lock-state', b);
 
 export function decodeFirst(b: Uint8Array): First {
   const r = reader(b);

@@ -9,7 +9,7 @@ import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { RES, activateFrame, hostLog, paneHead, paneItem, resourceFrame } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
-import { SESSION, agent, layoutButton, result, says, showBoth, state, storedPastDraft, terminal, tool, units, user, type Event } from '../lib/agent.ts';
+import { SESSION, agent, agentState, layoutButton, result, says, showBoth, state, storedPastDraft, terminal, tool, units, user, type Event } from '../lib/agent.ts';
 
 test.beforeEach(async () => {
   await agent.on();
@@ -601,7 +601,7 @@ test('the session over, what is shown of it is as it was', async ({ page }) => {
   await review(f).click();
   const was = await shown(f);
   await agent.session(null);
-  await expect(f.locator('.lem-agent-status')).toHaveText('Ended');
+  await expect(agentState(f)).toHaveText('Ended');
   await panel(f).getByRole('separator').press('ArrowLeft');
   await files(f).first().click();
   await files(f).first().click();

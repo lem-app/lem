@@ -151,6 +151,7 @@ beforeEach(() => {
   // The connection and presence listen for visibility; nothing else of the
   // document is used here.
   vi.stubGlobal('document', {
+    cookie: '',
     visibilityState: 'visible',
     title: '',
     addEventListener: () => {},

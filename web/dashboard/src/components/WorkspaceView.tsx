@@ -13,7 +13,8 @@ import { useCreateResource } from '@/components/dialogs/create';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertRow } from '@/components/ui/card';
 import { Reminder } from '@/components/lock/Reminder';
-import { ExitFull, giveTab, type BesideAction } from '@/components/workspace/Panes';
+import { FullBar } from '@/components/workspace/FullBar';
+import { giveTab, type BesideAction } from '@/components/workspace/Panes';
 import { NoWorkspaces } from '@/components/workspace/NoWorkspaces';
 import { useSyncStatus, type Without } from '@/components/workspace/sync-status';
 import { TabSignalKeeper } from '@/components/workspace/TabSignals';
@@ -420,7 +421,15 @@ export function WorkspaceView({
       data-layout={view.layout}
       data-typing={typing && !full ? 'true' : undefined}
     >
-      {full && <ExitFull tab={fullTab} onExit={exit} />}
+      {full && (
+        <FullBar
+          tab={fullTab}
+          onExit={exit}
+          onKeys={() => {
+            if (fullTab.idle === null) giveTab(fullTab, () => workspace.gaveKeys());
+          }}
+        />
+      )}
       <p role="status" className="sr-only">
         {said}
       </p>

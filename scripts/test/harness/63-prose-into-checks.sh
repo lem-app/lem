@@ -11,10 +11,10 @@ pc_tree() { rm -rf "$PC" && mkdir -p "$PC/scripts" "$PC/web" "$PC/.cursor/rules"
 pc_bytes() { head -c "$2" /dev/zero | tr '\0' a >"$PC/$1"; } # FILE BYTES
 pc_docs() { bash "${PC_SCRIPT:-scripts/check-docs.sh}" "$PC" >/tmp/pc.out 2>&1; }
 pc_over() { ! pc_docs && grep -q "^$1:1: $2 bytes of instructions to agents" /tmp/pc.out && grep -q 'turn a rule into a check' /tmp/pc.out; }
-pc_tree; pc_bytes AGENTS.md 3061; printf '@AGENTS.md\n' >"$PC/CLAUDE.md"
+pc_tree; pc_bytes AGENTS.md 3096; printf '@AGENTS.md\n' >"$PC/CLAUDE.md"
 check "check-docs passes: instructions to agents at their limit" pc_docs
-pc_bytes AGENTS.md 3062
-check "check-docs refuses: a byte over it, and says what to do" pc_over AGENTS.md 3073
+pc_bytes AGENTS.md 3097
+check "check-docs refuses: a byte over it, and says what to do" pc_over AGENTS.md 3108
 sed 's/^AGENT_BYTES=.*/AGENT_BYTES=9999/' scripts/check-docs.sh >/tmp/pc-docs.sh
 check "check-docs passes: the same tree without the limit" eval 'PC_SCRIPT=/tmp/pc-docs.sh pc_docs'
 pc_tree; pc_bytes AGENTS.md 2000; pc_bytes web/CLAUDE.md 2000
@@ -114,7 +114,7 @@ check "gate --dry-run, no list given: what the checkout changes, untracked inclu
 check "gate --quick: the same" test "$(pc_own --quick)" = "$PC_SAYS internal/cp/auth/"$'\303\251'".go, install.sh"
 rm /tmp/pc-bin/git
 check "gate --dry-run: none for layout, copy and documents" \
-  test -z "$(pc_gate "" web/dashboard/src/components/AccountMenu.tsx web/dashboard/src/api/wired.ts README.md)"
+  test -z "$(pc_gate "" web/dashboard/src/components/AccountMenu.tsx web/dashboard/src/lib/format.ts README.md)"
 
 # ---- lib/build.sh: room on the disk before a build ----
 mkdir -p /tmp/pc-bin
