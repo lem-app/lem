@@ -7,7 +7,7 @@
 
 import type { Page, Route } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, HOST_API, RES, type Res, U1, U2, accountMenu, activityDialog, fullScreen, go, open, screenshotPage, signIn, tab, workspace, paneMenu, splitPane } from '../lib/rt.ts';
+import { D, HOST_API, RES, type Res, U1, U2, accountMenu, activityDialog, drawn, fullScreen, go, open, screenshotPage, signIn, tab, workspace, paneMenu, splitPane } from '../lib/rt.ts';
 import { shareForm } from '../lib/sharing.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 
@@ -32,19 +32,14 @@ async function shot(page: Page, name: string, { full = true, sizes = ['desktop',
 }
 const dialogShot = (page: Page, name: string) => shot(page, name, { full: false });
 
-/** Full screen fixes the window's size: each size is entered, taken and left. */
 async function fullScreenShot(page: Page, name: string, enter: () => Promise<void>, then?: () => Promise<void>): Promise<void> {
-  for (const size of ['desktop', 'phone'] as Size[]) {
-    await page.setViewportSize(VIEWPORTS[size]);
-    await enter();
-    if (then !== undefined) await then();
-    await page.waitForTimeout(400);
-    await page.screenshot({ path: `${OUT}/${name}-${size}.png` });
-    if (then !== undefined) await page.keyboard.press('Escape');
-    await page.getByTestId('exit-full').click();
-    await expect(page.getByTestId('exit-full')).toHaveCount(0);
-  }
-  await page.setViewportSize(VIEWPORTS.desktop);
+  await enter();
+  if (then !== undefined) await then();
+  await drawn(page);
+  await page.screenshot({ path: `${OUT}/${name}-desktop.png` });
+  if (then !== undefined) await page.keyboard.press('Escape');
+  await page.getByTestId('exit-full').click();
+  await expect(page.getByTestId('exit-full')).toHaveCount(0);
 }
 
 const json = (route: Route, status: number, body: unknown) =>

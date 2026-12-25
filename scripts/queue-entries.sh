@@ -7,9 +7,11 @@
 # pull_request Gate run was created after the pull request's last change of
 # base. A pull request retargeted after its run passed carries a green gate
 # for the merge into another branch: its pull request-only checks (the
-# burn-in of new specs) never ran against this one, and the queue's tier
-# does not run them. Refused, as are no such run and GitHub unreadable after
-# three tries of a call (scripts/lib/gh-retry.sh).
+# suites its paths ask for) never ran against this one, and the queue does not
+# run them. And that run holds, green, every job scripts/ci-paths.sh asks for
+# this entry's own change: one planned by an older table, or for fewer paths,
+# has not shown what the change needs. Refused, as are no such run and GitHub
+# unreadable after three tries of a call (scripts/lib/gh-retry.sh).
 #
 #   GH_TOKEN=... REPO=<owner/name> BASE_REF=refs/heads/<branch> scripts/queue-entries.sh
 #
@@ -53,4 +55,11 @@ for c in $entries; do
     no "pull request $n's base changed at $changed, after its Gate run $id ($created) began: that run tested another base. Push, or close and reopen the pull request, for a run on $branch, then queue it again."
   fi
   echo "queue-entries: pull request $n: Gate run $id ($created) is newer than its last change of base ($changed)"
+  jobs="$("$(dirname "$0")/ci-paths.sh" --jobs "$p1" "$c")" || no "the jobs pull request $n needs could not be told"
+  [ -n "$jobs" ] || continue
+  green="$(gh_retry gh api --paginate "repos/$REPO/actions/runs/$id/jobs?filter=latest&per_page=100" \
+    --jq '.jobs[] | select(.conclusion == "success") | .name')" || no "the jobs of Gate run $id could not be read"
+  lacks="$(grep -vxF -f <(printf '%s\n' "$green") <<<"$jobs" || true)"
+  [ -z "$lacks" ] || no "pull request $n's Gate run $id left out what its change needs (scripts/ci-table.txt): $(paste -sd';' - <<<"$lacks"). Close and reopen the pull request for a run that has them, then queue it again."
+  echo "queue-entries: pull request $n: Gate run $id holds the $(grep -c . <<<"$jobs") jobs its change needs"
 done

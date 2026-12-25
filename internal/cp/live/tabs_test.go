@@ -95,6 +95,7 @@ type open struct {
 	host, code string
 	o          []byte
 	key        *tabKey
+	run        string
 }
 
 func (o *open) origin() string { return "https://" + o.host }
@@ -124,7 +125,7 @@ func mintBody(userID, machineID, resource, shareID, copyMode string, o []byte, j
 
 func tryMint(t *testing.T, b *cptest.Browser, userID, machineID, resource, shareID, copyMode string) (*cptest.Response, *open) {
 	t.Helper()
-	op := &open{o: token.Random(32), key: newTabKey(t)}
+	op := &open{o: token.Random(32), key: newTabKey(t), run: token.RandomID16()}
 	r := b.Do(http.MethodPost, "/v1/tabs", mintBody(userID, machineID, resource, shareID, copyMode, op.o, op.key.jkt))
 	if r.Status == http.StatusCreated {
 		u, err := url.Parse(cptest.Body[wire.TabCreateResponse](t, r, "tab.create.response").URL)
@@ -156,6 +157,18 @@ type tabClient struct {
 	token string
 	from  string // the key its open says it was re-keyed from
 	ip    string
+	// The shell keeps it in a cookie without an end.
+	run string
+}
+
+// What the tab's origin stores stays, its key included. The next load of the shell notes a run of its own.
+func (c *tabClient) browserCloses() { c.token, c.run = "", token.RandomID16() }
+
+func (c *tabClient) withRun(body map[string]string) map[string]string {
+	if c.run != "" {
+		body["run"] = c.run
+	}
+	return body
 }
 
 func (c *tabClient) origin() string { return "https://" + c.host }
@@ -195,13 +208,17 @@ func (c *tabClient) nonce() string {
 func exchangeBody(t *testing.T, op *open, key *tabKey, origin string) map[string]any {
 	raw, _ := protocol.DecodeBase64URL(op.code)
 	ch := sha256.Sum256(raw)
-	return map[string]any{"code": op.code, "o": protocol.EncodeBase64URL(op.o), "jwk": key.jwk,
+	body := map[string]any{"code": op.code, "o": protocol.EncodeBase64URL(op.o), "jwk": key.jwk,
 		"sig": key.sign(t, signed("session", origin, protocol.EncodeBase64URL(ch[:])))}
+	if op.run != "" {
+		body["run"] = op.run
+	}
+	return body
 }
 
 func land(t *testing.T, h *cptest.Harness, op *open) *tabClient {
 	t.Helper()
-	c := &tabClient{t: t, h: h, host: op.host, key: op.key, ip: "198.51.100.7"}
+	c := &tabClient{t: t, h: h, host: op.host, key: op.key, ip: "198.51.100.7", run: op.run}
 	r := c.do(http.MethodPost, "/__lem/tab/session", exchangeBody(t, op, op.key, op.origin()), nil)
 	if r.Status != http.StatusOK {
 		t.Fatalf("exchange: %d %s", r.Status, r.Body)
@@ -217,8 +234,8 @@ func land(t *testing.T, h *cptest.Harness, op *open) *tabClient {
 func (c *tabClient) tokenReq() *cptest.Response {
 	c.t.Helper()
 	n := c.nonce()
-	return c.do(http.MethodPost, "/__lem/tab/token", map[string]string{"nonce": n, "jkt": c.key.jkt,
-		"sig": c.key.sign(c.t, signed("token", c.origin(), n))}, nil)
+	return c.do(http.MethodPost, "/__lem/tab/token", c.withRun(map[string]string{"nonce": n, "jkt": c.key.jkt,
+		"sig": c.key.sign(c.t, signed("token", c.origin(), n))}), nil)
 }
 
 func (c *tabClient) state() string {
@@ -238,15 +255,16 @@ func (c *tabClient) connectReq(transport string) *cptest.Response {
 	c.t.Helper()
 	n := c.nonce()
 	fp := protocol.EncodeBase64URL(token.Random(32))
-	return c.do(http.MethodPost, "/__lem/tab/connections", map[string]string{"fp_b": fp, "transport": transport,
-		"nonce": n, "jkt": c.key.jkt, "sig": c.key.sign(c.t, signed("connect", c.origin(), n, fp, transport))}, nil)
+	return c.do(http.MethodPost, "/__lem/tab/connections", c.withRun(map[string]string{"fp_b": fp, "transport": transport,
+		"nonce": n, "jkt": c.key.jkt, "sig": c.key.sign(c.t, signed("connect", c.origin(), n, fp, transport))}), nil)
 }
 
 func (c *tabClient) socket() *cptest.Socket {
 	c.t.Helper()
 	s := c.dialSocket(nil)
 	ch := cptest.Expect[wire.TabChallenge](c.t, s, wait)
-	s.Send(&wire.TabAuth{Envelope: cptest.Env(), JKT: c.key.jkt, Sig: c.key.sign(c.t, signed("socket", c.origin(), ch.Nonce))})
+	s.Send(&wire.TabAuth{Envelope: cptest.Env(), JKT: c.key.jkt, Sig: c.key.sign(c.t, signed("socket", c.origin(), ch.Nonce)),
+		Run: c.run})
 	return s
 }
 

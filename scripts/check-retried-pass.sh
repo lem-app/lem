@@ -30,9 +30,7 @@ allowed() { # path
       printf '%s\n' '      LEM_RETRIED_PASS: ${LEM_RETRIED_PASS:-}' ;;
     web/tests-runtime/tests/lib/retry-reporter.ts | e2e/tests/lib/retry-reporter.ts)
       printf '%s\n' "const REPORT_ONLY = process.env.LEM_RETRIED_PASS === 'report';" ;;
-    .github/workflows/gate.yml)
-      printf '%s\n' '          LEM_RETRIED_PASS: ${{ needs.plan.outputs.retried_pass }}' ;;
-    .github/workflows/e2e.yml | .github/workflows/runtime-e2e.yml | .github/workflows/go.yml | .github/workflows/bundle.yml | .github/workflows/installer.yml)
+    .github/workflows/gate.yml | .github/workflows/e2e.yml | .github/workflows/runtime-e2e.yml | .github/workflows/go.yml | .github/workflows/bundle.yml | .github/workflows/installer.yml)
       printf '%s\n' '          LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}' ;;
     .github/workflows/flake-watch.yml)
       printf '%s\n' '          LEM_RETRIED_PASS: report' ;;
@@ -86,8 +84,8 @@ OTHER_RUNS="$(cat <<'LINES'
 scripts/burn-in.sh:scripts/runtime-e2e.sh --repeat-each="$repeat" --retries=0 --fully-parallel "${specs[@]}"; then
 scripts/e2e-teardown-test.sh:bash scripts/e2e.sh >"$OUT/$sig.log" 2>&1 &
 scripts/e2e.sh:LEM_CORES_RUN="$LEM_RUN" bash "$REPO_ROOT/scripts/e2e.sh" "$@" >"$OUT/$name.log" 2>&1 &
-scripts/gate.sh:{ [ "$RACE" != cp ] || LEM_GO_TEST_RACE=cp scripts/go-test.sh; }
-scripts/gate.sh:E2E_IMAGES_FILE="$LOGS/e2e.images" E2E_LANES="$lanes" E2E_OUT="$LOGS/e2e-cp-out" scripts/e2e.sh ;;
+scripts/gate.sh:for r in $RACE; do LEM_GO_TEST_RACE="$r" scripts/go-test.sh || return; done
+scripts/gate.sh:E2E_IMAGES_FILE="$LOGS/e2e.images" E2E_LANES="$GATE_E2E_LANES" E2E_OUT="$LOGS/e2e-cp-out" scripts/e2e.sh ;;
 scripts/vt-fuzz.sh:snapshot) exec scripts/go-test.sh -run '^$' -fuzz '^FuzzSnapshot$' -fuzztime "${2:-10m}" -timeout 0 "$PKG" ;;
 scripts/vt-fuzz.sh:xterm) exec scripts/go-test.sh -run '^TestCutsOfRandomOutput$' -v -timeout 0 "$PKG" -splitfuzz "${2:-20000}" ;;
 LINES

@@ -93,13 +93,12 @@ export const view = (f: Frame) => f.locator('.lem-agent');
 export const units = (f: Frame) => f.locator('.lem-agent-scroll > .lem-agent-list > .lem-agent-units > .lem-agent-unit:not(.lem-agent-end)');
 /** What the agent does now, at the foot of the conversation. */
 export const live = (f: Frame) => f.locator('.lem-agent-live');
-// The dashboard shows the state and the layouts in the pane's own bar, and the frame leaves its bar
-// out; in a tab of its own the frame has the only one.
-const inPane = (f: Frame) => new URL(f.page().url()).origin === D;
-export const agentBar = (f: Frame): Locator =>
-  inPane(f) ? paneHead(f.page(), RES.termA).getByRole('group', { name: 'View' }) : f.locator('.lem-agent-bar');
-export const layoutButton = (f: Frame, name: 'Agent' | 'Terminal') =>
-  (inPane(f) ? agentBar(f) : f.locator('.lem-agent-switch')).getByRole('button', { name, exact: true });
+// The bar over the frame has the state and the control for the views: the pane's, or the own tab's.
+const bar = (f: Frame): Locator =>
+  new URL(f.page().url()).origin === D ? paneHead(f.page(), RES.termA) : f.page().getByTestId('tab-bar');
+export const agentBar = (f: Frame): Locator => bar(f).getByRole('group', { name: 'View' });
+export const agentState = (f: Frame): Locator => bar(f).getByTestId('agent-state');
+export const layoutButton = (f: Frame, name: 'Agent' | 'Terminal') => agentBar(f).getByRole('button', { name, exact: true });
 
 /** Before the page opens: from scroll() to let(), a frame of its own does not come, and it is not told
  *  that it was scrolled. A browser tells it a frame late, and events may come in between. */
@@ -147,7 +146,6 @@ export const storedPastDraft = (f: Frame, seen: string) =>
 
 /** Both views: in a pane its menu offers them. */
 export async function showBoth(f: Frame): Promise<void> {
-  if (!inPane(f)) return f.locator('.lem-agent-switch').getByRole('button', { name: 'Both', exact: true }).click();
   await paneItem(f.page(), RES.termA, 'Show both');
   await menusSettled(f.page());
 }

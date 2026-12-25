@@ -20,6 +20,7 @@ import type {
 import type { ConnectionApi } from '@/runtime/connection';
 import type { TabApiLike } from './api';
 import { sign, type Purpose } from './keys';
+import { BrowserRun } from './run';
 import type { CurrentKey, TabStore } from './store';
 
 export const EXCHANGE_LOCK = 'lem-tab-exchange';
@@ -82,6 +83,7 @@ const unauthenticated = (): ProblemError =>
   new ProblemError({ type: 'about:blank', title: 'Signed out', status: 401, code: 'unauthenticated' });
 
 export class TabSession {
+  readonly run = new BrowserRun();
   private token: { value: string; until: number } | null = null;
   private refreshing: Promise<Outcome> | null = null;
   private over: End | null = null;
@@ -161,7 +163,7 @@ export class TabSession {
         r = await this.signed(
           'token',
           (n) => [n],
-          (nonce, jkt, sig) => this.d.api.token({ nonce, jkt, sig }),
+          (nonce, jkt, sig) => this.d.api.token(this.run.with({ nonce, jkt, sig })),
         );
       } catch (e) {
         if (e instanceof SessionOver) return this.end(e.end);
@@ -224,14 +226,16 @@ export class TabSession {
         (n) =>
           replaces === undefined ? [n, req.fp_b, req.transport] : [n, req.fp_b, req.transport, replaces],
         (nonce, jkt, sig) =>
-          this.d.api.connect({
-            fp_b: req.fp_b,
-            transport: req.transport,
-            ...(replaces === undefined ? {} : { replaces }),
-            nonce,
-            jkt,
-            sig,
-          }),
+          this.d.api.connect(
+            this.run.with({
+              fp_b: req.fp_b,
+              transport: req.transport,
+              ...(replaces === undefined ? {} : { replaces }),
+              nonce,
+              jkt,
+              sig,
+            }),
+          ),
       );
       return r.value;
     } catch (e) {
@@ -244,18 +248,17 @@ export class TabSession {
       await this.signed(
         'revoke',
         (n) => [n, shareId],
-        (nonce, jkt, sig) => this.d.api.revoke(shareId, { nonce, jkt, sig }),
+        (nonce, jkt, sig) => this.d.api.revoke(shareId, this.run.with({ nonce, jkt, sig })),
       );
     } catch (e) {
       await this.refused(e);
     }
   }
 
-  socketAuth(nonce: string): Promise<{ jkt: string; sig: string }> {
-    return this.withCurrent(async (cur) => ({
-      jkt: cur.jkt,
-      sig: await sign(cur.key, 'socket', this.d.origin, [nonce]),
-    }));
+  socketAuth(nonce: string): Promise<{ jkt: string; sig: string; run?: string }> {
+    return this.withCurrent(async (cur) =>
+      this.run.with({ jkt: cur.jkt, sig: await sign(cur.key, 'socket', this.d.origin, [nonce]) }),
+    );
   }
 
   connectionApi(machineId: string): ConnectionApi {

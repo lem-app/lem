@@ -81,8 +81,8 @@ wiring_ok() { # the workflows directory
   for f in gate $RP_SUITES; do
     f="$d/$f.yml"
     # One step a job that runs a suite decides, from the event and the ref,
-    # with the script (e2e.yml: its lanes and its full-size tests).
-    case "${f##*/}" in e2e.yml | installer.yml) k=2 ;; go.yml) k=5 ;; *) k=1 ;; esac
+    # with the script.
+    case "${f##*/}" in installer.yml) k=2 ;; go.yml) k=5 ;; *) k=1 ;; esac
     [ "$(grep -c 'run: scripts/retried-pass\.sh' "$f")" = "$k" ] && [ "$(grep -cx '        id: retried' "$f")" = "$k" ] || { echo "$f: not $k steps running retried-pass.sh" >&2; return 1; }
     for ((n = 1; n <= k; n++)); do
       awk -v k="$n" '/^        id: retried$/ {i++; p = (i == k)} p {print} p && /^        run: / {exit}' "$f" >"$RQ/step"
@@ -90,16 +90,17 @@ wiring_ok() { # the workflows directory
         grep -qxF '        run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"' "$RQ/step" || { echo "$f: the step does not run the script on the event and ref" >&2; return 1; }
       [ "$(grep -cE '^          [A-Z_]+: ' "$RQ/step")" = "$([ "${f##*/}" = gate.yml ] && echo 2 || echo 3)" ] || { echo "$f: the step has other variables" >&2; return 1; }
     done
-    # Every value of the switch is the step's output (gate.yml: the plan's).
-    n="$(grep -c 'LEM_RETRIED_PASS: ' "$f")"
-    [ "$n" -gt 0 ] || { echo "$f: the switch never reaches a suite" >&2; return 1; }
+    # Every value of the switch is the step's output.
     if [ "${f##*/}" = gate.yml ]; then
-      [ "$(grep -cxF '          LEM_RETRIED_PASS: ${{ needs.plan.outputs.retried_pass }}' "$f")" = "$n" ] || { echo "$f: the switch set from elsewhere than the plan" >&2; return 1; }
+      # Its one job that tests anything decides for itself.
+      [ "$(grep 'LEM_RETRIED_PASS: ' "$f")" = '          LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}' ] || { echo "$f: the switch set other than once, from its step" >&2; return 1; }
       [ "$(grep -cE '^ +retried_pass: ' "$f")" = 6 ] &&
         grep -qxF '      retried_pass: ${{ steps.retried.outputs.retried_pass }}' "$f" &&
-        [ "$(grep -cxF '      retried_pass: ${{ needs.plan.outputs.retried_pass }}' "$f")" = 5 ] || { echo "$f: retried_pass not the plan's, or not passed to each suite that retries" >&2; return 1; }
+        [ "$(grep -cxF '      retried_pass: ${{ needs.static.outputs.retried_pass }}' "$f")" = 5 ] || { echo "$f: retried_pass not the plan's, or not passed to each suite that retries" >&2; return 1; }
       ! grep -q '^          GIVEN:' "$RQ/step" || { echo "$f: the plan takes a word from elsewhere" >&2; return 1; }
     else
+      n="$(grep -c 'LEM_RETRIED_PASS: ' "$f")"
+      [ "$n" -gt 0 ] || { echo "$f: the switch never reaches a suite" >&2; return 1; }
       [ "$(grep -cxF '          LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}' "$f")" = "$n" ] || { echo "$f: the switch set from elsewhere than its step" >&2; return 1; }
       grep -qxF '          GIVEN: ${{ inputs.retried_pass }}' "$RQ/step" || { echo "$f: the step does not take the gate's word" >&2; return 1; }
       # The input: under workflow_call alone, strict unless given.
@@ -121,15 +122,14 @@ wplant() { # name, file, sed
 check "wiring guard: the gate's plan on for every event fails" wplant gate_always gate.yml "s/^          EVENT: \${{ github.event_name }}\$/          EVENT: merge_group/"
 check "wiring guard: the gate's plan on for pull_request fails" wplant gate_pr gate.yml "s/^          EVENT: \${{ github.event_name }}\$/          EVENT: \${{ github.event_name == 'pull_request' \&\& 'merge_group' || github.event_name }}/"
 check "wiring guard: the gate's plan on for a push fails" wplant gate_push gate.yml "s/^          REF: \${{ github.ref }}\$/          REF: refs\/heads\/main/"
-check "wiring guard: a gate job's switch set to report fails" wplant gate_job gate.yml "0,/^          LEM_RETRIED_PASS: .*/s//          LEM_RETRIED_PASS: report/"
-check "wiring guard: report passed to a suite by the gate fails" wplant gate_with gate.yml "0,/^      retried_pass: \${{ needs.plan.outputs.retried_pass }}\$/s//      retried_pass: report/"
+check "wiring guard: a gate job's switch set to report fails" wplant gate_job gate.yml "s/^          NEEDS: .*/&\n          LEM_RETRIED_PASS: report/"
+check "wiring guard: report passed to a suite by the gate fails" wplant gate_with gate.yml "0,/^      retried_pass: \${{ needs.static.outputs.retried_pass }}\$/s//      retried_pass: report/"
 check "wiring guard: the plan's output not the step's fails" wplant gate_out gate.yml "s/^      retried_pass: \${{ steps.retried.outputs.retried_pass }}\$/      retried_pass: report/"
 check "wiring guard: a suite's input defaulting to report fails" wplant default e2e.yml '/^      retried_pass:$/,/default:/s/default: strict/default: report/'
 check "wiring guard: a suite's step ignoring the gate's word fails" wplant given runtime-e2e.yml '/^          GIVEN: /d'
 check "wiring guard: a suite's switch set unconditionally fails" wplant suite_job runtime-e2e.yml "0,/^          LEM_RETRIED_PASS: .*/s//          LEM_RETRIED_PASS: report/"
 check "wiring guard: a suite's step on for a push to any branch fails" wplant suite_ref e2e.yml "s/^          REF: \${{ github.ref }}\$/          REF: refs\/heads\/main/"
-check "wiring guard: e2e.yml's full-size step on for a push to any branch fails" wplant suite_ref2 e2e.yml "/^  e2e-full:\$/,/^  verdict:\$/s/^          REF: \${{ github.ref }}\$/          REF: refs\/heads\/main/"
-check "wiring guard: a third step running retried-pass.sh in e2e.yml fails" wplant third e2e.yml "/^  verdict:\$/,/^    steps:\$/s/^    steps:\$/&\n      - id: retried\n        run: scripts\/retried-pass.sh | tee -a \"\$GITHUB_OUTPUT\"/"
+check "wiring guard: a second step running retried-pass.sh in e2e.yml fails" wplant second e2e.yml "/^  verdict:\$/,/^    steps:\$/s/^    steps:\$/&\n      - id: retried\n        run: scripts\/retried-pass.sh | tee -a \"\$GITHUB_OUTPUT\"/"
 check "wiring guard: the switch on in the burn-in fails" wplant burn burn-in.yml 's/^          ENGINE: \(.*\)$/          ENGINE: \1\n          LEM_RETRIED_PASS: report/'
 check "wiring guard: flake-watch's runs strict again (a retried pass a red run, not a listed one) fails" wplant watch flake-watch.yml '/^          LEM_RETRIED_PASS: report$/d'
 check "wiring guard: flake-watch's switch set twice fails" wplant watch2 flake-watch.yml 's/^          RT_ALL_ENGINES: "1"$/&\n          LEM_RETRIED_PASS: report/'
@@ -137,7 +137,7 @@ check "wiring guard: a Go job's switch set to report fails" wplant go_job go.yml
 check "wiring guard: a Go job that ignores the event fails" wplant go_event go.yml "0,/^          EVENT: .*/s//          EVENT: merge_group/"
 check "wiring guard: the installer not told by the gate fails" wplant installer_with gate.yml '/^    uses: .*installer.yml$/{n;N;d}'
 check "wiring guard: a dispatch input that carries the word fails" wplant dispatch runtime-e2e.yml 's/^  workflow_dispatch:$/&\n    inputs:\n      retried_pass:\n        type: string/'
-check "wiring guard: a job reporting on a word other than exactly report fails" wplant ne gate.yml "s/always() \&\& needs.plan.outputs.retried_pass == 'report'/always() \&\& needs.plan.outputs.retried_pass != 'strict'/"
+check "wiring guard: a job reporting on a word other than exactly report fails" wplant ne e2e.yml "s/always() \&\& steps.retried.outputs.retried_pass == 'report'/always() \&\& steps.retried.outputs.retried_pass != 'strict'/"
 
 # The reporter: both copies the same file, reading the switch exactly.
 CA=/work/carriers
@@ -241,23 +241,18 @@ printf '%s\n' '# LEM_RETRIED_PASS=report: a comment' 'echo "$LEM_RETRIED_PASS ${
 check "check-retried-pass: prose, comments and a shell's plain reads pass" bash scripts/check-retried-pass.sh "$CT"
 rm -rf "$CT"
 
-# scripts/ci-paths.sh: a change to what carries the switch plans both browser
-# suites' full tier in the queue, and the harness tests.
-sw_plan() { # tier, path: the true keys
-  printf '%s\n' "$2" >"$RQ/files"
-  CI_TIER="$1" bash scripts/ci-paths.sh --files "$RQ/files" | sed -n 's/=true$//p' | sort | paste -sd' '
+# scripts/ci-table.txt: a change to what carries the switch runs the browser
+# suite it carries it to, and the harness tests.
+sw_runs() { # suite, path
+  local p
+  echo "$2" >"$RQ/files"
+  p=" $(bash scripts/ci-paths.sh --files "$RQ/files" | sed -n 's/^suites=//p') "
+  [[ "$p" == *" $1 "* && "$p" == *" harness "* ]]
 }
-sw_full() { local p; p=" $(sw_plan queue "$1") "; [[ "$p" == *" runtime_full "* && "$p" == *" e2e_full "* && "$p" == *" harness "* ]]; }
-sw_fast() { local p; p=" $(sw_plan fast "$1") "; [[ "$p" == *" runtime "* && ( "$p" == *" e2e "* || "$p" == *" e2e_cp "* ) && "$p" == *" harness "* ]]; }
-for f in web/tests-runtime/compose.yaml e2e/compose.yaml web/tests-runtime/tests/lib/retry-reporter.ts e2e/tests/lib/retry-reporter.ts \
-  web/tests-runtime/tests/playwright.config.ts e2e/tests/playwright.config.ts web/tests-runtime/tests/meta/run.sh; do
-  check "ci-paths queue: $f plans both browser suites' full tier and the harness tests" sw_full "$f"
-  check "ci-paths fast: $f plans both browser suites and the harness tests" sw_fast "$f"
+for f in compose.yaml tests/lib/retry-reporter.ts tests/playwright.config.ts; do
+  check "ci-table: web/tests-runtime/$f runs its browser suite and the harness tests" sw_runs page "web/tests-runtime/$f"
+  check "ci-table: e2e/$f runs its browser suite and the harness tests" sw_runs e2e "e2e/$f"
 done
-check "ci-paths: a spec alone is not a carrier (no e2e full tier)" bash -c '[[ " $1 " != *" e2e_full "* ]]' _ "$(sw_plan queue web/tests-runtime/tests/specs/x.spec.ts)"
-sed 's/^RETRY_SWITCH=.*/RETRY_SWITCH='"'"'^$'"'"'/' scripts/ci-paths.sh >"$RQ/ci-paths.sh"
-check "ci-paths guard: without the carriers' class, the runtime compose file plans no e2e full tier" \
-  bash -c '[[ " $(printf "web/tests-runtime/compose.yaml\n" >"$1/files"; CI_TIER=queue bash "$1/ci-paths.sh" --files "$1/files" | sed -n "s/=true\$//p" | paste -sd" ") " != *" e2e_full "* ]]' _ "$RQ"
 
 # lem_retried_record_ok (scripts/lib/build.sh): with the switch on, a lane
 # whose record is lost fails; strict, nothing changes.
@@ -337,9 +332,9 @@ run_json() { # event, then "id attempt status" triples
   printf ']}\n'
 }
 # The queue: run 11 completed (attempt 2: a re-run), 12 still going; main:
-# runtime run 21 completed, and run 11 again in another listing.
+# full run 21 completed, and run 11 again in another listing.
 run_json merge_group 11 2 completed 12 1 in_progress >"$GF/runs-gate-merge_group.json"
-run_json push 21 1 completed 11 1 completed >"$GF/runs-runtime-e2e-push.json"
+run_json push 21 1 completed 11 1 completed >"$GF/runs-full-push.json"
 printf '{"artifacts":[{"name":"retried-tests-runtime-webkit-1-1","expired":false},{"name":"retried-tests-runtime-webkit-1-2","expired":false},{"name":"gate-tested-tree-x","expired":false},{"name":"retried-tests-old-1","expired":true}]}\n' >"$GF/artifacts-11.json"
 printf '{"artifacts":[{"name":"retried-tests-runtime-chromium-1-1","expired":false}]}\n' >"$GF/artifacts-21.json"
 printf '{"artifacts":[{"name":"retried-tests-e2e-smoke-1","expired":false}]}\n' >"$GF/artifacts-12.json"
@@ -355,16 +350,17 @@ check "retried-collect: the fixtures collect" collect ''
 check "retried-collect: completed runs only, each once by id, its newest attempt" test "$(paste -sd, "$GB/out/runs.txt")" = "11 2,21 1"
 check "retried-collect: the window is the last 48 hours, completed runs, from the queue and main's pushes" \
   bash -c 'grep -qF "repos/lem-app/lem/actions/workflows/gate.yml/runs?event=merge_group&status=completed&created=%3E%3D2026-12-11T04:07:00Z&per_page=100" "$1" &&
-    grep -qF "workflows/runtime-e2e.yml/runs?event=push&status=completed&created=%3E%3D2026-12-11T04:07:00Z&per_page=100&branch=main" "$1" &&
-    grep -qF "workflows/e2e.yml/runs?event=push&status=completed&created=%3E%3D2026-12-11T04:07:00Z&per_page=100&branch=main" "$1"' _ "$GF/calls"
+    grep -qF "workflows/full.yml/runs?event=push&status=completed&created=%3E%3D2026-12-11T04:07:00Z&per_page=100&branch=main" "$1" &&
+ "$GF/calls"
+    grep -qF "workflows/full.yml/runs?event=schedule&status=completed&created=%3E%3D2026-12-11T04:07:00Z&per_page=100&branch=main" "$1"' _ "$GF/calls"
 check "retried-collect: every attempt's record of a run, nothing expired or of another kind" \
   test "$(cd "$GB/out/runs" && find . -name retried.json | sort | paste -sd' ')" = "./11/retried-tests-runtime-webkit-1-1/playwright/retried.json ./11/retried-tests-runtime-webkit-1-2/playwright/retried.json ./21/retried-tests-runtime-chromium-1-1/playwright/retried.json"
 check "retried-collect: a run still going is left for the next night's overlapping window" not grep -q 'runs/12/artifacts' "$GF/calls"
 check "retried-collect: ... and the list from what was collected names the tests" \
   bash -c 'bash scripts/retried-report.sh "$1/out/runs" | grep -qxF "| a.spec.ts › a | webkit | 2 | 11 |"' _ "$GB"
-check "retried-collect: ... of every suite that retries" \
-  bash -c 'for w in gate runtime-e2e e2e go bundle installer; do grep -qF "workflows/$w.yml/runs?event=" "$1" || exit 1; done' _ "$GF/calls"
-check "retried-collect: a failed run listing fails it (fail closed)" not collect runs-e2e-push
+check "retried-collect: ... of the queue and of main's full run, which hold every suite that retries" \
+  bash -c 'for w in gate full; do grep -qF "workflows/$w.yml/runs?event=" "$1" || exit 1; done' _ "$GF/calls"
+check "retried-collect: a failed run listing fails it (fail closed)" not collect runs-full-push
 check "retried-collect: a failed queue listing fails it" not collect runs-gate-merge_group
 check "retried-collect: a failed artifact listing fails it, not skips the run" not collect artifacts-21
 check "retried-collect: a failed download fails it" not collect download-retried-tests-runtime-webkit-1-2

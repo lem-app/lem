@@ -449,14 +449,14 @@ describe('a Change that may be lost', () => {
     const shown = (changes: Uint8Array[]) => openChain(lock.lockId, { ...history, changes });
 
     const lost = await settle(chain, pending, await shown([]));
-    expect(lost).toEqual({ what: 'send', chain, pending });
+    expect(lost).toEqual({ what: 'send', chain });
     expect(await refusal(() => verifyPass(lost.chain.state, pass, now))).toBe('');
 
     // Taken, and followed by another browser's.
     const one = await extend(chain, [pending]);
     const more = await newChange(one, { origins: [origin, `${origin}:8443`] }, who, month(now), laptop.touch);
     const done = await settle(chain, pending, await shown([pending, more]));
-    expect([done.what, done.pending, done.chain.changes]).toEqual(['taken', null, [pending, more]]);
+    expect([done.what, done.chain.changes]).toEqual(['taken', [pending, more]]);
     expect(await refusal(() => verifyPass(done.chain.state, pending, now))).toBe('');
     // A machine that was off is behind a chain that has it.
     const next = await newChange(done.chain, {}, who, month(now), phone.touch);
@@ -469,11 +469,11 @@ describe('a Change that may be lost', () => {
     const other = await newChange(chain, { signOut: true }, who, month(now), phone.touch);
     const theirs = await openChain(lock.lockId, { ...history, changes: [other] });
     const gone = await settle(chain, pending, theirs);
-    expect(gone).toEqual({ what: 'lost', chain: theirs, pending: null });
-    // Whoever had put the lost one in its chain would be stuck, and says so.
+    expect(gone).toEqual({ what: 'lost', chain: theirs });
+    // Whoever had put the lost one in its chain would be stuck.
     const stuck = await extend(chain, [pending]);
     const next = await newChange(stuck, {}, who, month(now), phone.touch);
-    expect(await settle(stuck, next, theirs)).toEqual({ what: 'fork', chain: stuck, pending: next });
+    expect(await settle(stuck, next, theirs)).toEqual({ what: 'send', chain: stuck });
   });
 
   it('turns Lock off with no pass, by any passkey', async () => {

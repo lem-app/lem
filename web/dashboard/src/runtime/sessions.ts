@@ -114,22 +114,28 @@ function hostOf(
   )?.host;
 }
 
-// The agents of a machine once it has said which, null when it does not in time.
-export function agentsSaid(source: SessionsSource, machineId: string): Promise<readonly AgentId[] | null> {
-  return new Promise((resolve) => {
-    const done = (agents: readonly AgentId[] | null) => {
-      off();
-      clearTimeout(timer);
-      resolve(agents);
-    };
-    const look = () => {
-      const m = source.getSnapshot().machines.find((x) => x.machine.machine_id === machineId);
-      if (m?.agents !== undefined) done(m.agents);
-    };
-    const off = source.subscribe(look);
-    const timer = setTimeout(() => done(null), AGENT_WAIT_MS);
-    look();
-  });
+// Tells the agents of a machine once it has said which, and null before that when it does not in time.
+function agentsSaid(
+  source: SessionsSource,
+  machineId: string,
+  tell: (agents: readonly AgentId[] | null) => void,
+): void {
+  const look = () => {
+    const m = source.getSnapshot().machines.find((x) => x.machine.machine_id === machineId);
+    if (m?.agents === undefined) return;
+    off();
+    clearTimeout(timer);
+    tell(m.agents);
+  };
+  const off = source.subscribe(look);
+  const timer = setTimeout(() => tell(null), AGENT_WAIT_MS);
+  look();
+}
+
+// Which agent to start, by what a machine that is yet to say its agents then says.
+export interface AgentToCome {
+  source: SessionsSource;
+  of: (agents: readonly AgentId[] | null) => AgentId;
 }
 
 // Opens the terminal just made for a new session and has its frame start the agent there. Where the
@@ -139,7 +145,7 @@ export async function startSession(
   workspace: Pick<Workspaces, 'open' | 'snapshot'>,
   machine: MachineSummary,
   terminal: InventoryItem,
-  agent: AgentId | (() => Promise<AgentId>),
+  agent: AgentId | AgentToCome,
   how: 'start' | 'resume',
   text: string,
 ): Promise<void> {
@@ -149,8 +155,9 @@ export async function startSession(
     host?.startAgent(agent, how, text);
     return;
   }
-  host?.startAgent(null, how, text);
-  host?.nameAgent(await agent());
+  if (!host) return;
+  host.startAgent(null, how, text);
+  agentsSaid(agent.source, machine.machine_id, (agents) => host.nameAgent(agent.of(agents)));
 }
 
 // Once, on the first word of an agent: from then on the layout is the user's to choose.

@@ -11,26 +11,14 @@ for i in $(seq 1 60); do printf "  test('t%s', () => {});\n" "$i"; done >"$FS/bi
 printf "export const x = 1;\n" >"$FL/rt.ts"
 BF=/tmp/bf
 mkdir -p "$BF"
-bplan() { # tier (fast, queue, full), then paths: the true keys
-  printf '%s\n' "${@:2}" >"$BF/files"
-  case "$1" in
-    full) CI_FULL=1 bash scripts/ci-paths.sh --files "$BF/files" ;;
-    *) CI_TIER="$1" bash scripts/ci-paths.sh --files "$BF/files" ;;
-  esac | sed -n 's/=true$//p' | sort | tr '\n' ' '
-}
-bhas() { [[ " $(bplan "$@") " == *" burn_in "* ]]; }
-check "ci-paths fast: a changed spec asks for its burn-in" bhas fast "$FS/small.spec.ts"
-check "ci-paths fast: a changed spec beside a dashboard page still does" bhas fast "$FS/small.spec.ts" web/dashboard/src/components/MachineView.tsx
-check "ci-paths fast: a changed spec beside CI's own paths: everything, and its burn-in" \
-  bash -c '[[ " $1 " == *" full "* && " $1 " == *" burn_in "* ]]' _ "$(bplan fast "$FS/small.spec.ts" .github/workflows/gate.yml)"
-check "ci-paths full (the full-ci label, with its paths): the burn-in too" bhas full "$FS/small.spec.ts"
-check "ci-paths fast: a deleted spec asks for no burn-in" not bhas fast "$FS/gone.spec.ts"
-check "ci-paths fast: a lib alone asks for no burn-in" not bhas fast "$FL/rt.ts"
-check "ci-paths fast: the fakes ask for no burn-in" not bhas fast web/tests-runtime/fakecp/server.mjs
-check "ci-paths queue: no burn-in in the queue" not bhas queue "$FS/small.spec.ts"
-check "ci-paths: CI_FULL with no paths (a push, the schedule): no burn-in" \
-  bash -c '! CI_FULL=1 bash scripts/ci-paths.sh | grep -qx burn_in=true'
-check "ci-paths: every plan prints burn_in" bash -c 'printf "docs/x.md\n" >"$1/files"; for t in fast queue; do CI_TIER=$t bash scripts/ci-paths.sh --files "$1/files" | grep -qx burn_in=false || exit 1; done' _ "$BF"
+burn_in_of() { printf '%s\n' "$@" >"$BF/files"; bash scripts/ci-paths.sh --files "$BF/files" | sed -n 's/^burn_in=//p'; }
+bhas() { [[ "$(burn_in_of "$@")" == '['?*'"'* ]]; }
+check "ci-paths: a changed spec asks for its burn-in" bhas "$FS/small.spec.ts"
+check "ci-paths: a changed spec beside a dashboard page still does" bhas "$FS/small.spec.ts" web/dashboard/src/components/MachineView.tsx
+check "ci-paths: a changed spec beside CI's own paths still does" bhas "$FS/small.spec.ts" .github/workflows/gate.yml
+check "ci-paths: a deleted spec asks for no burn-in" test "$(burn_in_of "$FS/gone.spec.ts")" = '[]'
+check "ci-paths: a lib alone asks for no burn-in" test "$(burn_in_of "$FL/rt.ts")" = '[]'
+check "ci-paths: the fakes ask for no burn-in" test "$(burn_in_of web/tests-runtime/fakecp/server.mjs)" = '[]'
 
 # scripts/burn-in.sh --plan: the specs and the size.
 bip() { printf '%s\n' "$@" >"$BF/files"; bash scripts/burn-in.sh --plan --files "$BF/files"; }
@@ -121,33 +109,34 @@ check "burn-in: no spec named is refused" bash -c 'bash scripts/burn-in.sh 2>/de
 # scripts/gate.sh: the burn-in in its plan, with the specs.
 printf '%s\n' "$FS/small.spec.ts" >"$BF/gate-files"
 check "gate --dry-run: a changed spec: the burn-in, named" \
-  bash -c 'o="$(bash scripts/gate.sh --dry-run --files "$1")" && grep -q "^==> gate (fast tier): .*burn_in" <<<"$o" && grep -qx "==> burn-in: specs/small.spec.ts, each test x10 on chromium, webkit and firefox, no retry" <<<"$o"' _ "$BF/gate-files"
+  bash -c 'o="$(bash scripts/gate.sh --dry-run --files "$1")" && grep -q "^==> gate: classes spec: .*burn_in" <<<"$o" && grep -qx "==> burn-in: specs/small.spec.ts, each test x10 on chromium, webkit and firefox, no retry" <<<"$o"' _ "$BF/gate-files"
 printf 'docs/x.md\n' >"$BF/gate-docs"
 check "gate --dry-run: no spec changed: no burn-in" bash -c '! bash scripts/gate.sh --dry-run --files "$1" | grep -q burn' _ "$BF/gate-docs"
 
 # A job the verdict does not name could fail and leave the gate green; one
 # missing from its needs would not even be waited for.
 verdict_whole() { # gate.yml
-  local y="$1" jobs needs loop outs j k
-  jobs="$(sed -n '/^jobs:$/,$p' "$y" | sed -nE 's/^  ([a-z0-9-]+):$/\1/p' | grep -vxE 'plan|gate|license-headers' | sort)"
-  needs="$(sed -n '/^  gate:$/,$p' "$y" | sed -nE 's/^    needs: \[(.*)\]$/\1/p' | tr -d ' ' | tr ',' '\n' | grep -vxE 'plan|license-headers' | sort)"
-  loop="$(sed -n '/^  gate:$/,$p' "$y" | sed -n '/for p in/,/; do$/p' | tr -d ';' | tr -s ' \\\n' '\n' | grep ':' | sort)"
-  outs="$(sed -n '/^  plan:$/,/^    steps:$/p' "$y" | sed -nE 's/^      ([a-z0-9_]+): .*/\1/p')"
-  [ -n "$jobs" ] && [ "$jobs" = "$needs" ] || { echo "gate.yml: jobs and the verdict's needs differ" >&2; return 1; }
-  [ "$jobs" = "$(cut -d: -f1 <<<"$loop" | sort)" ] || { echo "gate.yml: jobs and the verdict's loop differ" >&2; return 1; }
-  while IFS=: read -r j k; do
-    grep -qx "$k" <<<"$outs" || { echo "gate.yml: the plan has no output $k" >&2; return 1; }
-    sed -n "/^  $j:\$/,/^  [a-z]/p" "$y" | grep -xF "    if: needs.plan.outputs.$k == 'true'" >/dev/null || { echo "gate.yml: $j does not run on $k" >&2; return 1; }
-  done <<<"$loop"
+  local y="$1" jobs needs loop outs j
+  jobs="$(sed -n '/^jobs:$/,$p' "$y" | sed -nE 's/^  ([a-z0-9-]+):$/\1/p' | grep -vx gate | sort)"
+  needs="$(sed -n '/^  gate:$/,$p' "$y" | sed -nE 's/^    needs: \[(.*)\]$/\1/p' | tr -d ' ' | tr ',' '\n' | sort)"
+  loop="$(sed -n '/^  gate:$/,$p' "$y" | sed -nE 's/^          for j in (.*); do$/\1/p' | tr ' ' '\n' | sort)"
+  outs="$(sed -n '/^  static:$/,/^    steps:$/p' "$y" | sed -nE 's/^      ([a-z0-9_]+): \$\{\{ steps\.plan\.outputs\.([a-z0-9_]+) \}\}$/\1=\2/p')"
+  [ -n "$loop" ] && [ "$jobs" = "$needs" ] || { echo "gate.yml: jobs and the verdict's needs differ" >&2; return 1; }
+  [ "$jobs" = "$(printf '%s\nstatic\nbuild\n' "$loop" | sort)" ] || { echo "gate.yml: jobs and the verdict's loop differ" >&2; return 1; }
+  for j in build $loop; do
+    grep -qx "${j//-/_}=${j//-/_}" <<<"$outs" || { echo "gate.yml: the plan has no output for $j" >&2; return 1; }
+    [ "$j" = build ] || sed -n "/^  $j:\$/,/^  [a-z]/p" "$y" | grep -xF "    if: github.event_name == 'pull_request' && needs.static.outputs.${j//-/_} != '[]'" >/dev/null || { echo "gate.yml: $j does not run on its own list" >&2; return 1; }
+  done
 }
-check "gate.yml: every job is in the verdict's needs and loop, on its own plan key" verdict_whole .github/workflows/gate.yml
+check "gate.yml: every job is in the verdict's needs and loop, on its own list of the plan" verdict_whole .github/workflows/gate.yml
 GV=/tmp/gv
 mkdir -p "$GV"
 vplant() { sed "$2" .github/workflows/gate.yml >"$GV/$1.yml"; cmp -s .github/workflows/gate.yml "$GV/$1.yml" && return 1; ! verdict_whole "$GV/$1.yml" 2>/dev/null; }
-check "gate.yml guard: burn-in out of the verdict's loop fails" vplant loop 's/ burn-in:burn_in; do$/; do/'
+check "gate.yml guard: burn-in out of the verdict's loop fails" vplant loop 's/ burn-in; do$/; do/'
 check "gate.yml guard: burn-in out of the verdict's needs fails" vplant needs 's/, burn-in\]$/]/'
-check "gate.yml guard: burn-in on another key fails" vplant key "s/^    if: needs.plan.outputs.burn_in == 'true'/    if: needs.plan.outputs.runtime == 'true'/"
+check "gate.yml guard: burn-in on another list fails" vplant key 's/needs.static.outputs.burn_in != /needs.static.outputs.runtime != /'
 check "gate.yml guard: the plan's burn_in output dropped fails" vplant out '/^      burn_in: /d'
+check "gate.yml guard: a suite given another one's output fails" vplant mixed 's/steps.plan.outputs.e2e }}/steps.plan.outputs.runtime }}/'
 
 FW=.github/workflows/flake-watch.yml BW=.github/workflows/burn-in.yml
 pinned() { ! grep -E '^\s*(- )?uses: ' "$1" | grep -vE 'uses: (\./\.github/workflows/[a-z-]+\.yml|[a-z-]+/[a-z-]+@[0-9a-f]{40} # v[0-9.]+)$' | grep . >/dev/null; }

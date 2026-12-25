@@ -445,10 +445,6 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 			s.termWrite(id, echo+reportsOutput)
 			return
 		}
-		if tag, ok := strings.CutPrefix(cmd, "glyphburst"); ok {
-			s.termWrite(id, echo+glyphBurst(strings.TrimSpace(tag)))
-			return
-		}
 		if cmd == "flood" || cmd == "glyphs" {
 			s.termWrite(id, echo)
 			s.startFlood(id, cmd == "glyphs")
@@ -466,6 +462,12 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 			return
 		}
 		s.termWrite(id, echo+"$ ")
+		return
+	}
+	if shellPrompt() == lineEditor {
+		for _, t := range liveTerms(s.claims.Res) {
+			t.s.termWrite(t.id, echo)
+		}
 		return
 	}
 	s.termWrite(id, echo)

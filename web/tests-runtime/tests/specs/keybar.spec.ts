@@ -10,7 +10,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import type { Frame, Locator, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, activateFrame, fullScreen, go, hostLog, open, openButton, reconnect, resourceFrame, signIn, tab, workspace, type HostLine, paneHead, phoneShow, paneName, splitPane, nameOn } from '../lib/rt.ts';
+import { RES, activateFrame, go, hostLog, open, openButton, reconnect, resourceFrame, signIn, tab, workspace, type HostLine, paneHead, phoneShow, paneName, splitPane, nameOn } from '../lib/rt.ts';
 import { openAsViewer, type Viewer } from '../lib/viewer.ts';
 
 const termA = (l: HostLine[], t0: number) => l.filter((x) => x.at >= t0 && x.terminal === RES.termA.id);
@@ -55,14 +55,13 @@ async function shell(page: Page): Promise<Frame> {
 }
 
 /**
- * On a phone, out of full screen, with a frame focused, the dashboard's
+ * On a phone, with a frame focused, the dashboard's
  * chrome steps aside and the frame grows; callers measure after that layout.
  */
 async function keyboardUp(page: Page, s: Size): Promise<void> {
   await page.setViewportSize({ width: s.viewport.width, height: s.viewport.height - s.kb });
   const ws = workspace(page);
   const typing = s.viewport.width < 768
-    && (await ws.getAttribute('data-full')) === null
     && (await page.evaluate(() => document.activeElement?.tagName === 'IFRAME'));
   if (typing) {
     await expect(ws).toHaveAttribute('data-typing', 'true');
@@ -294,8 +293,8 @@ test.describe('key bar, touch', () => {
     await expect(menu).toBeVisible();
     await page.waitForTimeout(1000);
     await expect(menu).toBeVisible();
-    await menu.getByRole('menuitem', { name: 'Full screen', exact: true }).tap();
-    await expect(workspace(page)).toHaveAttribute('data-full', /^(page|browser)$/);
+    await menu.getByRole('menuitem', { name: 'Details', exact: true }).tap();
+    await expect(page.getByRole('dialog')).toBeVisible();
   });
 
   test('esc, tab, the arrows and the page keys send xterm\'s keys, in normal and in application cursor mode; the focus stays in the terminal', async ({ page }) => {
@@ -693,16 +692,11 @@ test.describe('key bar, touch', () => {
 });
 
 async function viewShell(page: Page): Promise<{ f: Frame; v: Viewer }> {
-  // The page's own full screen, as on iPhone Safari (no element fullscreen).
-  await page.addInitScript(() => Object.defineProperty(Document.prototype, 'fullscreenEnabled', { get: () => false }));
   const t0 = Date.now();
   const v = await openAsViewer(page);
   await expect.poll(async () => synsOf(await hostLog('syn'), t0).map((l) => l.mode), { message: 'a view SYN' }).toContain('view');
   const f = await resourceFrame(page, RES.termA);
   await expect(f.locator('.lem-test-rows')).toContainText('lem-rt view');
-  // Out of full screen the share's header leaves too little room for any bar
-  // with the keyboard up; in full screen only the view can keep the bar away.
-  await fullScreen(page, RES.termA);
   await activateFrame(page, f, { tap: true });
   await f.locator('.xterm').tap();
   return { f, v };
@@ -789,7 +783,6 @@ test.describe('key bar, a view', { tag: '@security' }, () => {
       (window as { lemSame?: boolean }).lemSame = true;
     });
     const t0 = Date.now();
-    await page.getByRole('button', { name: /^Exit full screen: shell/ }).click();
     v.control();
     await reconnect(page, RES.termA);
     await expect
@@ -797,7 +790,6 @@ test.describe('key bar, a view', { tag: '@security' }, () => {
       .toContain('control');
     expect(await f.evaluate(() => (window as { lemSame?: boolean }).lemSame), 'the frame was not reloaded').toBe(true);
     await expect(f.locator('.lem-test-rows')).toContainText('$');
-    await fullScreen(page, RES.termA);
     await activateFrame(page, f, { tap: true });
     await f.locator('.xterm').tap();
     expect(await focusIs(f)).toBe('xterm');

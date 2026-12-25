@@ -6,6 +6,7 @@
 
 import type { BrowserContext, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
+import { STORY, agent, state } from '../lib/agent.ts';
 import { D, RES, U1, U2, open, setGlobalHooks, signIn, tab } from '../lib/rt.ts';
 import { guestOf, live, shellAt, tabOf, tabRt } from '../lib/tab-shell.ts';
 
@@ -107,6 +108,31 @@ test('preview: bar, owner, a terminal', async ({ page, context }) => {
   at('the bar open');
   await shootBar(p, 'bar-owner');
   at('pictured');
+});
+
+test('preview: bar, owner, a coding agent', async ({ page, context }) => {
+  await agent.on();
+  await agent.session();
+  await agent.say(...STORY, state('busy'));
+  await signIn(page);
+  const p = await shellAt(context, RES.termA);
+  await soft('the open bar', () => live(p));
+  await soft('the control', () => p.getByTestId('agent-switch').getByRole('button', { name: 'Agent' }).click({ timeout: 10_000 }));
+  await shootBar(p, 'bar-owner-agent');
+  await agent.off();
+});
+
+test('preview: bar, guest, a coding agent, long names', async ({ page, context }) => {
+  await agent.on();
+  await agent.session();
+  await agent.say(...STORY, state('waiting', { waiting_for: 'input' }));
+  await guestOf(context);
+  await tabRt('me-names', { role: 'terminal.typist', ...LONG });
+  await signIn(page, 'u2');
+  const p = await shellAt(context, RES.termA, '/__lem/tab/start', U2);
+  await soft('the open bar', () => live(p));
+  await shootBar(p, 'bar-guest-agent-long');
+  await agent.off();
 });
 
 test('preview: bar, owner, long names', async ({ page, context }) => {

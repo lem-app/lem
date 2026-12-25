@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# Pull requests run the same steps in gate.yml.
+# gate.yml and full.yml call it.
 # No `continue-on-error`: a red gate must be red.
 
 name: Dashboard
@@ -9,6 +9,7 @@ name: Dashboard
 on:
   push:
     branches: [main]
+  workflow_call:
 
 # No concurrency group: every push to main gets its own run, none replaced
 # by a newer one (release-check.yml reads each commit's).
@@ -67,10 +68,12 @@ jobs:
         if: '!cancelled()'
         run: pnpm run build
 
-      # Without dist the origins check would not run.
+      # Without dist the origins check would not run; without the runtime
+      # and e2e suites no test import from them would be found.
       - name: Dashboard rules (scripts/check-rules.mjs)
         if: '!cancelled()'
         run: |
           test -d dist
+          test -d ../tests-runtime && test -d ../../e2e
           node scripts/check-rules.mjs --self-test
           node scripts/check-rules.mjs
