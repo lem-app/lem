@@ -24,8 +24,9 @@ On the Linux or Mac machine you want to reach:
 curl -fsSL https://lem.gg/install.sh | sh
 ```
 
-The installer signs the machine in to your account at [app.lem.gg](https://app.lem.gg) and
-starts it. Then open the dashboard from any browser.
+The installer shows a link and a QR code. Open it in any browser, sign in to
+[app.lem.gg](https://app.lem.gg) and press Add: the machine is in your account, and its terminals
+open from the dashboard. The link works once, for 10 minutes.
 
 Lem runs on Linux (amd64, arm64) and on Apple-silicon Macs (see [macOS](#macos)). On Linux it needs
 kernel 4.13 or later, a `systemd --user` session, and OpenSSL 3 or `minisign` for the installer's
@@ -45,11 +46,21 @@ bytes where it does not. The data plane is a fork of
   service keeps each screen and its scrollback in
   [libghostty-vt](https://github.com/ghostty-org/ghostty), Ghostty's terminal emulation library;
   the browser draws it with [xterm.js](https://xtermjs.org).
+- **Workspaces** of panes: split, resize and move terminals and apps side by side. The layout is
+  kept with your account, so another browser opens the same one.
+- **Agent view**: a Claude Code or OpenCode session as a conversation, where you write to the agent,
+  answer its questions and approve what it runs. Home lists the sessions of every machine. It is off
+  until whoever runs the control plane turns it on for an account.
 - **Your web apps**, each on its own browser origin, isolated from the dashboard and from each
   other. Cookies, WebSocket, SSE, uploads and large downloads work, direct or relayed.
 - **Signed, short-lived permits** for every connection, checked by the engine, and per-connection
-  TURN credentials. Each account sees only its own machines.
-- **Revoke a machine** from the dashboard at any time.
+  TURN credentials. Each account sees only its own machines and what is shared with it.
+- **Sharing**: give another person one terminal, to view or to type in, or one app, by email or
+  link, and stop at any time. Whoever may type in a terminal has the machine. Self-hosters turn it on
+  with `LEM_SHARING=on`.
+- **Lock**, opt-in: your machines then admit only browsers unlocked with one of your passkeys.
+  Self-hosters turn it on with `LEM_LOCK=on`.
+- **Remove a machine** from the dashboard at any time, after a recent sign-in.
 - **Signed releases.** Every release and `install.sh` is signed with minisign (see
   [Release key](#release-key)).
 
@@ -70,9 +81,11 @@ dashboard, other apps, terminals or other machines.
   absolute URLs from the `Host` header.
 - **Program copy** (a program in a terminal writing your clipboard, such as `"+y` in Neovim) is set
   per machine and per browser: Ask first (the default), Allowed or Off.
+- **Trust this browser?** is asked after you sign in. A browser you do not trust is signed out when
+  it closes, and after 12 hours at most; one you trust, after 7 days without use and 30 days at most.
 - **Sign-out** ends the session and clears what Lem kept in this browser: every app's cookies,
-  storage, caches and workers, the saved Workspace layout and the program-copy choices. Apps opened
-  in their own tab keep their data until you open them there again.
+  storage, caches and workers, this browser's copy of the Workspace layout and the program-copy
+  choices. Apps opened in their own tab keep their data until you open them there again.
 - **The dashboard stopped loading** because of an app's cookies: open `/__lem/clear-cookies` on the
   dashboard's address and confirm.
 
