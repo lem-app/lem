@@ -242,6 +242,36 @@
       }
     },
     {
+      "id": "wanted-other-too",
+      "file": "lock/core.ts",
+      "find": "            ['behind', 'joining'].includes(where),\n          );",
+      "put": "            ['behind', 'joining', 'other'].includes(where),\n          );",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "by itself a page > waits for none that can take nothing from here: another lock"
+      }
+    },
+    {
+      "id": "wanted-unreadable-too",
+      "file": "lock/core.ts",
+      "find": "            ['behind', 'joining'].includes(where),\n          );",
+      "put": "            ['behind', 'joining', 'unreadable', 'unwritable'].includes(where),\n          );",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "by itself a page > waits for none that can take nothing from here: unreadable"
+      }
+    },
+    {
+      "id": "wanted-not-once-off",
+      "file": "lock/core.ts",
+      "find": "            ['behind', 'joining'].includes(where),\n          );",
+      "put": "            where === 'behind' || (where === 'joining' && this.phase() === 'held'),\n          );",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "by itself a page > and lets it go where Lock was turned off meanwhile"
+      }
+    },
+    {
       "id": "wanted-not-joining",
       "file": "lock/core.ts",
       "find": "({ where }) =>\n            ['behind', 'joining'].includes(where),",

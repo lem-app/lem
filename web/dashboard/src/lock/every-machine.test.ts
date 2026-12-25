@@ -961,6 +961,49 @@ describe('by itself a page', () => {
     expect(b.lock.view.awaits).toBe(false);
   });
 
+  it('and lets it go where Lock was turned off meanwhile', async () => {
+    const { b, cp, all, phone } = await locked('mch_1');
+    const added = await LockedMachine.make('mch_2');
+    const at = there(b.lock.forNew());
+    await added.join(at.id, at.head);
+    cp.machines.set('mch_2', added);
+    const both = [...all, ...listed('mch_2')];
+    await b.lock.added('mch_2', added.machineKey, 1);
+    cp.drop = handed;
+    b.lock.online(both);
+    await vi.waitFor(() => expect(row(b.lock, 'mch_2')?.behind).toBe(true));
+    await quiet();
+    cp.drop = () => false;
+    b.lock.online(all);
+    expect(await b.lock.change({ off: true }, phone, all)).toBe('done');
+    expect(added.state).toBe('joining');
+    now += 31;
+    b.lock.online(both);
+    await quiet();
+    // Until then it lets nobody in.
+    expect(added.state).toBe('off');
+    expect(row(b.lock, 'mch_2')?.stands).toBe('unlocked');
+  });
+
+  it.each(['unreadable', 'unwritable', 'another lock'] as const)(
+    'waits for none that can take nothing from here: %s',
+    async (state) => {
+      const { b, cp, all, at, asked } = await locked('mch_1', 'mch_2');
+      if (state === 'another lock') await anotherLock(cp, 'mch_2');
+      else at('mch_2').state = state;
+      b.here();
+      await hear(b.lock, all);
+      b.lock.online(all);
+      await quiet();
+      expect(b.lock.view.awaits).toBe(false);
+      const before = asked('mch_2');
+      now += 31;
+      b.lock.online(all);
+      await quiet();
+      expect(asked('mch_2')).toBe(before);
+    },
+  );
+
   it('hands a machine nothing more once another key answers in its place', async () => {
     const { b, cp, all, phone, silent, at } = await locked('mch_1', 'mch_2');
     silent.add('mch_2');
