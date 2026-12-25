@@ -198,6 +198,126 @@
       }
     },
     {
+      "id": "look-as-it-is-hidden",
+      "file": "session/end.ts",
+      "find": "if (document.visibilityState === 'visible') look();",
+      "put": "look();",
+      "test": {
+        "file": "session/end.test.ts",
+        "name": "does not look as the page is hidden"
+      }
+    },
+    {
+      "id": "clock-never-stopped",
+      "file": "session/end.ts",
+      "find": "    this.unwatch();\n",
+      "put": "",
+      "test": {
+        "file": "session/end.test.ts",
+        "name": "the look > is taken by no clock once it is stopped"
+      }
+    },
+    {
+      "id": "clock-keeps-its-first-end",
+      "file": "session/end.ts",
+      "find": "if (at === this.at) return;",
+      "put": "if (this.at !== null) return;",
+      "test": {
+        "file": "session/end.test.ts",
+        "name": "the look > is taken by one clock, which moves with an end that is sooner"
+      }
+    },
+    {
+      "id": "clock-left-beside-the-next",
+      "file": "session/end.ts",
+      "find": "    this.stop();\n    this.at = at;",
+      "put": "    this.at = at;",
+      "test": {
+        "file": "session/end.test.ts",
+        "name": "the look > is taken by one clock, which moves with an end that is later"
+      }
+    },
+    {
+      "id": "clock-outlives-the-page",
+      "file": "session/end.ts",
+      "find": "return this.stop();",
+      "put": "return;",
+      "test": {
+        "file": "session/end.test.ts",
+        "name": "the look > on a page that has ended stops the clock"
+      }
+    },
+    {
+      "id": "look-heard-after-the-page",
+      "file": "session/end.ts",
+      "find": "if (me === undefined || this.page.ended) return;",
+      "put": "if (me === undefined) return;",
+      "test": {
+        "file": "session/end.test.ts",
+        "name": "the look > whose answer comes after the page has ended finds nothing: there"
+      }
+    },
+    {
+      "id": "look-while-signing-out",
+      "file": "session/end.ts",
+      "find": "    if (this.signingOut()) return;\n",
+      "put": "",
+      "test": {
+        "file": "session/end.test.ts",
+        "name": "the look > is not taken while the person signs out, and one from before does not find it over"
+      }
+    },
+    {
+      "id": "over-while-signing-out",
+      "file": "session/end.ts",
+      "find": "else if (!this.signingOut()) this.found.over();",
+      "put": "else this.found.over();",
+      "test": {
+        "file": "session/end.test.ts",
+        "name": "the look > is not taken while the person signs out, and one from before does not find it over"
+      }
+    },
+    {
+      "id": "look-never-done",
+      "file": "session/end.ts",
+      "find": "    this.reading--;\n",
+      "put": "",
+      "test": {
+        "file": "session/end.test.ts",
+        "name": "the look > is taken at a refused request again once the one before it is done"
+      }
+    },
+    {
+      "id": "answer-kept-from-the-other-tabs",
+      "file": "App.tsx",
+      "find": "      if (tell) channel.postMessage('trust');\n",
+      "put": "",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "a browser that is not trusted > Stop trusting here is told to the other tabs"
+      }
+    },
+    {
+      "id": "goes-on-after-a-no",
+      "file": "App.tsx",
+      "find": "if (endOf(session) === null && trip?.trust",
+      "put": "if (trip?.trust",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "It's my device, on the way to turning Lock on > a Trust that fails, and then Not now: Lock goes no further"
+      }
+    },
+    {
+      "id": "asked-of-a-sign-in-elsewhere",
+      "file": "App.tsx",
+      "find": "    const signedOut = () => {\n      forget(tabStorage(), 'ask');",
+      "put": "    const signedOut = () => {",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "Trust this browser? > is not asked of a sign-in made elsewhere, once this tab came back without one"
+      }
+    },
+    {
       "id": "session-ended-by-another-number",
       "file": "api/signaling.ts",
       "find": "SESSION_ENDED = 4001",

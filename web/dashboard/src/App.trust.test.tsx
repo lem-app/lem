@@ -530,6 +530,19 @@ describe('Trust this browser?', () => {
     expect(asked(), 'a reload asks what was answered').toBe(false);
   });
 
+  it('is not asked of a sign-in made elsewhere, once this tab came back without one', async () => {
+    const s = server();
+    s.out = true;
+    askOnReturn(sessionStorage);
+    render(<App cfg={CFG} />);
+    await screen.findByRole('link', { name: 'Sign in with Google' });
+    cleanup();
+    s.out = false;
+    render(<App cfg={CFG} />);
+    await inside();
+    expect(asked()).toBe(false);
+  });
+
   it('every sign-in from the sign-in page ends in it', async () => {
     const s = server();
     s.out = true;
@@ -610,6 +623,18 @@ describe("It's my device, on the way to turning Lock on", { timeout: 15_000 }, (
     comeBack(s, pressTrust());
     await screen.findByRole('button', { name: 'Turn on Lock' });
     expect(onLock()).toBeNull();
+  });
+
+  it('a Trust that fails, and then Not now: Lock goes no further', async () => {
+    const s = inSettings();
+    const to = await mine();
+    s.trustFails = 1;
+    comeBack(s, to);
+    await screen.findByText("This browser couldn't be trusted. Try again.");
+    press('Not now');
+    await screen.findByRole('button', { name: 'Turn on Lock' });
+    expect(onLock()).toBeNull();
+    expect(s.short).toBe(true);
   });
 
   it('a press given up is not made good by signing in for something else', async () => {
@@ -741,6 +766,18 @@ describe('a browser that is not trusted', () => {
     fireEvent.click(stop);
     await screen.findByText(/^You're signed in here until /);
     late();
+    other.close();
+  });
+
+  it('Stop trusting here is told to the other tabs', async () => {
+    server({ short: false });
+    load('/settings/security');
+    const stop = await onItsRow('Stop trusting');
+    const other = new BroadcastChannel(SESSION_CHANNEL);
+    const heard = vi.fn();
+    other.onmessage = (e) => heard(e.data);
+    fireEvent.click(stop);
+    await waitFor(() => expect(heard).toHaveBeenCalledWith('trust'));
     other.close();
   });
 
