@@ -316,7 +316,6 @@ export class Machines {
     return this.locks().ended.find(isIts) ?? null;
   }
 
-  // Whether it is so of every one that counts.
   all(q: Question, is: Is): boolean {
     return this.settle(q, is, false);
   }
@@ -329,7 +328,6 @@ export class Machines {
     return [...this.answers(q, is)].filter((a) => a.is).map((a) => a.id);
   }
 
-  // The first machine that settles it ends it.
   private settle(q: Question, is: Is, by: boolean): boolean {
     if (q.list !== 'not needed' && !this.hasList) return false;
     if (q.list === 'not empty' && this.having('listed').length === 0) return false;

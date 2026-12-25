@@ -20,8 +20,9 @@ import {
 import { useArming } from '@/lib/arming';
 import { settingsPath } from '@/lib/settings-pages';
 import { tabStorage } from '@/lib/sharing';
-import { forgetTrip, type PressedFor } from '@/session/step-up';
+import type { PressedFor } from '@/session/step-up';
 import { pressTrust } from '@/session/trust-press';
+import { forget } from '@/session/waiting';
 
 export interface OwnDevice {
   asks: boolean;
@@ -42,7 +43,7 @@ export function OwnDeviceQuestion({ own, close }: { own: OwnDevice; close: () =>
   const mine = () => setFailed(!pressTrust(tabStorage(), session, settingsPath('lock'), own.what));
   // Any other answer takes back a press that was given up at the provider.
   const instead = (then: () => void) => () => {
-    forgetTrip(tabStorage());
+    forget(tabStorage(), 'trip');
     then();
   };
   const cancel = instead(close);

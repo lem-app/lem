@@ -24,7 +24,6 @@ const MAX_PARTS = 1300;
 const NONE = new Uint8Array();
 const b64 = encodeBase64Url;
 
-// The page that asks, and what it makes of an answer.
 export interface Page {
   now(): number;
   isOver(): boolean;
@@ -78,7 +77,6 @@ export class Handover {
     return this.consult(machineId);
   }
 
-  // One asking at a time for each machine; whoever comes meanwhile gets its answer.
   consult(machineId: string): Promise<Seen | null> {
     const running = this.asking.get(machineId);
     if (running !== undefined) return running;
@@ -132,7 +130,6 @@ export class Handover {
     }
   }
 
-  // All parts of one report, from the Change after number from. Null for none that is whole.
   private async read(machineId: string, from: number, hand?: Hand): Promise<Seen | null> {
     let whole: Seen | null = null;
     for (let n = 0, at = from; n < MAX_PARTS && !this.page.isOver(); n++) {
@@ -159,7 +156,6 @@ export class Handover {
     return null;
   }
 
-  // One hand-over at a time to each machine, the next for what is still missing then.
   async inTurn<T>(machineId: string, fn: () => Promise<T>): Promise<T> {
     const before = this.bringing.get(machineId) ?? Promise.resolve();
     const p = before.catch(() => {}).then(fn);

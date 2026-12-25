@@ -5,7 +5,7 @@
 // (Pusher.turnOn). Where the browser has no push for Lem there is no switch.
 
 import { useId, useSyncExternalStore } from 'react';
-import { useLem, useTrust } from '@/app-context';
+import { useLem, useSignInEnd } from '@/app-context';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 import { pusherFor, type Pusher } from '@/runtime/push';
@@ -15,7 +15,7 @@ export const ADD_TO_HOME = 'For notifications with Lem closed, add Lem to the Ho
 
 export function PushNotifications({ pusher }: { pusher?: Pusher }) {
   const lem = useLem();
-  const { trusted } = useTrust();
+  const trusted = useSignInEnd() === null;
   const p = pusher ?? pusherFor(lem.session.user.id);
   const state = useSyncExternalStore(p.subscribe, p.snapshot);
   const id = useId();

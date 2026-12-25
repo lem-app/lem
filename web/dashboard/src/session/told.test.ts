@@ -13,7 +13,6 @@ it('goes by the sign-in and the answer that the control plane last gave', () => 
   const off = told.watch(heard);
   told.tell({ session_id: 'sd_1', short_session: { ends_at: END } });
   expect(told.now()).toEqual({ is: 'short', session: 'sd_1', endsAt: 1_800_000_000 });
-  expect(told.trust).toEqual({ trusted: false, endsAt: END });
   told.tell({ session_id: 'sd_1', short_session: { ends_at: END } });
   expect(heard).toHaveBeenCalledTimes(1);
   told.tell({ session_id: 'sd_2' });

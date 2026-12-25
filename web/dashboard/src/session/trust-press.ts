@@ -4,7 +4,7 @@
 import type { MeResponse } from '@/api/types';
 import { signInReturn } from '@/lib/own-tab';
 import { stepUpFrom, type PressedFor, type Trip } from './step-up';
-import { trustOf } from './trust';
+import { endOf } from './trust';
 
 const GOOD_MS = 10 * 60_000;
 
@@ -30,7 +30,7 @@ export function pressHolds(
     trip.trust === session.session_id &&
     age >= 0 &&
     age < GOOD_MS &&
-    !trustOf(session).trusted &&
+    endOf(session) !== null &&
     session.step_up_fresh
   );
 }
