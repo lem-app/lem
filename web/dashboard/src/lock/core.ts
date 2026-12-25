@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// The one class behind the interface in keeper.ts. Whatever is said of a machine's lock comes in through
-// ask(), and judge() alone makes something of it: first whose key signed it, then the history, and only
-// then what is kept, shown or handed on.
+// Whatever is said of a machine's lock goes through judge() alone: first whose key signed it, then the history,
+// and only then what is kept, shown or handed on.
 
 import { decodeBase64Url, encodeBase64Url, humanFingerprint, permitHash } from '@lem/runtime/lem-protocol.js';
 import { OperationUnsettled, TIMERS } from '@/api/operations';
@@ -125,13 +124,11 @@ interface Begun {
   namesKey: Uint8Array;
 }
 
-// The lock that the second touch signed.
 interface NewLock {
   chain: OwnChain;
   namesKeyId: Uint8Array;
 }
 
-// The names of a lock's passkeys, for a Change.
 interface NamesOf {
   key: Uint8Array | null;
   // This Change gives the lock its first names, and these machines get the key.
@@ -139,7 +136,8 @@ interface NamesOf {
   listed: readonly string[];
 }
 
-// A Change that this page makes on that chain.
+// kept is written in place and not returned: what follows the write to the disk can fail, and change() must not
+// count the passkey as unsigned then.
 interface Making {
   chain: OwnChain;
   added: Uint8Array | null;
@@ -149,14 +147,13 @@ interface Making {
   kept: 'kept' | 'other' | 'over';
 }
 
-// What a pass that a touch signs here is for: this browser's key, who is signed in, and from when to when.
 interface Terms {
   mine: Mine;
   who: Newcomer;
   term: Term;
 }
 
-// What came of reading the store. done: also where there was nothing in it to read.
+// done: also where there was nothing in the store to read.
 type Stored = 'loading' | LockView['unread'] | 'done';
 const isUnread = (s: Stored): s is LockView['unread'] => s === 'storage' || s === 'newer';
 
@@ -321,7 +318,6 @@ export class LockKeeper implements Lock {
   private readonly signInNow = (): SignIn | null =>
     this.over ? null : { outs: signOuts(), browser: this.browser };
 
-  // Fixed before the touch, for it is what the passkey signs.
   private term(): Term {
     const { browser } = this;
     const from = this.now() - BACK_S;
@@ -398,7 +394,6 @@ export class LockKeeper implements Lock {
     return this.phase() === 'held' ? this.pending : null;
   }
 
-  // In force, or it was when this browser last knew.
   private get mayBeInForce(): boolean {
     return ['held', 'mislaid'].includes(this.phase());
   }
@@ -529,7 +524,6 @@ export class LockKeeper implements Lock {
       });
   }
 
-  // Another Change took the place of this browser's own.
   private losing(chain: Chain, pending: Uint8Array): Promise<void> {
     this.lost = kindOf(chain, pending);
     return this.namesKey.dropLost(chain, pending);
@@ -539,7 +533,6 @@ export class LockKeeper implements Lock {
     this.offers.answered(o);
   }
 
-  // A machine as a screen shows it.
   private row(machineId: string): MachineView {
     const { pin: m, heard: s } = this.machines.at(machineId);
     const where = this.machines.where(machineId);
@@ -617,7 +610,6 @@ export class LockKeeper implements Lock {
     return new LockStop(this.machines.at(machineId).outdated ? 'old' : 'silent');
   }
 
-  // Why it goes no further with a machine that stands there after it was handed what it lacks.
   private stopAt(machineId: string, where: Where): LockStop {
     const { answered, pin } = this.machines.at(machineId);
     if (answered !== true) return this.silence(machineId);
@@ -750,7 +742,6 @@ export class LockKeeper implements Lock {
     if (this.chain?.state.locked === false) setFlag(accountId, 'over');
   }
 
-  // The lock a report shows, if it is whole, of this account and of this dashboard.
   private async open(s: Seen): Promise<Chain | null> {
     const { lock_id, first, genesis } = s.report;
     if (lock_id === undefined || first === undefined || genesis === undefined) return null;
@@ -805,7 +796,6 @@ export class LockKeeper implements Lock {
     if (!this.isIn) throw new LockStop('storage');
   }
 
-  // Before anything about a machine: what this browser knows has been read, or it goes no further.
   private async ready(): Promise<void> {
     await this.loaded;
     await this.last;
@@ -845,7 +835,6 @@ export class LockKeeper implements Lock {
     return m;
   }
 
-  // The pass, and one signature over what it is used for, sealed to the machine.
   private async show(
     machineId: string,
     message: (b: Binding) => Promise<Uint8Array>,
@@ -936,7 +925,6 @@ export class LockKeeper implements Lock {
     await this.handover.ask(machineId, { lockKey: m.lockKey, keyVersion: m.keyVersion, take });
   }
 
-  // The Changes a machine lacks, the pending one too.
   private async lacking(machineId: string): Promise<Lacking | null> {
     const { chain, pending } = this;
     const { pin: m, heard } = this.machines.at(machineId);
@@ -1025,7 +1013,6 @@ export class LockKeeper implements Lock {
       : outcome;
   }
 
-  // No machine has said yet what an unlock is for.
   private get unheard(): boolean {
     return this.chain === null ? this.shown.length === 0 : this.phase() === 'held' && !this.checked;
   }
@@ -1053,7 +1040,6 @@ export class LockKeeper implements Lock {
     await saved(() => this.turn(() => this.keepPass(passFor(mine, pass, signIn))));
   }
 
-  // Made in this browser, or used in it last.
   private isHere(p: Passkey): boolean {
     if (madeHere(p.credentialId)) return true;
     try {
@@ -1134,12 +1120,10 @@ export class LockKeeper implements Lock {
     return true;
   }
 
-  // A machine has answered since the page opened, under the key it is known by.
   private get checked(): boolean {
     return this.machines.some(CHECKED, () => true);
   }
 
-  // Until enough of the machines have answered, or none did.
   private async hear(enough: () => boolean): Promise<void> {
     const all = this.ids('known or online').map((id) => this.handover.consult(id));
     await new Promise<void>((resolve, reject) => {
@@ -1380,7 +1364,8 @@ export class LockKeeper implements Lock {
     return { key, begins, listed };
   }
 
-  // Before it goes anywhere: after a reload the same bytes have to be sent again.
+  // Before it goes anywhere: after a reload the same bytes have to be sent again. Its pass is bound to the
+  // sign-in of now, as follow() binds it once a machine takes the Change, and not to that of before the touch.
   private async keepChange(
     it: Making,
     namesKeyId: Uint8Array | undefined,
@@ -1601,7 +1586,6 @@ export class LockKeeper implements Lock {
     return Promise.race([one, all]);
   }
 
-  // Whoever is not there cannot be asked, and what it said before is no answer any more.
   private away(there: ReadonlySet<string>): void {
     this.machines.away(there);
     this.draw();

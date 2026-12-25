@@ -10,7 +10,6 @@ import { passIn, SHORT_LIFE } from './statements';
 import type { Me } from './store';
 import type { BrowserTrust } from './trust';
 
-// This browser's own key.
 export type Mine = Pick<Me, 'key' | 'browserKey'>;
 
 export interface SignIn {

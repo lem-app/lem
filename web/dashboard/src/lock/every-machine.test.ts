@@ -170,7 +170,7 @@ describe('a lock that was turned off is called old', () => {
     await vi.waitFor(() => expect(old).toHaveBeenCalledOnce());
   });
 
-  it('known accident A1: not while a machine that only this browser knows is silent, though the list is all that is promised', async () => {
+  it('not while a machine that only this browser knows is silent', async () => {
     const { all, silent, old, lock } = await off('mch_2');
     lock.online(listed('mch_1'));
     await hear(lock, listed('mch_1'));
