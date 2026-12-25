@@ -21,6 +21,7 @@ import {
 } from '@/test-lock';
 import { givingUp, holdStill, quiet } from '@/test-still';
 import { ASK_MS } from './ask';
+import { LockError } from './codec';
 import type { LockKeeper } from './core';
 import type { Outcome } from './keeper';
 import { allMade, madeFor, nameOf, noteMade } from './made';
@@ -295,6 +296,18 @@ describe('made to be added', () => {
       lock.close();
       await visit();
       expect(gone).toEqual([]);
+    });
+
+    it('nor where the Change was kept, and what came after it went wrong', async () => {
+      const { lock, passkey } = await made();
+      await store.forgetMe();
+      store.wrote();
+      await quiet();
+      cp.drop = handed;
+      store.keepMe = () => Promise.reject(new LockError('names-key'));
+      expect(await lock.change({ add: passkey, name: '' }, phone, ALL)).toBe('no-names');
+      expect(await store.pending('u_1')).not.toBeNull();
+      expect(lock.leave(passkey.credentialId)).toBe(false);
     });
 
     it('nor by a page that has yet to hear of that Change', async () => {
@@ -834,5 +847,7 @@ describe('made to turn Lock on', () => {
     const { touches } = phone;
     expect(await lock.turnOn(phone, 'Lem', ALL, go)).toBe('lost');
     expect(phone.touches).toBe(touches);
+    // The next press makes another.
+    expect(await lock.turnOn(new FakeAuthenticator(), 'Lem', ALL, go)).toHaveProperty('locked');
   });
 });

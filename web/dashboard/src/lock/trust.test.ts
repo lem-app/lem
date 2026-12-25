@@ -265,6 +265,17 @@ describe('an unlock of 30 days', () => {
     expect(await shows(lock)).toBe(false);
   });
 
+  it('takes the machines’ secrets with it once, in a page opened after the trust ended too', async () => {
+    await unlocked(trusted('sd_1'));
+    const untrusted = vi.fn();
+    const { trust } = await visit(short('sd_1'), { untrusted });
+    expect(untrusted.mock.calls).toEqual([['mch_1']]);
+    trust.say(short('sd_1'));
+    await quiet();
+    await visit(short('sd_1'), { untrusted });
+    expect(untrusted, 'those of this sign-in stay').toHaveBeenCalledTimes(1);
+  });
+
   it('starts Lock at no machine once the trust it came with is over, though a short one took its place on the way', async () => {
     const { lock, trust } = await unlocked(trusted('sd_1'));
     const added = await LockedMachine.make('mch_2');
@@ -505,6 +516,18 @@ describe('a pass that is kept', () => {
     expect(await shows((await visit(trusted('sd_2'))).lock)).toBe(false);
   });
 
+  it('comes with a Change into the sign-in in which that is kept, where there was none', async () => {
+    const { lock, trust } = await unlocked(short('sd_1'));
+    await store.forgetMe();
+    store.wrote();
+    await quiet();
+    // Before a machine takes it, which binds it anew.
+    cp.drop = (q) => q.request.length > 92;
+    const k = meanwhile(() => trust.say(short('sd_2')));
+    expect(await lock.change({ signOut: true }, k, ALL)).toBe('done');
+    expect((await store.me('u_1'))?.session).toBe('sd_2');
+  });
+
   it('since a sign-out stays, whatever a page from before it reads', async () => {
     const { lock } = await unlocked(trusted('sd_1'));
     await forgetPasses(store);
@@ -598,6 +621,37 @@ describe('a pass that is kept', () => {
     await store.forgetMe();
     expect(await unlocks(looks - 1)).toMatchObject({ isWritten: false, outcome: { what: 'storage' } });
     expect(await store.me('u_1')).toBeNull();
+  });
+
+  it('is not written after a sign-out, however close the two are', async () => {
+    // signOutAt: after which look at the trust, of those from the touch until the pass is written.
+    const unlocks = async (signOutAt: number) => {
+      const { lock, trust } = await visit(trusted('sd_1'));
+      const { now: told } = trust;
+      const { keepMe } = store;
+      let [looks, isSigned, isOut, wrote] = [0, false, false, null as 'before' | 'after' | null];
+      trust.now = () => {
+        if (isSigned && wrote === null && looks++ === signOutAt)
+          queueMicrotask(() => {
+            isOut = true;
+            void forgetPasses(store);
+          });
+        return told();
+      };
+      store.keepMe = (...a) => {
+        wrote = isOut ? 'after' : 'before';
+        return keepMe(...a);
+      };
+      await lock.look(ALL);
+      await lock.unlock(meanwhile(() => (isSigned = true))).catch(() => {});
+      await quiet();
+      lock.close();
+      store.keepMe = keepMe;
+      return { looks, wrote };
+    };
+    const { looks, wrote } = await unlocks(Infinity);
+    expect(wrote).toBe('before');
+    for (let i = 0; i < looks; i++) expect((await unlocks(i)).wrote).not.toBe('after');
   });
 
   it('does not come with a Change that a machine took where it could not be checked, and the Change stands', async () => {
