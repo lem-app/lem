@@ -824,6 +824,8 @@ describe('the look at whether the sign-in is over', { timeout: 15_000 }, () => {
     s.endsAt = Math.floor(s.endsAt / 1000) * 1000 + 999;
     render(<App cfg={CFG} />);
     await inside();
+    // Asked for by the effect after the one that starts the clock.
+    if (short) await waitFor(() => expect(s.seen).toContain('/v1/sessions'));
     return { s, ends, close: (code: number) => act(() => closed.forEach((fn) => fn(code, false))) };
   }
   const signedOut = () => screen.findByRole('link', { name: 'Sign in with Google' }, { timeout: 5000 });
@@ -927,6 +929,34 @@ describe('the look at whether the sign-in is over', { timeout: 15_000 }, () => {
     const before = looks(s);
     await waitFor(() => expect(looks(s)).toBe(before + 1), { timeout: 6000, interval: 10 });
     expect(Date.now()).toBeGreaterThan(s.endsAt + 900);
+  });
+
+  it('is taken by one clock, which moves with the end', async () => {
+    const { s } = await openPage();
+    const before = looks(s);
+    s.endsAt = Date.now() + 1500;
+    tell('trust');
+    await looked(s, before + 1);
+    await screen.findByText(/^Signs out at /);
+    await waitFor(() => expect(looks(s)).toBe(before + 2), { timeout: 6000 });
+    expect(Date.now()).toBeGreaterThan(s.endsAt + 900);
+    shownAgain();
+    tell('trust');
+    await waitFor(() => expect(looks(s)).toBeGreaterThanOrEqual(before + 4));
+    expect(looks(s)).toBe(before + 4);
+  });
+
+  it('is taken by no clock once the browser is trusted', async () => {
+    history.replaceState(null, '', '/settings/security');
+    const { s } = await openPage();
+    const before = looks(s);
+    s.short = false;
+    tell('trust');
+    await screen.findByText('You trust this browser.');
+    shownAgain();
+    tell('trust');
+    await waitFor(() => expect(looks(s)).toBeGreaterThanOrEqual(before + 2));
+    expect(looks(s)).toBe(before + 2);
   });
 
   it.each([

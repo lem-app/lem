@@ -68,41 +68,26 @@ describe('the look', () => {
     return { p, is, asked, found, end };
   }
 
-  it.each([
-    ['later', 13],
-    ['sooner', 11],
-  ])('is taken by one clock, which moves with an end that is %s', (_, hours) => {
+  it('is taken by its clock from the end on, until that is stopped', () => {
     const { asked, end } = page();
-    end.follow(NOW + 12 * HOURS);
-    end.follow(NOW + hours * HOURS);
-    vi.advanceTimersByTime(hours * HOURS - 1);
+    end.at = NOW + 12 * HOURS;
+    const stop = end.start();
+    vi.advanceTimersByTime(12 * HOURS - 1);
     expect(asked).toHaveLength(0);
-    vi.advanceTimersByTime(1);
+    vi.advanceTimersByTime(1001);
     expect(asked).toHaveLength(1);
+    stop?.();
     document.dispatchEvent(new Event('visibilitychange'));
-    expect(asked).toHaveLength(2);
-    end.stop();
-  });
-
-  it.each([
-    ['trusted', (end: SignInEnd) => end.follow(null)],
-    ['stopped', (end: SignInEnd) => end.stop()],
-  ])('is taken by no clock once it is %s', (_, then) => {
-    const { asked, end } = page();
-    end.follow(NOW + 12 * HOURS);
-    then(end);
-    document.dispatchEvent(new Event('visibilitychange'));
-    vi.advanceTimersByTime(13 * HOURS);
-    expect(asked).toHaveLength(0);
-  });
-
-  it('on a page that has ended stops the clock', () => {
-    const { p, asked, end } = page();
-    end.follow(NOW + 12 * HOURS);
-    p.ended = true;
-    vi.advanceTimersByTime(13 * HOURS);
-    expect(asked).toHaveLength(0);
+    vi.advanceTimersByTime(HOURS);
+    expect(asked).toHaveLength(1);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('is not taken on a page that has ended', () => {
+    const { p, asked, end } = page();
+    p.ended = true;
+    void end.look();
+    expect(asked).toHaveLength(0);
   });
 
   it.each([

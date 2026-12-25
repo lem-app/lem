@@ -305,6 +305,7 @@ export function App({
   const sessionId = useRef<string | null>(null);
   const pressedFor = useRef<PressedFor | null>(null);
   const page = useRef<PageSignIn | null>(null);
+  const end = useRef<SignInEnd | null>(null);
   const provider = useRef<Provider | null>(null);
   const lookAgain = useRef<(tell?: boolean) => Promise<void>>(async () => {});
 
@@ -348,7 +349,6 @@ export function App({
     const channel = new BroadcastChannel(SESSION_CHANNEL);
     let live = true;
     let answer: (() => void) | null = null;
-    let end: SignInEnd | null = null;
     const forgetSharing = () => {
       forgetOnSignOut(tabStorage(), false);
       restartAnswered(tabStorage());
@@ -357,13 +357,13 @@ export function App({
       pressedFor.current = null;
     };
     const pastEnd = (): Left | undefined => {
-      const at = end?.at ?? null;
+      const at = end.current?.at ?? null;
       return at !== null && Date.now() >= at ? { by: 'limit', at } : undefined;
     };
     channel.onmessage = (e: MessageEvent) => {
       if (e.data === 'trust') {
         if (answer !== null) answer();
-        else void end?.look();
+        else void end.current?.look();
         return;
       }
       // Another tab signed out: this tab's frames go first.
@@ -381,7 +381,7 @@ export function App({
       const was = p.told.now().is;
       p.told.tell(me);
       const { is } = p.told.now();
-      end?.follow(endOf(me));
+      if (end.current !== null) end.current.at = endOf(me);
       sessionId.current = me.session_id ?? null;
       if (is === 'trusted') {
         markTrusted(localStorage);
@@ -396,7 +396,7 @@ export function App({
     };
     lookAgain.current = async (tell = false) => {
       if (tell) channel.postMessage('trust');
-      await end?.look();
+      await end.current?.look();
     };
     // The session this page goes by, once the question that follows a sign-in is out of the way.
     const signedIn = async (trip: Trip | null): Promise<MeResponse | null> => {
@@ -530,7 +530,7 @@ export function App({
         new ToldTrust(session),
       );
       page.current = p;
-      end = new SignInEnd(p, () => signingOut.current, {
+      end.current = new SignInEnd(p, () => signingOut.current, {
         there: (me) => {
           follow(p, me, false);
           setBoot((b) => (b.state === 'in' ? { ...b, session: me } : b));
@@ -597,7 +597,6 @@ export function App({
         .catch((): LogoutOutcome => ({ kind: 'pending', status: null }))
         .then((o) => {
           signingOut.current = false;
-          end?.stop();
           workspace.current = null;
           if (live) setBoot({ state: 'signed-out', notice: gaveUpNotice(o), left });
           if (!ended) navigate(then ?? '/');
@@ -606,9 +605,9 @@ export function App({
     signOutRef.current = (then) => doSignOut({ then });
     return () => {
       live = false;
-      end?.stop();
       page.current?.end();
       page.current = null;
+      end.current = null;
       workspaceSync.current?.stop();
       workspaceSync.current = null;
       workspace.current?.closeAll();
@@ -622,8 +621,13 @@ export function App({
 
   const current = boot.state === 'in' ? boot : null;
   const pageApi = current?.api ?? null;
+  const endsAt = current === null ? null : endOf(current.session);
+  useEffect(() => {
+    if (endsAt === null) return;
+    return end.current?.start();
+  }, [endsAt]);
   // The provider to name as the person signs out: by then it is too late to ask.
-  const untrusted = current !== null && endOf(current.session) !== null;
+  const untrusted = endsAt !== null;
   useEffect(() => {
     const [only, other] = cfg.providers;
     provider.current = other === undefined ? (only ?? null) : null;

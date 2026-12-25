@@ -59,9 +59,9 @@
     },
     {
       "id": "clock-never-started",
-      "file": "session/end.ts",
-      "find": "if (at !== null) this.unwatch = watchEnd(at, () => void this.look());",
-      "put": "",
+      "file": "App.tsx",
+      "find": "return end.current?.start();",
+      "put": "return;",
       "test": {
         "file": "App.trust.test.tsx",
         "name": "a browser that is not trusted > ended on a page where nothing asks for anything: it looks by itself"
@@ -70,8 +70,8 @@
     {
       "id": "clock-by-the-second",
       "file": "session/end.ts",
-      "find": "watchEnd(at,",
-      "put": "watchEnd(Math.floor(at / 1000) * 1000,",
+      "find": "watchEnd(this.at,",
+      "put": "watchEnd(Math.floor(this.at / 1000) * 1000,",
       "test": {
         "file": "App.trust.test.tsx",
         "name": "the look at whether the sign-in is over > is taken a second after the end, to the millisecond that the control plane named"
@@ -120,8 +120,8 @@
     {
       "id": "look-dropped-while-one-runs",
       "file": "session/end.ts",
-      "find": "if (this.signingOut()) return;",
-      "put": "if (this.signingOut() || this.reading > 0) return;",
+      "find": "this.page.ended || this.signingOut()",
+      "put": "this.page.ended || this.signingOut() || this.reading > 0",
       "test": {
         "file": "App.trust.test.tsx",
         "name": "the look at whether the sign-in is over > is taken again where the session ends while an answer from before is still on its way"
@@ -209,42 +209,42 @@
     },
     {
       "id": "clock-never-stopped",
-      "file": "session/end.ts",
-      "find": "    this.unwatch();\n",
-      "put": "",
+      "file": "App.tsx",
+      "find": "return end.current?.start();",
+      "put": "void end.current?.start();",
       "test": {
-        "file": "session/end.test.ts",
-        "name": "the look > is taken by no clock once it is stopped"
+        "file": "App.trust.test.tsx",
+        "name": "the look at whether the sign-in is over > is taken by no clock once the browser is trusted"
       }
     },
     {
       "id": "clock-keeps-its-first-end",
-      "file": "session/end.ts",
-      "find": "if (at === this.at) return;",
-      "put": "if (this.at !== null) return;",
+      "file": "App.tsx",
+      "find": "  }, [endsAt]);",
+      "put": "  }, [endsAt !== null]);",
       "test": {
-        "file": "session/end.test.ts",
-        "name": "the look > is taken by one clock, which moves with an end that is sooner"
+        "file": "App.trust.test.tsx",
+        "name": "the look at whether the sign-in is over > is taken by one clock, which moves with the end"
       }
     },
     {
-      "id": "clock-left-beside-the-next",
+      "id": "timer-never-cleared",
       "file": "session/end.ts",
-      "find": "    this.stop();\n    this.at = at;",
-      "put": "    this.at = at;",
+      "find": "    clearTimeout(timer);\n",
+      "put": "",
       "test": {
         "file": "session/end.test.ts",
-        "name": "the look > is taken by one clock, which moves with an end that is later"
+        "name": "the look > is taken by its clock from the end on, until that is stopped"
       }
     },
     {
-      "id": "clock-outlives-the-page",
+      "id": "look-on-an-ended-page",
       "file": "session/end.ts",
-      "find": "return this.stop();",
-      "put": "return;",
+      "find": "this.page.ended || this.signingOut()",
+      "put": "this.signingOut()",
       "test": {
         "file": "session/end.test.ts",
-        "name": "the look > on a page that has ended stops the clock"
+        "name": "the look > is not taken on a page that has ended"
       }
     },
     {
@@ -260,8 +260,8 @@
     {
       "id": "look-while-signing-out",
       "file": "session/end.ts",
-      "find": "    if (this.signingOut()) return;\n",
-      "put": "",
+      "find": "this.page.ended || this.signingOut()",
+      "put": "this.page.ended",
       "test": {
         "file": "session/end.test.ts",
         "name": "the look > is not taken while the person signs out, and one from before does not find it over"

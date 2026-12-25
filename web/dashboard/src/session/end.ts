@@ -17,8 +17,8 @@ export function watchEnd(endsAt: number, look: () => void): () => void {
     const left = endsAt - Date.now();
     timer = setTimeout(
       () => {
-        wait();
         if (Date.now() >= endsAt) look();
+        wait();
       },
       left > 0 ? Math.min(left + 1000, HOUR) : LATE_MS,
     );
@@ -45,7 +45,6 @@ export class SignInEnd {
   // In a browser that is not trusted, the time by which it is over at the latest, in Unix milliseconds.
   at: number | null = null;
   private reading = 0;
-  private unwatch = () => {};
 
   constructor(
     private readonly page: Page,
@@ -59,22 +58,15 @@ export class SignInEnd {
     });
   }
 
-  follow(at: number | null): void {
-    if (at === this.at) return;
-    this.stop();
-    this.at = at;
-    if (at !== null) this.unwatch = watchEnd(at, () => void this.look());
-  }
-
-  stop(): void {
-    this.unwatch();
+  /** Starts the clock, and gives what stops it. */
+  start(): (() => void) | undefined {
+    return this.at === null ? undefined : watchEnd(this.at, () => void this.look());
   }
 
   // A step-up in another tab changes the cookie under a request on its way, which is refused too:
   // GET /v1/me tells that from a session that is over.
   async look(): Promise<void> {
-    if (this.page.ended) return this.stop();
-    if (this.signingOut()) return;
+    if (this.page.ended || this.signingOut()) return;
     this.reading++;
     const me = await this.page.api.me().catch(() => undefined);
     this.reading--;
