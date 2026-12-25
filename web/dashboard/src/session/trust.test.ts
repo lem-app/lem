@@ -4,7 +4,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError } from '@/api/client';
 import type { MeResponse, ProblemCode } from '@/api/types';
-import { askOnReturn, forgetAsk, forgetNo, owesNo, sayNo, toAsk, trustOf } from './trust';
+import { askOnReturn, endOf, owesNo, sayNo, toAsk } from './trust';
+import { forget } from './waiting';
 
 const SHORT = { short_session: { ends_at: 1_800_000_000_000 } };
 
@@ -12,11 +13,11 @@ beforeEach(() => sessionStorage.clear());
 
 describe('whether this browser is trusted', () => {
   it('a short session is not, and says when it ends', () => {
-    expect(trustOf(SHORT)).toEqual({ trusted: false, endsAt: 1_800_000_000_000 });
+    expect(endOf(SHORT)).toBe(1_800_000_000_000);
   });
 
   it('a long one is', () => {
-    expect(trustOf({})).toEqual({ trusted: true });
+    expect(endOf({})).toBeNull();
   });
 });
 
@@ -28,7 +29,7 @@ describe('whether to ask', () => {
     askOnReturn(sessionStorage);
     expect(toAsk(sessionStorage, HERE)).toBe(true);
     expect(toAsk(sessionStorage, HERE), 'a reload asks again').toBe(true);
-    forgetAsk(sessionStorage);
+    forget(sessionStorage, 'ask');
     expect(toAsk(sessionStorage, HERE)).toBe(false);
   });
 
@@ -95,9 +96,19 @@ describe('Not now', () => {
     expect(owesNo(sessionStorage, HERE)).toBe(false);
   });
 
-  it('is sent for as long as a yes would be taken, where the tab can keep nothing too', async () => {
+  const full = {
+    getItem: () => null,
+    setItem: () => {
+      throw new Error('full');
+    },
+  } as unknown as Storage;
+
+  it.each([
+    ['keep nothing', null],
+    ['keep no more', full],
+  ])('is sent for as long as a yes would be taken, where the tab can %s too', async (_, tab) => {
     const w = world(offline);
-    await w.say(null);
+    await w.say(tab);
     await wait(9);
     const sent = w.sent;
     await wait(1);
@@ -163,7 +174,7 @@ describe('Not now', () => {
     const w = world(offline, null);
     await w.say(sessionStorage, STEPPED_UP);
     w.session = LONG;
-    forgetNo(sessionStorage);
+    forget(sessionStorage, 'no');
     await wait(20);
     expect(w.sent).toBe(1);
   });

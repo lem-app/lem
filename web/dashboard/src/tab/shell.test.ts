@@ -5,6 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError } from '@/api/client';
+import { SignalingSocket } from '@/api/signaling';
 import type { TabMeResponse } from '@/api/types';
 import type { FrameHost } from '@/runtime/frame-host';
 import { originCore } from '@lem/runtime/lem-label.js';
@@ -550,6 +551,29 @@ describe('no frame once the session ended', () => {
     await vi.waitFor(() => expect(shell.screen.s).toBe('ended'));
     expect(frameHost, 'a frame was mounted after the session ended').not.toHaveBeenCalled();
     expect(shell.conn).toBe(null);
+  });
+});
+
+describe("the close of the tab's socket", () => {
+  it.each([
+    [4001, 'ended'],
+    [4002, 'live'],
+  ])('%i: the screen is then %s', async (code, then) => {
+    const w = await world();
+    await opened(w);
+    const closed: ((code: number, reopens: boolean) => void)[] = [];
+    vi.spyOn(SignalingSocket.prototype, 'onClose').mockImplementation((fn) => {
+      closed.push(fn);
+      return () => {};
+    });
+    const { shell } = shellOf(w);
+    await shell.run();
+    w.cp.end('signed_out');
+    const asked = vi.spyOn(shell.session, 'refresh');
+    for (const fn of closed) fn(code, false);
+    expect(asked).toHaveBeenCalledTimes(then === 'ended' ? 1 : 0);
+    await Promise.all(asked.mock.results.map((r) => r.value));
+    await vi.waitFor(() => expect(shell.screen.s).toBe(then));
   });
 });
 

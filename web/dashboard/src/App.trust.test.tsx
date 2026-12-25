@@ -4,7 +4,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
+import { HttpApi } from './api/client';
+import { SESSION_ENDED, SignalingSocket } from './api/signaling';
 import type { DashboardConfig, Provider } from './lib/config';
+import { LockKeeper } from './lock/core';
 import { IdbLockStore } from './lock/store';
 import { notifyKey } from './runtime/notify';
 import {
@@ -15,6 +18,7 @@ import {
   type PushKey,
   type PushSubscriptionLike,
 } from './runtime/push';
+import { WorkspaceSync } from './runtime/workspace-sync';
 import { recordOrigin, pendingClears } from './session/origins';
 import { SESSION_CHANNEL } from './session/signout';
 import { askOnReturn, owesNo, toAsk } from './session/trust';
@@ -441,13 +445,24 @@ describe('Trust this browser?', () => {
     expect(s.short).toBe(true);
   });
 
-  it('a sign-out takes a press with it', async () => {
+  it.each([
+    ['a sign-out', () => signOutHere()],
+    [
+      "another tab's sign-out",
+      async () => {
+        const other = new BroadcastChannel(SESSION_CHANNEL);
+        other.postMessage('signout');
+        await screen.findByRole('link', { name: 'Sign in with Google' });
+        other.close();
+      },
+    ],
+  ])('%s takes a press with it', async (_, signOut) => {
     server();
     load('/settings/security');
     fireEvent.click(await onItsRow('Trust this browser'));
     expect(sessionStorage.getItem('lem.step-up.v1')).not.toBeNull();
-    await signOutHere();
-    expect(Object.keys(sessionStorage)).toEqual([]);
+    await signOut();
+    expect(sessionStorage.getItem('lem.step-up.v1')).toBeNull();
   });
 
   it('a press is a later word than a Not now still to be heard, also one said after a step-up', async () => {
@@ -513,6 +528,19 @@ describe('Trust this browser?', () => {
     render(<App cfg={CFG} />);
     await inside();
     expect(asked(), 'a reload asks what was answered').toBe(false);
+  });
+
+  it('is not asked of a sign-in made elsewhere, once this tab came back without one', async () => {
+    const s = server();
+    s.out = true;
+    askOnReturn(sessionStorage);
+    render(<App cfg={CFG} />);
+    await screen.findByRole('link', { name: 'Sign in with Google' });
+    cleanup();
+    s.out = false;
+    render(<App cfg={CFG} />);
+    await inside();
+    expect(asked()).toBe(false);
   });
 
   it('every sign-in from the sign-in page ends in it', async () => {
@@ -595,6 +623,18 @@ describe("It's my device, on the way to turning Lock on", { timeout: 15_000 }, (
     comeBack(s, pressTrust());
     await screen.findByRole('button', { name: 'Turn on Lock' });
     expect(onLock()).toBeNull();
+  });
+
+  it('a Trust that fails, and then Not now: Lock goes no further', async () => {
+    const s = inSettings();
+    const to = await mine();
+    s.trustFails = 1;
+    comeBack(s, to);
+    await screen.findByText("This browser couldn't be trusted. Try again.");
+    press('Not now');
+    await screen.findByRole('button', { name: 'Turn on Lock' });
+    expect(onLock()).toBeNull();
+    expect(s.short).toBe(true);
   });
 
   it('a press given up is not made good by signing in for something else', async () => {
@@ -729,6 +769,18 @@ describe('a browser that is not trusted', () => {
     other.close();
   });
 
+  it('Stop trusting here is told to the other tabs', async () => {
+    server({ short: false });
+    load('/settings/security');
+    const stop = await onItsRow('Stop trusting');
+    const other = new BroadcastChannel(SESSION_CHANNEL);
+    const heard = vi.fn();
+    other.onmessage = (e) => heard(e.data);
+    fireEvent.click(stop);
+    await waitFor(() => expect(heard).toHaveBeenCalledWith('trust'));
+    other.close();
+  });
+
   it('Stop trusting in another tab is followed here, and the page stays up', async () => {
     const s = server({ short: false });
     history.replaceState(null, '', '/settings/security');
@@ -741,6 +793,189 @@ describe('a browser that is not trusted', () => {
     await screen.findByText(/^You're signed in here until /);
     await waitFor(() => expect(screen.queryByText('Trusted'), 'the sign-ins list').toBeNull());
     other.close();
+  });
+});
+
+describe('the look at whether the sign-in is over', { timeout: 15_000 }, () => {
+  const ME = '/v1/me';
+  const shownAgain = () => act(() => void document.dispatchEvent(new Event('visibilitychange')));
+  const looks = (s: { seen: string[] }) => s.seen.filter((p) => p === ME).length;
+  const looked = (s: { seen: string[] }, n: number) => waitFor(() => expect(looks(s)).toBe(n));
+  const tell = (what: string) => {
+    const other = new BroadcastChannel(SESSION_CHANNEL);
+    other.postMessage(what);
+    other.close();
+  };
+
+  async function openPage({ short = true, endsIn = 12 * HOUR } = {}) {
+    const closed = new Set<(code: number, reopens: boolean) => void>();
+    vi.spyOn(SignalingSocket.prototype, 'onClose').mockImplementation((fn) => {
+      closed.add(fn);
+      return () => closed.delete(fn);
+    });
+    const ends = [
+      vi.spyOn(HttpApi.prototype, 'close'),
+      vi.spyOn(SignalingSocket.prototype, 'close'),
+      vi.spyOn(WorkspaceSync.prototype, 'stop'),
+      vi.spyOn(LockKeeper.prototype, 'close'),
+    ];
+    const s = server({ short, endsIn });
+    // Not on a whole second, as the control plane's hardly ever is.
+    s.endsAt = Math.floor(s.endsAt / 1000) * 1000 + 999;
+    render(<App cfg={CFG} />);
+    await inside();
+    // Asked for by the effect after the one that starts the clock.
+    if (short) await waitFor(() => expect(s.seen).toContain('/v1/sessions'));
+    return { s, ends, close: (code: number) => act(() => closed.forEach((fn) => fn(code, false))) };
+  }
+  const signedOut = () => screen.findByRole('link', { name: 'Sign in with Google' }, { timeout: 5000 });
+  // Over, and the look alone can tell: nothing else that is asked for is refused.
+  const overUnseen = () => {
+    const was = globalThis.fetch;
+    vi.stubGlobal('fetch', async (i: RequestInfo | URL, init?: RequestInit) =>
+      String(i).endsWith(ME) ? problem(401, 'unauthenticated') : was(i, init),
+    );
+  };
+  const over = (s: { out: boolean }) => void (s.out = true);
+  const askForSomething = () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + HOUR);
+    act(() => void window.dispatchEvent(new Event('focus')));
+  };
+
+  it.each([
+    ['the page is shown again', overUnseen, () => shownAgain()],
+    [
+      'the control plane closes the socket',
+      overUnseen,
+      (p: { close: (code: number) => void }) => p.close(SESSION_ENDED),
+    ],
+    ['a request is refused', over, () => askForSomething()],
+  ])('as %s: it is over, and the page ends with it', async (_, ends, happens) => {
+    const p = await openPage();
+    ends(p.s);
+    for (const end of p.ends) expect(end).not.toHaveBeenCalled();
+    happens(p);
+    await signedOut();
+    for (const end of p.ends) expect(end).toHaveBeenCalled();
+    expect(Object.keys(localStorage)).toEqual(['lem.lock-outs.v1']);
+  });
+
+  it('finds a session that is still there, and the page stays', async () => {
+    const { s, ends, close } = await openPage();
+    const before = looks(s);
+    shownAgain();
+    await looked(s, before + 1);
+    close(SESSION_ENDED);
+    await looked(s, before + 2);
+    // A page that ended looks no more.
+    tell('trust');
+    await looked(s, before + 3);
+    for (const end of ends) expect(end).not.toHaveBeenCalled();
+    await inside();
+  });
+
+  it('is not taken by any other close, nor in a trusted browser as the page is shown again', async () => {
+    const { s, close } = await openPage({ short: false });
+    const before = looks(s);
+    close(1006);
+    shownAgain();
+    // One that is asked for, after which any other would have been seen.
+    tell('trust');
+    await waitFor(() => expect(looks(s)).toBeGreaterThan(before));
+    expect(looks(s)).toBe(before + 1);
+  });
+
+  it('sets off no other by its own refusal', async () => {
+    const { s, close } = await openPage({ short: false });
+    const before = looks(s);
+    s.out = true;
+    close(SESSION_ENDED);
+    await signedOut();
+    expect(looks(s)).toBe(before + 1);
+  });
+
+  it('that fails ends nothing', async () => {
+    const { s, ends } = await openPage();
+    const before = looks(s);
+    spoil(ME, null, true);
+    shownAgain();
+    await looked(s, before + 1);
+    shownAgain();
+    await looked(s, before + 2);
+    for (const end of ends) expect(end).not.toHaveBeenCalled();
+    await inside();
+    s.out = true;
+    shownAgain();
+    await signedOut();
+  });
+
+  it('is taken again where the session ends while an answer from before is still on its way', async () => {
+    const { s, close } = await openPage();
+    const was = globalThis.fetch;
+    const before = await was(ME);
+    vi.stubGlobal('fetch', async (i: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(i).endsWith(ME)) return was(i, init);
+      vi.stubGlobal('fetch', was);
+      return new Promise<Response>((r) => setTimeout(() => r(before), 100));
+    });
+    shownAgain();
+    s.out = true;
+    close(SESSION_ENDED);
+    await signedOut();
+  });
+
+  it('is taken a second after the end, to the millisecond that the control plane named', async () => {
+    const { s } = await openPage({ endsIn: 2000 });
+    const before = looks(s);
+    await waitFor(() => expect(looks(s)).toBe(before + 1), { timeout: 6000, interval: 10 });
+    expect(Date.now()).toBeGreaterThan(s.endsAt + 900);
+  });
+
+  it('is taken by one clock, which moves with the end', async () => {
+    const { s } = await openPage();
+    const before = looks(s);
+    s.endsAt = Date.now() + 1500;
+    tell('trust');
+    await looked(s, before + 1);
+    await screen.findByText(/^Signs out at /);
+    await waitFor(() => expect(looks(s)).toBe(before + 2), { timeout: 6000 });
+    expect(Date.now()).toBeGreaterThan(s.endsAt + 900);
+    shownAgain();
+    tell('trust');
+    await waitFor(() => expect(looks(s)).toBeGreaterThanOrEqual(before + 4));
+    expect(looks(s)).toBe(before + 4);
+  });
+
+  it('is taken by no clock once the browser is trusted', async () => {
+    history.replaceState(null, '', '/settings/security');
+    const { s } = await openPage();
+    const before = looks(s);
+    s.short = false;
+    tell('trust');
+    await screen.findByText('You trust this browser.');
+    shownAgain();
+    tell('trust');
+    await waitFor(() => expect(looks(s)).toBeGreaterThanOrEqual(before + 2));
+    expect(looks(s)).toBe(before + 2);
+  });
+
+  it.each([
+    [-1, false],
+    [0, true],
+  ])('another tab signs out %i ms from the end: the limit is given as the reason: %s', async (ms, said) => {
+    const { s } = await openPage();
+    vi.spyOn(Date, 'now').mockReturnValue(s.endsAt + ms);
+    tell('signout');
+    await signedOut();
+    expect(screen.queryByText(/^You were signed out at /) !== null).toBe(said);
+    // A tab that found the end out too tells the others.
+    const after = new BroadcastChannel(SESSION_CHANNEL);
+    const heard = vi.fn();
+    after.onmessage = heard;
+    tell('signout');
+    await waitFor(() => expect(heard).toHaveBeenCalled());
+    after.close();
+    expect(screen.queryByText(/^You were signed out at /) !== null).toBe(said);
   });
 });
 
