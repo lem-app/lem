@@ -272,6 +272,26 @@
       }
     },
     {
+      "id": "flag-goes-too",
+      "file": "lock/core.ts",
+      "find": "      this.machines.forget(machineId);\n      this.shown = this.shown.filter((c) => this.machines.shows(c.state.lockId));\n      this.draw();",
+      "put": "      this.machines.forget(machineId);\n      this.shown = this.shown.filter((c) => this.machines.shows(c.state.lockId));\n      if (this.shown.length === 0) setFlag(this.d.accountId, null);\n      this.draw();",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "looking > a browser that lost the lock it knew still asks for it, though its last machine is forgotten"
+      }
+    },
+    {
+      "id": "chain-goes-too",
+      "file": "lock/core.ts",
+      "find": "      this.machines.forget(machineId);\n      this.shown = this.shown.filter((c) => this.machines.shows(c.state.lockId));\n      this.draw();",
+      "put": "      this.machines.forget(machineId);\n      this.shown = this.shown.filter((c) => this.machines.shows(c.state.lockId));\n      if (this.ids('known').length === 0) this.chain = null;\n      this.draw();",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "looking > a browser that is in keeps the lock, though its last machine is forgotten"
+      }
+    },
+    {
       "id": "forget-leaves-the-lock-shown",
       "file": "lock/core.ts",
       "find": "      this.machines.forget(machineId);\n      this.shown = this.shown.filter((c) => this.machines.shows(c.state.lockId));\n",
