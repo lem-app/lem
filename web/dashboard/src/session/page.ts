@@ -20,7 +20,6 @@ import { Workspaces } from '@/runtime/workspace';
 import { V2 } from '@/runtime/workspace-format';
 import { WorkspaceSync, type SyncHandle } from '@/runtime/workspace-sync';
 import { ToldTrust } from './told';
-import type { Trust } from './trust';
 
 export class PageSignIn {
   readonly userId: string;
@@ -52,7 +51,7 @@ export class PageSignIn {
     this.accounts = new AccountStore({ cpOrigin: cfg.cpOrigin, id: userId });
     this.userId = userId;
     this.told = told;
-    this.api = meApi.forUser(userId, foreign, () => !this.trust.trusted);
+    this.api = meApi.forUser(userId, foreign, () => told.now().is === 'short');
     this.signaling = new SignalingSocket(cfg.cpOrigin, userId, foreign);
     const rpId = new URL(cfg.cpOrigin).hostname;
     this.lock = new LockKeeper({
@@ -100,10 +99,6 @@ export class PageSignIn {
     });
     this.workspace.setHold((on) => sync.hold(on));
     this.sync = sync;
-  }
-
-  get trust(): Trust {
-    return this.told.trust;
   }
 
   private async secret(machineId: string): Promise<HeldSecret> {

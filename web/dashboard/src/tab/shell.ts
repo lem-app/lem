@@ -6,7 +6,7 @@
 // nonce, a code or an open's secret.
 
 import { ProblemError } from '@/api/client';
-import { SignalingSocket } from '@/api/signaling';
+import { SESSION_ENDED, SignalingSocket } from '@/api/signaling';
 import type { InventoryItem, PresenceResponse, TabMeResponse, TabShare } from '@/api/types';
 import { SCHEMA } from '@/api/wire';
 import { PresenceStore } from '@/lib/presence-store';
@@ -417,9 +417,9 @@ export class TabShell {
       auth: (nonce) => this.session.socketAuth(nonce),
       onCopy: (c) => this.copy?.lower(me.machine_id, c),
     });
-    // 4001: the tab session ended; the token route says why.
+    // The token route says why.
     this.socket.onClose((code) => {
-      if (code === 4001) void this.session.refresh().catch(() => {});
+      if (code === SESSION_ENDED) void this.session.refresh().catch(() => {});
     });
     if (!guest) {
       // Nothing stored on a label host.

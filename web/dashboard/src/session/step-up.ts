@@ -4,8 +4,8 @@
 import { stepUpUrl } from '@/api/client';
 import { settingsPath } from '@/lib/settings-pages';
 import { leavePage } from '@/lib/sharing';
+import { keep, take } from './waiting';
 
-const KEY = 'lem.step-up.v1';
 const PARAM = 'back';
 // The control plane goes back to no address with a query on Home, nor to one with a % in it.
 const BACK = settingsPath('security');
@@ -30,27 +30,14 @@ export function stepUpFrom(
   path: string,
   press: Pick<Trip, 'trust' | 'what'> = {},
 ): boolean {
-  if (tab === null) return false;
   const trip: Trip = { nonce: crypto.randomUUID(), path, at: Date.now(), ...press };
-  try {
-    tab.setItem(KEY, JSON.stringify(trip));
-  } catch {
-    return false;
-  }
+  if (!keep(tab, 'trip', JSON.stringify(trip))) return false;
   leavePage.to(stepUpUrl(`${BACK}?${PARAM}=${trip.nonce}`));
   return true;
 }
 
 export function stepUp(tab: Storage | null, path: string): void {
   if (!stepUpFrom(tab, path)) leavePage.to(stepUpUrl(path));
-}
-
-export function forgetTrip(tab: Storage | null): void {
-  try {
-    tab?.removeItem(KEY);
-  } catch {
-    // Nothing kept.
-  }
 }
 
 // Back where the person was. Every load uses the trip up, whatever comes of it.
@@ -62,14 +49,13 @@ export function takeTrip(tab: Storage | null): Trip | null {
     const rest = query.size > 0 ? `?${query}` : '';
     history.replaceState(history.state, '', location.pathname + rest + location.hash);
   }
+  const kept = take(tab, 'trip');
   try {
-    const trip = JSON.parse(tab?.getItem(KEY) ?? 'null') as Trip | null;
-    forgetTrip(tab);
+    const trip = JSON.parse(kept ?? 'null') as Trip | null;
     if (trip === null || trip.nonce !== nonce) return null;
     history.replaceState(history.state, '', trip.path);
     return trip;
   } catch {
-    forgetTrip(tab);
     return null;
   }
 }

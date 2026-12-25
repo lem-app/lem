@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { useEffect, useState } from 'react';
-import { useLem, useTrust } from '@/app-context';
+import { useLem, useSignInEnd } from '@/app-context';
 import { Button } from '@/components/ui/button';
 import { Alert } from '@/components/ui/card';
 import { clock } from '@/lib/utils';
@@ -13,8 +13,7 @@ const LAST_MINUTES = 10 * MINUTE;
 // So that nobody is cut off by surprise.
 export function EndingSoon() {
   const { signInAgain } = useLem();
-  const trust = useTrust();
-  const endsAt = trust.trusted ? null : trust.endsAt;
+  const endsAt = useSignInEnd();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (endsAt === null) return;
