@@ -144,6 +144,15 @@ describe('Workspace full screen', () => {
     expect(ws.snapshot.full).toBeNull();
   });
 
+  it('ends as the page gets as narrow as a phone, whose one pane has the screen already', async () => {
+    const { ws, t } = await twoTabs();
+    ws.maximize(t);
+    ws.setNarrow(false);
+    expect(ws.snapshot.full).toBe(t);
+    ws.setNarrow(true);
+    expect(ws.snapshot.full).toBeNull();
+  });
+
   it('ends on sign-out, and an unknown tab is no full screen', async () => {
     const { ws, t } = await twoTabs();
     ws.maximize('tab-99');

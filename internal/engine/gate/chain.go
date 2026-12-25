@@ -421,14 +421,21 @@ func (g *Gate) Shorten(id string, notAfter int64) error {
 	})
 }
 
-func (g *Gate) shareGood(id string) bool {
+// shareRefusal is why nobody comes in on this share now, or nil.
+func (g *Gate) shareRefusal(id string) error {
+	if g.shut() != nil {
+		return errShare
+	}
 	if !g.seen.there {
-		return g.broken == nil
+		return nil
 	}
 	end, ok := g.content.Shares[id]
 	// The end the owner signed for, by this machine's clock: the control plane says what time its own
 	// has, and could keep it from ever getting there.
-	return ok && (!g.on || g.cfg.Now().UnixMilli() < end)
+	if !ok || g.on && g.cfg.Now().UnixMilli() >= end {
+		return errShare
+	}
+	return nil
 }
 
 // ShareGood is whether a guest comes in on this share.
@@ -436,7 +443,7 @@ func (g *Gate) ShareGood(id string) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.sync()
-	return g.shut() == nil && g.shareGood(id)
+	return g.shareRefusal(id) == nil
 }
 
 // What fits a lock.result with its seal, in base64url twice.
@@ -511,7 +518,7 @@ func (g *Gate) addNames(r *wire.LockReport) error {
 func (g *Gate) lastPart(r *wire.LockReport, size int, shares []wire.LockShare) error {
 	var in, ended []wire.LockShare
 	for _, s := range shares {
-		if s.Ended = g.shut() != nil || !g.shareGood(s.ID); s.Ended {
+		if s.Ended = g.shareRefusal(s.ID) != nil; s.Ended {
 			ended = append(ended, s)
 		} else {
 			// The list has an end of its own, on the control plane's clock.

@@ -80,8 +80,7 @@ for (const [id, look] of Object.entries(AGENTS)) {
       await live(own);
       await own.setViewportSize({ width: w, height: phone ? 720 : 800 });
       const f = own.locator('iframe').first().contentFrame();
-      await expect(f.locator('.lem-agent-bar')).toBeVisible();
-      await f.getByRole('button', { name: 'Agent', exact: true }).click();
+      await own.getByTestId('tab-bar').getByRole('button', { name: 'Agent', exact: true }).click();
       await expect(f.locator('.lem-agent-units')).toContainText('The login test passes');
       await own.waitForTimeout(400); // wait-ok: screenshots only
       await own.screenshot({ path: `${OUT}/names-${id}-${w}-own-tab.png` });

@@ -19,9 +19,8 @@ set -uo pipefail
 
 HARNESS="$(cd "$(dirname "$0")" && pwd)/harness"
 
-# Measured seconds of each section on CI's runner, to deal the parts by; one
-# not listed counts 3.
-SECONDS_OF="20-staging=108 73-quarantine=80 38-candidate-green=94 16-ci-reuse=92 54-host-limit=45 29-suite-verdicts=42 64-cores=40 55-suite-results=38 30-deps-images=37 62-clean-ups=28 36-go-test-bounds=23 28-retried-pass=45 76-one-retry=22 57-queue-covers=16 48-main-only=14 59-harness-parts=9 49-undone-work=8 47-check-pr-diff=7 17-gate-yml=6 45-queue-rules=6 23-subnet-reservations=5 33-check-doc-refs=5"
+# Measured seconds of each section, to deal the parts by; one not listed counts 3.
+SECONDS_OF="20-staging=114 64-cores=61 54-host-limit=52 28-retried-pass=43 16-ci-reuse=40 61-queue-reviewed=38 73-quarantine=31 62-clean-ups=28 38-candidate-green=25 29-suite-verdicts=20 23-subnet-reservations=19 55-suite-results=17 75-full-run=16 77-flake-issues=15 60-queue-again=15 49-undone-work=15 72-lost-status=14 78-suite-exits=13 76-one-retry=13 59-harness-parts=12 30-deps-images=11 47-check-pr-diff=9 40-security-first=8 33-check-doc-refs=7 32-check-docs=7 27-go-test-loop=7 36-go-test-bounds=7 67-box-networks=6 50-go-test-ends=6 13-ci-paths=6 48-main-only=6 45-queue-rules=6 44-pipeline-guard=5 75-quarantine-stable=5 29-suite-steps=5 63-prose-into-checks=5 17-gate-yml=4"
 
 # parts N: each section in exactly one, the longest first to the lightest part.
 parts() {

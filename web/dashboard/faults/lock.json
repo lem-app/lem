@@ -2912,6 +2912,36 @@
       }
     },
     {
+      "id": "secrets-stay-in-a-page-opened-untrusted",
+      "file": "lock/core.ts",
+      "find": "this.secretsToGo = noteTrust(d.accountId, d.trust.now());",
+      "put": "noteTrust(d.accountId, d.trust.now());\n    this.secretsToGo = false;",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock of 30 days > takes the machines’ secrets with it once, in a page opened after the trust ended too"
+      }
+    },
+    {
+      "id": "secrets-cleared-before-the-machines-are-read",
+      "file": "lock/core.ts",
+      "find": "      this.machines.load(machines);\n      if (this.secretsToGo) for (const id of this.ids('known')) this.d.untrusted?.(id);\n",
+      "put": "      if (this.secretsToGo) for (const id of this.ids('known')) this.d.untrusted?.(id);\n      this.machines.load(machines);\n",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock of 30 days > takes the machines’ secrets with it once, in a page opened after the trust ended too"
+      }
+    },
+    {
+      "id": "secrets-cleared-at-every-load",
+      "file": "lock/core.ts",
+      "find": "      this.secretsToGo = false;\n",
+      "put": "",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock of 30 days > takes the machines’ secrets with it once, in a page opened after the trust ended too"
+      }
+    },
+    {
       "id": "secrets-stay-though-trust-ended",
       "file": "lock/core.ts",
       "find": "if (noteTrust(d.accountId, d.trust.now())) this.secretsToGo = true;",

@@ -178,7 +178,7 @@ lem_api_all() {
 }
 lem_api_expire() { find "$LEM_DEPLOY_DIR/http" -type f -mtime +7 -delete 2>/dev/null || true; }
 
-LEM_JQ_RUNS='.workflow_runs[] | [.path, (.id | tostring), .status, (.conclusion // "-"), .created_at, .event, .head_sha, (.run_attempt // "-" | tostring)] | @tsv'
+LEM_JQ_RUNS='.workflow_runs[] | [.path, (.id | tostring), .status, (.conclusion // "-"), .created_at, .event, .head_sha, (.run_attempt // "-" | tostring), (.head_branch // "-")] | @tsv'
 
 # lem_run_jobs RUN_ID: the run's own jobs, every attempt, as
 # name<TAB>conclusion<TAB>id. A check run made through the API is not one.

@@ -226,7 +226,7 @@ check_gate() { # SEGMENT WORDS... (after scripts/gate.sh)
   done
   # export GATE_ONLY=... earlier on the same command line.
   [[ "$GUARD_LINE" != *GATE_ONLY=* ]] || return 0
-  refuse "the whole local gate from an agent's worktree: the full gate is CI's, on the pull request and in the queue. Run what you changed: scripts/gate.sh --quick, GATE_ONLY=\"go\" scripts/gate.sh, scripts/gate.sh --dry-run to see the plan; --full-local when you mean it" "$seg"
+  refuse "the whole local gate from an agent's worktree: the full gate is CI's, on the pull request. Run what you changed: scripts/gate.sh --quick, GATE_ONLY=\"go\" scripts/gate.sh, scripts/gate.sh --dry-run to see the plan; --full-local when you mean it" "$seg"
 }
 
 # The machine is shared with the person whose it is: a checkout older than the
