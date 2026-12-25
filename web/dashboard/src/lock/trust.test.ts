@@ -265,6 +265,17 @@ describe('an unlock of 30 days', () => {
     expect(await shows(lock)).toBe(false);
   });
 
+  it('takes the machines’ secrets with it once, in a page opened after the trust ended too', async () => {
+    await unlocked(trusted('sd_1'));
+    const untrusted = vi.fn();
+    const { trust } = await visit(short('sd_1'), { untrusted });
+    expect(untrusted.mock.calls).toEqual([['mch_1']]);
+    trust.say(short('sd_1'));
+    await quiet();
+    await visit(short('sd_1'), { untrusted });
+    expect(untrusted, 'those of this sign-in stay').toHaveBeenCalledTimes(1);
+  });
+
   it('starts Lock at no machine once the trust it came with is over, though a short one took its place on the way', async () => {
     const { lock, trust } = await unlocked(trusted('sd_1'));
     const added = await LockedMachine.make('mch_2');

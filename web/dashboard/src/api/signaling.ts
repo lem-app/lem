@@ -26,7 +26,7 @@ export const SIGNALING_PATH = '/v1/signaling';
 
 export interface TabSocketOptions {
   url: string;
-  auth: (nonce: string) => Promise<{ jkt: string; sig: string }>;
+  auth: (nonce: string) => Promise<{ jkt: string; sig: string; run?: string }>;
   onCopy: (copy: 'off' | 'ask') => void;
 }
 const HEARTBEAT_MS = 25_000;
@@ -162,9 +162,9 @@ export class SignalingSocket implements Signaling {
           }
           challenged = true;
           tab.auth(m.nonce).then(
-            ({ jkt, sig }) => {
+            (auth) => {
               if (ws.readyState !== WebSocket.OPEN || this.shut) return;
-              ws.send(encodeSignaling({ type: 'tab.auth', jkt, sig }, ulid()));
+              ws.send(encodeSignaling({ type: 'tab.auth', ...auth }, ulid()));
               authed = true;
               opened();
             },

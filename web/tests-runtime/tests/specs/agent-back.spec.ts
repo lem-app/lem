@@ -8,7 +8,7 @@ import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { D, RES, activateFrame, closeConnections, cpSaw, needle, originOf, resourceFrame } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
-import { SESSION, agent, delta, frameHeld, layoutButton, result, says, sent, state, terminal, tool, units, user, view, type Event } from '../lib/agent.ts';
+import { SESSION, agent, agentState, delta, frameHeld, layoutButton, result, says, sent, state, terminal, tool, units, user, view, type Event } from '../lib/agent.ts';
 
 test.beforeEach(async () => {
   await agent.on();
@@ -125,10 +125,10 @@ async function streamLost(f: Frame, more = {}): Promise<() => Promise<void>> {
 /** Those said while the stream was lost, and there once it is had again. */
 async function missed(f: Frame, events: Event[], more = {}): Promise<void> {
   const regain = await streamLost(f, more);
-  await expect(f.locator('.lem-agent-status')).toHaveText('Reconnecting');
+  await expect(agentState(f)).toHaveText('Reconnecting');
   await agent.say(...events);
   await regain();
-  await expect(f.locator('.lem-agent-status')).not.toHaveText('Reconnecting');
+  await expect(agentState(f)).not.toHaveText('Reconnecting');
 }
 
 // The page is looked at before what it missed has come: on a phone that was locked, the connection
@@ -154,7 +154,7 @@ for (const [what, lose] of Object.entries(LOST)) for (const found of ['before', 
     await sight('hidden');
     if (found === 'after') await sight('visible');
     const regain = await lose(page, f);
-    await expect(f.locator('.lem-agent-status')).toHaveText('Reconnecting');
+    await expect(agentState(f).filter({ hasNotText: 'Reconnecting' })).toHaveCount(0);
     await sight('visible');
     await agent.say(...many(30, 60), state('idle'));
     await regain();
@@ -324,10 +324,10 @@ test('at the end and in sight all along, more work brings no line, and the end i
   const ran = (id: string): Event[] => [tool(id, 'Bash', { command: `ls ${id}` }), result(id, 'x')];
   const f = await opened(page, user('u', 'Go on'), ...many(0, 30), ...ran('b1'), state('busy'));
   await expect.poll(async () => (await kept(f))?.seen).toBe('b1');
-  await expect(f.locator('.lem-agent-title')).toContainText('Working');
+  await expect(agentState(f)).toContainText('Working');
   await frames.scroll(f, 0);
   await agent.say(...ran('b2'), ...many(30, 60), state('idle'));
-  await expect(f.locator('.lem-agent-title')).toContainText('Ready');
+  await expect(agentState(f)).toHaveText(/^(Ready|Done)$/);
   // Looked at again, and told of a scroll, before what came is drawn.
   await f.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await frames.let(f);

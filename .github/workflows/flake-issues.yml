@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# Leaves every test that passed only on its retry to somebody: one issue a
+# test (scripts/flake-issues.sh). A run in the merge queue or on main records
+# such a pass and stays green.
+#
+# workflow_run runs this file as main has it, with a token that can write
+# issues, whatever the run that triggered it. The only code checked out is
+# main's own scripts, at main's commit, which read the records as data.
+#
+# A run reads back six hours, so one that a newer one replaced while it waited
+# is made up for; after the nightly flake watch it reads back two days.
+
+name: Flake issues
+
+on:
+  workflow_run:
+    workflows:
+      - Bundle
+      - E2E
+      - Flake watch
+      - Full
+      - Gate
+      - Go
+      - Installer
+      - Runtime E2E
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  issues:
+    name: an issue for each pass on retry
+    if: >-
+      github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.event == 'merge_group' ||
+      github.event.workflow_run.head_branch == 'main' && contains(fromJSON('["push", "schedule", "workflow_dispatch"]'), github.event.workflow_run.event))
+    # The job's and not the workflow's: a run that skips the job would else take
+    # the place of one that waits.
+    concurrency:
+      group: flake-issues
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      issues: write
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout main's scripts alone
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/flake-issues.sh
+            scripts/retried-collect.sh
+            scripts/retried-report.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Open or update each test's issue (scripts/flake-issues.sh)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          LEM_RETRIED_HOURS: ${{ github.event.workflow_run.path == '.github/workflows/flake-watch.yml' && '48' || '6' }}
+        run: scripts/flake-issues.sh

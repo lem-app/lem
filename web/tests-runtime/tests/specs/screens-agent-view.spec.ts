@@ -5,7 +5,7 @@
 // view on phones and a desktop, in a dark and a light look.
 
 import { expect, test } from '../lib/fixtures.ts';
-import { D, activateFrame, drawn, hostPrint, nameOn, paneHead, phoneMore, RES, resourceFrame, signIn, splitOpen, paneMenu, menusSettled } from '../lib/rt.ts';
+import { D, activateFrame, drawn, fullScreen, hostPrint, nameOn, paneHead, phoneMore, RES, resourceFrame, signIn, splitOpen, paneMenu, menusSettled } from '../lib/rt.ts';
 import { STORY, agent, edited, layoutButton, live, result, says, sent, state, terminal, tool, units, user, view, showBoth } from '../lib/agent.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 
@@ -42,6 +42,20 @@ for (const w of WIDTHS) {
           await layoutButton(f, 'Agent').click();
         }
         await expect(units(f).last()).toContainText('The login test passes');
+        if (phone) {
+          await paneMenu(page, RES.termA);
+          await shot('menu');
+          await page.keyboard.press('Escape');
+          await menusSettled(page);
+          await activateFrame(page, f, { tap: true });
+        } else {
+          await fullScreen(page, RES.termA);
+          await expect(page.getByTestId('full-bar')).toBeVisible();
+          await drawn(page);
+          await shot('full');
+          await page.getByTestId('exit-full').click();
+          await expect(paneHead(page, RES.termA)).toBeVisible();
+        }
         await units(f).filter({ hasText: 'Edited 1 file' }).locator('.lem-agent-line').click();
         await units(f).getByRole('button', { name: 'Ran npm test -- login' }).click();
         await page.waitForTimeout(300);
@@ -265,6 +279,24 @@ for (const w of WIDTHS) {
           await page.screenshot({ path: `${OUT}/copy-${w}-${theme}-${name}.png` });
         });
       }
+    });
+  }
+}
+
+for (const w of (process.env.RT_PREVIEW_WIDTHS || '768,1280').split(',').map(Number).filter((n) => n >= 768)) {
+  for (const guest of [false, true]) {
+    test(`full screen, More open, ${guest ? 'a guest' : 'the owner'}, ${w} px`, async ({ page }) => {
+      await page.setViewportSize({ width: w, height: 800 });
+      await agent.session();
+      await agent.say(...STORY);
+      if (guest) await openAsViewer(page, { typist: true });
+      const f = guest ? await resourceFrame(page, RES.termA) : await terminal(page);
+      await activateFrame(page, f);
+      await fullScreen(page, RES.termA);
+      await page.getByTestId('full-more').click();
+      await expect(page.getByRole('menuitem', { name: 'Show both' })).toBeVisible();
+      await drawn(page);
+      await page.screenshot({ path: `${OUT}/full-more-${guest ? 'guest' : 'owner'}-${w}.png` });
     });
   }
 }
