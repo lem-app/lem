@@ -34,26 +34,29 @@ export function LockMachines() {
   const rows = off ? all.filter((r) => r.on || r.stands === 'changed') : all;
   const listed = new Set(useActive().map((m) => m.machine_id));
   const [verify, setVerify] = useState<LockRow | null>(null);
-  if (rows.length === 0) return null;
   return (
-    <Card>
-      <p className="flex min-h-13 items-center border-b border-border px-5 py-2.5 text-sm text-secondary-foreground">
-        Machines
-      </p>
-      <ul className="divide-y divide-border" aria-label="Machines and Lock">
-        {rows.map((r) => (
-          <Row
-            key={r.id}
-            row={r}
-            text={rowText(r, off)}
-            lockable={view.state === 'open' && r.stands === 'unlocked'}
-            listed={listed.has(r.id)}
-            verify={() => setVerify(r)}
-          />
-        ))}
-      </ul>
+    <>
+      {rows.length > 0 && (
+        <Card>
+          <p className="flex min-h-13 items-center border-b border-border px-5 py-2.5 text-sm text-secondary-foreground">
+            Machines
+          </p>
+          <ul className="divide-y divide-border" aria-label="Machines and Lock">
+            {rows.map((r) => (
+              <Row
+                key={r.id}
+                row={r}
+                text={rowText(r, off)}
+                lockable={view.state === 'open' && r.stands === 'unlocked'}
+                listed={listed.has(r.id)}
+                verify={() => setVerify(r)}
+              />
+            ))}
+          </ul>
+        </Card>
+      )}
       {verify !== null && <VerifyDialog row={verify} close={() => setVerify(null)} />}
-    </Card>
+    </>
   );
 }
 
