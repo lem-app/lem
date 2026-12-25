@@ -883,7 +883,6 @@ export type FrameOut =
   | { v: 1; t: 'files' }
   | { v: 1; t: 'agent_ask' }
   | { v: 1; t: 'agent_start'; do: AgentStart; agent?: AgentId; again?: true; text?: string }
-  | { v: 1; t: 'agent_bar'; on: boolean }
   | { v: 1; t: 'sessions_ask'; on: boolean }
   | { v: 1; t: 'open_answer'; id: string; state: OpenState }
   | { v: 1; t: 'agent_push'; endpoint: string; p256dh: string; auth: string; key: string }

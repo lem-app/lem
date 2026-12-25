@@ -103,5 +103,96 @@
     "Find": "if mine, err := signedOf(c.Changes[i]); err != nil || !bytes.Equal(mine.Statement, signed.Statement) {",
     "Put": "if mine, err := signedOf(c.Changes[i]); err != nil && !bytes.Equal(mine.Statement, signed.Statement) {",
     "Test": "TestTakingChanges"
+  },
+  {
+    "ID": "share-while-shut",
+    "File": "chain.go",
+    "Find": "\tif g.shut() != nil {\n\t\treturn errShare\n\t}\n\tif !g.seen.there {",
+    "Put": "\tif !g.seen.there {",
+    "Test": "TestAShareHasOneAnswer"
+  },
+  {
+    "ID": "share-only-with-a-file",
+    "File": "chain.go",
+    "Find": "\tif !g.seen.there {\n\t\treturn nil\n\t}\n\tend, ok",
+    "Put": "\tend, ok",
+    "Test": "TestAShareHasOneAnswer"
+  },
+  {
+    "ID": "share-nobody-proved",
+    "File": "chain.go",
+    "Find": "if !ok || g.on && g.cfg.Now().UnixMilli() >= end {",
+    "Put": "if ok && g.on && g.cfg.Now().UnixMilli() >= end {",
+    "Test": "TestAShareHasOneAnswer"
+  },
+  {
+    "ID": "share-past-its-end",
+    "File": "chain.go",
+    "Find": "if !ok || g.on && g.cfg.Now().UnixMilli() >= end {",
+    "Put": "if _ = end; !ok {",
+    "Test": "TestAShareHasOneAnswer"
+  },
+  {
+    "ID": "share-ends-with-lock-off",
+    "File": "chain.go",
+    "Find": "if !ok || g.on && g.cfg.Now().UnixMilli() >= end {",
+    "Put": "if !ok || g.cfg.Now().UnixMilli() >= end {",
+    "Test": "TestAShareHasOneAnswer"
+  },
+  {
+    "ID": "guest-unasked",
+    "File": "gate.go",
+    "Find": "\t\tif err := g.shareRefusal(share); err != nil {\n\t\t\treturn Admission{}, err\n\t\t}\n",
+    "Put": "",
+    "Test": "TestAShareHasOneAnswer"
+  },
+  {
+    "ID": "guest-session-unasked",
+    "File": "gate.go",
+    "Find": "\t\treturn g.shareRefusal(a.share)\n",
+    "Put": "\t\treturn nil\n",
+    "Test": "TestAShareHasOneAnswer"
+  },
+  {
+    "ID": "guest-session-outlives-its-epoch",
+    "File": "gate.go",
+    "Find": "\t\tif a.epoch < g.content.SharesFrom {\n\t\t\treturn errShare\n\t\t}\n",
+    "Put": "",
+    "Test": "TestSharesBelongToTheLockAndItsEpoch"
+  },
+  {
+    "ID": "share-good-unasked",
+    "File": "chain.go",
+    "Find": "return g.shareRefusal(id) == nil",
+    "Put": "return true",
+    "Test": "TestAShareHasOneAnswer"
+  },
+  {
+    "ID": "report-share-unasked",
+    "File": "chain.go",
+    "Find": "if s.Ended = g.shareRefusal(s.ID) != nil; s.Ended {",
+    "Put": "if s.Ended = false; s.Ended {",
+    "Test": "TestAShareHasOneAnswer"
+  },
+  {
+    "ID": "share-no-file-before-shut",
+    "File": "chain.go",
+    "Find": "\tif g.shut() != nil {\n\t\treturn errShare\n\t}\n\tif !g.seen.there {\n\t\treturn nil\n\t}\n",
+    "Put": "\tif !g.seen.there {\n\t\treturn nil\n\t}\n\tif g.shut() != nil {\n\t\treturn errShare\n\t}\n",
+    "Test": "TestNoShareIsGoodOnceTheLockFileIsGone"
+  },
+  {
+    "ID": "guest-session-not-looked-up",
+    "File": "gate.go",
+    "Find": "\toff := g.off()\n\tif a.share != \"\" {",
+    "Put": "\toff := g.broken == nil && !g.on\n\tif a.share != \"\" {",
+    "Test": "TestNoShareIsGoodOnceTheLockFileIsGone"
+  },
+  {
+    "ID": "share-good-not-looked-up",
+    "File": "chain.go",
+    "Find": "\tg.sync()\n\treturn g.shareRefusal(id) == nil",
+    "Put": "\treturn g.shareRefusal(id) == nil",
+    "Test": "TestNoShareIsGoodOnceTheLockFileIsGone"
   }
 ]

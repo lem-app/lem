@@ -94,20 +94,6 @@ func glyphLine() string {
 	return b.String()
 }
 
-// Under term.js's SLOW_GPU.backlog (64 KiB) in all, so the output waiting for xterm never reaches it.
-const glyphBurstLines = 30
-
-// One write arrives within one or two SLOW_GPU windows however slow the GL, so bursts a quiet window apart
-// never trip the slow-WebGL net.
-func glyphBurst(tag string) string {
-	var b strings.Builder
-	for i := 0; i < glyphBurstLines; i++ {
-		b.WriteString(glyphLine())
-	}
-	fmt.Fprintf(&b, "burst %s done\r\n$ ", tag)
-	return b.String()
-}
-
 func (s *session) startFlood(id uint32, glyphs bool) {
 	s.cred.mu.Lock()
 	if s.cred.flood == nil {

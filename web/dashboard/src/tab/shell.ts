@@ -204,7 +204,7 @@ export class TabShell {
   private kind: Kind | null = null;
   private interstitial: ((path: string | undefined) => void) | null = null;
   private rearm: (() => void) | null = null;
-  private host: FrameHost | null = null;
+  host: FrameHost | null = null;
 
   constructor(private readonly d: ShellDeps) {
     this.now = d.now ?? Date.now;

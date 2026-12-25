@@ -1305,11 +1305,6 @@ type FrameAgent struct {
 	Layout string `json:"layout"`
 }
 
-type FrameAgentBar struct {
-	FrameEnvelope
-	On bool `json:"on"`
-}
-
 type FrameSessionsAsk struct {
 	FrameEnvelope
 	On bool `json:"on"`

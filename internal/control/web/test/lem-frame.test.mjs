@@ -4,9 +4,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { MAX_ICE_PER_CID, ResourceFrame, iceServersFor, offerMode, relayTiers, relayUrlTier, selectedPath } from '../lem-frame.js';
+import { D_TO_F, MAX_ICE_PER_CID, ResourceFrame, iceServersFor, offerMode, relayTiers, relayUrlTier, selectedPath } from '../lem-frame.js';
 import { FLAG_SYN, SwspChannel } from '../connection.js';
 import { encodeBase64Url } from '../lem-protocol.js';
+import { FRAME_CONTRACT } from '../lem-wire.js';
 
 const ROOT = new URL('../../../../', import.meta.url);
 const origins = JSON.parse(readFileSync(new URL('protocol/vectors/origin-v1.json', ROOT), 'utf8'));
@@ -426,27 +427,30 @@ test('sessions_ask: a terminal shown in a tab of its own does not take it from t
     }
 });
 
-test('agent_bar, agent_layout: a terminal takes them after init, from its origin only; an app never', async () => {
+test('the messages taken from the dashboard are the schema\'s to a frame, and no other', () => {
+    const { messages } = FRAME_CONTRACT.channels.frame;
+    const toFrame = Object.keys(messages).filter((t) => ['D→frame', 'both'].includes(messages[t].dir));
+    assert.deepEqual([...D_TO_F].sort(), toFrame.sort());
+});
+
+test('agent_layout: a terminal takes it after init, from its origin only; an app never', async () => {
     for (const kind of ['terminal', 'app']) {
         const got = [];
-        const s = setup({ kind, host: byId(kind === 'app' ? 'base-app' : 'terminal').host, hooks: { onAgentBar: (on) => got.push(on), onAgentLayout: (l) => got.push(l), onFocus: () => got.push('focus') } });
-        const both = (over) => {
-            s.send({ v: 1, t: 'agent_bar', on: true }, over);
-            s.send({ v: 1, t: 'agent_layout', layout: 'terminal' }, over);
-        };
-        both();
+        const s = setup({ kind, host: byId(kind === 'app' ? 'base-app' : 'terminal').host, hooks: { onAgentLayout: (l) => got.push(l), onFocus: () => got.push('focus') } });
+        const ask = (over) => s.send({ v: 1, t: 'agent_layout', layout: 'terminal' }, over);
+        ask();
         await settle();
         s.send(initFor(kind === 'app' ? 'base-app' : 'terminal', kind));
         await settle();
-        both({ origin: 'https://evil.test' });
-        both({ source: { postMessage() {} } });
+        ask({ origin: 'https://evil.test' });
+        ask({ source: { postMessage() {} } });
         s.send({ v: 1, t: 'agent_layout', layout: 'asking' });
         s.send({ v: 1, t: 'agent_layout', layout: 'terminal', keys: true });
         await settle();
         assert.deepEqual(got, [], 'before init, another origin, another source, or not in the schema');
-        both();
+        ask();
         await settle();
-        assert.deepEqual(got, kind === 'terminal' ? [true, 'terminal'] : []);
+        assert.deepEqual(got, kind === 'terminal' ? ['terminal'] : []);
     }
 });
 
