@@ -180,7 +180,6 @@ export function saw(note: Note, chain: Chain, news: News, now: number): Note {
   };
 }
 
-// What it goes by of the page.
 export interface Page {
   now(): number;
   chain(): Chain | null;

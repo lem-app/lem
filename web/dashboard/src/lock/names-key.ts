@@ -25,12 +25,10 @@ export const readsNames = (m: Pick<KnownMachine, 'reads'>): boolean => (m.reads 
 // Those of a machine that has nothing to do with the lock kept here.
 const APART: readonly Where[] = ['never', 'unlocked', 'other'];
 
-// What it goes by of the page.
 export interface Page {
   isOver(): boolean;
   // Not signed out since, here or in another page.
   isIn(): boolean;
-  // This browser has a pass that is still good.
   isLive(): boolean;
   chain(): OwnChain | null;
   phase(): Phase;
@@ -103,7 +101,6 @@ export class NamesKey {
     }
   }
 
-  // Of a machine at the state this browser holds: it has no key to the names, and may be given it.
   lacksNames(machineId: string): boolean {
     const chain = this.page.chain();
     const m = this.machines.at(machineId).pin;
@@ -121,7 +118,7 @@ export class NamesKey {
     });
   }
 
-  // The lock's names begin here, and these machines were in the person's list, under the lock, as they pressed.
+  // The lock's names begin here, and these machines were in the person's list, under the lock, before the touch.
   async beginNames(begun: Uint8Array, listed: readonly string[]): Promise<void> {
     for (const machineId of listed) {
       const m = this.machines.at(machineId).pin;

@@ -31,7 +31,6 @@ const b64 = encodeBase64Url;
 const keepsNot = (set: readonly Passkey[], p: Pick<Passkey, 'credentialId'>) =>
   !set.some((q) => same(p.credentialId, q.credentialId));
 
-// A passkey made on this page, until the person is done with it.
 interface Making {
   lockId: Uint8Array;
   here: boolean;
@@ -42,7 +41,6 @@ interface Making {
   letGo: () => Promise<void>;
 }
 
-// What it goes by of the page.
 export interface Page {
   isOver(): boolean;
   chain(): OwnChain | null;
@@ -72,7 +70,6 @@ export class Leftovers {
     private readonly page: Page,
   ) {}
 
-  // The passkey of a lock that is being turned on.
   holdNew(credentialId: Uint8Array, lockId: Uint8Array): Promise<void> {
     this.turning = credentialId;
     return this.hold(credentialId, lockId, false);
@@ -233,7 +230,6 @@ export class Leftovers {
     }
   }
 
-  // Every machine there is has answered on this visit, and none is under this lock.
   private nowhere(lockId: Uint8Array): boolean {
     return this.machines.all(NOWHERE, ({ heard }) => {
       const r = heard?.report;
