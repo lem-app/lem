@@ -122,7 +122,7 @@ cg_without() { # check name in ci-reuse.sh, suite: the scenario set up now is pr
 }
 cg_fg_without() { # sed script on ci-full-green.sh, [tag]: the scenario set up now passes on that copy
   sed -E "$1" scripts/ci-full-green.sh >"$CG/fg-mutant.sh"
-  ! cmp -s scripts/ci-full-green.sh "$CG/fg-mutant.sh" && CG_FG="$CG/fg-mutant.sh" fg "${2-$CG_TAG}"
+  ! cmp -s scripts/ci-full-green.sh "$CG/fg-mutant.sh" && CI_TABLE=scripts/ci-table.txt CG_FG="$CG/fg-mutant.sh" fg "${2-$CG_TAG}"
 }
 refused() { # name, check in ci-reuse.sh, suite, then the setup: not proven, and proven with that check out
   local name="$1" chk="$2" suite="$3"

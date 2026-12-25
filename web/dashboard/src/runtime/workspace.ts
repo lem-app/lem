@@ -1457,6 +1457,7 @@ export class Workspaces {
     this.narrowAt = this.sized && narrow ? Date.now() : -Infinity;
     this.sized = true;
     this.narrow = narrow;
+    if (narrow) this.restore();
     this.refresh();
   }
 

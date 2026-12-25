@@ -41,8 +41,10 @@ case "$*" in
   "api graphql"*timelineItems*) v="$(next timeline "$QG_INVALID")" || exit 1; jq -r "$q" <<<"$v" ;;
   "api graphql"*mergeQueueEntry\{state*) next states "MERGED none" ;;
   "api graphql"*enqueuePullRequest*) next enqueue 1 >"$QG/x" || exit 1; echo "$n queued ${oid:0:1}" >>"$QG/log"; cat "$QG/x" ;;
+  "api repos/"*"/labels "*) echo fixes-main ;;
+  "api repos/"*"/runs?"*) ;;
   "api repos/"*) n="${2%/files}"; n="${n##*/}"; next files docs/a.md ;;
-  "run view "*'.conclusion + " "'*) jq -r "$q" "$QG/ran" ;;
+  "run view "*'.conclusion + " "'*) if [ -f "$QG/ran" ]; then jq -r "$q" "$QG/ran"; else case "$(cat "$QG/files.7" 2>/dev/null)" in "" | *.md) ;; *) exit 1 ;; esac; fi ;;
 esac
 EOF
 chmod +x "$QG/bin/gh"
@@ -63,7 +65,7 @@ qg_world() { # #7 is dropped, and, queued again, merged; its first two reads are
 }
 # Ended from outside too: a loop with no end is a failed test, not a harness
 # that hangs.
-qg() { PATH="${QG_BIN:-$QG/bin}:$PATH" LEM_QUEUE_POLL=0 LEM_QUEUE_WAIT_MAX="${QG_MAX:-60}" timeout 20 bash "${QG_SH:-scripts/queue.sh}" $(printf "%s@$QG_A " "${@:-7}") >"$QG/out" 2>&1; }
+qg() { PATH="${QG_BIN:-$QG/bin}:$PATH" REPO=o/r LEM_QUEUE_POLL=0 LEM_QUEUE_WAIT_MAX="${QG_MAX:-60}" timeout 20 bash "${QG_SH:-scripts/queue.sh}" $(printf "%s@$QG_A " "${@:-7}") >"$QG/out" 2>&1; }
 qg_log() { paste -sd'|' "$QG/log"; }
 qg_says() { grep -qF -- "$1" "$QG/out"; }
 qg_ok() { qg && [ "$(qg_log)" = "$1" ] && qg_says "queue: #7 merged" && ! qg_says "left the queue"; } # what was asked, in order

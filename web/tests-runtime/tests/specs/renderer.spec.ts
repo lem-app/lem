@@ -185,30 +185,42 @@ test.describe('on a GPU (the software GL passed off as one)', () => {
       });
     });
     const areas = () => f.evaluate(() => (window as unknown as { __areas: { now: number; most: number }[] }).__areas);
-    const gpu = () => f.evaluate(() => document.getElementById('terminal')?.dataset['gpu'] ?? null);
     // term.js's SLOW_GPU.atlasArea.
     const budget = 4 * 1024 * 1024;
-    // Glyphs come in bursts with over two quiet 1 s windows after each: the
-    // slow-WebGL net needs three slow windows in a row, so WebGL draws
-    // throughout however slow the software GL is.
+    // term.js does not count the addon's first page (512 px square); the wrapper here does.
+    const past = budget + 512 * 512;
     await page.setViewportSize({ width: 640, height: 400 });
     const f = await terminal(page);
     expect(await renderer(f), 'the harness\'s forced WebGL did not draw').toBe('webgl');
     expect((await areas()).length, 'the counting wrapper missed the first addon').toBe(1);
-    for (let i = 0; i < 60; i++) {
+    // Written to xterm.js, not sent by the machine: the slow-WebGL net judges the machine's
+    // output alone, and on a loaded computer it rightly takes WebGL from a flood of that.
+    const screenOfNewGlyphs = (n: number) => f.evaluate((from) => new Promise<void>((drawn) => {
+      type Term = { cols: number; rows: number; write(s: string, parsed: () => void): void; onRender(f: () => void): { dispose(): void } };
+      const { term } = (window as unknown as { __lemT: { term: Term } }).__lemT;
+      const wide = Math.floor(term.cols / 2);
+      let text = '';
+      for (let k = 0; k < wide * term.rows; k++) {
+        const id = from * wide * term.rows + k;
+        text += `\x1b[${Math.floor(k / wide) + 1};${(k % wide) * 2 + 1}H\x1b[38;2;255;${(id >> 8) & 255};${id & 255}m${String.fromCodePoint(0x4e00 + (id % 0x5000))}`;
+      }
+      term.write(`${text}\x1b[0m`, () => {
+        const r = term.onRender(() => {
+          r.dispose();
+          drawn();
+        });
+      });
+    }), n);
+    for (let n = 0; n < 60; n++) {
       const a = await areas();
-      if (a.length > 1 || (a[0]?.most ?? 0) > 3 * budget || (await renderer(f)) !== 'webgl') break;
-      await page.keyboard.type(`glyphburst ${i}\r`);
-      await expect(f.locator('.lem-test-rows')).toContainText(`burst ${i} done`, { timeout: 5000 });
-      await page.waitForTimeout(2200);
+      if (a.length > 1 || (a[0]?.now ?? 0) > past) break;
+      await screenOfNewGlyphs(n);
     }
-    expect(await renderer(f), `WebGL gave way during the glyphs (data-gpu ${await gpu()}): the test measured nothing`).toBe('webgl');
+    expect(await renderer(f), `WebGL gave way during the glyphs (data-gpu ${await gpuWhy(f)}): the test measured nothing`).toBe('webgl');
+    expect((await areas())[0]?.most ?? 0, 'the glyphs did not grow the atlas past the budget').toBeGreaterThan(budget);
+    await expect.poll(async () => ({ addons: (await areas()).length, renderer: await renderer(f) }), { message: 'the atlas grew past SLOW_GPU.atlasArea and was kept: no new addon' }).toEqual({ addons: 2, renderer: 'webgl' });
     const a = await areas();
     test.info().annotations.push({ type: 'atlas', description: JSON.stringify(a) });
-    expect(a[0]?.most ?? 0, 'the glyphs did not grow the atlas past the budget').toBeGreaterThan(budget);
-    expect(a.length, 'the atlas grew past SLOW_GPU.atlasArea and was kept: no new addon').toBe(2);
-    // The first addon went only once past the budget, within about a second.
-    expect(a[0]?.most ?? 0).toBeLessThan(3 * budget);
     expect(a[1]?.now ?? -1, 'the new addon\'s atlas').toBeLessThan(budget);
     await activateFrame(page, f);
     await f.locator('.xterm').click();

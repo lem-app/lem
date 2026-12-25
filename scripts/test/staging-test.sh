@@ -293,7 +293,9 @@ shards_of() {
 # failed); pending (e2e.yml running); cancelled (e2e.yml's run cancelled by a
 # newer push, every job of it cancelled); jobred (a job of go.yml failed); nopub;
 # old (e2e.yml's run as main made it before its reuse: every lane, no reuse
-# job, no full-size job); old-cancelled (... that run cancelled).
+# job, no full-size job); old-cancelled (... that run cancelled); full (one run
+# of full.yml and none of the others); fullred (... that ended red); fulljob (...
+# green, but for one job).
 api() {
   local n="$1" st="$2" sha="${C[$1]}" wf suite jobs status concl c j checks="$T/checks.tsv"
   local created="2026-12-09T0$n:00:00Z"
@@ -320,7 +322,15 @@ api() {
       CHECK=$((CHECK + 1))
       printf '%s\treuse / tested on its pull request? (%s)\tsuccess\t%s\n' "$SUITE" "$suite" "$CHECK" >>"$checks"
     fi
-  done < <(lem_green_want)
+  done < <([[ "$st" == full* ]] || lem_green_want)
+  if [[ "$st" == full* ]]; then
+    SUITE=$((SUITE + 1))
+    printf '%s\t%s\tcompleted\t%s\t%s\tpush\t%s\t1\tmain\n' .github/workflows/full.yml "$SUITE" "$([ "$st" = fullred ] && echo failure || echo success)" "$created" "$sha" >>"$T/runs.tsv"
+    while IFS= read -r j; do
+      CHECK=$((CHECK + 1))
+      printf '%s\t%s\t%s\t%s\n' "$SUITE" "$j" "$([ "$st$j" = "fulljobgo / go" ] && echo failure || echo success)" "$CHECK" >>"$checks"
+    done < <(bash "$REPO/scripts/ci-full-green.sh" --full-want)
+  fi
   if [ "$st" != nopub ]; then
     SUITE=$((SUITE + 1))
     printf '%s\t%s\tcompleted\t%s\t%s\tpush\t%s\t1\n' .github/workflows/publish-main.yml "$SUITE" "$([ "${PUB:-}" = red ] && echo failure || echo success)" "$created" "$sha" >>"$T/runs.tsv"
@@ -362,7 +372,7 @@ checks_json() {
 runs_json() {
   jq -R -s '{workflow_runs: [split("\n")[] | select(. != "") | split("\t")
     | {path: .[0], id: (.[1] | tonumber), status: .[2], conclusion: (if .[3] == "" then null else .[3] end),
-       created_at: .[4], event: .[5], head_sha: .[6], run_attempt: (.[7] | tonumber)}]}' "$1"
+       created_at: .[4], event: .[5], head_sha: .[6], run_attempt: (.[7] | tonumber), head_branch: (.[8] // "main")}]}' "$1"
 }
 # image N [DIGEST]: commit N's image published as DIGEST, labelled and signed.
 image() {
@@ -629,6 +639,25 @@ image 2
 image 3
 pull
 check "e2e cancelled on the newest commit (a re-run of it, say, cancelled by hand): the older green commit 2 deployed, never 3" deployed 2
+
+# One run of full.yml stands for them all.
+world on
+api 2 full
+api 3 fulljob
+api 4 fullred
+image 2
+image 3
+image 4
+# A run judges two commits at most: the second comes to commit 2.
+pull
+pull
+check "full.yml: the green run's commit 2 deployed, not 3 with a red job nor 4 with a red run" deployed 2
+check "full.yml: a red run is refused by the runs alone, its jobs not asked" test "$(asked_jobs 4)" = 1
+world on
+api 2 fullred
+image 2
+pull
+check "full.yml: red on the commit: not deployed" unchanged
 
 # The record of the builds staging ran: a line a run, the newest last.
 world on
@@ -1394,6 +1423,18 @@ QUEUE=proven api 2 cancelled
 promote "${C[2]}"
 RC=$?
 check "promote: the queue proved every suite, main's e2e.yml run cancelled (missing): refused" refused "not green"
+
+pworld
+api 2 full
+promote "${C[2]}"
+check "promote: one green run of full.yml: taken" bash -c '[ "$1" = 0 ] && [ "$2" = c2 ]' _ "$?" "$(version)"
+for st in fullred fulljob; do
+  pworld
+  api 2 "$st"
+  promote "${C[2]}"
+  RC=$?
+  check "promote: full.yml not green ($st): refused" refused "not green"
+done
 
 # A rollback target from before e2e.yml's reuse: main ran its every lane, at
 # the full size, with no reuse job; its verdict is what it was judged by then

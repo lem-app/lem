@@ -26,7 +26,6 @@ import { TabLimited, type TabApiLike } from './api';
 import { clearApp, clearOwed, clearPaid, endClears } from './clear';
 import type { TabConfig } from './config';
 import { land, startOpen } from './open';
-import { thisRun } from './run';
 import { TabSession, type End, type Locks } from './session';
 import type { Held, TabStore } from './store';
 
@@ -205,7 +204,7 @@ export class TabShell {
   private kind: Kind | null = null;
   private interstitial: ((path: string | undefined) => void) | null = null;
   private rearm: (() => void) | null = null;
-  private host: FrameHost | null = null;
+  host: FrameHost | null = null;
 
   constructor(private readonly d: ShellDeps) {
     this.now = d.now ?? Date.now;
@@ -368,7 +367,7 @@ export class TabShell {
     let held: Held | null;
     try {
       held = await this.d.store.held();
-      if (held !== null && isShort(held.handover) && (held.run === undefined || held.run !== thisRun())) {
+      if (held !== null && isShort(held.handover) && held.run !== (await this.session.run.hash())) {
         await this.d.store.letGo();
         held = await this.d.store.held();
       }

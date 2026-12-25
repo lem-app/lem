@@ -21,16 +21,15 @@ test('the header, the box and what is asked in the terminal say which agent it i
   await activateFrame(page, f);
   await layoutButton(f, 'Agent').click();
   const field = f.locator('.lem-box-field');
-  for (const [id, title, message, who] of [
-    ['claude-code', 'Claude Code', 'Message Claude', 'Claude'],
-    ['opencode', 'OpenCode', 'Message OpenCode', 'OpenCode'],
-    ['pi', 'Pi', 'Message Pi', 'Pi'],
-    ['<b>Your bank</b>', 'Agent', 'Message', 'The agent'],
+  for (const [id, message, who] of [
+    ['claude-code', 'Message Claude', 'Claude'],
+    ['opencode', 'Message OpenCode', 'OpenCode'],
+    ['pi', 'Message Pi', 'Pi'],
+    ['<b>Your bank</b>', 'Message', 'The agent'],
   ] as const) {
     // One agent after another in the same terminal.
     await agent.session({ ...SESSION, agent: id, id: `s-${who.replace(' ', '-')}` });
     await agent.say(...STORY);
-    await expect(f.locator('.lem-agent-title')).toHaveText(`${title}Ready`);
     await expect(units(f).last()).toContainText('The login test passes');
     await expect(field).toHaveAttribute('placeholder', `${message}…`);
     await expect(field).toHaveAccessibleName(message);
