@@ -6,10 +6,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Pusher, PushState } from '@/runtime/push';
 import { ADD_TO_HOME, PushNotifications } from './PushNotifications';
 
-const trust = vi.hoisted(() => ({ trusted: true }));
+const trust = vi.hoisted(() => ({ endsAt: null as number | null }));
 vi.mock('@/app-context', () => ({
   useLem: () => ({ session: { user: { id: 'u_1' } } }),
-  useTrust: () => trust,
+  useSignInEnd: () => trust.endsAt,
 }));
 
 function pusher(state: PushState) {
@@ -39,9 +39,9 @@ describe('Push notifications', () => {
   });
 
   it.each(['off', 'homescreen'] as const)('is not offered in a browser that is not trusted: %s', (state) => {
-    trust.trusted = false;
+    trust.endsAt = 1_800_000_000_000;
     const { container } = render(<PushNotifications pusher={pusher(state) as unknown as Pusher} />);
-    trust.trusted = true;
+    trust.endsAt = null;
     expect(container.textContent).toBe('');
   });
 

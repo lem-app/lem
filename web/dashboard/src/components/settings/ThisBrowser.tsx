@@ -3,7 +3,7 @@
 
 import { CircleNotchIcon, SignOutIcon } from '@phosphor-icons/react';
 import { useState } from 'react';
-import { useLem, useTrust } from '@/app-context';
+import { useLem, useSignInEnd } from '@/app-context';
 import { NOT_TRUSTED } from '@/components/TrustQuestion';
 import { Button } from '@/components/ui/button';
 import { Alert } from '@/components/ui/card';
@@ -15,7 +15,7 @@ import { pressTrust } from '@/session/trust-press';
 /** What can be done about the sign-in of this browser: on its own row, and without one while there is none. */
 export function ThisBrowser() {
   const { api, session, sessionChanged, signOut } = useLem();
-  const trust = useTrust();
+  const endsAt = useSignInEnd();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -35,12 +35,12 @@ export function ThisBrowser() {
   return (
     <div className="flex flex-col gap-3 text-sm">
       <p className="text-secondary-foreground">
-        {trust.trusted
+        {endsAt === null
           ? 'You trust this browser.'
-          : `You're signed in here until ${clock(trust.endsAt)}, or until you close this browser.`}
+          : `You're signed in here until ${clock(endsAt)}, or until you close this browser.`}
       </p>
       <div className="flex flex-wrap gap-2">
-        {trust.trusted ? (
+        {endsAt === null ? (
           <Button variant="outline" size="sm" disabled={busy} onClick={stop}>
             {busy && <CircleNotchIcon className="animate-spin" aria-hidden="true" />}
             Stop trusting

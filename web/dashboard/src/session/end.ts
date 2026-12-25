@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
+import { SESSION_ENDED } from '@/api/signaling';
+import type { MeResponse } from '@/api/types';
+import type { PageSignIn } from './page';
+
 const HOUR = 60 * 60_000;
 // Past the end by this computer's clock, which may be ahead of the server's.
 export const LATE_MS = 30_000;
@@ -28,4 +32,46 @@ export function watchEnd(endsAt: number, look: () => void): () => void {
     clearTimeout(timer);
     document.removeEventListener('visibilitychange', onVisible);
   };
+}
+
+interface Page {
+  readonly ended: boolean;
+  readonly api: Pick<PageSignIn['api'], 'me' | 'onSignedOut'>;
+  readonly signaling: Pick<PageSignIn['signaling'], 'onClose'>;
+}
+
+/** Finds out that the sign-in of a page is over. */
+export class SignInEnd {
+  // In a browser that is not trusted, the time by which it is over at the latest, in Unix milliseconds.
+  at: number | null = null;
+  private reading = 0;
+
+  constructor(
+    private readonly page: Page,
+    private readonly signingOut: () => boolean,
+    private readonly found: { there: (me: MeResponse) => void; over: () => void },
+  ) {
+    // A look's own answer is no news.
+    page.api.onSignedOut = () => void (this.reading === 0 && this.look());
+    page.signaling.onClose((code) => {
+      if (code === SESSION_ENDED) void this.look();
+    });
+  }
+
+  /** Starts the clock, and gives what stops it. */
+  start(): (() => void) | undefined {
+    return this.at === null ? undefined : watchEnd(this.at, () => void this.look());
+  }
+
+  // A step-up in another tab changes the cookie under a request on its way, which is refused too:
+  // GET /v1/me tells that from a session that is over.
+  async look(): Promise<void> {
+    if (this.page.ended || this.signingOut()) return;
+    this.reading++;
+    const me = await this.page.api.me().catch(() => undefined);
+    this.reading--;
+    if (me === undefined || this.page.ended) return;
+    if (me !== null) this.found.there(me);
+    else if (!this.signingOut()) this.found.over();
+  }
 }

@@ -12,7 +12,7 @@ import type { Names } from '@/machine/open-names';
 import type { Workspaces } from '@/runtime/workspace';
 import type { SyncHandle } from '@/runtime/workspace-sync';
 import type { PressedFor } from '@/session/step-up';
-import { trustOf, type Trust } from '@/session/trust';
+import { endOf } from '@/session/trust';
 
 export interface Lem {
   cfg: DashboardConfig;
@@ -47,8 +47,9 @@ export function useLock(): LockView {
   return useSyncExternalStore(lock.subscribe, () => lock.view);
 }
 
-export function useTrust(): Trust {
-  return trustOf(useLem().session);
+// Null in a browser that is trusted.
+export function useSignInEnd(): number | null {
+  return endOf(useLem().session);
 }
 
 // The one place the dashboard asks. It only decides what to show: the engine is told on its own.

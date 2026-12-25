@@ -4,7 +4,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { leavePage } from '@/lib/sharing';
 import { SAFE_RETURN_TO } from '@/test-utils';
-import { forgetTrip, stepUp, stepUpFrom, takeTrip } from './step-up';
+import { stepUp, stepUpFrom, takeTrip } from './step-up';
+import { forget } from './waiting';
 
 let to: string[];
 beforeEach(() => {
@@ -84,7 +85,7 @@ describe('a step-up', () => {
     expect(back(left('//evil.test/'))).toBeNull();
     expect(location.pathname).toBe('/settings/security');
     const url = left();
-    forgetTrip(sessionStorage);
+    forget(sessionStorage, 'trip');
     expect(back(url)).toBeNull();
   });
 });
