@@ -315,8 +315,11 @@ describe('New session', () => {
       expect(d.nameAgent).not.toHaveBeenCalled();
       await act(async () => void (await vi.advanceTimersByTimeAsync(1)));
       expect(d.nameAgent.mock.calls).toEqual([[agent]]);
-      await d.say(['claude-code', 'opencode']);
-      expect(d.nameAgent).toHaveBeenCalledTimes(1);
+      const other = agent === 'opencode' ? 'claude-code' : 'opencode';
+      await d.say([other]);
+      expect(d.nameAgent.mock.calls).toEqual([[agent], [other]]);
+      await d.say([agent]);
+      expect(d.nameAgent).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
     }

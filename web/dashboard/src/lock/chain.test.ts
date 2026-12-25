@@ -7,16 +7,17 @@ import { readFileSync } from 'node:fs';
 import { decodeBase64Url as bytes, encodeBase64Url as b64 } from '@lem/runtime/lem-protocol.js';
 import { describe, expect, it, vi } from 'vitest';
 import { compare, extend, newLock, openChain, type Chain } from './chain';
-import { LockError } from './codec';
-import { apply, decodeState, genesisMessage, lockIdOf, verifyPass, type State } from './state';
+import { importPasskey } from './assertion';
+import { concat, LockError, same, text } from './codec';
+import { apply, genesisMessage, lockIdOf, verifyPass, type State } from './state';
 import {
   decodeChange,
   decodeChangeWithPass,
   decodeFirst,
   decodePass,
-  decodeTrustState,
   encodeState,
   head,
+  type Trust,
 } from './statements';
 import { delegate, delegationMessage, tabMessage, type Delegation } from './vouch';
 import { signProof, verifyBrowser } from './proof';
@@ -92,6 +93,19 @@ function named<T extends { id: string }>(all: readonly T[], id: string): T {
   const c = all.find((x) => x.id === id);
   if (!c) throw new Error(`the corpus has no ${id}`);
   return c;
+}
+
+// A state is written as a change is, under a name of its own. The page only ever writes one.
+function decodeTrustState(b: Uint8Array): Trust {
+  const kind = text('lem-lock-state');
+  if (!same(b.subarray(0, kind.length), kind)) throw new LockError('kind');
+  return decodeChange(concat(text('lem-lock-change'), b.subarray(kind.length)));
+}
+
+async function decodeState(b: Uint8Array): Promise<State> {
+  const t = decodeTrustState(b);
+  for (const p of t.passkeys) await importPasskey(p);
+  return t as State;
 }
 
 const stateOf = (name: string): Promise<State> => decodeState(bytes(corpus.states[name] ?? ''));

@@ -9,8 +9,6 @@
 name: macOS installer
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -21,30 +19,16 @@ on:
     outputs:
       jobs:
         description: How each job ended, by id, for gate.yml
-        value: reuse=${{ jobs.reuse.result }} release=${{ jobs.release.result }} macos=${{ jobs.macos.result }} shipped=${{ jobs.shipped.result }}
+        value: release=${{ jobs.release.result }} macos=${{ jobs.macos.result }} shipped=${{ jobs.shipped.result }}
 
-# No concurrency group: no push run may replace another; a call runs under
-# gate.yml's.
+# No concurrency group: a call runs under its caller's.
 
 permissions:
   contents: read
 
 jobs:
-  # The jobs run unless the queue's run that put this commit on main is
-  # proven to have passed this suite.
-  reuse:
-    if: github.event_name == 'push'
-    permissions:
-      contents: read
-      actions: read
-    uses: ./.github/workflows/reuse.yml
-    with:
-      suite: macos_installer
-
   release:
     name: test releases with the darwin tarball (ubuntu)
-    needs: reuse
-    if: ${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -85,9 +69,6 @@ jobs:
   macos:
     name: install, both LaunchAgents, uninstall (macos-15 arm64)
     needs: release
-    # Explicit: a skipped `reuse` (gate.yml's call) would otherwise
-    # skip this job too, though `release` ran and passed.
-    if: ${{ !cancelled() && needs.release.result == 'success' }}
     runs-on: macos-15
     timeout-minutes: 25
     steps:
@@ -218,9 +199,6 @@ jobs:
   shipped:
     name: curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify's steps)
     needs: release
-    # Explicit: a skipped `reuse` (gate.yml's call) would otherwise
-    # skip this job too, though `release` ran and passed.
-    if: ${{ !cancelled() && needs.release.result == 'success' }}
     runs-on: macos-15
     timeout-minutes: 20
     steps:
@@ -319,14 +297,13 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # Under a name no re-shard changes. A proven reuse counts on the first
-  # attempt only, as lem-green counts one.
+  # Under a name no re-shard changes.
   verdict:
     name: macos-installer verdict
-    # For main's own runs. Not always(): in a cancelled run it would only wait
+    # For a run started by hand. Not always(): in a cancelled run it would only wait
     # for a runner. Neither skipped nor cancelled is green to any reader.
     if: ${{ !cancelled() && !inputs.called }}
-    needs: [reuse, release, macos, shipped]
+    needs: [release, macos, shipped]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
@@ -340,19 +317,9 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
-      - name: Every job passed, or all were skipped for a proven reuse
-        shell: bash
+      - name: Every job passed
         env:
-          NEEDS: ${{ toJSON(needs) }}
-          ATTEMPT: ${{ github.run_attempt }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          reuse="$(jq -r '.reuse.result // "none"' <<<"$NEEDS")"
-          rest="$(jq -r '[del(.reuse)[].result] | unique | join(" ")' <<<"$NEEDS")"
-          proven="$(jq -r '.reuse.outputs.proven // "none"' <<<"$NEEDS")"
-          echo "reuse: $reuse (proven: $proven), attempt $ATTEMPT; the other jobs: ${rest:-none}"
-          case "$reuse:$rest" in
-            none:success | success:success | skipped:success) exit 0 ;;
-            success:skipped) [ "$proven" != true ] || [ "$ATTEMPT" != 1 ] || exit 0 ;;
-          esac
-          echo "::error::not every job of this workflow passed"
-          exit 1
+          echo "$RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || { echo "::error::not every job of this workflow passed"; exit 1; }; done

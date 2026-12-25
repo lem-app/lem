@@ -33,6 +33,7 @@ interface Row {
   keys: Map<string, CryptoKey>;
   current: string;
   state: Exclude<TabEnd, 'rekeyed'> | 'live';
+  run: string | undefined;
 }
 
 export class FakeTabCp implements TabApiLike {
@@ -42,6 +43,8 @@ export class FakeTabCp implements TabApiLike {
   // Of the sign-in the browser is in now, and of those before it.
   row: Row | null = null;
   private earlier: Row[] = [];
+  // Whether the person trusts the browser they signed in with.
+  short = false;
   tokens = new Set<string>();
   meBody: TabMeResponse = {
     user_id: 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U1',
@@ -77,6 +80,10 @@ export class FakeTabCp implements TabApiLike {
     );
   }
 
+  private otherRun(row: Row | undefined, run: string | undefined): boolean {
+    return this.short && (run === undefined || run !== row?.run);
+  }
+
   private spend(nonce: string): void {
     if (!this.nonces.delete(nonce)) throw problem(409, 'conflict');
   }
@@ -110,12 +117,14 @@ export class FakeTabCp implements TabApiLike {
       new TextEncoder().encode(signedString('session', this.origin, [await codeHash(req.code)])),
     );
     if (!ok) throw problem(404, 'not_found');
+    if (this.short && req.run === undefined) throw problem(404, 'not_found');
     const was = this.row?.state === 'live' ? this.row : null;
     if (was === null && this.row !== null) this.earlier.push(this.row);
-    this.row = was ?? { keys: new Map(), current: jkt, state: 'live' };
+    this.row = was ?? { keys: new Map(), current: jkt, state: 'live', run: req.run };
     this.row.keys.set(jkt, pub);
     const from = was?.current;
     this.row.current = jkt;
+    this.row.run = req.run;
     return { ...this.issue(), ...(from === undefined ? {} : { rekeyed_from: from }) };
   }
 
@@ -129,6 +138,7 @@ export class FakeTabCp implements TabApiLike {
     if (!(await this.verify(req.jkt, 'token', [req.nonce], req.sig))) throw problem(404, 'not_found');
     if (row.current !== req.jkt) return { state: 'rekeyed' };
     if (row.state !== 'live') return { state: row.state };
+    if (this.otherRun(row, req.run)) return { state: 'signed_out' };
     return this.issue();
   }
 
@@ -157,14 +167,21 @@ export class FakeTabCp implements TabApiLike {
       req.transport,
       ...(req.replaces === undefined ? [] : [req.replaces]),
     ];
-    if (!(await this.verify(req.jkt, 'connect', fields, req.sig))) throw problem(404, 'not_found');
+    if (
+      this.otherRun(this.rowOf(req.jkt), req.run) ||
+      !(await this.verify(req.jkt, 'connect', fields, req.sig))
+    )
+      throw problem(404, 'not_found');
     throw problem(503, 'unavailable');
   }
 
   async revoke(shareId: string, req: TabRevokeRequest): Promise<void> {
     this.calls.push({ route: 'revoke', body: { shareId, ...req } });
     this.spend(req.nonce);
-    if (!(await this.verify(req.jkt, 'revoke', [req.nonce, shareId], req.sig)))
+    if (
+      this.otherRun(this.rowOf(req.jkt), req.run) ||
+      !(await this.verify(req.jkt, 'revoke', [req.nonce, shareId], req.sig))
+    )
       throw problem(404, 'not_found');
   }
 

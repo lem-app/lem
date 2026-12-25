@@ -21,7 +21,7 @@ transfer through the relay (`baseline`, and the probe's `TestApp`), which at the
 default shortens them. Only durations and sizes depend on it, never which tests or assertions run.
 
 Under CI the Playwright suites retry a failed test once; one that passes only on its retry fails
-the run except in the merge queue and on main ([`tests/lib/retry-reporter.ts`](tests/lib/retry-reporter.ts)).
+the run except on a push to main ([`tests/lib/retry-reporter.ts`](tests/lib/retry-reporter.ts)).
 
 ### Adding the machines
 

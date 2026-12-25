@@ -74,7 +74,6 @@ type Options struct {
 	ProviderTimeout     time.Duration
 	Now                 func() time.Time
 	OnSessionRevoked    RevocationListener
-	OnUntrust           func(sid string)
 	OnTabsEnded         func([]store.TabSession)
 	LatestEngineVersion string
 	// nil: off for everyone.
@@ -89,11 +88,12 @@ type Service struct {
 	client      *http.Client
 	now         func() time.Time
 	onRevoked   RevocationListener
-	onUntrust   func(sid string)
 	onTabsEnded func([]store.TabSession)
 	latest      string
 	agentView   func(ctx context.Context, userID string) bool
 	pages       pageStyle
+
+	failures *failures
 
 	mu        sync.Mutex
 	providers map[string]*provider
@@ -125,11 +125,11 @@ func New(o Options) *Service {
 		client:      providerClient(o.HTTPClient, o.ProviderTimeout),
 		now:         o.Now,
 		onRevoked:   o.OnSessionRevoked,
-		onUntrust:   o.OnUntrust,
 		onTabsEnded: o.OnTabsEnded,
 		latest:      o.LatestEngineVersion,
 		agentView:   o.AgentView,
 		providers:   map[string]*provider{},
+		failures:    newFailures(),
 		pages:       newPageStyle(o.Config.PublicOrigin, o.Fonts),
 	}
 	if s.now == nil {
@@ -452,7 +452,9 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 	f := flowSignIn
 	name, known := s.pageProvider(slug)
 	fail := func(typ audit.Type, reason string, actor, sid string) {
-		if err := s.db.Record(ctx, audit.Event{Type: typ, Reason: reason, ActorID: actor, SessionSID: sid, ClientIP: ipAddr}); err != nil {
+		if typ == audit.SignInFailed {
+			s.recordSignInFailed(ctx, reason, ipAddr)
+		} else if err := s.db.Record(ctx, audit.Event{Type: typ, Reason: reason, ActorID: actor, SessionSID: sid, ClientIP: ipAddr}); err != nil {
 			slog.Error("cp: audit", "err", err)
 		}
 		s.ProblemOr(w, r, "bad_request", callbackPage(f, name, known, reason, r.URL.Query().Get("error")))
@@ -597,9 +599,7 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.Lo
 		EmailTrustedIssuers: s.emailTrustedIssuers()},
 		token.NewID("u", now), token.NewID("t", now), "Personal", now)
 	if errors.Is(err, store.ErrAccountExists) {
-		if err := s.db.Record(ctx, audit.Event{Type: audit.SignInFailed, Reason: "account_exists", ClientIP: ip}); err != nil {
-			slog.Error("cp: audit", "err", err)
-		}
+		s.recordSignInFailed(ctx, "account_exists", ip)
 		s.accountExists(w, iss.DisplayName)
 		return
 	}

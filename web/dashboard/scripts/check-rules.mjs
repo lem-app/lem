@@ -29,7 +29,7 @@
 //      so is the pattern of any other host.
 //   5. testonly: no build reaches a test-only file (TEST_ONLY: the
 //      *.test.ts(x) files and the src/test-*.ts(x) helpers). CI plans the
-//      dashboard check alone for a change to them (scripts/ci-paths.sh), so
+//      dashboard check alone for a change to them (scripts/ci-table.txt), so
 //      a build that read one would ship what no other suite tested. No other
 //      file of the dashboard (its configs, entries and scripts included),
 //      of web/tests-runtime or of e2e imports one; no CSS imports one; each
@@ -70,7 +70,7 @@ const PUSH_ENDPOINT = /https:\/\/web\\+\.push\\+\.apple\\+\.com\//g;
 const NOTICES = ['react', 'react-jsx-runtime', 'react-dom', 'react-dom-client', 'scheduler'];
 const OFF_RULES = ['@typescript-eslint/no-explicit-any', '@typescript-eslint/no-non-null-assertion'];
 
-// The same pattern as DASH_TEST_ONLY in scripts/ci-paths.sh, from the
+// The same pattern as class dashboard-test in scripts/ci-table.txt, from the
 // dashboard's root: written as a POSIX ERE (which JavaScript reads the same)
 // so that scripts/test/harness/13-ci-paths.sh can compare the two.
 const TEST_ONLY_ERE = '^src/(([^/]+/)*[^/]+\\.test\\.tsx?|test-[^/]+\\.tsx?)$';

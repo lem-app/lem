@@ -72,7 +72,6 @@ export interface LockStore {
   // A Change this browser signed that no machine has shown it took.
   pending(account: string): Promise<Uint8Array | null>;
   me(account: string): Promise<Me | null>;
-  machine(account: string, machineId: string): Promise<KnownMachine | null>;
   machines(account: string): Promise<KnownMachine[]>;
   // Of every account that signed in here: the control plane says who this page's user is, and could
   // name another to get past what is known of a machine.
@@ -264,7 +263,6 @@ export class IdbLockStore implements LockStore {
   chain = (account: string) => this.get<KeptChain>(CHAINS, account);
   pending = (account: string) => this.get<Uint8Array>(PENDING, account);
   me = (account: string) => this.get<Me>(ME, account);
-  machine = (account: string, id: string) => this.get<KnownMachine>(MACHINES, [account, id]);
   keepMachine = (m: KnownMachine) =>
     this.put<KnownMachine>(MACHINES, [m.account, m.machineId], (kept) => later(kept, m));
 

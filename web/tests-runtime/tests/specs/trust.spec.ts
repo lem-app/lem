@@ -4,11 +4,13 @@
 // "Trust this browser?": asked once, right after a sign-in, and what a browser that is not trusted
 // keeps. The control plane's side is internal/cp/auth/short_session_test.go.
 
-import type { BrowserContext, Page } from '@playwright/test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { chromium, firefox, webkit, type BrowserContext, type Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { shareAnswers, shareForm } from '../lib/sharing.ts';
 import { machineLink } from '../lib/machine-link.ts';
-import { D, RES, accountMenu, contentFrame, cpState, open, plant, probe, setHooks, signIn, signOut, storageOf } from '../lib/rt.ts';
+import { confirm, gotoTab, live, shellAt, tabOf, tabRt, tabState } from '../lib/tab-shell.ts';
+import { D, RES, accountMenu, contentFrame, cpState, open, plant, probe, setGlobalHooks, setHooks, signIn, signOut, storageOf } from '../lib/rt.ts';
 
 const HOUR = 3600_000;
 
@@ -306,4 +308,136 @@ test('no notifications are offered where the browser is not trusted', async ({ p
   await page.goto(`${D}/settings/notifications`);
   await expect(page.getByText('Only in a browser you trust.')).toBeVisible();
   await expect(page.getByRole('switch', { name: /notifications/i })).toHaveCount(0);
+});
+
+// In a profile on disk: closing it and launching on the same directory is a browser restart.
+const restarts = test.extend<{ launch: () => Promise<BrowserContext> }>({
+  launch: async ({ browserName, settled }, use) => {
+    const dir = mkdtempSync('/tmp/lem-trust-');
+    const { launchOptions, ignoreHTTPSErrors, viewport } = test.info().project.use;
+    const type = { chromium, firefox, webkit }[browserName];
+    let open: BrowserContext | null = null;
+    try {
+      await use(async () => {
+        await open?.close();
+        open = await type.launchPersistentContext(dir, { ...launchOptions, ignoreHTTPSErrors: ignoreHTTPSErrors ?? false, viewport: viewport ?? null });
+        settled(open);
+        return open;
+      });
+    } finally {
+      await (open as BrowserContext | null)?.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+});
+
+restarts.describe('a terminal in its own tab', () => {
+  restarts.beforeEach(async () => {
+    await setGlobalHooks(['own-tab', 'lem-shell']);
+    await tabRt('reset');
+  });
+  restarts.afterEach(() => setGlobalHooks([]));
+
+  const RUN = '__Host-lem-run';
+  const at = async (context: BrowserContext): Promise<Page> => {
+    const p = await context.newPage();
+    await gotoTab(p, await tabOf(RES.termA));
+    return p;
+  };
+  const runOf = async (context: BrowserContext) => (await context.cookies(await tabOf(RES.termA))).find((c) => c.name === RUN);
+  const opened = async (context: BrowserContext): Promise<Page> => {
+    await signIn(await context.newPage());
+    const p = await shellAt(context, RES.termA);
+    await live(p);
+    return p;
+  };
+  const keys = (p: Page) =>
+    p.evaluate(async () => {
+      const db = await new Promise<IDBDatabase>((resolve) => {
+        const q = indexedDB.open('lem-tab', 1);
+        q.onsuccess = () => resolve(q.result);
+      });
+      const all = ['pending', 'current'].map(
+        (s) =>
+          new Promise((resolve) => {
+            const q = db.transaction(s).objectStore(s).getAll();
+            q.onsuccess = () => resolve(q.result);
+          }),
+      );
+      return JSON.stringify([await Promise.all(all), { ...localStorage }, { ...sessionStorage }]);
+    });
+  const opensNothing = async (context: BrowserContext) => {
+    const before = (await cpState()).connections.length;
+    const p = await at(context);
+    await expect(p.getByTestId('tab-ended')).toHaveAttribute('data-end', 'signed_out', { timeout: 30_000 });
+    expect(await keys(p), 'the key went with the browser: nothing was tried').toContain('jkt');
+    await p.waitForTimeout(1500); // wait-ok: that nothing connects has no event
+    expect((await cpState()).connections.length, 'the tab connected').toBe(before);
+  };
+
+  restarts('not trusted: its address opens it until the browser closes, and nothing after', async ({ launch }) => {
+    const first = await launch();
+    await shortFor(first);
+    const p = await opened(first);
+    const run = await runOf(first);
+    expect(run).toMatchObject({ expires: -1, secure: true, sameSite: 'Strict', path: '/' });
+    expect(run?.value).toHaveLength(22);
+    expect(await keys(p), 'what the browser forgets is stored beside the key').not.toContain(run?.value);
+    await p.close();
+    await live(await at(first));
+    const next = await launch();
+    expect((await tabState()).rows.map((r) => r.state), 'the sign-in ended with the browser').toEqual(['live']);
+    await opensNothing(next);
+  });
+
+  restarts('not trusted: signing in after the browser closed, and out, does not bring the tab before back', async ({ launch }) => {
+    const first = await launch();
+    await shortFor(first);
+    await opened(first);
+    const next = await launch();
+    await shortFor(next);
+    const page = await next.newPage();
+    await signIn(page);
+    await signOut(page);
+    await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible();
+    await opensNothing(next);
+  });
+
+  restarts('trusted: its address opens it after the browser closed', async ({ launch }) => {
+    const first = await launch();
+    await opened(first);
+    expect(await runOf(first)).toBeDefined();
+    const next = await launch();
+    expect(await runOf(next), 'the browser did not forget').toBeUndefined();
+    await live(await at(next));
+  });
+});
+
+test('not trusted: one address landing in two windows at once stays open in both', async ({ page, context }) => {
+  await setGlobalHooks(['own-tab', 'lem-shell']);
+  try {
+    await tabRt('reset');
+    await shortFor(context);
+    await signIn(page);
+    const a = await shellAt(context, RES.termA, '/__lem/tab/start', undefined, false);
+    const b = await shellAt(context, RES.termA, '/__lem/tab/start', undefined, false);
+    let landed = () => {};
+    const both = new Promise<void>((resolve) => (landed = resolve));
+    await a.route('**/__lem/tab/session', async (r) => {
+      await both;
+      await r.continue();
+    });
+    await a.bringToFront();
+    await confirm(a);
+    await b.bringToFront();
+    await confirm(b);
+    landed();
+    for (const p of [a, b]) await live(p);
+    for (const p of [a, b]) {
+      await p.reload();
+      await live(p);
+    }
+  } finally {
+    await setGlobalHooks([]);
+  }
 });

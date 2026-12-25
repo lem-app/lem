@@ -197,10 +197,10 @@ jobs:
           bash -c 'set -euo pipefail; . scripts/lib/build.sh; lem_deps_publish' ||
             { echo "::error::CI dependency images not published; jobs build their dependency stages until a later run publishes them"; exit 1; }
 
-  # Staging deploys this commit once the merge queue's run of it proves every
-  # suite (scripts/ci-queue-proof.sh), a change to CI itself included, without
-  # waiting for main's own runs. The answer is a job that runs or is skipped,
-  # so that the hosts read it from this run's jobs, without a token.
+  # Staging deploys this commit once the merge queue's run of it is green
+  # (scripts/ci-queue-proof.sh), without waiting for main's full run: a release
+  # and production do. The answer is a job that runs or is skipped, so that the
+  # hosts read it from this run's jobs, without a token.
   queue-proof:
     name: the merge queue's proof
     if: github.repository == 'lem-app/lem' && github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -218,11 +218,10 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/ci-queue-proof.sh
-            scripts/ci-reuse.sh
-            scripts/ci-full-green.sh
+            scripts/lib/gh-retry.sh
           sparse-checkout-cone-mode: false
 
-      - name: Every suite proven by the queue's run of this commit (scripts/ci-queue-proof.sh)
+      - name: The queue's run of this commit is green (scripts/ci-queue-proof.sh)
         id: prove
         env:
           GH_TOKEN: ${{ github.token }}
@@ -244,4 +243,4 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
-      - run: echo "the merge queue's run of this commit proved every suite"
+      - run: echo "the merge queue's run of this commit is green"

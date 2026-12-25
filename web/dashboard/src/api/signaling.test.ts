@@ -332,12 +332,13 @@ describe("SignalingSocket: a tab's socket", () => {
   });
 
   it('takes tab.copy once authed, on a tab socket; the dashboard socket takes none', async () => {
-    const { s, onCopy } = tabSocket(async () => SIG);
+    const RUN = 'A'.repeat(22);
+    const { s, onCopy } = tabSocket(async () => ({ ...SIG, run: RUN }));
     const r = s.ready();
     ws(0).accept();
     ws(0).deliver(CHALLENGE);
     await r;
-    expect(JSON.parse(ws(0).sent[0] ?? '{}')).toMatchObject({ type: 'tab.auth', ...SIG });
+    expect(JSON.parse(ws(0).sent[0] ?? '{}')).toMatchObject({ type: 'tab.auth', ...SIG, run: RUN });
     ws(0).deliver(COPY_OFF);
     expect(onCopy, 'the owner lowering copy did not reach the tab').toHaveBeenCalledWith('off');
     s.close();

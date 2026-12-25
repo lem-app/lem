@@ -342,8 +342,8 @@ func (g *Gate) Connection(p lock.ConnectionProof, share, sealed string) (Admissi
 	defer g.mu.Unlock()
 	off := g.off()
 	if share != "" {
-		if g.shut() != nil || !g.shareGood(share) {
-			return Admission{}, errShare
+		if err := g.shareRefusal(share); err != nil {
+			return Admission{}, err
 		}
 		return Admission{share: share, epoch: g.epoch}, nil
 	}
@@ -418,10 +418,10 @@ func (g *Gate) Holds(a Admission) error {
 	off := g.off()
 	if a.share != "" {
 		// A share proven again does not bring back the sessions its owner ended.
-		if g.shut() != nil || !g.shareGood(a.share) || a.epoch < g.content.SharesFrom {
+		if a.epoch < g.content.SharesFrom {
 			return errShare
 		}
-		return nil
+		return g.shareRefusal(a.share)
 	}
 	if off {
 		return nil

@@ -1553,8 +1553,9 @@ func examples() map[string][]example {
 		"signaling/lock.result":   {ex("ok", wire.BrowserLockResult{Envelope: env(), MachineID: machineID, Key: "lockkey-1", Sealed: lockReport, Sig: b64sig("lock sig")})},
 		"signaling/heartbeat":     {ex("ok", wire.Heartbeat{Envelope: env(), TS: now})},
 		"signaling/tab.challenge": {ex("ok", wire.TabChallenge{Envelope: env(), Nonce: tabNonce})},
-		"signaling/tab.auth":      {ex("ok", wire.TabAuth{Envelope: env(), JKT: b32("jkt"), Sig: tabSig})},
-		"signaling/tab.copy":      {ex("off", wire.TabCopy{Envelope: env(), Copy: "off"}), ex("ask", wire.TabCopy{Envelope: env(), Copy: "ask"})},
+		"signaling/tab.auth": {ex("ok", wire.TabAuth{Envelope: env(), JKT: b32("jkt"), Sig: tabSig}),
+			ex("run", wire.TabAuth{Envelope: env(), JKT: b32("jkt"), Sig: tabSig, Run: id16("run")})},
+		"signaling/tab.copy": {ex("off", wire.TabCopy{Envelope: env(), Copy: "off"}), ex("ask", wire.TabCopy{Envelope: env(), Copy: "ask"})},
 
 		"http/enrollment.start.request": {ex("ok", wire.EnrollmentStartRequest{DevicePub: b32("device"), RID: id16("rid"), Platform: platform, MAC: b32("mac"), Sealed: b64(bytesOf("sealed", 48))}),
 			ex("shown", wire.EnrollmentStartRequest{DevicePub: b32("device"), RID: id16("rid"), Shown: true, Platform: wire.Platform{}, MAC: b32("mac"), Sealed: b64(bytesOf("sealed", 48))})},
@@ -1623,9 +1624,11 @@ func examples() map[string][]example {
 		"http/tab.session.request": {
 			ex("exchange", wire.TabSessionRequest{Code: b32("code"), O: b32("o"), JWK: &wire.TabJWK{Kty: "EC", Crv: "P-256", X: b32("x"), Y: b32("y")}, Sig: tabSig}),
 			ex("webcrypto-jwk", wire.TabSessionRequest{Code: b32("code"), O: b32("o"), JWK: &wire.TabJWK{Kty: "EC", Crv: "P-256", X: b32("x"), Y: b32("y"), Ext: ptr(true), KeyOps: []string{"verify"}}, Sig: tabSig}),
+			ex("run", wire.TabSessionRequest{Code: b32("code"), O: b32("o"), JWK: &wire.TabJWK{Kty: "EC", Crv: "P-256", X: b32("x"), Y: b32("y")}, Sig: tabSig, Run: id16("run")}),
 			{id: "burn", note: "no record of the open in this browser: the code alone, which the CP spends", v: wire.TabSessionRequest{Code: b32("code")}},
 		},
-		"http/tab.token.request": {ex("ok", wire.TabTokenRequest{Nonce: tabNonce, JKT: b32("jkt"), Sig: tabSig})},
+		"http/tab.token.request": {ex("ok", wire.TabTokenRequest{Nonce: tabNonce, JKT: b32("jkt"), Sig: tabSig}),
+			ex("run", wire.TabTokenRequest{Nonce: tabNonce, JKT: b32("jkt"), Sig: tabSig, Run: id16("run")})},
 		"http/tab.token.response": {
 			ex("live", wire.TabTokenResponse{State: "live", Token: b32("token"), ExpiresIn: 300}),
 			ex("live-rekeyed-from", wire.TabTokenResponse{State: "live", Token: b32("token"), ExpiresIn: 300, RekeyedFrom: b32("jkt")}),
@@ -1642,8 +1645,10 @@ func examples() map[string][]example {
 				ResourceLabel: "grafana", AccountName: "Grace", ShareID: shareID, Role: "app.user", OwnerName: "Ada Lovelace", Held: "listener_changed", Copy: "off"}),
 		},
 		"http/tab.connection.create.request": {ex("ok", wire.TabConnectionCreateRequest{FPB: b32("fp_b"), Transport: "auto", Nonce: tabNonce, JKT: b32("jkt"), Sig: tabSig}),
-			ex("replaces", wire.TabConnectionCreateRequest{FPB: b32("fp_b"), Transport: "relay", Replaces: cid, Nonce: tabNonce, JKT: b32("jkt"), Sig: tabSig})},
-		"http/tab.revoke.request":     {ex("ok", wire.TabRevokeRequest{Nonce: tabNonce, JKT: b32("jkt"), Sig: tabSig})},
+			ex("replaces", wire.TabConnectionCreateRequest{FPB: b32("fp_b"), Transport: "relay", Replaces: cid, Nonce: tabNonce, JKT: b32("jkt"), Sig: tabSig}),
+			ex("run", wire.TabConnectionCreateRequest{FPB: b32("fp_b"), Transport: "auto", Nonce: tabNonce, JKT: b32("jkt"), Sig: tabSig, Run: id16("run")})},
+		"http/tab.revoke.request": {ex("ok", wire.TabRevokeRequest{Nonce: tabNonce, JKT: b32("jkt"), Sig: tabSig}),
+			ex("run", wire.TabRevokeRequest{Nonce: tabNonce, JKT: b32("jkt"), Sig: tabSig, Run: id16("run")})},
 		"http/report.create.response": {ex("ok", wire.ReportCreateResponse{ID: "rpt01JDX5Q0Z8K3M4N5P6R7S8T9RP"})},
 		// The first example is own only: the derived rejects drop each of
 		// its members, and without own no pool is left (a variant's rule).
@@ -1820,7 +1825,6 @@ func examples() map[string][]example {
 		"frame/agent_started": {ex("typed", wire.FrameAgentStarted{FrameEnvelope: fenv(), Is: "typed"}), ex("done", wire.FrameAgentStarted{FrameEnvelope: fenv(), Is: "done"})},
 		"frame/agent_setup":   {ex("on", wire.FrameAgentSetup{FrameEnvelope: fenv(), On: true}), ex("off", wire.FrameAgentSetup{FrameEnvelope: fenv()})},
 		"frame/agent":         {ex("idle", wire.FrameAgent{FrameEnvelope: fenv(), State: "idle", Layout: "agent"}), ex("waiting", wire.FrameAgent{FrameEnvelope: fenv(), State: "waiting", Layout: "terminal"}), ex("both", wire.FrameAgent{FrameEnvelope: fenv(), State: "busy", Layout: "both"}), ex("none", wire.FrameAgent{FrameEnvelope: fenv(), State: "none", Layout: "none"})},
-		"frame/agent_bar":     {ex("on", wire.FrameAgentBar{FrameEnvelope: fenv(), On: true}), ex("off", wire.FrameAgentBar{FrameEnvelope: fenv()})},
 		"frame/sessions_ask":  {ex("on", wire.FrameSessionsAsk{FrameEnvelope: fenv(), On: true}), ex("off", wire.FrameSessionsAsk{FrameEnvelope: fenv()})},
 		"frame/open_ask": {ex("ok", wire.FrameOpenAsk{FrameEnvelope: fenv(), ID: openID, URL: "https://github.com/login/device"}),
 			ex("local", wire.FrameOpenAsk{FrameEnvelope: fenv(), ID: openID, URL: "http://localhost:3000/a?b=c@d#e"}),
@@ -2039,6 +2043,7 @@ func handRejects(channel string) []Case {
 			rj("tab-token-unknown-state", "tab.token.response", `{"state":"not_found"}`, "a key no row held is the not_found problem"),
 			rj("tab-token-expires-301", "tab.token.response", `{"state":"live","token":"`+b32("t")+`","expires_in":301}`, "at most 300 s"),
 			rj("tab-nonce-short", "tab.token.request", `{"nonce":"`+tabNonce[:74]+`","jkt":"`+b32("k")+`","sig":"`+tabSig+`"}`, "a nonce is 56 bytes"),
+			rj("tab-token-run-empty", "tab.token.request", `{"nonce":"`+tabNonce+`","jkt":"`+b32("k")+`","sig":"`+tabSig+`","run":""}`, "run is 16 bytes or absent"),
 			rj("tab-session-jwk-extra", "tab.session.request", `{"code":"`+b32("c")+`","jwk":{"kty":"RSA","n":"x","e":"AQAB","crv":"P-256","x":"x","y":"y"}}`, "no other JWK member"),
 			rj("unknown-body", "enrollment.bypass", `{}`, "unknown body name"),
 			rj("relay-usage-pool-unknown-member", "relay.usage.response", `{"own":{"used":1,"allowance":2,"x_unknown":1},"resets_at":1796083200000}`, "a pool carries used and allowance only"),
