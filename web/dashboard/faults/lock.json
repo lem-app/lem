@@ -122,6 +122,16 @@
       }
     },
     {
+      "id": "may-listed-else-known",
+      "file": "lock/questions.ts",
+      "find": "export const MAY_HAVE_NAMES: Which = { of: 'listed', by: 'last', silent: 'yes', tooOld: 'left out' };",
+      "put": "export const MAY_HAVE_NAMES: Which = { of: 'listed, else known', by: 'last', silent: 'yes', tooOld: 'left out' };",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "the key to the names > is not called lost before there is a list of the machines"
+      }
+    },
+    {
       "id": "who-has-names-outdated",
       "file": "lock/questions.ts",
       "find": "export const MAY_HAVE_NAMES: Which = { of: 'listed', by: 'last', silent: 'yes', tooOld: 'left out' }",
