@@ -131,7 +131,7 @@ function PaneDetails({ tabId, close }: { tabId: string; close: () => void }) {
   const asks = useSyncExternalStore(host?.onAgentSetup ?? unwatched, host?.hasAgentSetup ?? no);
   // With a session the pane's menu has the views in place of this, and the plugin can still be
   // updated or taken out.
-  const agent = useAgentBar(tab ?? null) !== null;
+  const agent = useAgentBar(tab?.host ?? null) !== null;
   if (tab === undefined || tab.elsewhere === true) return null;
   return (
     <div className="flex flex-wrap gap-2">

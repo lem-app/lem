@@ -295,7 +295,7 @@ function GuestRow({ tab }: { tab: Tab }) {
   );
 }
 
-export function GuestBar({ tab, exit }: { tab: Tab; exit: ReactNode }) {
+export function GuestBar({ tab, children }: { tab: Tab; children: ReactNode }) {
   const compact = useCompact();
   return (
     <div
@@ -312,7 +312,7 @@ export function GuestBar({ tab, exit }: { tab: Tab; exit: ReactNode }) {
       )}
       <span className="flex shrink-0 items-center gap-1.5">
         <PresencePill tab={tab} count={compact} />
-        {exit}
+        {children}
       </span>
     </div>
   );

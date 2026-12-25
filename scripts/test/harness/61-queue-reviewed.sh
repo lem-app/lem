@@ -42,7 +42,8 @@ check "reviewed: one moved before its Gate began is queued" qg_ok "7 MERGEABLE|7
 qg_world; qg_set states.7 "OPEN QUEUED" "OPEN none"; qg_left failed_checks >"$QG/timeline.7"
 check "reviewed: one the queue found red is not queued again" qg_once "GitHub's reason: failed_checks"
 
-# A green Gate that left out browser shards the change needs is started anew by
+# A green Gate that left out jobs the change needs, as one an older main planned
+# did, is started anew by
 # closing and reopening. GitHub, as it was seen to do it: the new run is on the
 # test merge the pull request already had, and then one on main is made. In
 # $QG: `main` and `merge`, what main is and what the test merge is on; `on.N`,
@@ -93,12 +94,15 @@ qv_jobs() { # each job of a run, as "conclusion name"
   printf '%s\n' "$@" | jq -Rn '{jobs: [inputs | capture("^(?<conclusion>[a-z]+) (?<name>.*)$")]}'
 }
 qv_ran() { qv_jobs "$@" >"$QG/ran"; }
+qv_needs() { echo "$1" >/tmp/qv-files; bash scripts/ci-paths.sh --jobs --files /tmp/qv-files; }
+qv_all() { mapfile -t QV_JOBS < <(qv_needs "$1" | sed 's/^/success /'); } # sets QV_JOBS, each job of it green
 QV_DASH=web/dashboard/src/components/MachineView.tsx QV_CP=internal/cp/auth/oidc.go
-qv_old() { # FILE: one that needs shards, its green Gate and its test merge on an older main
+qv_old() { # FILE: one that needs suites, its green Gate and its test merge on an older main
   qv files.7 "$1"
   qg_set main new; qg_set merge old; qg_set on.1 old
-  qv_ran "success dashboard" "skipped runtime (chromium 1/8)" "skipped e2e (smoke)" "skipped e2e"
-  qv_jobs "success runtime (chromium 1/8)" "success e2e (smoke)" "success e2e / e2e (chromium:1/6)" >"$QG/ran.new"
+  qv_ran "success static" "success dashboard / dashboard" "skipped runtime" "skipped e2e" "skipped go"
+  qv_all "$1"
+  qv_jobs "${QV_JOBS[@]}" >"$QG/ran.new"
 }
 qn() { QG_BIN="$QG/bin2" LEM_QUEUE_RENEW_WAIT=1 qg; }
 qn_ok() { qn && [ "$(grep -v MERGEABLE "$QG/log" | paste -sd'|')" = "$1" ] && qg_says "queue: #7 merged"; }
@@ -107,7 +111,7 @@ qn_closed() { [ "$(grep -c '^7 closed' "$QG/log")" = "$1" ] && [ "$(grep -c '^7 
 QN_ONCE="7 closed|7 reopened"
 
 qv_old "$QV_DASH"; qg_set merge new
-check "renewed: a green Gate without the shards, the test merge on main: one new Gate, and queued" qn_ok "$QN_ONCE|7 queued a"
+check "renewed: a green Gate without its jobs, the test merge on main: one new Gate, and queued" qn_ok "$QN_ONCE|7 queued a"
 qv_old "$QV_DASH"
 check "renewed: a stale test merge: its run is not waited for, the one after it is on main, and queued" qn_ok "$QN_ONCE|$QN_ONCE|7 queued a"
 check "renewed: ... and says what each run was on" eval 'qg_says "run 2, is on old, an older test merge" && qg_says "run 3, is on main: waiting for it"'
@@ -119,19 +123,21 @@ check "renewed: a test merge that never reaches main is refused, with what it is
 qv_old "$QV_DASH"; qg_set merge new; qg_set going 4
 check "renewed: the new Gate is waited for" qn_ok "$QN_ONCE|7 queued a"
 qv_old "$QV_CP"; qg_set merge new
-check "renewed: a control plane change gets its Chromium lanes so too" qn_ok "$QN_ONCE|7 queued a"
+check "renewed: a control plane change gets its own so too" qn_ok "$QN_ONCE|7 queued a"
 
-QN_STILL="leaves out browser shards its change needs too"
+QN_STILL="leaves out jobs its change needs too"
+QN_LEFT="$(qv_needs "$QV_DASH" | grep -E '^(runtime|e2e) ' | paste -sd';')"
 qv_old "$QV_DASH"; qg_set merge new; cp "$QG/ran" "$QG/ran.new"
 check "renewed: a new Gate that ran none of them either is refused, with what it left out" eval '
-  qn_no "run 2 $QN_STILL (runtime, e2e)" && qn_closed 1'
+  qn_no "run 2 $QN_STILL ($QN_LEFT)" && qn_closed 1'
 qv_old "$QV_DASH"; qg_set merge new; qg_set going 999999; cp "$QG/ran" "$QG/ran.new"
-check "renewed: ... as soon as its plan has skipped them" eval 'qn_no "run 2 $QN_STILL (runtime, e2e)" && qn_closed 1'
-qv_old "$QV_CP"; qg_set merge new; qv_jobs "success runtime (chromium 1/8)" "success e2e (smoke)" "skipped e2e" >"$QG/ran.new"
-check "renewed: ... or the one suite" qn_no "run 2 $QN_STILL (e2e_cp)"
-qv_old "$QV_CP"; qg_set merge new; qg_set going 4
-qv_jobs "success runtime (chromium 1/8)" "skipped e2e (smoke)" "success e2e / e2e (chromium:1/6)" >"$QG/ran.new"
-check "renewed: ... but the smoke lane skipped for the Chromium lanes is not left out" qn_ok "$QN_ONCE|7 queued a"
+check "renewed: ... as soon as its plan has skipped them" eval 'qn_no "run 2 $QN_STILL ($QN_LEFT)" && qn_closed 1'
+qv_old "$QV_CP"; qg_set merge new; qv_jobs "${QV_JOBS[@]/success e2e \/ e2e (cut)/skipped e2e / e2e (cut)}" >"$QG/ran.new"
+check "renewed: ... or the one job" qn_no "run 2 $QN_STILL (e2e / e2e (cut))"
+qv_old "$QV_CP"; qg_set merge new; qg_set going 999999; qv_jobs "${QV_JOBS[@]/success go \/ go -race (control plane, protocol)/skipped go / go -race (control plane, protocol)}" >"$QG/ran.new"
+check "renewed: ... or one of Go's, as soon as it is skipped" qn_no "run 2 $QN_STILL (go / go -race (control plane, protocol))"
+qv_old "$QV_CP"; qg_set merge new; qg_set going 4; qv_jobs "${QV_JOBS[@]}" "skipped dashboard" "skipped installer" >"$QG/ran.new"
+check "renewed: ... but a suite that nothing asked for, skipped, is not left out" qn_ok "$QN_ONCE|7 queued a"
 
 qv_old "$QV_DASH"; qg_set author app/dependabot
 check "renewed: a Dependabot one is refused, and never closed" eval '
@@ -145,7 +151,7 @@ check "renewed: a reopening that fails, whatever for, is tried again" qn_ok "$QN
 qn_signal() { # SIGNAL
   local pid fd i rc=0
   qv_old "$QV_DASH"; qg_set merge new; touch "$QG/hold"
-  exec {fd}< <(PATH="$QG/bin2:$PATH" LEM_QUEUE_POLL=0 exec setsid bash "${QG_SH:-scripts/queue.sh}" "7@$QG_A" 2>&1)
+  exec {fd}< <(PATH="$QG/bin2:$PATH" REPO=o/r LEM_QUEUE_POLL=0 exec setsid bash "${QG_SH:-scripts/queue.sh}" "7@$QG_A" 2>&1)
   pid=$!
   for ((i = 0; i < 200; i++)); do ! grep -qs closed "$QG/log" || break; sleep 0.1; done
   kill -s "$1" -- "-$pid" || rc=1
@@ -175,17 +181,32 @@ qv_old "$QV_DASH"; sed 's/if \[ "\$on" = "\$main" \]; then/if true; then/' scrip
 check "renewed plant: without a look at what the new run is on, a stale one is waited for" eval '
   ! cmp -s scripts/queue.sh "$QV_WITHOUT" && QG_SH="$QV_WITHOUT" qn_no "run 2 $QN_STILL" && qn_closed 1'
 qv_old "$QV_DASH"; sed '/|| verdict=partial$/d' scripts/queue.sh >"$QV_WITHOUT"
-check "renewed plant: ... and without the rule it goes in without its shards" eval '
+check "renewed plant: ... and without the rule it goes in without them" eval '
   ! cmp -s scripts/queue.sh "$QV_WITHOUT" && QG_SH="$QV_WITHOUT" qn_ok "7 queued a"'
 
-qv files.7 "$QV_DASH"; qv_ran "success runtime (chromium 1/8)" "success e2e (smoke)"
-check "reviewed: a green Gate with the shards its change needs is queued, and never closed" qg_ok "7 MERGEABLE|7 queued a"
-qv files.7 "$QV_CP"; qv_ran "success runtime (chromium 1/8)" "success e2e / e2e (chromium:1/6)"
-check "reviewed: ... with the Chromium lanes, as the full-ci label runs them, too" qg_ok "7 MERGEABLE|7 queued a"
+qv_all "$QV_DASH"
+qv files.7 "$QV_DASH"; qv_ran "${QV_JOBS[@]}"
+check "reviewed: a green Gate with the jobs its change needs is queued, and never closed" qg_ok "7 MERGEABLE|7 queued a"
+qv_all web/dashboard/src/lock/core.ts
+qv files.7 web/dashboard/src/lock/core.ts; qv_ran "${QV_JOBS[@]}"
+check "reviewed: ... a Lock change's own too" qg_ok "7 MERGEABLE|7 queued a"
+# A runtime spec that the pull request deletes is still in this checkout, so the
+# burn-in is asked for here; its Gate, of the merged tree, rightly had none.
+QV_SPEC=web/tests-runtime/tests/specs/qv-gone.spec.ts
+mkdir -p "${QV_SPEC%/*}" && touch "$QV_SPEC"
+qv_all "$QV_SPEC"
+qv_deleted() { qv files.7 "$QV_SPEC"; qv_ran "${QV_JOBS[@]/success burn-in \/ burn-in plan/skipped burn-in}"; }
+qv_deleted
+check "reviewed: one that deletes a runtime spec is queued without its burn-in" eval '
+  [[ " ${QV_JOBS[*]} " == *" burn-in / burn-in plan "* ]] && qg_ok "7 MERGEABLE|7 queued a"'
+qv_deleted; sed "/grep -vxF 'burn-in . burn-in plan'/d" scripts/queue.sh >"$QV_WITHOUT"
+check "reviewed plant: ... and without the rule never would be" eval '
+  ! cmp -s scripts/queue.sh "$QV_WITHOUT" && ! QG_SH="$QV_WITHOUT" qg && qg_says "(burn-in / burn-in plan)"'
+rm -f "$QV_SPEC"
 qv files.7 "$QV_DASH"
 check "reviewed: a run whose jobs cannot be read is not queued" eval '! qg && ! grep -q queued "$QG/log"'
 qv
-check "reviewed: a change to documents alone needs no browser shard" qg_ok "7 MERGEABLE|7 queued a"
+check "reviewed: a change to documents alone needs no job" qg_ok "7 MERGEABLE|7 queued a"
 
 qv moved.7 ""
 check "reviewed: an empty answer about its base is no word on it" qv_no "GitHub did not say when its base last changed"

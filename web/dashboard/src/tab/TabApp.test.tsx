@@ -161,6 +161,7 @@ function liveShell(
     stopSharing: vi.fn(async () => {}),
     me: m,
     conn,
+    host: null,
     copy,
     presence,
     // As the shell's: the switch pauses the tab's copy, or gives it back.

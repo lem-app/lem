@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vite
 import { ProblemError, type Api } from '@/api/client';
 import type { ProblemCode, ShareItem } from '@/api/types';
 import type { DialogRequest } from '@/components/dialogs/controller';
-import { ExitFull, PaneState } from '@/components/workspace/Panes';
+import { FullBar } from '@/components/workspace/FullBar';
+import { PaneState } from '@/components/workspace/Panes';
 import { PresenceStore } from '@/lib/presence-store';
 import { SharingStore } from '@/lib/share-store';
 import { ToastStore } from '@/lib/toasts';
@@ -308,7 +309,10 @@ describe('The guest: an app shared with the user', () => {
   });
 
   it('full screen keeps the guest line', async () => {
-    await render(<ExitFull tab={guestTab()} onExit={() => {}} />, fakeApi({ mine: [active] }));
+    await render(
+      <FullBar tab={guestTab()} onExit={() => {}} onKeys={() => {}} />,
+      fakeApi({ mine: [active] }),
+    );
     const bar = await screen.findByTestId('guest-bar');
     expect(within(bar).getByTestId('guest-marker').textContent).toBe('Shared with you');
   });

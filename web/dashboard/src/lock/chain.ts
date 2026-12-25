@@ -116,25 +116,19 @@ export function compare(ours: Chain, theirs: Chain): 'same' | 'behind' | 'ahead'
   return b < a ? 'behind' : 'ahead';
 }
 
-export interface Held {
-  chain: OwnChain;
-  pending: Uint8Array | null;
-}
-
-export interface Settled extends Held {
+export interface Settled {
   // send: the machine lacks it, and is given the same signed Change again, for a new one would be a second branch.
-  what: 'taken' | 'send' | 'lost' | 'fork';
+  what: 'taken' | 'send' | 'lost';
+  chain: OwnChain;
 }
 
 // theirs is a machine's chain, opened with our lock ID, and its head is one the machine itself signed
 // for: the control plane's word that a Change was taken is no reason to drop the old pass.
 export async function settle(ours: OwnChain, pending: Uint8Array, theirs: Chain): Promise<Settled> {
-  const stands = compare(ours, theirs);
-  if (stands === 'fork') return { what: 'fork', chain: ours, pending };
-  if (stands !== 'ahead') return { what: 'send', chain: ours, pending };
+  if (compare(ours, theirs) !== 'ahead') return { what: 'send', chain: ours };
   const made = (await extend(ours, [pending])).heads.at(-1);
   const there = theirs.heads[ours.heads.length];
   const taken = made !== undefined && there !== undefined && same(made, there);
   const chain = await extend(ours, theirs.changes.slice(ours.changes.length));
-  return { what: taken ? 'taken' : 'lost', chain, pending: null };
+  return { what: taken ? 'taken' : 'lost', chain };
 }

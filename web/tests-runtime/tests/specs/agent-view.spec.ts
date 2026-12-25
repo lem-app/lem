@@ -9,7 +9,7 @@ import { expect, test } from '../lib/fixtures.ts';
 import { D, RES, activateFrame, closeConnections, hostLog, hostPrint, menusSettled, paneHead, pressChrome, resourceFrame, watchCsp, paneItem } from '../lib/rt.ts';
 import { termStats } from '../lib/term-hook.ts';
 import { openAsViewer } from '../lib/viewer.ts';
-import { SESSION, STORY, agent, agentBar, delta, layoutButton, live, result, says, state, terminal, tool, units, user, view, type Event, showBoth } from '../lib/agent.ts';
+import { SESSION, STORY, agent, agentBar, agentState, delta, layoutButton, live, result, says, state, terminal, tool, units, user, view, type Event, showBoth } from '../lib/agent.ts';
 
 test.beforeEach(() => agent.on());
 test.afterEach(() => agent.off());
@@ -31,15 +31,6 @@ async function sized(f: Frame): Promise<void> {
 }
 const FIND_KEY = process.platform === 'darwin' ? 'Meta+F' : 'Control+Shift+F';
 const scroller = (f: Frame) => f.locator('.lem-agent-scroll');
-
-// The frame with a bar of its own, as where there is no pane's: a press on it is one in the frame
-// and on neither the grid nor the conversation.
-const ownBar = (page: Page) =>
-  page.addInitScript(() => {
-    window.addEventListener('message', (e) => {
-      if ((e.data as { t?: string } | null)?.t === 'agent_bar') e.stopImmediatePropagation();
-    }, true);
-  });
 
 async function opened(page: Page): Promise<Frame> {
   const f = await terminal(page);
@@ -70,7 +61,7 @@ test('the switch is there with a session only, one press each way, and the termi
   const t0 = Date.now();
   await layoutButton(f, 'Agent').click();
   await expect(units(f).last()).toContainText('The login test passes');
-  await expect(f.locator('.lem-agent-title')).toHaveText('Claude CodeReady');
+  await expect(agentState(f)).toHaveText('Ready');
   await expect(f.locator('.xterm')).toBeHidden();
   // Keys meant for what is in sight reach nothing behind it.
   await page.keyboard.type('rm');
@@ -627,18 +618,29 @@ test('a conversation of 4,000 items opens at once, drawing only what is near', a
   const own = cdp === null ? null : await page.context().newCDPSession(f).catch(() => cdp);
   const slow = Number(process.env['RT_AGENT_SLOW'] ?? '1');
   if (slow > 1) await own?.send('Emulation.setCPUThrottlingRate', { rate: slow });
+  type Opened = Window & { rtOpened?: Promise<{ open: number; opened: number }> };
+  await f.evaluate(async () => {
+    const frame = () => new Promise<number>((r) => requestAnimationFrame(r));
+    const painted = async () => { await frame(); await frame(); };
+    const drawn = () => document.querySelectorAll('.lem-agent-scroll .lem-agent-unit').length;
+    await painted();
+    (window as Opened).rtOpened = new Promise((done) => {
+      window.addEventListener('message', async (e) => {
+        if ((e.data as { t?: string } | null)?.t !== 'agent_layout') return;
+        const t0 = performance.now();
+        while (drawn() === 0) await frame();
+        await painted();
+        done({ open: performance.now() - t0, opened: drawn() });
+      }, true);
+    });
+  });
+  await layoutButton(f, 'Agent').click();
   const figures = await f.evaluate(async () => {
+    const { open, opened } = await (window as Opened).rtOpened!;
     const frame = () => new Promise<number>((r) => requestAnimationFrame(r));
     const painted = async () => { await frame(); await frame(); };
     const s = document.querySelector('.lem-agent-scroll') as HTMLElement;
     const drawn = () => document.querySelectorAll('.lem-agent-scroll .lem-agent-unit').length;
-    await painted();
-    const t0 = performance.now();
-    (document.querySelector('.lem-agent-switch button') as HTMLElement).click();
-    while (drawn() === 0) await frame();
-    await painted();
-    const open = performance.now() - t0;
-    const opened = drawn();
     let drawnMost = 0;
     const gaps: number[] = [];
     const own: number[] = [];
@@ -702,7 +704,7 @@ async function away(page: Page, f: Frame): Promise<() => void> {
     await r.continue();
   });
   await closeConnections(page);
-  await expect(f.locator('.lem-agent-status')).toHaveText('Reconnecting');
+  await expect(agentState(f).filter({ hasNotText: 'Reconnecting' })).toHaveCount(0);
   return back;
 }
 
@@ -756,7 +758,7 @@ test('a session that ends is still there to read, and goes with the press to the
   await agent.say(...STORY);
   const f = await opened(page);
   await agent.session(null);
-  await expect(f.locator('.lem-agent-status')).toHaveText('Ended');
+  await expect(agentState(f)).toHaveText('Ended');
   await expect(units(f).last()).toContainText('The login test passes');
   await layoutButton(f, 'Terminal').click();
   await expect(agentBar(f)).toBeHidden();
@@ -793,7 +795,7 @@ test('what only the terminal shows is answered there, and no key typed meanwhile
   const t1 = Date.now();
   await closeConnections(page);
   await expect.poll(async () => (await agent.opens(t1)).length, { timeout: 60_000 }).toBeGreaterThan(0);
-  await expect(f.locator('.lem-agent-status')).toHaveText('Needs you');
+  await expect(agentState(f)).toHaveText('Needs you');
   expect(await layout(f)).toBe('asking');
   await page.keyboard.type('y');
   await page.keyboard.press('Enter');
@@ -905,7 +907,7 @@ test('the terminal ended: what was said stays, and nothing is left to answer', a
   await expect(units(f).last().locator('.lem-agent-pre')).toHaveText(['npm publish']);
   await expect(f.getByRole('button', { name: 'Answer in the terminal' })).toBeVisible();
   await agent.end();
-  await expect(f.locator('.lem-agent-status')).toHaveText('Ended');
+  await expect(agentState(f)).toHaveText('Ended');
   await expect(units(f).last()).toHaveText('No longer asked: npm publish');
   await expect(f.getByRole('button', { name: 'Answer in the terminal' })).toHaveCount(0);
 });
@@ -976,6 +978,28 @@ const asking = async (f: Frame) => {
   await agent.say(state('waiting', { waiting_for: 'permission' }));
   await expect.poll(() => layout(f)).toBe('asking');
 };
+/** The agent asks in the terminal, whose history is scrolled back. */
+async function historyAsAsked(page: Page): Promise<Frame> {
+  const f = await terminal(page);
+  await activateFrame(page, f);
+  await f.locator('.xterm').click();
+  await page.keyboard.type('alt\r');
+  await expect(f.locator('.lem-test-rows')).toContainText('alt screen');
+  await layoutButton(f, 'Agent').click();
+  await asking(f);
+  await f.locator('.xterm').hover({ position: { x: 200, y: 200 } });
+  await page.mouse.wheel(0, -600);
+  await expect(f.locator('.lem-history')).toBeVisible();
+  return f;
+}
+async function fromHistory(page: Page): Promise<Frame> {
+  const f = await historyAsAsked(page);
+  await f.locator('.lem-history').click({ position: { x: 200, y: 200 } });
+  await expect(f.getByText('Claude is asking')).toBeHidden();
+  await layoutButton(f, 'Agent').click();
+  await expect.poll(() => layout(f)).toBe('agent');
+  return f;
+}
 // What holds the keys in each state, and the last press before it, on the bar or the pane.
 const HELD: Record<string, (page: Page) => Promise<Frame>> = {
   'asking, after the connection came back': async (page) => {
@@ -984,23 +1008,19 @@ const HELD: Record<string, (page: Page) => Promise<Frame>> = {
     const t = Date.now();
     await closeConnections(page);
     await expect.poll(async () => (await agent.opens(t)).length, { timeout: 60_000 }).toBeGreaterThan(0);
-    await expect(f.locator('.lem-agent-status')).toHaveText('Needs you');
+    await expect(agentState(f)).toHaveText('Needs you');
     return f;
   },
-  'asking, with the history scrolled back and pressed': async (page) => {
-    await ownBar(page);
-    const f = await terminal(page);
-    await activateFrame(page, f);
-    await f.locator('.xterm').click();
-    await page.keyboard.type('alt\r');
-    await expect(f.locator('.lem-test-rows')).toContainText('alt screen');
-    await layoutButton(f, 'Agent').click();
+  'asking, with the history scrolled back': async (page) => {
+    const f = await historyAsAsked(page);
+    await f.getByText('Claude is asking').click();
+    return f;
+  },
+  'the conversation, chosen from the history scrolled back and pressed': fromHistory,
+  'asking again, after the conversation was chosen from the history': async (page) => {
+    const f = await fromHistory(page);
+    await agent.say(state('busy'));
     await asking(f);
-    await f.locator('.xterm').hover({ position: { x: 200, y: 200 } });
-    await page.mouse.wheel(0, -600);
-    await expect(f.locator('.lem-history')).toBeVisible();
-    await f.locator('.lem-history').click({ position: { x: 200, y: 200 } });
-    await f.locator('.lem-agent-title').click();
     return f;
   },
   // The grid had the keys when the dashboard took them, and the session came back meanwhile.
@@ -1098,7 +1118,6 @@ test('behind the conversation, Insert path types nothing and says so; an Enter h
 });
 
 test('a program is told that the terminal lost the focus, though the keys are held by then', async ({ page }) => {
-  await ownBar(page);
   await agent.session();
   await agent.say(...STORY);
   const f = await opened(page);
@@ -1107,8 +1126,7 @@ test('a program is told that the terminal lost the focus, though the keys are he
   await hostPrint(RES.termA, '\x1b[?1004h ready');
   await expect(f.locator('.lem-test-rows')).toContainText('ready');
   const t0 = Date.now();
-  await f.locator('.lem-agent-title').click();
-  await f.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await layoutButton(f, 'Agent').click();
   await expect.poll(() => typed(t0)).toBe('\x1b[O');
 });
 
@@ -1176,7 +1194,7 @@ test('a viewer is never shown the conversation, whatever the engine offers', asy
   await expect(f.locator('.lem-test-rows')).toContainText('lem-rt view');
   await page.waitForTimeout(500);
   expect(await agent.opens(t0)).toEqual([]);
-  expect(await f.locator('.lem-agent-bar').count()).toBe(0);
+  expect(await agentBar(f).count()).toBe(0);
 });
 
 test('a view that opens by itself takes no keys from the dashboard', async ({ page }) => {
@@ -1211,7 +1229,7 @@ test('an engine that does not offer it is not asked, and nothing of it is loaded
   const f = await terminal(page);
   expect(await agent.opens(t0)).toEqual([]);
   expect(files.filter((u) => /agent-(view|stream)\.js|agent\.css/.test(u))).toEqual([]);
-  expect(await f.locator('.lem-agent-bar').count()).toBe(0);
+  expect(await agentBar(f).count()).toBe(0);
   expect(page.url().startsWith(D)).toBe(true);
 });
 
@@ -1225,8 +1243,6 @@ test.describe('on a phone', () => {
     await sized(f);
     await expect.poll(() => layout(f)).toBe('agent');
     await expect(units(f).last()).toContainText('The login test passes');
-    // The pane's own row has the switch.
-    await expect(f.locator('.lem-agent-bar')).toBeHidden();
     const chosen = (name: string) => paneHead(page, RES.termA).getByRole('button', { name, exact: true });
     expect(await f.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await expect(f.locator('.lem-keybar')).toBeHidden();

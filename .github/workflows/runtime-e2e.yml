@@ -4,70 +4,42 @@
 name: Runtime E2E
 
 on:
-  push:
-    branches: [main]
-  schedule:
-    - cron: "23 2 * * *"
   workflow_dispatch:
   workflow_call:
     outputs:
       jobs:
         description: How each job ended, by id, for gate.yml
-        value: reuse=${{ jobs.reuse.result }} runtime-e2e=${{ jobs.runtime-e2e.result }}
+        value: runtime-e2e=${{ jobs.runtime-e2e.result }}
     inputs:
       called:
         description: Not to be passed. True in a call alone, whose caller reads the jobs itself and needs no verdict
         type: boolean
         default: true
+      parts:
+        description: The engines and shards to run, a JSON list; empty, all of them
+        type: string
+        default: ""
       retried_pass:
-        description: What a test that passes only on its retry does, gate.yml's plan's retried_pass (report in the queue)
+        description: What a test that passes only on its retry does, gate.yml's retried_pass (report in the queue)
         type: string
         default: strict
 
-# No concurrency group: no push run may replace another; a call runs under
-# gate.yml's.
+# No concurrency group: a call runs under its caller's.
 
 permissions:
   contents: read
 
 jobs:
-  # The jobs run unless the queue's run that put this commit on main is
-  # proven to have passed this suite.
-  reuse:
-    if: github.event_name == 'push'
-    permissions:
-      contents: read
-      actions: read
-    uses: ./.github/workflows/reuse.yml
-    with:
-      suite: runtime
-
   runtime-e2e:
     name: runtime-e2e (${{ matrix.part }})
-    needs: reuse
-    if: ${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
+      # Beside e2e.yml's and bundle.yml's: full.yml keeps to about 30 runners,
+      # half the account's.
+      max-parallel: 8
       matrix:
-        part:
-          - "webkit 1/6"
-          - "webkit 2/6"
-          - "webkit 3/6"
-          - "webkit 4/6"
-          - "webkit 5/6"
-          - "webkit 6/6"
-          - "firefox 1/4"
-          - "firefox 2/4"
-          - "firefox 3/4"
-          - "firefox 4/4"
-          - "chromium 1/5"
-          - "chromium 2/5"
-          - "chromium 3/5"
-          - "chromium 4/5"
-          - "chromium 5/5"
-        # On a pull request and in the queue Chromium is the gate's.
-        exclude: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '[{"part":"chromium 1/5"},{"part":"chromium 2/5"},{"part":"chromium 3/5"},{"part":"chromium 4/5"},{"part":"chromium 5/5"}]' || '[]') }}
+        part: ${{ fromJSON(inputs.parts || '["webkit 1/6", "webkit 2/6", "webkit 3/6", "webkit 4/6", "webkit 5/6", "webkit 6/6", "firefox 1/4", "firefox 2/4", "firefox 3/4", "firefox 4/4", "chromium 1/5", "chromium 2/5", "chromium 3/5", "chromium 4/5", "chromium 5/5"]') }}
     timeout-minutes: 30
     steps:
       # A replaced queue group's ref is deleted: its run stops here. Only
@@ -111,7 +83,9 @@ jobs:
           RT_SPLIT: "2"
           LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
           LEM_RETRIED_OUT: ${{ runner.temp }}/retried
-        # By test, not by file (gate.yml's runtime job says why).
+        # Split by test, not by file: the largest spec files would otherwise set
+        # the wall time. Safe because each test empties the workspaces and undoes
+        # the hooks it set.
         run: ./scripts/runtime-e2e.sh --fully-parallel
 
       - name: Retried tests to the job summary
@@ -174,14 +148,13 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # Under a name no re-shard changes. A proven reuse counts on the first
-  # attempt only, as lem-green counts one.
+  # Under a name no re-shard changes.
   verdict:
     name: runtime-e2e verdict
-    # For main's own runs. Not always(): in a cancelled run it would only wait
+    # For a run started by hand. Not always(): in a cancelled run it would only wait
     # for a runner. Neither skipped nor cancelled is green to any reader.
     if: ${{ !cancelled() && !inputs.called }}
-    needs: [reuse, runtime-e2e]
+    needs: [runtime-e2e]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
@@ -195,19 +168,9 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
-      - name: Every job passed, or all were skipped for a proven reuse
-        shell: bash
+      - name: Every job passed
         env:
-          NEEDS: ${{ toJSON(needs) }}
-          ATTEMPT: ${{ github.run_attempt }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          reuse="$(jq -r '.reuse.result // "none"' <<<"$NEEDS")"
-          rest="$(jq -r '[del(.reuse)[].result] | unique | join(" ")' <<<"$NEEDS")"
-          proven="$(jq -r '.reuse.outputs.proven // "none"' <<<"$NEEDS")"
-          echo "reuse: $reuse (proven: $proven), attempt $ATTEMPT; the other jobs: ${rest:-none}"
-          case "$reuse:$rest" in
-            none:success | success:success | skipped:success) exit 0 ;;
-            success:skipped) [ "$proven" != true ] || [ "$ATTEMPT" != 1 ] || exit 0 ;;
-          esac
-          echo "::error::not every job of this workflow passed"
-          exit 1
+          echo "$RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || { echo "::error::not every job of this workflow passed"; exit 1; }; done

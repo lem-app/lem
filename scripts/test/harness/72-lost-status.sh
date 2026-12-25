@@ -151,7 +151,7 @@ EOS
 check "check-lost-status: a script it cannot read is refused, not passed" ls_refused scripts/a.sh 3 "cannot be read: " < <(printf '%bif a; then b' "$LS_U")
 ls_wired() {
   grep -qF '  scripts/check-lost-status.sh >>"$LOGS/always.log" 2>&1 &&' scripts/gate.sh &&
-    sed -n '/^  license-headers:$/,/^  [a-z]/p' .github/workflows/gate.yml | grep -xF '        run: ./scripts/check-lost-status.sh' >/dev/null
+    sed -n '/^  static:$/,/^  [a-z]/p' .github/workflows/gate.yml | grep -xF '        run: ./scripts/check-lost-status.sh' >/dev/null
 }
 check "check-lost-status: run by the gate, here and in CI" ls_wired
 

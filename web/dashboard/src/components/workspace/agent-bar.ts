@@ -58,6 +58,15 @@ export const AGENT_ICON: Partial<Record<AgentShown, { icon: Icon; className: str
 // in internal/control/web/agent-view.js.
 export const AGENT_BOTH_MIN = 720;
 
+const onResize = (fn: () => void) => {
+  window.addEventListener('resize', fn);
+  return () => window.removeEventListener('resize', fn);
+};
+
+/** Whether a frame as wide as the window has the room for both views. */
+export const useRoomForBoth = (): boolean =>
+  useSyncExternalStore(onResize, () => window.innerWidth >= AGENT_BOTH_MIN);
+
 export type AgentView = 'agent' | 'terminal';
 
 export const AGENT_VIEW: { view: AgentView; label: string; icon: Icon }[] = [
@@ -69,7 +78,7 @@ export const inView = (layout: AgentLayout, view: AgentView): boolean => layout 
 
 export type AgentHost = NonNullable<Tab['host']>;
 
-/** Asks the frame for a layout, and gives it the keys as a press on its own bar would. */
+/** Asks the frame for a layout, and gives it the keys as a press in it would. */
 export function showLayout(host: AgentHost, layout: AgentLayout, giveKeys: () => void): void {
   host.agentLayout(layout);
   // On a touch screen they would raise the keyboard, which only a press in the frame may.
@@ -91,7 +100,6 @@ export function isViewKey(e: KeyLike & { type: string; isTrusted: boolean }): bo
 const unwatched = () => () => {};
 
 // What the terminal's frame says of its coding agent; null where it says there is none.
-export function useAgentBar(tab: Tab | null): AgentBar | null {
-  const host = tab?.ref.kind === 'terminal' ? tab.host : null;
+export function useAgentBar(host: AgentHost | null): AgentBar | null {
   return useSyncExternalStore(host?.onAgent ?? unwatched, () => host?.agent() ?? null);
 }

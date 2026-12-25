@@ -18,10 +18,14 @@ COPY --from=lost-status-build /lost-status /lost-status
 USER 10001:10001
 ENTRYPOINT ["/lost-status"]
 
+# The version CI's runners and the hosts have, Ubuntu 24.04's. Debian 12's 1.6
+# takes ten times as long to start, and the sections start it thousands of times.
+FROM ghcr.io/jqlang/jq:1.7.1@sha256:096b83865ad59b5b02841f103f83f45c51318394331bf1995e187ea3be937432 AS jq
+
 # The digest e2e/images/Dockerfile pins.
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git jq \
+ && apt-get install -y --no-install-recommends git \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --uid 10001 --create-home --home-dir /home/t t \
  && install -d -o 10001 -g 10001 /work /work/repo /work/repo/.git /work/repo/.claude
@@ -55,6 +59,7 @@ COPY --chown=10001:10001 web/dashboard/package.json web/dashboard/pnpm-lock.yaml
 COPY --chown=10001:10001 web/tests-runtime/tests/package.json web/tests-runtime/tests/pnpm-lock.yaml /work/deps/web/tests-runtime/tests/
 COPY --chown=10001:10001 e2e/tests/package.json e2e/tests/pnpm-lock.yaml /work/deps/e2e/tests/
 COPY --chown=10001:10001 deploy/pins.env /work/deps/deploy/pins.env
+COPY --from=jq /jq /usr/bin/jq
 COPY --from=lost-status /lost-status /usr/local/bin/lost-status
 USER 10001:10001
 ENV HOME=/home/t LEM_HARNESS_TEST_CONTAINER=1

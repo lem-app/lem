@@ -7,6 +7,8 @@
 #
 #   scripts/ci-full-green.sh <sha> [<tag>]   # REPO=<owner/name>, GH_TOKEN for gh
 #   scripts/ci-full-green.sh --want          # the table below
+#   scripts/ci-full-green.sh --full-want     # the jobs a run of full.yml must hold (ci-table.txt)
+#   scripts/ci-full-green.sh --run <run>     # full.yml's own verdict on that run, which is its own
 #   scripts/ci-full-green.sh --candidate-suites
 #
 # Only runs from main's own triggers count, never a pull request's. A suite
@@ -19,12 +21,17 @@
 # merge queue's run of this very commit ran it green. Main still runs it, and
 # a main run of it that has already failed sends the suite back to main's
 # rule. Any other tag, or none, gets main's rule for every suite.
+#
+# A commit with a run of full.yml, main's one run of every suite, is judged by
+# the newest such run alone, a candidate's too: it ended green on its first
+# attempt, with every job of full_want green and none other than green.
 
 set -uo pipefail
 
 GH="${GH:-gh}"
 REPO="${REPO:-${GITHUB_REPOSITORY:-}}"
 REUSE="${REUSE:-$(dirname "$0")/ci-reuse.sh}"
+TABLE="${CI_TABLE:-$(dirname "$0")/ci-table.txt}"
 
 # <workflow file>|<its suite for ci-reuse.sh, or - (never reused)>|<jobs that must be green; ';' between>
 want() {
@@ -40,6 +47,8 @@ dashboard.yml|-|dashboard
 ci.yml|-|license-headers
 WANT
 }
+
+full_want() { awk '$1 == "job" && $2 != "pull" {sub(/^job +[a-z]+ +[^ ]+ +/, ""); print}' "$TABLE"; }
 
 # The queue's suite for each workflow, for a candidate.
 candidate_suite() {
@@ -58,6 +67,8 @@ candidate_suite() {
 }
 
 [ "${1:-}" = --want ] && { want; exit 0; }
+[ "$(full_want | grep -cx 'full verdict')" = 1 ] || { echo "full-green: $TABLE does not name the jobs of full.yml" >&2; exit 1; }
+[ "${1:-}" = --full-want ] && { full_want; exit 0; }
 # Each workflow and the queue's suite that proves it for a candidate
 # (scripts/ci-queue-proof.sh asks the queue for the same suites for staging).
 if [ "${1:-}" = --candidate-suites ]; then
@@ -67,24 +78,61 @@ if [ "${1:-}" = --candidate-suites ]; then
   done
   exit
 fi
+# full_jobs WANTED: a run's jobs (name<TAB>conclusion) on stdin; says what is wrong.
+# Skipped, a called suite's own verdict alone is let by: full.yml's takes its place.
+full_jobs() {
+  awk -F'\t' '
+    NR == FNR {want[$0]; next}
+    $1 in want {n[$1]++}
+    $2 == "success" || $2 == "skipped" && $1 ~ /^[a-z0-9-]+ \/ [a-z0-9-]+ verdict$/ {next}
+    {print "\"" $1 "\" is " $2}
+    END {for (j in want) if (n[j] != 1) print "\"" j "\" is there " n[j] + 0 " times, not once"}' <(printf '%s\n' "$1") -
+}
+api() { "$GH" api "$@"; }
+
+if [ "${1:-}" = --run ]; then
+  [[ "${2:-}" =~ ^[0-9]+$ ]] && [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "usage: REPO=<owner/name> scripts/ci-full-green.sh --run <run>" >&2; exit 2; }
+  # GitHub's list can be some seconds behind the jobs that have just ended.
+  for wait in 5 10 20 40 0; do
+    got="$(api --paginate "repos/$REPO/actions/runs/$2/jobs?filter=latest&per_page=100" | jq -r '.jobs[] | select(.name != "full verdict") | [.name, (.conclusion // "-")] | @tsv')" &&
+      bad="$(full_jobs "$(full_want | grep -vx 'full verdict')" <<<"$got")" || bad="its jobs could not be read"
+    [ -n "$bad" ] || { echo "full-green: run $2 holds every job of scripts/ci-table.txt, green"; exit 0; }
+    sleep "${FULL_GREEN_WAIT:-$wait}"
+  done
+  echo "full-green: run $2: $(paste -sd';' - <<<"$bad")" >&2
+  exit 1
+fi
 SHA="${1:-}"
 TAG="${2:-}"
 candidate=0
 # release-publish.sh's candidate form, whole: anything else is a stable tag.
 [[ "$TAG" =~ ^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})-rc\.[1-9][0-9]{0,8}$ ]] && candidate=1
 if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || ! [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
-  echo "usage: REPO=<owner/name> scripts/ci-full-green.sh <40-hex sha> [<tag>] | --want" >&2
+  echo "usage: REPO=<owner/name> scripts/ci-full-green.sh <40-hex sha> [<tag>] | --want | --full-want" >&2
   exit 2
 fi
-
-api() { "$GH" api "$@"; }
 
 st="$(api "repos/$REPO/compare/main...$SHA" | jq -r .status)" || { echo "full-green: no comparison with main" >&2; exit 1; }
 case "$st" in identical | behind) ;; *) echo "full-green: $SHA is not on main ($st)" >&2; exit 1 ;; esac
 runs="$(api --paginate "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" | jq -r '.workflow_runs[]
   | select(.event == "push" or .event == "schedule" or .event == "workflow_dispatch")
-  | [.path, (.id | tostring), .status, (.conclusion // "-"), .created_at, .event] | @tsv')" || { echo "full-green: no run list" >&2; exit 1; }
+  | [.path, (.id | tostring), .status, (.conclusion // "-"), .created_at, .event, (.head_sha // "-"), (.run_attempt // "-" | tostring), (.head_branch // "-")] | @tsv')" || { echo "full-green: no run list" >&2; exit 1; }
 printf '%s\n' "$runs"
+
+full="$(awk -F'\t' -v s="$SHA" '$1 == ".github/workflows/full.yml" && $7 == s && $9 == "main"' <<<"$runs" | sort -t$'\t' -k5,5r -k2,2nr | sed -n 1p)"
+if [ -n "$full" ]; then
+  IFS=$'\t' read -r _ id status concl _ _ _ attempt _ <<<"$full"
+  no() { echo "full-green: full.yml run $id, the newest on $SHA, $*" >&2; exit 1; }
+  [ "$status" = completed ] || no "is $status: wait for it, then re-run this job"
+  [ "$concl" = success ] || no "ended $concl"
+  [ "$attempt" = 1 ] || no "is green on attempt $attempt, not its first: start a new run (gh workflow run full.yml) or tag the newest green commit"
+  got="$(api --paginate "repos/$REPO/actions/runs/$id/jobs?filter=all&per_page=100" | jq -r '.jobs[] | [.name, (.conclusion // "-")] | @tsv')" || no "has no job list"
+  bad="$(full_jobs "$(full_want)" <<<"$got")" || no "has jobs that cannot be read"
+  [ -z "$bad" ] || no "does not hold every job green: $(paste -sd';' - <<<"$bad")"
+  echo "full-green: full.yml run $id is green on $SHA, every job of it"
+  exit 0
+fi
+
 missing=0
 [ "$candidate" = 0 ] || echo "full-green: $TAG is a release candidate: a suite the merge queue ran green on $SHA counts"
 # A merge whose message says to skip CI starts none of main's runs, while

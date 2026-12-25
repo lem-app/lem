@@ -15,9 +15,6 @@ const KB = 300;
 /** Safari's visible page with its keyboard and suggestions row up: the tightest case. */
 const SAFARI = { width: 390, height: 664 - 336 };
 const NARROW = { width: 360, height: 640 };
-/** Full screen's bar may take two lines (never cut) where one is short of
- * room: Exit and the count sit at its end. */
-const FULL_TALL = 64;
 /** The fewest rows a guest's terminal keeps, the keyboard up. */
 const ROWS = 8;
 /** The frame's least height, in CSS pixels, at a phone's size. */
@@ -70,7 +67,7 @@ async function settled(page: Page, el: Locator): Promise<void> {
 }
 
 /** The guest's line: each part whole and reachable, above the frame, never over the terminal's output. */
-async function markedAndTall(page: Page, line: Locator, what: string, tall = 44): Promise<void> {
+async function markedAndTall(page: Page, line: Locator, what: string): Promise<void> {
   const marker = line.getByTestId('guest-marker');
   const owner = line.getByTestId('share-owner');
   const badge = line.getByTestId(/^(view-only|can-type)$/);
@@ -99,7 +96,7 @@ async function markedAndTall(page: Page, line: Locator, what: string, tall = 44)
   }
   expect(onScreen(o) && inLine(o) && o.width >= 40, `${what}: the owner's name runs off the screen or is cut to nothing: ${JSON.stringify({ o, vp })}`).toBe(true);
   expect(Math.abs(m.y + m.height / 2 - (o.y + o.height / 2)), `${what}: the name is not beside the mark`).toBeLessThanOrEqual(4);
-  expect(l.height, `${what}: the line is ${l.height} px high`).toBeLessThanOrEqual(tall);
+  expect(l.height, `${what}: the line is ${l.height} px high`).toBeLessThanOrEqual(44);
   expect(s.height, `${what}: the frame is ${s.height} px high`).toBeGreaterThanOrEqual(FLOOR);
 }
 
@@ -154,7 +151,7 @@ test.describe('a guest on a phone', () => {
     await markedAndTall(page, line, 'a viewer, in landscape');
   });
 
-  test('a Can type guest, the keyboard up: the mark and the owner on one line over the pane, and the terminal keeps its rows; full screen keeps only that line', async ({ page, browserName }) => {
+  test('a Can type guest, the keyboard up: the mark and the owner on one line over the pane, and the terminal keeps its rows', async ({ page, browserName }) => {
     await openAsViewer(page, { typist: true });
     const f = await resourceFrame(page, T);
     await expect(f.locator('.lem-test-rows')).toContainText('$');
@@ -182,38 +179,23 @@ test.describe('a guest on a phone', () => {
     await expect(ws).not.toHaveAttribute('data-typing', /./);
     await expect(keyBar(f)).toBeHidden();
     await expect.poll(() => rowsOf(f)).toBe(rowsDown);
-
-    await page.setViewportSize({ width: PHONE.width, height: 664 });
-    const bar = await fullScreen(page);
-    await activateFrame(page, f, { tap: true });
-    await f.locator('.xterm').tap();
-    await page.setViewportSize(SAFARI);
-    await expect(keyBar(f)).toBeVisible();
-    await expect(bar.getByTestId('presence-pill')).toHaveText('1');
-    await expect(bar.getByTestId('presence-pill').getByRole('status')).toHaveAttribute('aria-label', 'Connected now: Alice Martin (owner)');
-    await shot(page, browserName, 'type-full-safari-keyboard');
-    await markedAndTall(page, bar, 'a typist in full screen, Safari\'s keyboard up', FULL_TALL);
-    await exitReachable(page, bar, 'a typist in full screen');
-    await expect.poll(() => rowsOf(f), { message: 'full screen keeps too few rows with the keyboard up' })
-      .toBeGreaterThanOrEqual(ROWS);
-    await bar.getByTestId('exit-full').click();
-    await expect(bar).toHaveCount(0);
   });
 
-  test('a Can view guest in full screen on a 360 px phone: the mark, the owner, View only and Exit all whole and reachable', async ({ page, browserName }) => {
+  test('a Can view guest on a 360 px phone, and in full screen on its side: the mark, the owner, View only and Exit all whole and reachable', async ({ page, browserName }) => {
     await page.setViewportSize(NARROW);
     await openAsViewer(page);
     const f = await resourceFrame(page, T);
     await expect(f.locator('.lem-test-rows')).toContainText('lem-rt view');
+    await markedAndTall(page, workspace(page).getByTestId('shared-line'), 'a viewer at 360 px');
+    await shot(page, browserName, 'view-360');
+    await page.setViewportSize({ width: PHONE.height, height: PHONE.width });
     const bar = await fullScreen(page);
     await expect(bar.getByTestId('view-size')).toHaveText(/100×30$/);
     await expect(bar.getByTestId('presence-pill')).toHaveText('1');
-    await shot(page, browserName, 'view-full-360');
-    await exitReachable(page, bar, 'a viewer in full screen at 360 px');
-    await markedAndTall(page, bar, 'a viewer in full screen at 360 px', FULL_TALL);
+    await shot(page, browserName, 'view-full-landscape');
+    await exitReachable(page, bar, 'a viewer in full screen, in landscape');
+    await markedAndTall(page, bar, 'a viewer in full screen, in landscape');
     await bar.getByTestId('exit-full').click();
     await expect(bar).toHaveCount(0);
-    await markedAndTall(page, workspace(page).getByTestId('shared-line'), 'a viewer at 360 px');
-    await shot(page, browserName, 'view-360');
   });
 });

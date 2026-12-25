@@ -10,10 +10,9 @@ import { ProblemError } from '@/api/client';
 import { binding, codeHash, newKey, publicJwk, randomB64, sign, thumbprint } from './keys';
 import { originCore } from '@lem/runtime/lem-label.js';
 import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
-import { isShort, newTabKey, readHandover } from '@/lock/tab';
+import { newTabKey, readHandover } from '@/lock/tab';
 import type { Landing } from './address';
 import type { TabApiLike } from './api';
-import { noteRun } from './run';
 import { LockHeldTooLong, locked, type Locks, type TabSession } from './session';
 import type { Held, PendingOpen, TabStore } from './store';
 
@@ -88,7 +87,7 @@ async function answered(
       resourceId: h.resource,
     });
     if (core !== myCore) return undefined;
-    return { handover: h, key: mine.key, ...(isShort(h) ? { run: noteRun() } : {}) };
+    return { handover: h, key: mine.key };
   } catch {
     return undefined;
   }
@@ -139,7 +138,8 @@ export async function land(
   try {
     return await locked(d.locks, 'exclusive', async (held) => {
       const sig = await sign(rec.key, 'session', d.origin, [await codeHash(code)]);
-      const r = await d.api.session({ code, o: rec.o, jwk: rec.jwk, sig });
+      const run = d.session.run.note();
+      const r = await d.api.session({ code, o: rec.o, jwk: rec.jwk, sig, run });
       if (r.state !== 'live') return { state: 'refused' } as const;
       // Let go at LOCK_HOLD_MS: another window's later exchange may have made its key current
       // since, which this one must not overwrite.
@@ -147,7 +147,7 @@ export async function land(
       if (hold === undefined || hold === 'kept') await letGoOfTheLast(d.store, r.rekeyed_from);
       await d.store.setCurrent(
         { key: rec.key, jkt: rec.jkt, since: d.now },
-        hold === 'kept' ? undefined : hold,
+        hold === 'kept' ? undefined : hold && { ...hold, run: await codeHash(run) },
         name,
       );
       d.session.take(r);

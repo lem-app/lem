@@ -4,6 +4,7 @@
 import { ArrowUpIcon, CircleNotchIcon } from '@phosphor-icons/react';
 import { useContext, useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { agentNames } from '@lem/runtime/agent-names.js';
+import type { AgentId } from '@/api/types';
 import { terminalCreate } from '@/api/operations';
 import { useLem } from '@/app-context';
 import { Button } from '@/components/ui/button';
@@ -25,7 +26,7 @@ import { useToast } from '@/lib/toasts';
 import { cn } from '@/lib/utils';
 import { coarseNow } from '@/lib/viewport';
 import { pageStorage, readAgent, writeAgent } from '@/runtime/persist';
-import { SessionsContext, agentsSaid, startSession, useSessions } from '@/runtime/sessions';
+import { SessionsContext, startSession, useSessions } from '@/runtime/sessions';
 import { FULL_NOTICE } from '@/runtime/workspace';
 import { AllowanceNote } from './AllowanceNote';
 import type { DialogProps } from './controller';
@@ -107,7 +108,7 @@ export function SessionDialog({ close }: DialogProps<'session'>) {
     const which =
       said !== null || picked !== null || source === null
         ? agent
-        : async () => agentOf((await agentsSaid(source, machine.machine_id)) ?? AGENTS, null, last);
+        : { source, of: (there: readonly AgentId[] | null) => agentOf(there ?? AGENTS, null, last) };
     startSession(workspace, machine, out.item, which, how, how === 'start' ? message : '').catch(() => {
       toast({ key: 'new-session', text: "Couldn't open the new terminal.", tone: 'warning' });
     });
