@@ -599,6 +599,19 @@ describe('the first name of a lock', () => {
 });
 
 describe('the key to the names', () => {
+  it('is not called lost before there is a list of the machines', async () => {
+    const { cp, all, phone, at } = await locked('mch_1');
+    await vi.waitFor(() => expect(at('mch_1').namesKey).not.toBeNull());
+    at('mch_1').namesKey = null;
+    const c = new Browser(cp);
+    await hear(c.lock, all);
+    expect(await c.lock.unlock(phone)).toBe('done');
+    await hear(c.lock, all);
+    expect(c.lock.view.names.away).toBe('offline');
+    c.lock.online(all);
+    await vi.waitFor(() => expect(c.lock.view.names.away).toBe('none'));
+  });
+
   it('is not called lost by the word of another key than the machine has', async () => {
     const { cp, all, phone, at, planted } = await locked('mch_1');
     await vi.waitFor(() => expect(at('mch_1').namesKey).not.toBeNull());
