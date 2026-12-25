@@ -8,6 +8,100 @@ Every release is signed with the release key (see the [README](./README.md#relea
 machine with `lem update`, or by running the installer again. Self-hosters: read
 [upgrading](./docs/operations/upgrade.md) before moving the control plane.
 
+## [0.3.0] - 2026-12-25
+
+**Upgrade the control plane first, then the machines.** Until a machine runs Lem Engine 0.3.0, its
+terminals and apps cannot be created, renamed or removed from the dashboard; the update itself still
+can be started there. Self-hosters: the database moves forward (migrations 19 to 22), and the
+control plane cannot be rolled back by swapping the image. Back up with `lem-backup` first; a
+rollback is a restore.
+
+### Added
+
+- **Agent view.** A Claude Code or OpenCode session in a terminal, shown as a conversation: read it,
+  write to the agent, attach files, answer its questions, allow or deny what it asks to run, change
+  the model and run its slash commands. The terminal stays one press away. It is off until whoever
+  runs the control plane turns it on for an account
+  (`lem-admin entitle USER agent_view=on --note WHY`).
+- In the Agent view, each message and each code block has Copy, and a panel beside the conversation
+  shows what the agent changed and the files of the session's folder.
+- **Sessions.** With the Agent view on, Home, the sidebar and search list the agent sessions of
+  every machine, those that need you first. **New session** starts Claude Code or OpenCode on the
+  machine and in the folder you pick, with your first message. Needs Lem Engine 0.3.0.
+- Notifications when an agent needs you or has finished: in the browser while Lem is open and, in
+  Safari, as push notifications the machine sends with Lem closed. On an iPhone or iPad, add Lem to
+  the Home Screen for push.
+- **Lem's plugin for OpenCode**, beside the one for Claude Code. The installer and `lem update` add
+  it to each of the two they find on the machine; `--no-plugin` on the install line leaves them out,
+  and `lem plugin remove` takes them out. Needs Claude Code 2.1.336 or OpenCode 2.6.7.
+- **Lock**, opt-in, in Settings: with Lock on, a machine admits only browsers unlocked with one of
+  your passkeys. A browser you trust asks for the passkey once every 30 days. Add, name, rename and
+  remove passkeys there. Turning Lock on ends every share; share again afterwards. If you lose every
+  passkey, `lem lock off` in a terminal on each machine is the way back. Needs Lem Engine 0.3.0.
+  Self-hosters turn it on with `LEM_LOCK=on`; it is off by default and needs the resource frames
+  outside the dashboard's host.
+- **"Trust this browser?"** after a sign-in. A browser you do not trust is signed out when it
+  closes, and after 12 hours at most. Settings, Security has it too, with Stop trusting.
+- **Add a machine with a link or a line.** The installer shows a link and a QR code: open it in a
+  signed-in browser and press Add. Or choose Add machine in the dashboard and run the line it shows.
+  Each works once, for 10 minutes.
+- **A program in a terminal can open a web page in your browser**, such as the sign-in page of
+  `gh auth login`: the pane shows the address and asks first. Owner only; needs Lem Engine 0.3.0.
+- A link to `localhost` in a terminal opens the app at that page, not only at its start.
+- CSV and TSV files open as a table in a terminal's file viewer, and simple SVG files as a picture.
+- Connect more than one sign-in provider to an account, in Settings.
+- An invitation link pasted into a message shows who shares what.
+- An empty pane also lists what is shared with you.
+- Settings show a preview of a terminal as you change its appearance.
+- `scripts/verify-served.sh` compares the browser code a control plane serves with a signed release.
+
+### Changed
+
+- **Workspaces.** A plus in a pane's bar adds a pane. A pane moved to another workspace is followed
+  there. A terminal or app open in one workspace can be opened in another, and is live in one at a
+  time. The last workspace can be closed. Double-click a workspace's name in the sidebar to rename
+  it.
+- Compact, in the account menu, separates panes by one line, edge to edge.
+- A pane has one header row, with its name, machine and controls. On a phone it is the only bar.
+- Settings are short pages: Account, Security, Lock, Sharing, Appearance and Notifications.
+- The names of terminals and apps are stored encrypted on the control plane and not read, once their
+  machine runs Lem Engine 0.3.0. What you share has a name of its own, which the control plane and
+  the people you share with can read.
+- Someone you share with reads whose machine it is, not the machine's name.
+- Removing a machine needs a sign-in within the last 10 minutes, as adding one does.
+- Every way a sign-in can end has a page that says what happened and what to do next.
+- The control plane keeps less: a finished enrollment loses its hostname and address, and new audit
+  entries hold the network instead of the full address.
+- On a phone a pane's menu no longer offers Full screen: the pane has the screen already.
+
+### Removed
+
+- Updating straight from Lem 0.1.3 or older. The installer refuses such a machine and changes
+  nothing: install v0.2.3 on it first (see [upgrading](./docs/operations/upgrade.md)).
+
+### Fixed
+
+- Signing in with GitHub could end on a "Bad request" error.
+- A Cmd- or Ctrl-click on a link inside a program that reads the mouse opened it twice.
+- A link printed under a resting mouse could fail to open, or open the address that was there
+  before.
+- Cmd- or Ctrl-click on text that only looks like a path no longer opens the viewer on "No such
+  file".
+- In Safari, a terminal just opened could lose what was typed until it was clicked.
+- In Safari, a reload with many panes could leave some of them failed.
+- On iPhone and iPad, dictated words are typed once, not once for each correction.
+- On a phone or tablet, a terminal scrolls under the first finger, without a tap before it.
+- A slow page on a terminal with a long history could freeze the screen for someone else typing
+  there.
+- A guest could use up a terminal's connections and keep its owner out.
+- Many panes reconnecting at once could use up the relay limit and be refused for minutes.
+- One app opened in two tabs at once no longer ends up in two workspaces.
+- An app in a tab of its own reloads at the page it was on.
+- After a sign-out, an app's worker could bring its old cookies back.
+- A page whose sign-in was ended from another browser goes to the sign-in screen, instead of staying
+  up with every request refused.
+- A terminal's connection could read "relayed" after it had become direct.
+
 ## [0.2.3] - 2026-12-20
 
 **Linux: needs kernel 4.13 or later.** Check `uname -r` before updating from 0.2.2, whose own updater
