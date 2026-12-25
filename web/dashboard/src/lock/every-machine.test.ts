@@ -518,15 +518,36 @@ describe('looking', () => {
     },
   );
 
-  it('known accident A8: a machine that is forgotten leaves the lock it showed, until a reload', async () => {
-    const { cp, all } = await locked('mch_1');
+  it('no lock is left of a machine that is forgotten, unless another showed it too', async () => {
+    const { cp, all } = await locked('mch_1', 'mch_2');
     const c = new Browser(cp);
     await hear(c.lock, all);
-    expect(c.lock.view.state).toBe('locked');
     await c.lock.forget('mch_1');
-    expect([...c.lock.view.machines.keys()]).toEqual([]);
     expect(c.lock.view).toMatchObject({ state: 'locked', kept: 'known' });
+    await c.lock.forget('mch_2');
+    expect(c.lock.view).toMatchObject({ state: 'off', kept: 'none' });
     expect(c.page().view).toMatchObject({ state: 'off', kept: 'none' });
+  });
+
+  it('a browser that is in keeps the lock, though its last machine is forgotten', async () => {
+    const { b, all } = await locked('mch_1');
+    await hear(b.lock, all);
+    await b.lock.forget('mch_1');
+    expect(b.lock.view).toMatchObject({ state: 'open', kept: 'known' });
+    expect(b.lock.forNew()).not.toBeNull();
+    expect(there(await b.store.chain('u_1')).changes).toEqual([]);
+  });
+
+  it('a browser that lost the lock it knew still asks for it, though its last machine is forgotten', async () => {
+    const { b, all } = await locked('mch_1');
+    const lost = b.page({ store: new MemoryLockStore() });
+    await hear(lost, all);
+    await lost.forget('mch_1');
+    for (const lock of [lost, b.page({ store: new MemoryLockStore() })]) {
+      await quiet();
+      expect(lock.view).toMatchObject({ state: 'locked', kept: 'known' });
+      expect(() => lock.forNew()).toThrow(LockStop);
+    }
   });
 });
 

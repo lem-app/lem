@@ -116,7 +116,9 @@ describe('the record of a machine', () => {
     expect([machines.isAway('a'), machines.isAway('b')]).toEqual([false, true]);
   });
 
-  it('known accident A8: is not all gone once it is forgotten', () => {
+  it('has only what the control plane says of it, once it is forgotten', () => {
+    machines.setOnline(['a']);
+    machines.setListed(['a']);
     machines.pin(pin('a'));
     machines.hear('a', seen('on'));
     machines.setAnswered('a', true);
@@ -125,8 +127,8 @@ describe('the record of a machine', () => {
     machines.show('a', seen('on'), ANOTHER);
     machines.forget('a');
     expect(machines.at('a')).toMatchObject({ pin: null, heard: null, answered: null });
-    expect(machines.at('a')).toMatchObject({ askedAt: 7, outdated: true });
-    expect(machines.shows(ANOTHER)).toBe(true);
+    expect(machines.at('a')).toMatchObject({ askedAt: null, outdated: false, showed: [] });
+    expect(machines.at('a')).toMatchObject({ online: true, listed: true });
   });
 
   it('has the lock it showed last under each key, until it is off under that key', () => {

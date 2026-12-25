@@ -392,13 +392,63 @@
       }
     },
     {
-      "id": "forget-all",
+      "id": "flag-goes-too",
       "file": "lock/core.ts",
-      "find": "      this.machines.forget(machineId);\n      this.draw();",
-      "put": "      this.machines.forget(machineId);\n      Object.assign(this.machines.record(machineId), { askedAt: null, outdated: false, showed: [] });\n      this.shown = this.shown.filter((c) => this.machines.shows(c.state.lockId));\n      this.draw();",
+      "find": "      this.machines.forget(machineId);\n      this.shown = this.shown.filter((c) => this.machines.shows(c.state.lockId));\n      this.draw();",
+      "put": "      this.machines.forget(machineId);\n      this.shown = this.shown.filter((c) => this.machines.shows(c.state.lockId));\n      if (this.shown.length === 0) setFlag(this.d.accountId, null);\n      this.draw();",
       "test": {
         "file": "lock/every-machine.test.ts",
-        "name": "looking > known accident A8: a machine that is forgotten leaves the lock it showed, until a reload"
+        "name": "looking > a browser that lost the lock it knew still asks for it, though its last machine is forgotten"
+      }
+    },
+    {
+      "id": "chain-goes-too",
+      "file": "lock/core.ts",
+      "find": "      this.machines.forget(machineId);\n      this.shown = this.shown.filter((c) => this.machines.shows(c.state.lockId));\n      this.draw();",
+      "put": "      this.machines.forget(machineId);\n      this.shown = this.shown.filter((c) => this.machines.shows(c.state.lockId));\n      if (this.ids('known').length === 0) this.chain = null;\n      this.draw();",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "looking > a browser that is in keeps the lock, though its last machine is forgotten"
+      }
+    },
+    {
+      "id": "forget-leaves-the-lock-shown",
+      "file": "lock/core.ts",
+      "find": "      this.machines.forget(machineId);\n      this.shown = this.shown.filter((c) => this.machines.shows(c.state.lockId));\n",
+      "put": "      this.machines.forget(machineId);\n",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "looking > no lock is left of a machine that is forgotten, unless another showed it too"
+      }
+    },
+    {
+      "id": "forget-every-lock-shown",
+      "file": "lock/core.ts",
+      "find": "      this.machines.forget(machineId);\n      this.shown = this.shown.filter((c) => this.machines.shows(c.state.lockId));\n",
+      "put": "      this.machines.forget(machineId);\n      this.shown = [];\n",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "looking > no lock is left of a machine that is forgotten, unless another showed it too"
+      }
+    },
+    {
+      "id": "forget-keeps-what-it-showed",
+      "file": "lock/machines.ts",
+      "find": "    m.askedAt = null;\n    m.showed = [];\n",
+      "put": "    m.askedAt = null;\n",
+      "test": {
+        "file": "lock/every-machine.test.ts",
+        "name": "looking > no lock is left of a machine that is forgotten, unless another showed it too"
+      }
+    },
+    {
+      "id": "forget-keeps-too-old-and-asked",
+      "file": "lock/machines.ts",
+      "find": "    m.outdated = false;\n    m.askedAt = null;\n    m.showed",
+      "put": "    m.showed",
+      "test": {
+        "file": "lock/machines.test.ts",
+        "name": "the record of a machine > has only what the control plane says of it, once it is forgotten"
       }
     },
     {
