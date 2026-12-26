@@ -3,16 +3,12 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CERT_RETRIES, LIMITED_MAX_MS, LIMITED_TEXT, ResourceConnection } from './connection';
-import { LOADING_AT_ONCE, REFILL_MS, START_GAP_MS, StartQueue } from './pacing';
+import { LOADING_AT_ONCE, REFILL_MS, START_GAP_MS, StartQueue, type Starts } from './pacing';
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { BUILD, FP, base, flush, refusal, setup } from '@/test-connection';
 
 // A connection that takes its turn in `queue`, ready to ask for its permit.
-function queued(
-  queue: StartQueue,
-  shown: () => boolean = () => true,
-  opts: Parameters<typeof setup>[1] = {},
-) {
+function queued(queue: Starts, shown: () => boolean = () => true, opts: Parameters<typeof setup>[1] = {}) {
   const s = setup(base, { autoReady: true, ...opts });
   s.conn.close();
   const conn = new ResourceConnection({ ...s.deps, queue, shown });
@@ -64,6 +60,20 @@ describe('a first connection takes its turn', () => {
     expect(a.sent).toEqual([{ type: 'connection.open', cid: base.cid }]);
     expect(a.conn.snapshot).toMatchObject({ status: 'connecting', detail: '' });
     expect(a.conn.snapshot.wait).toBeUndefined();
+  });
+
+  // Planted: the connection for a machine's list, refused as the user opens a pane of the same terminal.
+  it("a refusal of a connection nobody sees never delays a pane, and is not that pane's", async () => {
+    const queue = new StartQueue(new AbortController().signal);
+    const list = queued(queue.unseen, () => false);
+    list.refuseCreate.push(refusal(429, 'rate_limited'));
+    await flush();
+    expect(list.creates).toHaveLength(1);
+    const pane = queued(queue);
+    await flush();
+    expect(pane.creates).toHaveLength(1);
+    expect(pane.conn.snapshot).toMatchObject({ status: 'connecting', detail: '' });
+    expect(pane.conn.snapshot.wait).toBeUndefined();
   });
 
   it('only that refusal waits: any other fails as before', async () => {

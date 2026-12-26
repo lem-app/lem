@@ -36,7 +36,7 @@ import type {
 } from '@/api/types';
 import type { FrameHostLike } from './frame-host';
 import { Liveness } from './liveness';
-import type { StartQueue, Turn } from './pacing';
+import type { Starts, Turn } from './pacing';
 import type { ProgramCopy } from './program-copy';
 import { ReconnectLimiter, resourceKey } from './reconnect';
 import { currentLook } from './term-look';
@@ -124,6 +124,8 @@ export interface ConnSnapshot {
   wait?: number;
   // Lock kept it from connecting: which card or line to show in its place.
   lock?: Stop;
+  // It may ask for no permit now (mayAsk).
+  spent?: true;
 }
 
 // A guest permit that does not say its mode is not used (null). The owner always controls; an app
@@ -169,7 +171,9 @@ export interface ConnectionDeps {
   liveness?: true;
   // First connections, and the reconnects a person asks for, take their turn in it; without one
   // they start at once.
-  queue?: StartQueue;
+  queue?: Starts;
+  // Asked before each permit request, of any kind. False: it is not made, and the connection ends.
+  mayAsk?: () => Promise<boolean>;
   // Which key the machine is held to, and what it is shown. Without it the page knows nothing of Lock.
   lock?: ConnectionLock;
   shown?: () => boolean;
@@ -703,6 +707,7 @@ export class ResourceConnection {
       revoked: undefined,
       reconnecting: undefined,
       lock: undefined,
+      spent: undefined,
     });
     // Set while the connection create is in flight: only its refusal can make the pane wait.
     let asked = false;
@@ -715,6 +720,16 @@ export class ResourceConnection {
       if (turn && !(await this.takeTurn(gen))) return;
       const fp = await this.prepare();
       if (gen !== this.generation || this.closed) return;
+      if (this.d.mayAsk !== undefined) {
+        const may = await this.d.mayAsk();
+        if (gen !== this.generation || this.closed) return;
+        if (!may) {
+          if (turn || charged) this.d.queue?.unused(this.key);
+          this.stopWaiting();
+          this.set({ status: 'failed', path: null, detail: LIMITED_TEXT, spent: true });
+          return;
+        }
+      }
       const transport: Transport = fallingBack ? 'relay' : this.snap.transport;
       const replaces = this.abandoned ?? undefined;
       // Taken by this request, whatever its answer: the CP decided it first.

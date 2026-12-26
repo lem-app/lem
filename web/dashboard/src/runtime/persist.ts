@@ -6,6 +6,7 @@
 import type { AgentId } from '@/api/types';
 import { forgetIntents, hintKey } from '@/lib/own-tab';
 import { notifyKey } from './notify';
+import type { ListPermit } from './list-permits';
 import { copyKey } from './program-copy';
 
 export const RAIL_KEY = 'lem.workspace.rail.v1.';
@@ -155,6 +156,43 @@ export function writeSignins(storage: Storage | null, userId: string, ids: Reado
   }
 }
 
+export const LIST_PERMITS_KEY = 'lem.workspace.listpermits.v1.';
+
+export const listPermitsKey = (userId: string): string => LIST_PERMITS_KEY + userId;
+
+// Null: what this browser keeps cannot be read.
+export function readListPermits(storage: Storage | null, userId: string): ListPermit[] | null {
+  let raw: string | null;
+  try {
+    if (storage === null) return null;
+    raw = storage.getItem(listPermitsKey(userId));
+  } catch {
+    return null;
+  }
+  try {
+    const all: unknown = JSON.parse(raw ?? '[]');
+    return (Array.isArray(all) ? all : []).filter(
+      (p: Partial<ListPermit> | null): p is ListPermit =>
+        typeof p?.terminal === 'string' && Number.isFinite(p.at),
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function writeListPermits(
+  storage: Storage | null,
+  userId: string,
+  all: readonly ListPermit[],
+): boolean {
+  try {
+    storage?.setItem(listPermitsKey(userId), JSON.stringify(all));
+    return storage !== null;
+  } catch {
+    return false;
+  }
+}
+
 export function forgetWorkspaces(storage: Storage, keep?: string): void {
   try {
     const gone: string[] = [];
@@ -168,6 +206,7 @@ export function forgetWorkspaces(storage: Storage, keep?: string): void {
           k === viewKey(keep) ||
           k === agentKey(keep) ||
           k === signinsKey(keep) ||
+          k === listPermitsKey(keep) ||
           k?.startsWith(copyKey(keep, '')) === true ||
           k?.startsWith(openKey(keep, '')) === true ||
           k?.startsWith(elsewhereKey(keep, '')) === true ||

@@ -75,6 +75,32 @@ test('with it on, each machine is asked once, over a pane where one is open and 
   expect(hidden(page)).toBe(1);
 });
 
+// Planted: the connection for machine B's list is refused, as past the control plane's limits, and as
+// for a machine removed since the page heard of it.
+for (const [status, code] of [[429, 'rate_limited'], [404, 'not_found']] as const)
+  test(`a list refused (${code}) holds up no pane, is not asked for again at once, and alerts nobody`, async ({ page }) => {
+    for (const r of [RES.termA, RES.termB]) await hostSessions(r, [row({ terminal: r.id })]);
+    const asks: { at: number; resource: string }[] = [];
+    await page.route(`${D}/v1/connections`, (route) => {
+      const { resource } = route.request().postDataJSON() as { resource: string };
+      asks.push({ at: Date.now(), resource });
+      return resource === RES.termB.id
+        ? route.fulfill({ status, contentType: 'application/problem+json', body: JSON.stringify({ type: 'about:blank', title: code, status, code }) })
+        : route.fallback();
+    });
+    await home(page, true);
+    await expect.poll(() => asks.map((a) => a.resource), { timeout: 30_000 }).toContain(RES.termB.id);
+    const pressed = Date.now();
+    await open(page, RES.termA);
+    await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
+    const pane = asks.filter((a) => a.at >= pressed && a.resource === RES.termA.id).at(-1);
+    // Less than the queue's wait after a refusal, which a pane's own refusal still earns.
+    expect((pane?.at ?? Infinity) - pressed).toBeLessThan(5_000);
+    await settled(page);
+    expect(asks.filter((a) => a.resource === RES.termB.id)).toHaveLength(1);
+    await expect(page.getByRole('alert')).toHaveCount(0);
+  });
+
 /** What the browser told the control plane from t1 on, but for the heartbeat its signaling sends every
  * 25 s from its start, which is after t0: one that comes sooner than that is not the clock's. */
 async function saidUnprompted(t0: number, t1: number): Promise<string[]> {

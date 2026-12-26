@@ -52,6 +52,21 @@ describe('the relay tried for want of a direct path', () => {
     expect(charge).toHaveBeenCalledExactlyOnceWith();
   });
 
+  it('is asked for as the first permit is: refused, the relay is not tried', async () => {
+    const mayAsk = vi.fn(async () => mayAsk.mock.calls.length < 2);
+    const queue = new StartQueue(new AbortController().signal);
+    const unused = vi.spyOn(queue, 'unused');
+    const s = pane({ mayAsk, queue }, { relay: true });
+    await flush();
+    await answered(s);
+    await vi.advanceTimersByTimeAsync(AUTO_FALLBACK_MS + 100);
+    await flush();
+    expect(mayAsk).toHaveBeenCalledTimes(2);
+    expect(s.creates.map((c) => c.transport)).toEqual(['auto']);
+    expect(s.conn.snapshot).toMatchObject({ status: 'failed', spent: true });
+    expect(unused, 'the turn it was charged').toHaveBeenCalledOnce();
+  });
+
   it('refused as rate_limited, it issued nothing: the charge is given back', async () => {
     const queue = new StartQueue(new AbortController().signal);
     const uncharge = vi.spyOn(queue, 'uncharge');

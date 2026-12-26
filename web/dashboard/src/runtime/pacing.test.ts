@@ -8,11 +8,15 @@ import {
   REFILL_MS,
   REFILLS_PER_MIN,
   RESOURCE_STARTS,
+  LEFT_FOR_PANES,
+  LOADING_AT_ONCE,
   RESOURCE_WINDOW_MS,
   START_GAP_MS,
   StartQueue,
+  UNSEEN_HOLD_MS,
   type Turn,
 } from './pacing';
+import { LIST_MIN_MS, LIST_PER_MIN, LIST_PER_TERMINAL, LIST_TERMINAL_MS } from './list-permits';
 import { RECONNECT_LIMIT, RECONNECT_WINDOW_MS } from './reconnect';
 
 // The control plane's limits, as its code has them: permits per user per minute
@@ -78,7 +82,7 @@ describe('Pacer', () => {
     expect(run(p, emptied, 3 * REFILL_MS).map((s) => s.resource)).toEqual(['late']);
   });
 
-  it('a charge is no start of a resource: a pane that falls back to the relay at every connect still has its 8 starts in 5 minutes', () => {
+  it('a charge is no start of a resource: a pane that falls back to the relay at every connect still has its starts in 5 minutes', () => {
     const p = new Pacer();
     const starts: number[] = [];
     let t = 0;
@@ -91,7 +95,7 @@ describe('Pacer', () => {
       t += 20_000;
     }
     expect(starts.at(-1), 'a start waited out the 5-minute window').toBeLessThan(RESOURCE_WINDOW_MS);
-    // The ninth is the one that waits.
+    // The next is the one that waits.
     const w = p.add('one', on);
     expect((p.etas(t).get(w) ?? 0) + t).toBe((starts[0] ?? 0) + RESOURCE_WINDOW_MS);
   });
@@ -138,14 +142,14 @@ describe('Pacer', () => {
   it('whatever is asked of it, it stays under the limits of the control plane', () => {
     const p = new Pacer();
     // Far more demand than supply, for an hour: 50 panes, each opened again as soon as it starts.
-    for (let i = 0; i < 50; i++) p.add(`r${i}`, on);
+    for (let i = 0; i < 50; i++) p.add(`r${i}`, on, i % 5 === 0);
     const starts: { at: number; resource: string }[] = [];
     let t = 0;
     while (t < 60 * 60 * 1000) {
       const w = p.take(t);
       if (w !== null) {
         starts.push({ at: t, resource: w.resource });
-        p.add(w.resource, on);
+        p.add(w.resource, on, w.unseen);
         continue;
       }
       t += p.wakeIn(t) ?? 1;
@@ -160,9 +164,14 @@ describe('Pacer', () => {
     expect(RESOURCE_WINDOW_MS).toBeGreaterThanOrEqual(CP_RESOURCE_WINDOW_MS);
     expect(RECONNECT_WINDOW_MS).toBeGreaterThanOrEqual(CP_RESOURCE_WINDOW_MS);
     expect(RESOURCE_STARTS + RECONNECT_LIMIT).toBeLessThanOrEqual(CP_PER_RESOURCE);
+    // So have the lists of all this browser's pages, which fit beside a page's panes.
+    expect(LIST_TERMINAL_MS).toBeGreaterThanOrEqual(CP_RESOURCE_WINDOW_MS);
+    expect(RESOURCE_STARTS + RECONNECT_LIMIT + LIST_PER_TERMINAL).toBeLessThanOrEqual(CP_PER_RESOURCE);
+    expect(LIST_MIN_MS).toBeGreaterThanOrEqual(60_000);
+    expect(BUCKET + REFILLS_PER_MIN + LIST_PER_MIN).toBeLessThan(CP_PERMITS_PER_MIN);
   });
 
-  it('one resource starts 8 times in 5 minutes; the ninth waits, and holds no other up', () => {
+  it('one resource starts so many times in 5 minutes; the next waits, and holds no other up', () => {
     const p = new Pacer();
     const starts: number[] = [];
     let t = 0;
@@ -172,13 +181,13 @@ describe('Pacer', () => {
       expect(p.take(t)?.resource).toBe('same');
       starts.push(t);
     }
-    const ninth = p.add('same', on);
+    const last = p.add('same', on);
     p.add('other', off);
-    expect(p.etas(t).get(ninth)).toBe((starts[0] ?? 0) + RESOURCE_WINDOW_MS - t);
+    expect(p.etas(t).get(last)).toBe((starts[0] ?? 0) + RESOURCE_WINDOW_MS - t);
     t += START_GAP_MS;
     expect(p.take(t)?.resource).toBe('other');
     expect(p.take((starts[0] ?? 0) + RESOURCE_WINDOW_MS - 1)).toBeNull();
-    expect(p.take((starts[0] ?? 0) + RESOURCE_WINDOW_MS)).toBe(ninth);
+    expect(p.take((starts[0] ?? 0) + RESOURCE_WINDOW_MS)).toBe(last);
   });
 
   it('panes on screen go first, each kind in the order it came, as the screen is when the turn comes', () => {
@@ -221,10 +230,49 @@ describe('Pacer', () => {
     for (let i = 0; i < RESOURCE_STARTS; i++) p.add('r0', on);
     const again = run(p, t, t + 120_000);
     expect(again[0]?.at).toBe(t + REFILL_MS);
-    // Eight more inside the five minutes: the refunded one is off r0's count. The token came back
+    // As many more inside the five minutes: the refunded one is off r0's count. The token came back
     // too: the second follows the first at the gap, not a refill later.
     expect(again).toHaveLength(RESOURCE_STARTS);
     expect(again[1]?.at).toBe(t + REFILL_MS + START_GAP_MS);
+  });
+});
+
+describe('a connection nobody sees', () => {
+  it('starts after every pane that waits, and leaves the next pane no gap to wait', () => {
+    const p = new Pacer();
+    p.add('list', off, true);
+    p.add('later', off);
+    p.add('first', on);
+    expect(run(p, 0, 60_000).map((s) => s.resource)).toEqual(['first', 'later', 'list']);
+    const t = 60_000;
+    p.add('list', off, true);
+    expect(p.take(t)?.resource).toBe('list');
+    p.add('pane', on);
+    expect(p.take(t)?.resource).toBe('pane');
+  });
+
+  it('leaves panes the starts they may need, and counts nothing against a pane of the same terminal', () => {
+    const p = new Pacer();
+    for (let i = 0; i < BUCKET; i++) p.add('t', off, true);
+    expect(run(p, 0, REFILL_MS - 1)).toHaveLength(BUCKET - LEFT_FOR_PANES);
+    p.clear();
+    for (let i = 0; i < LEFT_FOR_PANES; i++) p.add(i < RESOURCE_STARTS ? 't' : 'other', on);
+    expect(run(p, REFILL_MS - 1, REFILL_MS + LEFT_FOR_PANES * START_GAP_MS)).toHaveLength(LEFT_FOR_PANES);
+  });
+
+  // Planted: the control plane refuses it as a pane opens.
+  it('turned away, it waits by itself: a pane starts at once', () => {
+    const p = new Pacer();
+    p.add('t', off, true);
+    p.take(0);
+    p.refund('t', 100, true);
+    const again = p.add('t', off, true);
+    p.add('t', on);
+    expect(p.take(100)?.unseen).toBe(false);
+    expect(p.etas(100).get(again)).toBe(UNSEEN_HOLD_MS);
+    // A pane turned away holds it up too.
+    p.refund('t', 100 + UNSEEN_HOLD_MS);
+    expect(p.etas(100 + UNSEEN_HOLD_MS).get(again)).toBe(REFILL_MS);
   });
 });
 
@@ -317,6 +365,31 @@ describe('StartQueue', () => {
     page.abort();
     load('later', on);
     expect(await next([])).toEqual(['no 2', 'no 3', 'no 4', 'no later']);
+  });
+
+  it("a frame nobody sees loads once no pane's does, and takes no pane's place", async () => {
+    const page = new AbortController();
+    const q = new StartQueue(page.signal);
+    const order: string[] = [];
+    const load = (r: string, from: Pick<StartQueue, 'load'>) => {
+      const turn = from.load(on);
+      void turn.granted.then((ok) => order.push(ok ? r : `no ${r}`));
+      return turn;
+    };
+    const next = async (done: Turn[]) => {
+      for (const t of done) t.leave();
+      await Promise.resolve();
+      return order.splice(0);
+    };
+    for (let i = 0; i < LOADING_AT_ONCE; i++) load('list', q.unseen);
+    expect(await next([])).toEqual(Array.from({ length: LOADING_AT_ONCE }, () => 'list'));
+    const pane = load('pane', q);
+    load('waits', q.unseen).leave();
+    load('last', q.unseen);
+    expect(await next([])).toEqual(['pane', 'no waits']);
+    expect(await next([pane])).toEqual([]);
+    page.abort();
+    expect(await next([])).toEqual(['no last']);
   });
 
   it('sign-out empties the queue and refuses new entries: nothing is granted afterwards', async () => {

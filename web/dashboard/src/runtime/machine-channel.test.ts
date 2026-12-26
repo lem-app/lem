@@ -14,6 +14,8 @@ import {
   type Asker,
   type ChannelState,
 } from './machine-channel';
+import { LIST_PER_TERMINAL, LIST_TERMINAL_MS } from './list-permits';
+import { resourceKey } from './reconnect';
 import { aMachine, aTerminal } from './test-sessions';
 
 const A = aMachine('a');
@@ -89,6 +91,51 @@ describe('MachineChannels', () => {
     pane.set('failed');
     await later(0);
     expect(x.made).toHaveLength(1);
+  });
+
+  it('lets the pane of a terminal just made go first, on a page long open', async () => {
+    const x = channels([
+      [A, []],
+      [B, [aTerminal('9')]],
+    ]);
+    const asks = asker();
+    x.c.ask(B.machine_id, 'sessions', asker().a);
+    await later(60_000);
+    expect(x.made.map((l) => l.machineId)).toEqual([B.machine_id]);
+    // The list is asked for once a terminal runs there, which is before its pane is.
+    x.setMachines([
+      [A, [aTerminal('1')]],
+      [B, [aTerminal('9')]],
+    ]);
+    x.c.ask(A.machine_id, 'sessions', asks.a);
+    await later(START_MS - 1);
+    const pane = new FakeLink(A.machine_id, 'trm_1');
+    x.setPanes([x.pane(pane)]);
+    await later(60_000);
+    pane.set('open');
+    expect([x.made.length, asks.states.at(-1)]).toEqual([1, 'open']);
+    // One that no pane is opened for has its machine asked all the same.
+    pane.set('closed');
+    x.setPanes([]);
+    await later(0);
+    expect(x.made).toHaveLength(2);
+  });
+
+  it('asks through the terminal least used, and waits by itself once none may be asked through', async () => {
+    const x = channels([[A, [aTerminal('1'), aTerminal('2')]]], false);
+    const key = (t: string) => resourceKey(A.machine_id, `trm_${t}`);
+    for (let i = 0; i < LIST_PER_TERMINAL; i++) await x.permits.take(key('1'));
+    const asks = asker();
+    x.c.ask(A.machine_id, 'sessions', asks.a);
+    await later(0);
+    expect(x.made.map((l) => l.terminal)).toEqual(['trm_2']);
+    // Another page was first: this is no failure of the machine's.
+    for (let i = 0; i < LIST_PER_TERMINAL; i++) await x.permits.take(key('2'));
+    x.made[0]?.set('failed', { spent: true });
+    await later(LIST_TERMINAL_MS - 1);
+    expect([x.made.length, asks.states]).toEqual([1, ['waiting']]);
+    await later(1);
+    expect(x.made).toHaveLength(2);
   });
 
   it('waits for no pane where the page opens none', async () => {

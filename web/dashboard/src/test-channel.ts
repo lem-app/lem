@@ -9,7 +9,9 @@ import type { InventorySnapshot } from '@/lib/inventory';
 import type { Stop } from '@/lock/stop';
 import type { ConnSnapshot, ConnStatus } from '@/runtime/connection';
 import type { MachineKind, MachineSaid } from '@/runtime/frame-host';
+import { ListPermits } from '@/runtime/list-permits';
 import { MachineChannels, type MachineChannelsDeps } from '@/runtime/machine-channel';
+import { memoryStorage, WebLocks } from '@/test-lock';
 
 class Watched {
   private readonly fns = new Set<() => void>();
@@ -23,7 +25,7 @@ class Watched {
 }
 
 export class FakeLink extends Watched {
-  snapshot: { status: ConnStatus } & Pick<ConnSnapshot, 'needsRelay' | 'lock' | 'revoked'>;
+  snapshot: { status: ConnStatus } & Pick<ConnSnapshot, 'needsRelay' | 'lock' | 'revoked' | 'spent'>;
   // What Lock stopped it for, and what is called once that is put right.
   stopped: { was: Stop; righted: () => void } | null = null;
   lock = {
@@ -53,7 +55,7 @@ export class FakeLink extends Watched {
     this.snapshot = { status };
   }
 
-  set(status: ConnStatus, more: Pick<ConnSnapshot, 'needsRelay' | 'lock' | 'revoked'> = {}): void {
+  set(status: ConnStatus, more: Pick<ConnSnapshot, 'needsRelay' | 'lock' | 'revoked' | 'spent'> = {}): void {
     this.snapshot = { status, ...more };
     this.tell();
   }
@@ -63,7 +65,12 @@ export class FakeLink extends Watched {
   }
 }
 
-export function channels(machines: [MachineSummary, InventoryItem[]][], startLate = true) {
+export function channels(
+  machines: [MachineSummary, InventoryItem[]][],
+  startLate = true,
+  storage: Storage = memoryStorage(),
+  locks = new WebLocks(),
+) {
   const inventory = new Watched();
   let snap: InventorySnapshot;
   const setMachines = (list: [MachineSummary, InventoryItem[]][]) => {
@@ -94,12 +101,14 @@ export function channels(machines: [MachineSummary, InventoryItem[]][], startLat
   let tabs: unknown[] = [];
   const made: FakeLink[] = [];
   const over = new AbortController();
+  const permits = new ListPermits(storage, 'u_1', over.signal, locks as never);
   const workspace = {
     get snapshot() {
       return { tabs };
     },
     subscribe: panes.subscribe,
     signal: over.signal,
+    listPermits: permits,
     machineConnection: vi.fn(async (machineId: string, t: TerminalItem) => {
       const link = new FakeLink(machineId, t.ref.id);
       made.push(link);
@@ -107,7 +116,11 @@ export function channels(machines: [MachineSummary, InventoryItem[]][], startLat
     }),
   };
   const inv = { subscribe: inventory.subscribe, getSnapshot: () => snap };
-  const c = new MachineChannels({ workspace, inventory: inv, startLate } as unknown as MachineChannelsDeps);
+  const c = new MachineChannels({
+    workspace,
+    inventory: inv,
+    startLate,
+  } as unknown as MachineChannelsDeps);
   const pane = (link: FakeLink, more: { guest?: unknown; kind?: 'terminal' | 'app' } = {}) => ({
     id: link.terminal,
     idle: null,
@@ -119,6 +132,7 @@ export function channels(machines: [MachineSummary, InventoryItem[]][], startLat
   });
   return {
     c,
+    permits,
     made,
     // The hidden connections that are not closed.
     live: () => made.filter((l) => l.close.mock.calls.length === 0),

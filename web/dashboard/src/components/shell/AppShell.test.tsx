@@ -12,7 +12,7 @@ import { START_MS } from '@/runtime/machine-channel';
 import { aMachine, aTerminal } from '@/runtime/test-sessions';
 import { Workspaces } from '@/runtime/workspace';
 import { FakeLink, setVisible } from '@/test-channel';
-import { fakeLock } from '@/test-lock';
+import { fakeLock, WebLocks } from '@/test-lock';
 import { list, machine, renderSignedIn } from '@/test-utils';
 import { CFG } from '@/test-workspace';
 import { AppShell } from './AppShell';
@@ -110,10 +110,14 @@ async function shell(
 describe('the Agent view', () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    Object.defineProperty(navigator, 'locks', { value: new WebLocks(), configurable: true });
     setVisible(true);
     history.replaceState(null, '', '/');
   });
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, 'locks');
+    vi.useRealTimers();
+  });
 
   it('asks no machine for anything unless the Agent view is on', async () => {
     expect(await shell(true)).toHaveBeenCalledTimes(1);
