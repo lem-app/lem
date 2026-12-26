@@ -7,8 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"net"
 	"os/exec"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -169,19 +172,14 @@ func (s *Supervisor) Restart(ctx context.Context) error {
 func (s *Supervisor) stopOlder(ctx context.Context) (level bool, err error) {
 	s.work.Lock()
 	defer s.work.Unlock()
-	hello := func() (Info, error) {
-		hctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		return s.client.Hello(hctx)
-	}
-	info, err := hello()
+	hctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	info, err := s.client.Hello(hctx)
+	cancel()
 	switch {
-	case errors.Is(err, ErrOtherVersion):
+	case err != nil && s.held():
 		return false, err
-	case errors.Is(err, ErrUnreachable):
-		return false, nil
 	case err != nil:
-		return false, err
+		return false, nil
 	case len(info.Lacks()) == 0:
 		return true, nil
 	}
@@ -198,12 +196,22 @@ func (s *Supervisor) stopOlder(ctx context.Context) (level bool, err error) {
 		return false, err
 	}
 	if err := s.cfg.Starter.stop(ctx); err != nil {
-		if _, herr := hello(); !errors.Is(herr, ErrUnreachable) {
+		if s.held() {
 			return false, err
 		}
 		s.logf("terminal holder: gone, though its stop failed: %v", err)
 	}
 	return false, nil
+}
+
+// held is whether a process listens on the socket, answering or not. Only a refused connection or no
+// socket at all says that none does.
+func (s *Supervisor) held() bool {
+	c, err := net.Dial("unix", s.client.Socket)
+	if err == nil {
+		_ = c.Close()
+	}
+	return !errors.Is(err, syscall.ECONNREFUSED) && !errors.Is(err, fs.ErrNotExist)
 }
 
 func (s *Supervisor) logf(format string, args ...any) {

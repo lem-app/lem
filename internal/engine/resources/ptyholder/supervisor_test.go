@@ -703,6 +703,26 @@ func TestSupervisorRestartLeavesTheHolder(t *testing.T) {
 	}
 }
 
+// A holder that is there and does not answer still has its terminals: they are not said to be closed.
+func TestSupervisorRestartOfAHungHolder(t *testing.T) {
+	for name, stops := range map[string]int32{"before the stop": 0, "after a stop that failed": 1} {
+		t.Run(name, func(t *testing.T) {
+			var pid int
+			hang := func() { _ = syscall.Kill(pid, syscall.SIGSTOP) }
+			sv, asked := restartable(t, nil, func(func()) ([]byte, int, error) { hang(); return []byte("not permitted"), 1, nil })
+			defer func() { sv.stop(); <-sv.done }()
+			pid = sv.firstPID()
+			defer func() { _ = syscall.Kill(pid, syscall.SIGCONT) }()
+			if stops == 0 {
+				hang()
+			}
+			if err := sv.sup.Restart(ctx(t)); err == nil || errors.Is(err, ErrNoHolder) || asked.Load() != stops {
+				t.Errorf("%v, %d stops", err, asked.Load())
+			}
+		})
+	}
+}
+
 // Once the holder is stopped its terminals are closed, whatever the stop answered: that the next one
 // does not come up is told apart from a holder that was left.
 func TestSupervisorRestartWithoutANextHolder(t *testing.T) {
