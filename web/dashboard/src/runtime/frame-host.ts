@@ -32,7 +32,7 @@ import {
   takeSignal,
   type SignalMessage,
 } from './terminal-signals';
-import { currentLook, onLookChange } from './term-look';
+import { backdropOf, currentLook, onLookChange } from './term-look';
 
 // machine: Lem's page of a connection to a machine with no terminal open, never shown.
 export type FrameKind = 'terminal' | 'app' | 'machine';
@@ -174,7 +174,7 @@ onLookChange(() => {
   const again = text !== lookSent;
   lookSent = text;
   for (const h of terminals) {
-    h.el.style.backgroundColor = look.bg;
+    h.tint();
     if (again && h.isInited) h.post({ v: 1, t: 'look', look });
   }
 });
@@ -255,8 +255,7 @@ export class FrameHost implements FrameHostLike {
   private readonly agentGate = new LatestGate<AgentBar | null>(REAL_CLOCK, (bar) => {
     const was = this.agentBar;
     if (was === bar || (was?.state === bar?.state && was?.layout === bar?.layout)) return;
-    this.agentBar = bar;
-    for (const fn of [...this.agentWatchers]) fn();
+    this.setAgentBar(bar);
   });
   private inited = false;
   private agentSetup = false;
@@ -480,8 +479,17 @@ export class FrameHost implements FrameHostLike {
     for (const gate of Object.values(this.machineGate)) gate.drop();
     this.agentGate.drop();
     if (this.agentBar === null) return;
-    this.agentBar = null;
+    this.setAgentBar(null);
+  }
+
+  private setAgentBar(bar: AgentBar | null): void {
+    this.agentBar = bar;
+    this.tint();
     for (const fn of [...this.agentWatchers]) fn();
+  }
+
+  tint(el = this.el): void {
+    if (this.kind === 'terminal') el.style.backgroundColor = backdropOf(currentLook(), this.agentBar?.layout);
   }
 
   private make(title: string): HTMLIFrameElement {
@@ -496,7 +504,7 @@ export class FrameHost implements FrameHostLike {
     el.className = 'h-full w-full border-0 bg-white';
     // A property, not style text. Until the frame draws, its element's colour is what shows: the
     // look's, so a terminal opens in it.
-    if (this.kind === 'terminal') el.style.backgroundColor = currentLook().bg;
+    this.tint(el);
     if (this.kind === 'machine') {
       el.hidden = true;
       el.inert = true;

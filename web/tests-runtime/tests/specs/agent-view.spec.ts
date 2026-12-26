@@ -6,7 +6,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, activateFrame, closeConnections, hostLog, hostPrint, menusSettled, paneHead, pressChrome, resourceFrame, watchCsp, paneItem } from '../lib/rt.ts';
+import { D, RES, activateFrame, closeConnections, hostLog, hostPrint, menusSettled, open, paneHead, pressChrome, resourceFrame, splitPane, watchCsp, paneItem, workspace } from '../lib/rt.ts';
 import { termStats } from '../lib/term-hook.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 import { SESSION, STORY, agent, agentBar, agentState, delta, layoutButton, live, result, says, state, terminal, tool, units, user, view, type Event, showBoth } from '../lib/agent.ts';
@@ -89,6 +89,45 @@ test('the switch is there with a session only, one press each way, and the termi
   await page.reload();
   await expect.poll(async () => page.frames().some((x) => x.url().endsWith('/__bb/term'))).toBe(true);
   await expect.poll(async () => layout(page.frames().find((x) => x.url().endsWith('/__bb/term')) as Frame)).toBe('both');
+});
+
+test('a divider dragged: the conversation follows each step, on its own colour, and the terminal behind it does not', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const f = await terminal(page);
+  await agent.session();
+  await agent.say(...STORY);
+  await activateFrame(page, f);
+  await layoutButton(f, 'Agent').click();
+  await splitPane(page, RES.termA);
+  await open(page, RES.a1);
+  await expect(view(f)).toBeVisible();
+  await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
+  await sized(f);
+  const d = await workspace(page).getByTestId('divider').boundingBox();
+  if (d === null) throw new Error('no divider');
+  await f.evaluate(() => {
+    const widths: number[] = [];
+    Object.defineProperty(window, '__widths', { value: widths });
+    new ResizeObserver(([e]) => widths.push(e!.contentRect.width)).observe(document.querySelector('.lem-agent')!);
+  });
+  const t0 = Date.now();
+  const steps = 24;
+  await page.mouse.move(d.x + d.width / 2, d.y + d.height / 2);
+  await page.mouse.down();
+  // Over the app beside it, whose frame must not take the pointer.
+  for (let i = 1; i <= steps; i++) {
+    await page.mouse.move(d.x + d.width / 2 + i * 10, d.y + d.height / 2);
+    await page.waitForTimeout(20); // wait-ok: the pace of a hand, never at rest
+  }
+  const widths = await f.evaluate(() => (window as unknown as { __widths: number[] }).__widths.slice());
+  const behind = await page.getByTestId(`slot-${RES.termA.id}`).evaluate((e) => [e, e.querySelector('iframe')!].map((x) => getComputedStyle(x).backgroundColor));
+  const own = await view(f).evaluate((e) => getComputedStyle(e).backgroundColor);
+  await page.mouse.up();
+  await sized(f);
+  // WebKit hands on several moves as one.
+  expect.soft(new Set(widths).size, 'the conversation waited for the pointer to rest').toBeGreaterThan(4);
+  expect.soft(behind, 'another colour behind the conversation').toEqual([own, own]);
+  expect((await resizes(t0)).length, 'the terminal was resized at each step').toBeLessThan(steps / 3);
 });
 
 test('a subagent is a line of its own, with its steps under it', async ({ page }) => {

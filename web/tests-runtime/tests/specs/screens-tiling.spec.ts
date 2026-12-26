@@ -5,8 +5,8 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { accountItem, activate, D, RES, go, open, signIn, workspace, type Res, phoneMore, splitPane, choosePane, paneItem, setGlobalHooks } from '../lib/rt.ts';
-import { STORY, agent, terminal } from '../lib/agent.ts';
+import { accountItem, activate, D, RES, go, open, signIn, workspace, type Res, phoneMore, splitPane, choosePane, paneItem, setGlobalHooks, setTheme } from '../lib/rt.ts';
+import { STORY, agent, layoutButton, terminal, view as agentView } from '../lib/agent.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 240_000 });
@@ -296,3 +296,38 @@ test('pane mode', async ({ page }) => {
   await snap('phone-full');
   await page.keyboard.press('Escape');
 });
+
+for (const style of ['Compact', 'Comfortable'])
+  for (const [shade, theme] of [['light', 'Catppuccin Latte'], ['dark', 'Dracula']] as const)
+    test(`a terminal and its Agent view while their divider moves: ${style}, ${shade}`, async ({ page }) => {
+      const name = `${style.toLowerCase()}-${shade}`;
+      await agent.on();
+      try {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        const f = await terminal(page);
+        await agent.session();
+        await agent.say(...STORY);
+        await setTheme(page, theme);
+        await view(page, style);
+        await split(page, RES.termA, 'Split right', RES.a1);
+        const slide = async (what: string) => {
+          await page.waitForTimeout(500); // wait-ok: screenshots only
+          const d = await boxOf(page, workspace(page).getByTestId('divider'));
+          await page.mouse.move(d.x + d.width / 2, d.y + d.height / 4);
+          await page.mouse.down();
+          await page.mouse.move(d.x + d.width / 2 + 220, d.y + d.height / 4, { steps: 12 });
+          await page.screenshot({ path: `${OUT}/tiling-slide-${what}-${name}.png` });
+          await page.keyboard.press('Escape');
+          await page.mouse.up();
+        };
+        await slide('terminal');
+        await choosePane(page, RES.termA);
+        await layoutButton(f, 'Agent').click();
+        await expect(agentView(f)).toBeVisible();
+        await slide('agent');
+        await page.setViewportSize({ width: 390, height: 844 });
+        await shot(page, `slide-phone-${name}`);
+      } finally {
+        await agent.off();
+      }
+    });

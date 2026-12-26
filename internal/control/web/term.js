@@ -1180,6 +1180,9 @@ export function panelColours({ background: bg, foreground: fg, blue }) {
 // A change of the grid's measure (font, size, line height, weight, padding) is laid out once the
 // look stops changing: a slider dragged would tell the program a size at every step.
 export const LOOK_SETTLE_MS = 250;
+// A pane that shows the conversation has every step of a divider dragged (Tiling.tsx holds the
+// others): the terminal in it is laid out at the first step and once they stop.
+export const RESIZE_SETTLE_MS = 250;
 
 // coloursPayload is tag 14's payload, the tag left out: 19 RGB triples
 // (protocol/vectors/wire/terminal-colours.json).
@@ -5809,11 +5812,21 @@ function terminal(frame, trip, early) {
     // Safari's own pinch events: the page's zoom, cancelled.
     for (const type of ['gesturestart', 'gesturechange']) el.addEventListener(type, (e) => e.preventDefault());
 
-    new ResizeObserver(() => {
-        // Before this paint: in the next animation frame, a grown frame would first show its bare
-        // background.
+    const paneLaid = () => {
         refit();
         pickRenderer();
+    };
+    let resizedAt = -Infinity;
+    let resizeWait = 0;
+    new ResizeObserver(() => {
+        const again = performance.now() - resizedAt < RESIZE_SETTLE_MS;
+        resizedAt = performance.now();
+        clearTimeout(resizeWait);
+        const layout = agentView?.layout ?? 'terminal';
+        if (again && layout !== 'terminal') resizeWait = setTimeout(paneLaid, RESIZE_SETTLE_MS);
+        // Before this paint: in the next animation frame, a grown frame would first show its bare
+        // background.
+        else paneLaid();
     }).observe(el);
     pickRenderer();
     document.fonts?.ready.then(() => {
