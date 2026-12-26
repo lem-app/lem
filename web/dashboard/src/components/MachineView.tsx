@@ -19,6 +19,7 @@ import { CommandBox, PageHeader } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { useListNotice } from '@/components/dialogs/operate';
 import { EngineVersion, MachineStatus } from '@/components/MachineRows';
+import { RESTART_TERMINALS_RESUME, RestartTerminals } from '@/components/RestartTerminals';
 import { UpdateButton, UpdateStatus } from '@/components/UpdateMachine';
 import { CardsLoading, ResourceList } from '@/components/pages/ResourceList';
 import { Section } from '@/components/pages/Section';
@@ -168,8 +169,9 @@ export function MachineView({ machineId }: { machineId: string }) {
   const dialogs = useDialogs();
   const res = inv.resources[machineId];
   const [removing, setRemoving] = useState(() => location.search === `?${REMOVE_MACHINE_RESUME}`);
+  const [restarting] = useState(() => location.search === `?${RESTART_TERMINALS_RESUME}`);
   useEffect(() => {
-    if (location.search === `?${REMOVE_MACHINE_RESUME}`)
+    if ([`?${REMOVE_MACHINE_RESUME}`, `?${RESTART_TERMINALS_RESUME}`].includes(location.search))
       history.replaceState(history.state, '', location.pathname);
   }, []);
   const { notice, clear } = useListNotice(machineId);
@@ -207,6 +209,7 @@ export function MachineView({ machineId }: { machineId: string }) {
       : null;
 
   const resources = res?.state === 'ok' ? res.value.resources : [];
+  const lack = present && res?.state === 'ok' ? res.value.terminals_lack : undefined;
   const entries = <T extends InventoryItem>(items: T[]) =>
     machine === undefined ? [] : items.map((item) => ({ machine, item }));
   const apps = entries(resources.filter(isApp));
@@ -279,6 +282,9 @@ export function MachineView({ machineId }: { machineId: string }) {
       {unknown && <Alert variant="destructive">There is no such machine in your account.</Alert>}
       {update !== null && machine !== undefined && (
         <EngineUpdate machine={machine} alias={alias} from={update.from} to={update.to} way={update.way} />
+      )}
+      {lack !== undefined && (
+        <RestartTerminals machineId={machineId} alias={alias} lack={lack} asking={restarting} />
       )}
       {notice === 'refreshing' && (
         <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">

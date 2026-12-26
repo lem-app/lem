@@ -15,6 +15,14 @@ const defaultName = SystemdUnit
 
 // A transient unit of the user manager: its own control group, started by the manager and not
 // by the engine, gone from the manager when the holder ends.
+func (s *Starter) stop(ctx context.Context) error {
+	out, code, err := s.run(ctx, "systemctl", "--user", "stop", s.name()+".service")
+	if err == nil && code != 0 {
+		err = fmt.Errorf("systemctl stop: exit %d: %s", code, bytes.TrimSpace(out))
+	}
+	return err
+}
+
 func (s *Starter) start(ctx context.Context) error {
 	if err := hostuser.SystemdUserRunning(); err != nil {
 		return fmt.Errorf("systemd --user is not running: %w", err)

@@ -133,11 +133,12 @@ type HelloInfo struct {
 }
 
 type Inventory struct {
-	StateID    string
-	Seq        uint64
-	Items      []wire.InventoryItem
-	Grants     []wire.ShareItem
-	AttachedBy []wire.Attachment
+	StateID       string
+	Seq           uint64
+	Items         []wire.InventoryItem
+	Grants        []wire.ShareItem
+	AttachedBy    []wire.Attachment
+	TerminalsLack []string
 }
 
 type Sharer interface {
@@ -180,7 +181,7 @@ func (r managerResources) Hello(ctx context.Context) HelloInfo {
 
 func (r managerResources) Snapshot() (Inventory, bool) {
 	s, ok := r.m.Snapshot()
-	return Inventory{StateID: s.StateID, Seq: s.Seq, Items: s.Resources, Grants: s.Grants, AttachedBy: s.AttachedBy}, ok
+	return Inventory{StateID: s.StateID, Seq: s.Seq, Items: s.Resources, Grants: s.Grants, AttachedBy: s.AttachedBy, TerminalsLack: s.TerminalsLack}, ok
 }
 
 func (r managerResources) Share(id string) (protocol.Share, bool) { return r.m.Share(id) }

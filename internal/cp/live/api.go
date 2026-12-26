@@ -259,6 +259,11 @@ func (h *Hub) createOperation(w http.ResponseWriter, r *http.Request, p auth.Pri
 		httpx.Internal(w, r, err)
 		return
 	}
+	// It ends every terminal of the machine: a stolen cookie alone must not do it.
+	if req.Recent && !h.fresh(p.Session) {
+		httpx.Problem(w, "reauth_required")
+		return
+	}
 	if !h.opsFor(req.Lock).Allow(p.User.ID, now) {
 		httpx.Problem(w, "rate_limited")
 		return
@@ -268,7 +273,14 @@ func (h *Hub) createOperation(w http.ResponseWriter, r *http.Request, p auth.Pri
 		httpx.Problem(w, "unavailable")
 		return
 	}
+	if req.Recent && a.proto < wire.VersionTerminals {
+		httpx.Problem(w, "engine_outdated")
+		return
+	}
 	or := signing.OperationRequest{Resource: req.MachineID, Action: protocol.ActMachineOperate, OpKey: req.Key, Request: raw}
+	if req.Recent {
+		or.Action = protocol.ActMachineOperateRecent
+	}
 	update := !a.sealed()
 	if update {
 		if problem := h.clearUpdate(a, req, raw, now); problem != "" {
@@ -542,6 +554,9 @@ func (h *Hub) listResources(w http.ResponseWriter, r *http.Request, p auth.Princ
 	if err := errors.Join(json.Unmarshal(inv.Resources, &res.Resources), json.Unmarshal(inv.Unknown, &res.Unknown)); err != nil {
 		httpx.Internal(w, r, err)
 		return
+	}
+	if a := h.engine(id); a != nil && r.URL.Query().Get("terminals") == "1" {
+		res.TerminalsLack = a.lackOfTerminals()
 	}
 	if r.URL.Query().Get("names") != "1" {
 		// For a page that did not ask: one loaded before there were sealed names refuses the whole

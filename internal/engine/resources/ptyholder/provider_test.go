@@ -172,18 +172,22 @@ func TestFoldersNeedRestartOnlyForAnOlderHolder(t *testing.T) {
 	if p.FoldersNeedRestart(c) {
 		t.Fatal("a holder that does not answer was called old")
 	}
-	p.Client.last.Store(&Info{V: Version, Emulator: true, Colours: true, Rows: 1 << RowsVersion})
+	p.Client.last.Store(&Info{V: Version, Emulator: true, Colours: true, Rows: 1 << RowsVersion, Whose: true})
 	if !p.FoldersNeedRestart(c) || p.TakesFolders(c) {
 		t.Fatal("a holder without folders was not called old")
 	}
 	if got := p.Client.last.Load().Lacks(); !slices.Equal(got, []string{"folders", "fronts"}) {
 		t.Fatalf("lacks %q", got)
 	}
-	p.Client.last.Store(&Info{V: Version, Emulator: true, Colours: true, Rows: 1 << RowsVersion, Folders: true})
+	p.Client.last.Store(&Info{V: Version, Emulator: true, Colours: true, Rows: 1 << RowsVersion, Whose: true, Folders: true})
 	if p.FoldersNeedRestart(c) || !slices.Equal(p.Client.last.Load().Lacks(), []string{"fronts"}) {
 		t.Fatal("a holder with folders and not fronts was called old for folders, or not for fronts")
 	}
 	p.Client.last.Store(&Info{V: Version, Emulator: true, Colours: true, Rows: 1 << RowsVersion, Folders: true, Fronts: true})
+	if got := p.Client.last.Load().Lacks(); !slices.Equal(got, []string{"agents"}) {
+		t.Fatalf("a holder that cannot say whose a process is lacks %q", got)
+	}
+	p.Client.last.Store(&Info{V: Version, Emulator: true, Colours: true, Rows: 1 << RowsVersion, Whose: true, Folders: true, Fronts: true})
 	if len(p.Client.last.Load().Lacks()) != 0 {
 		t.Fatal("a holder with every ability was called old")
 	}

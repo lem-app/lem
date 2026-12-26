@@ -741,6 +741,7 @@ export async function runOperation(
           key: doc.key,
           request: encodeBase64Url(request),
           ...(shown === undefined ? {} : { lock: shown }),
+          ...(doc.kind === 'terminals.restart' ? { recent: true as const } : {}),
         },
       };
     }
@@ -825,16 +826,19 @@ export async function awaitInventory(
   if (id === undefined) return false;
   for (let i = 0; i < tries; i++) {
     try {
-      const r = (await api.resources(machineId)).resources.find((x) => x.ref.id === id);
+      const list = await api.resources(machineId);
+      const r = list.resources.find((x) => x.ref.id === id);
       const settling = r !== undefined && 'state' in r && (r.state === 'starting' || r.state === 'stopping');
       const done =
-        doc.kind === 'app.delete'
-          ? r === undefined
-          : doc.kind === 'terminal.stop'
-            ? r === undefined || ('state' in r && r.state !== 'running' && !settling)
-            : doc.kind === 'terminal.rename' || doc.kind === 'app.rename'
-              ? r === undefined || r.label === doc.args.label
-              : r !== undefined && !settling;
+        doc.kind === 'terminals.restart'
+          ? list.terminals_lack === undefined
+          : doc.kind === 'app.delete'
+            ? r === undefined
+            : doc.kind === 'terminal.stop'
+              ? r === undefined || ('state' in r && r.state !== 'running' && !settling)
+              : doc.kind === 'terminal.rename' || doc.kind === 'app.rename'
+                ? r === undefined || r.label === doc.args.label
+                : r !== undefined && !settling;
       if (done) return true;
     } catch {
       // Not reported yet, or a blip: read again.
@@ -887,6 +891,10 @@ export function machineUpdate(machineId: string, version: string): OperationDoc 
     target: { kind: 'machine', id: machineId },
     args: { version: version.replace(/^v/, '') },
   };
+}
+
+export function terminalsRestart(machineId: string): OperationDoc {
+  return { kind: 'terminals.restart', key: opKey(), target: { kind: 'machine', id: machineId }, args: {} };
 }
 
 export function appDiscover(machineId: string): OperationDoc {

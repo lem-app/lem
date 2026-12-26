@@ -595,3 +595,46 @@ func TestASecondHolderLeavesTheFirstItsSocket(t *testing.T) {
 		t.Errorf("the first holder after the second came and went: %+v, %v", again, err)
 	}
 }
+
+// Told to, the supervisor stops the unit and has the next holder answering when it returns. One the
+// service manager does not stop is left with its terminals, and the caller is told.
+func TestSupervisorRestart(t *testing.T) {
+	var stops atomic.Int32
+	refuse := atomic.Bool{}
+	sv := supervise(t, func(sv *supervised, cfg *SupervisorConfig) {
+		cfg.MinBackoff = time.Nanosecond
+		start := cfg.Starter.Run
+		cfg.Starter.Run = func(c context.Context, argv []string) ([]byte, int, error) {
+			if argv[0] != "systemctl" {
+				return start(c, argv)
+			}
+			if got := strings.Join(argv, " "); got != "systemctl --user stop lem-pty-holder.service" {
+				t.Errorf("asked %q", got)
+			}
+			stops.Add(1)
+			if refuse.Load() {
+				return []byte("not permitted"), 1, nil
+			}
+			h := sv.holder(0)
+			_ = h.cmd.Process.Signal(syscall.SIGTERM)
+			<-h.done
+			return nil, 0, nil
+		}
+	})
+	waitFor(t, "the first holder", func() bool { return sv.sup.State().Phase == PhaseAnswers })
+	first := sv.sup.State().Info.PID
+	refuse.Store(true)
+	if err := sv.sup.Restart(ctx(t)); err == nil || !strings.Contains(err.Error(), "not permitted") || sv.sup.State().Info.PID != first {
+		t.Fatalf("a holder that was not stopped: %v", err)
+	}
+	refuse.Store(false)
+	if err := sv.sup.Restart(ctx(t)); err != nil {
+		t.Fatal(err)
+	}
+	if st := sv.sup.State(); st.Phase != PhaseAnswers || st.Info.PID == first || stops.Load() != 2 {
+		t.Fatalf("after a restart: %+v, first %d, %d stops", st, first, stops.Load())
+	}
+	if l := sv.sup.Lacks(); l != nil {
+		t.Errorf("this release's own holder lacks %q", l)
+	}
+}

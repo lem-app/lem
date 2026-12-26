@@ -14,7 +14,7 @@ func (m *Manager) Snapshot() (wire.InventorySnapshot, bool) {
 		return wire.InventorySnapshot{}, false
 	}
 	return wire.InventorySnapshot{StateID: st.StateID, Seq: st.InventorySeq, Resources: m.items(st),
-		Grants: m.shareItems(st), AttachedBy: m.attachedBy()}, true
+		Grants: m.shareItems(st), AttachedBy: m.attachedBy(), TerminalsLack: m.terminalsLack()}, true
 }
 
 // An allowlist built field by field: nothing else (cwd, session names, PIDs, pins, addresses)

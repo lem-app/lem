@@ -165,6 +165,7 @@ type fakeResources struct {
 	sharesChanged func()
 	grants        []wire.ShareItem
 	attached      []wire.Attachment
+	lack          []string
 	unread        bool          // Snapshot cannot be had
 	slow          time.Duration // what Snapshot takes
 	noLog         bool          // Ran knows no operation, as for those the log does not keep
@@ -201,7 +202,7 @@ func (r *fakeResources) Snapshot() (Inventory, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return Inventory{StateID: r.stateID, Seq: r.seq, Items: append([]wire.InventoryItem(nil), r.items...),
-		Grants: append([]wire.ShareItem(nil), r.grants...), AttachedBy: append([]wire.Attachment(nil), r.attached...)}, !r.unread
+		Grants: append([]wire.ShareItem(nil), r.grants...), AttachedBy: append([]wire.Attachment(nil), r.attached...), TerminalsLack: r.lack}, !r.unread
 }
 
 func (r *fakeResources) Share(id string) (protocol.Share, bool) {

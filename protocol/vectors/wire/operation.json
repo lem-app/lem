@@ -299,6 +299,56 @@
       "note": "a member duplicated under ASCII case folding"
     },
     {
+      "id": "terminals.restart-ok",
+      "name": "terminals.restart",
+      "json": "{\"key\":\"opkey-17\",\"not_after\":1795800070000,\"kind\":\"terminals.restart\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{}}",
+      "ok": true
+    },
+    {
+      "id": "terminals.restart-unknown-member",
+      "name": "terminals.restart",
+      "json": "{\"key\":\"opkey-17\",\"not_after\":1795800070000,\"kind\":\"terminals.restart\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{},\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "terminals.restart-missing-key",
+      "name": "terminals.restart",
+      "json": "{\"not_after\":1795800070000,\"kind\":\"terminals.restart\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{}}",
+      "ok": false
+    },
+    {
+      "id": "terminals.restart-missing-not_after",
+      "name": "terminals.restart",
+      "json": "{\"key\":\"opkey-17\",\"kind\":\"terminals.restart\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{}}",
+      "ok": false
+    },
+    {
+      "id": "terminals.restart-missing-kind",
+      "name": "terminals.restart",
+      "json": "{\"key\":\"opkey-17\",\"not_after\":1795800070000,\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{}}",
+      "ok": false
+    },
+    {
+      "id": "terminals.restart-missing-target",
+      "name": "terminals.restart",
+      "json": "{\"key\":\"opkey-17\",\"not_after\":1795800070000,\"kind\":\"terminals.restart\",\"args\":{}}",
+      "ok": false
+    },
+    {
+      "id": "terminals.restart-missing-args",
+      "name": "terminals.restart",
+      "json": "{\"key\":\"opkey-17\",\"not_after\":1795800070000,\"kind\":\"terminals.restart\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"}}",
+      "ok": false
+    },
+    {
+      "id": "terminals.restart-case-folded-duplicate",
+      "name": "terminals.restart",
+      "json": "{\"key\":\"opkey-17\",\"not_after\":1795800070000,\"kind\":\"terminals.restart\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{},\"Args\":{}}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
       "id": "app.delete-ok",
       "name": "app.delete",
       "json": "{\"key\":\"opkey-8\",\"not_after\":1795800070000,\"kind\":\"app.delete\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{}}",
@@ -591,6 +641,21 @@
       "json": "{\"key\":\"k\",\"kind\":\"machine.update\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"version\":\"0.2.2\"}}",
       "ok": false,
       "note": "the target is the machine"
+    },
+    {
+      "id": "terminals-restart-at-v13",
+      "name": "terminals.restart",
+      "json": "{\"key\":\"k\",\"not_after\":1,\"kind\":\"terminals.restart\",\"target\":{\"kind\":\"machine\",\"id\":\"m\"},\"args\":{}}",
+      "ok": false,
+      "note": "terminals.restart is version 14",
+      "version": 13
+    },
+    {
+      "id": "terminals-restart-on-terminal",
+      "name": "terminals.restart",
+      "json": "{\"key\":\"k\",\"not_after\":1,\"kind\":\"terminals.restart\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{}}",
+      "ok": false,
+      "note": "it is the whole machine's"
     },
     {
       "id": "app-discover-at-v2",

@@ -340,6 +340,18 @@ func TestLockedMachineRunsOnlyProvenOperations(t *testing.T) {
 	refused("no proof", o, "AA", "pass_required")
 	refused("another request's proof", o, r.opProof(r.browser, p), "pass_required")
 
+	// The control plane's word for a recent sign-in is no pass.
+	restart := r.op("key-r", "terminals.restart", `{}`)
+	recent := func(shown string) (*wire.OperationRequestMsg, *wire.OperationResult) {
+		m := &wire.OperationRequestMsg{Request: protocol.EncodeBase64URL(restart.request), Lock: shown,
+			Permit: r.cp.opPermit(t, restart.request, restart.key, func(c *protocol.OperationClaims) { c.Action = protocol.ActMachineOperateRecent })}
+		r.sendOp(m)
+		return m, r.result(m.ID)
+	}
+	if _, res := recent(""); !r.refusedClear(res) || r.ran() != 0 {
+		t.Errorf("terminals.restart without a pass: %+v, ran %d", res, r.ran())
+	}
+
 	// One that does not open says nothing under the machine's signature and is not remembered.
 	torn := o
 	torn.request = slices.Clone(o.request)

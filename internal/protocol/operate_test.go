@@ -5,6 +5,7 @@ package protocol
 
 import (
 	"bytes"
+	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -532,5 +533,43 @@ func TestOperationUnpadIsStrict(t *testing.T) {
 		if _, err := unpad(p); err == nil {
 			t.Errorf("%s: opened", name)
 		}
+	}
+}
+
+// terminals.restart ends every terminal of the machine: only the permit minted after a recent
+// sign-in runs it, and that permit does nothing else.
+func TestTerminalsRestartNeedsTheRecentPermit(t *testing.T) {
+	o := newOpFixture(t)
+	restart := `{"key":"K","kind":"terminals.restart","target":{"kind":"machine","id":"` + o.machine() + `"},"args":{}}`
+	send := func(doc, sub string, act Action) error {
+		req := o.seal(t, doc)
+		_, err := o.h.v.VerifyOperationRequest(o.permitFor(t, sub, "K", req, o.machine(), act), req)
+		return err
+	}
+	const guest = "u_01JDX5Q0Z8K3M4N5P6R7S8T9GB"
+	for name, c := range map[string]struct {
+		doc, sub string
+		act      Action
+		want     Reason
+	}{
+		"without a recent sign-in":            {restart, o.owner(), ActMachineOperate, ReasonScope},
+		"another account":                     {restart, guest, ActMachineOperateRecent, ReasonPrincipal},
+		"another operation under that permit": {o.createDoc("K", "/tmp"), o.owner(), ActMachineOperateRecent, ReasonScope},
+	} {
+		if err := send(c.doc, c.sub, c.act); reasonOf(err) != string(c.want) {
+			t.Errorf("%s: %v, want %s", name, err, c.want)
+		}
+	}
+	priv, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	epk := priv.PublicKey().Bytes()
+	p := o.permitHash(t, o.owner(), "S", SecretRequestHash(epk), o.machine(), ActMachineOperateRecent)
+	if err := o.h.v.VerifySecretRequest(p, epk); reasonOf(err) != string(ReasonScope) {
+		t.Errorf("the machine's secret under that permit: %v", err)
+	}
+	if err := send(restart, o.owner(), ActMachineOperateRecent); err != nil {
+		t.Fatalf("the owner after a recent sign-in: %v", err)
 	}
 }

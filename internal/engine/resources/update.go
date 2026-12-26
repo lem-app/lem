@@ -19,7 +19,7 @@ import (
 // hello reports.
 func (m *Manager) machineUpdate(ctx context.Context, g protocol.Grant, request []byte, req protocol.OperationRequest, version int) Outcome {
 	fail := func(e *resource.Error) Outcome {
-		m.journalUpdate(g, req, "", e)
+		m.journalMachine(g, req, "", e)
 		return Outcome{Key: req.Key, State: resource.OpFailed, Error: e}
 	}
 	_, err := m.admitResource(req.Target, resource.KindMachine)
@@ -66,7 +66,7 @@ func (m *Manager) machineUpdate(ctx context.Context, g protocol.Grant, request [
 			return fail(resource.AsError(err))
 		}
 	}
-	m.journalUpdate(g, req, a.mu.Version, nil)
+	m.journalMachine(g, req, a.mu.Version, nil)
 	m.updateKey, m.updateHash = req.Key, hash
 	m.updateOut = Outcome{Key: req.Key, State: resource.OpSucceeded}
 	return m.updateOut
@@ -74,9 +74,9 @@ func (m *Manager) machineUpdate(ctx context.Context, g protocol.Grant, request [
 
 const updateFloor = time.Minute
 
-func (m *Manager) journalUpdate(g protocol.Grant, req protocol.OperationRequest, to string, e *resource.Error) {
+func (m *Manager) journalMachine(g protocol.Grant, req protocol.OperationRequest, detail string, e *resource.Error) {
 	ent := state.Entry{Event: "operation", Principal: resource.PrincipalString(g.Principal), Resource: req.Target.ID,
-		Action: string(resource.OpMachineUpdate), Outcome: string(resource.OpSucceeded), PermitID: g.PermitID, Detail: to}
+		Action: string(req.Kind), Outcome: string(resource.OpSucceeded), PermitID: g.PermitID, Detail: detail}
 	if e != nil {
 		ent.Outcome = string(resource.OpFailed) + ":" + string(e.Code)
 		ent.Detail = e.Detail

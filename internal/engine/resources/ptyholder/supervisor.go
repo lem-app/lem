@@ -61,7 +61,7 @@ type SupervisorConfig struct {
 }
 
 // Supervisor keeps one holder answering for the engine's user: it starts one when none
-// answers, and starts the next when that one is gone. It never stops a holder, and ending the
+// answers, and starts the next when that one is gone. It stops one only when told to (Restart), and ending the
 // supervisor leaves the holder running: an engine that restarts or is updated finds the same
 // holder, with its shells, on the socket.
 //
@@ -135,6 +135,25 @@ func (s *Supervisor) State() State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.st
+}
+
+// Lacks is what the holder that answers lacks (Info.Lacks); nil when none does.
+func (s *Supervisor) Lacks() []string {
+	if st := s.State(); st.Phase == PhaseAnswers {
+		return st.Info.Lacks()
+	}
+	return nil
+}
+
+// Restart stops the holder, which ends every terminal in it, and returns once the next answers.
+func (s *Supervisor) Restart(ctx context.Context) error {
+	s.work.Lock()
+	err := s.cfg.Starter.stop(ctx)
+	s.work.Unlock()
+	if err != nil {
+		return fmt.Errorf("holder: not stopped: %w", err)
+	}
+	return s.Ensure(ctx)
 }
 
 func (s *Supervisor) logf(format string, args ...any) {

@@ -430,7 +430,8 @@ func (v *PermitVerifier) VerifyOperation(sl Sealing, permit, request []byte, adm
 		}
 		return op, nil
 	}
-	if g.Scopes[0].Actions[0] != ActMachineOperate {
+	recent := g.Scopes[0].Actions[0] == ActMachineOperateRecent
+	if !recent && g.Scopes[0].Actions[0] != ActMachineOperate {
 		return VerifiedOperation{}, reject(ReasonScope, "act: not machine.operate")
 	}
 	if len(request) != OpRequestLen {
@@ -472,6 +473,9 @@ func (v *PermitVerifier) VerifyOperation(sl Sealing, permit, request []byte, adm
 	}
 	if rerr := v.checkEnd(doc); rerr != nil {
 		return opened(rerr)
+	}
+	if recent != (doc.Kind == ActTerminalsRestart) {
+		return opened(reject(ReasonScope, "act: machine.operate_recent is terminals.restart's, and no other operation's"))
 	}
 	if doc.Kind == ActShareGrant && admit != nil {
 		if rerr := v.checkGrant(doc); rerr != nil {
@@ -539,7 +543,7 @@ func (v *PermitVerifier) checkEnd(doc OperationRequest) *RejectError {
 func (v *PermitVerifier) checkTarget(doc OperationRequest) *RejectError {
 	var kind Kind
 	switch doc.Kind {
-	case ActTerminalCreate, ActAppCreate, ActAppDiscover, ActMachineUpdate, ActLockStart:
+	case ActTerminalCreate, ActAppCreate, ActAppDiscover, ActMachineUpdate, ActLockStart, ActTerminalsRestart:
 		kind = KindMachine
 	case ActTerminalStop, ActTerminalRename:
 		kind = KindTerminal

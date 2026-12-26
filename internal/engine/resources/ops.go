@@ -76,7 +76,7 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 
 	var targetKind resource.Kind
 	switch kind {
-	case resource.OpTerminalCreate, resource.OpAppCreate, resource.OpAppDiscover, resource.OpMachineUpdate:
+	case resource.OpTerminalCreate, resource.OpAppCreate, resource.OpAppDiscover, resource.OpMachineUpdate, resource.OpTerminalsRestart:
 		targetKind = resource.KindMachine
 	case resource.OpTerminalStop, resource.OpTerminalRename:
 		targetKind = resource.KindTerminal
@@ -99,6 +99,9 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 	}
 	if kind == resource.OpMachineUpdate {
 		return m.machineUpdate(ctx, g, request, req, version)
+	}
+	if kind == resource.OpTerminalsRestart {
+		return m.terminalsRestart(ctx, g, req, version)
 	}
 
 	hash := resource.Hash(protocol.RequestHash(request))

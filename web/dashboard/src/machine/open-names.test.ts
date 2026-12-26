@@ -290,7 +290,7 @@ describe('the names a machine sealed', () => {
       Response.json(
         String(url).endsWith('/machines')
           ? { machines: [aMachine('a', { machine_id: id })] }
-          : String(url).endsWith(`/machines/${id}/resources?names=1`)
+          : String(url).endsWith(`/machines/${id}/resources?names=1&terminals=1`)
             ? given
             : null,
       );

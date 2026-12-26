@@ -89,6 +89,10 @@ type Holder interface {
 	// f is called with every run of the holder found answering that is not the run found
 	// before: terminals recorded under another run are gone. It must not block.
 	OnRun(f func(ptyholder.Info))
+	// What the holder that answers lacks (ptyholder.Info.Lacks); nil when none does.
+	Lacks() []string
+	// Ends the holder and every terminal in it, and has this engine's own started.
+	Restart(ctx context.Context) error
 }
 
 type Manager struct {
@@ -112,6 +116,8 @@ type Manager struct {
 	updateOut             Outcome
 	// When the last update was started, on the machine's clock.
 	updateAt time.Time
+	// Held while the holder restarts.
+	holderMu sync.Mutex
 
 	attMu    sync.Mutex
 	attached map[string]int
@@ -301,7 +307,10 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 			m.terminals = cfg.Holder.Provider()
 			// Its terminals went with the run before: the reconciler says so now, not at its
 			// next tick. Only a kick: this runs on the caller's goroutine.
-			cfg.Holder.OnRun(func(ptyholder.Info) { m.kickReconcile() })
+			cfg.Holder.OnRun(func(ptyholder.Info) {
+				m.kickReconcile()
+				m.notify()
+			})
 		}
 	}
 	for _, q := range cfg.Opened.Quarantined {

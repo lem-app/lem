@@ -206,7 +206,9 @@ func Catalogue() []byte {
 	w("and when, and nothing of which. This is no wall against a control plane that cheats: it signs the\n")
 	w("permit that names the key K_m is sealed to, so it could name its own and obtain K_m.\n\n")
 	w("Its permit names act `%s` on the machine and binds the sealed bytes by\n", protocol.ActMachineOperate)
-	w("their hash.\n\n")
+	w("their hash. For an operation that ends every terminal of the machine, `terminals.restart`, the act is\n")
+	w("`%s`, which the CP mints only after a recent sign-in, as for removing the machine: the\n", protocol.ActMachineOperateRecent)
+	w("engine runs that operation under no other act, and no other operation under that one.\n\n")
 	w("- **K_m**, the machine's secret: 32 random bytes the engine makes and keeps. A browser asks for it\n")
 	w("  with a P-256 key made for the one request (`secret.request`); the permit binds that key, and the\n")
 	w("  machine seals K_m to it and signs the answer (`%s`). The browser keeps it for the page.\n", protocol.DomainSecretReply)
@@ -1083,6 +1085,7 @@ var versionNames = map[int]string{
 	VersionLock:       "Lock: what a browser shows a machine that asks for a pass, why it was refused, and the machine's lock",
 	VersionNames:      "sealed names: a terminal's and an app's name, as the machine sealed it",
 	VersionLockNames:  "the names of a lock's passkeys: a browser asks for the key that opens them, as the machine sealed it",
+	VersionTerminals:  "restarting terminals left running from an older release, and what they lack",
 }
 
 // Everything the schema marks "since", by version, so the table cannot omit or invent one.

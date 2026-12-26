@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -457,10 +458,10 @@ func TestShareGrantInTheClear(t *testing.T) {
 	}
 }
 
-// An engine lists only the versions it serves: the first, the sealed one, Lock's, the names' and that of a lock's own names.
+// An engine lists only the versions it serves: the first, the sealed one, Lock's, the names', that of a lock's own names and that of the terminals' restart.
 func TestEngineOffersItsVersions(t *testing.T) {
-	if fmt.Sprint(supportedProto) != fmt.Sprint([]int{wire.Version, wire.VersionSealed, wire.VersionLock, wire.VersionNames, wire.VersionLockNames}) ||
-		wire.VersionSealed != 10 || wire.VersionLock != 11 || wire.VersionNames != 12 || wire.VersionLockNames != 13 {
+	if fmt.Sprint(supportedProto) != fmt.Sprint([]int{wire.Version, wire.VersionSealed, wire.VersionLock, wire.VersionNames, wire.VersionLockNames, wire.VersionTerminals}) ||
+		wire.VersionSealed != 10 || wire.VersionLock != 11 || wire.VersionNames != 12 || wire.VersionLockNames != 13 || wire.VersionTerminals != 14 {
 		t.Fatalf("offered %v", supportedProto)
 	}
 }
@@ -485,3 +486,16 @@ func jtiOf(t *testing.T, permit string) string {
 }
 
 func splitDots(s string) []string { return strings.Split(s, ".") }
+
+// What the terminals lack goes to a control plane that knows the member, and to no earlier one.
+func TestSnapshotSaysWhatTheTerminalsLack(t *testing.T) {
+	parallel(t)
+	for _, proto := range []int{wire.VersionLockNames, wire.VersionTerminals} {
+		h := newHarness(t, harnessOpts{cp: func(cp *fakeCP) { cp.helloAckProto = proto },
+			res: func(r *fakeResources) { r.lack = []string{"agents"} }})
+		s := h.expect(func(v any) bool { _, ok := v.(*wire.InventorySnapshot); return ok }, "a snapshot").(*wire.InventorySnapshot)
+		if s.V != proto || (proto >= wire.VersionTerminals) != slices.Equal(s.TerminalsLack, []string{"agents"}) {
+			t.Errorf("at %d: v %d, lacks %q", proto, s.V, s.TerminalsLack)
+		}
+	}
+}

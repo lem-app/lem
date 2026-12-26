@@ -237,7 +237,7 @@ func (c PermitClaims) scope(typ string) (Scope, *RejectError) {
 		switch c.Action {
 		// One action for every operation a browser asks: which one is sealed, for the machine
 		// alone to read.
-		case ActMachineOperate:
+		case ActMachineOperate, ActMachineOperateRecent:
 			kind = KindMachine
 		// Minted in the clear for an engine below the sealed version, so that it can be updated to
 		// one that reads sealed operations. The verifier here takes none (forOperation).

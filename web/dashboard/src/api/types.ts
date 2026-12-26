@@ -144,6 +144,8 @@ export interface ResourceListResponse {
   seq: number;
   resources: InventoryItem[];
   unknown: ResourceRef[];
+  // What the program that holds the machine's terminals, left running from an older release, cannot do.
+  terminals_lack?: string[];
 }
 
 export interface ConnectionCreateRequest {
@@ -225,6 +227,7 @@ export interface OperationCreateRequest {
   key: string;
   request: string;
   lock?: string;
+  recent?: true;
 }
 
 // The plaintext of a sealed reply: the machine's one answer to one request.
@@ -975,6 +978,12 @@ export type OperationDoc =
       target: { kind: 'machine'; id: string };
       // X.Y.Z, without the v.
       args: { version: string };
+    }
+  | {
+      kind: 'terminals.restart';
+      key: string;
+      target: { kind: 'machine'; id: string };
+      args: Record<string, never>;
     }
   | {
       kind: 'lock.start';

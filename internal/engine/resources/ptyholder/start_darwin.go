@@ -24,6 +24,30 @@ const (
 // starts it, so it is in no process group or job of the engine's and stays when the engine's
 // job is restarted or booted out. launchd has no job without a description on disk; the file
 // is the holder directory's, and nothing loads it at login.
+// bootout returns before the job is gone, and a holder that still ends its shells keeps the next
+// from its lock.
+func (s *Starter) stop(ctx context.Context) error {
+	out, code, err := s.run(ctx, launchctlPath, "bootout", "gui/"+strconv.Itoa(os.Getuid())+"/"+s.name())
+	if err != nil {
+		return err
+	}
+	bootout := fmt.Errorf("launchctl bootout: exit %d: %s", code, bytes.TrimSpace(out))
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		out, code, err := s.run(ctx, launchctlPath, "list")
+		if err != nil {
+			return err
+		}
+		if loaded, _ := launchdRow(out, s.name()); code == 0 && !loaded {
+			return nil
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			return fmt.Errorf("the job is still loaded after %w", bootout)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
 func (s *Starter) start(ctx context.Context) error {
 	domain := "gui/" + strconv.Itoa(os.Getuid())
 	target := domain + "/" + s.name()

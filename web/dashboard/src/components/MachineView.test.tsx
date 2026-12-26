@@ -4,7 +4,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError, type Api } from '@/api/client';
-import { awaitInventory, runOperation } from '@/api/operations';
+import { awaitInventory, OperationUnsettled, runOperation } from '@/api/operations';
 import { leavePage } from '@/lib/sharing';
 import { app, list, machine, renderSignedIn, terminal } from '@/test-utils';
 import { fakeLock } from '@/test-lock';
@@ -149,6 +149,87 @@ describe('removing the machine', () => {
     fail = false;
     remove();
     await waitFor(() => expect(order).toEqual(['revoked', 'forget m_1']));
+  });
+});
+
+describe('terminals left running from an older release', () => {
+  const old = (lack?: string[]) => ({
+    resources: async (id: string) => ({
+      ...list(id, [TERMINAL]),
+      ...(lack === undefined ? {} : { terminals_lack: lack }),
+    }),
+  });
+  const notice = () => screen.queryByRole('region', { name: 'Terminals restart' });
+
+  it('the owner is told what a restart brings and closes, and restarts only after confirming', async () => {
+    let lack: string[] | undefined = ['agents', 'colours', 'a_later_word'];
+    ran.mockImplementationOnce(async () => {
+      lack = undefined;
+      return { ok: true };
+    });
+    renderSignedIn(<MachineView machineId="m_1" />, {
+      api: {
+        machines: async () => ({ machines: [machine('m_1', 'alpha')] }),
+        resources: (id: string) => old(lack).resources(id),
+      },
+      lem: {
+        session: {
+          user: { id: 'u_1', issuer: 'https://id.example', name: 'Ada' },
+          tenant: { id: 't_1', name: 'Ada' },
+          step_up_fresh: true,
+          cp_origin: 'https://app.lem.test',
+          agent_view: true,
+        },
+      },
+    });
+    const n = await screen.findByRole('region', { name: 'Terminals restart' });
+    expect(n.textContent).toContain(
+      'Restarting brings the Agent view, and closes the terminals open on alpha.',
+    );
+    fireEvent.click(within(n).getByRole('button', { name: 'Restart terminals' }));
+    const ask = screen.getByRole('alertdialog', { name: 'Restart the terminals on alpha' });
+    expect(ask.textContent).toContain('Every terminal open on alpha closes now');
+    expect(ran).not.toHaveBeenCalled();
+    fireEvent.click(within(ask).getByRole('button', { name: 'Restart terminals' }));
+    await waitFor(() => expect(notice()).toBeNull());
+    expect(ran.mock.calls[0]?.[4]).toMatchObject({
+      kind: 'terminals.restart',
+      target: { kind: 'machine', id: 'm_1' },
+    });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('not for a holder that lacks nothing, nor for a guest, whose list has no such machine', async () => {
+    renderView(old());
+    await screen.findByRole('list', { name: 'Terminals' });
+    expect(notice()).toBeNull();
+    cleanup();
+    renderView({ ...old(['agents']), machines: async () => ({ machines: [] }) });
+    await screen.findByText('There is no such machine in your account.');
+    expect(notice()).toBeNull();
+  });
+
+  it('without a recent sign-in: the step-up, then the dialog again for one more click', async () => {
+    const to = vi.spyOn(leavePage, 'to').mockImplementation(() => {});
+    ran.mockRejectedValueOnce(new OperationUnsettled('x', true, 'reauth_required'));
+    renderView(old(['folders']));
+    fireEvent.click(await screen.findByRole('button', { name: 'Restart terminals' }));
+    fireEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Restart terminals' }),
+    );
+    await waitFor(() =>
+      expect(to).toHaveBeenCalledWith(
+        `/auth/step-up?return_to=${encodeURIComponent('/machines/m_1?restart=terminals')}`,
+      ),
+    );
+    to.mockRestore();
+    cleanup();
+    ran.mockClear();
+    history.replaceState(null, '', '/machines/m_1?restart=terminals');
+    renderView(old(['folders']));
+    await screen.findByRole('alertdialog', { name: 'Restart the terminals on alpha' });
+    expect(location.search).toBe('');
+    expect(ran).not.toHaveBeenCalled();
   });
 });
 
