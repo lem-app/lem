@@ -45,7 +45,7 @@ type Issued struct {
 var ErrNotAllowed = errors.New("signing: decision does not allow this permit")
 
 var (
-	connActions = map[protocol.Action]bool{protocol.ActTerminalAttach: true, protocol.ActAppOpen: true}
+	connActions = map[protocol.Action]bool{protocol.ActTerminalAttach: true, protocol.ActAppOpen: true, protocol.ActSessionsList: true}
 	opActions   = map[protocol.Action]bool{
 		// Every operation a browser asks: the permit relays sealed bytes to the machine, which
 		// opens them only under this permit.
@@ -90,6 +90,10 @@ func (s *FileSigner) IssueConnection(ctx context.Context, p auth.Principal, t au
 		return Issued{}, err
 	}
 	if !connActions[req.Action] || p.Session.SID == "" {
+		return Issued{}, ErrNotAllowed
+	}
+	// The list is the machine's own, and nothing else is opened on a machine as a whole.
+	if (req.Action == protocol.ActSessionsList) != (req.Resource == t.Machine.ID) {
 		return Issued{}, ErrNotAllowed
 	}
 	trn := req.Transport

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lem-app/lem/internal/cp/turn"
+	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -237,6 +238,9 @@ func (h *Hub) forgetIf(c *conn) bool {
 }
 
 func (h *Hub) restartICE(ctx context.Context, c *conn) ([]wire.ICEServer, string) {
+	if c.lists() && c.transport != string(protocol.TransportRelay) {
+		return h.turn.STUN(), ""
+	}
 	pool := turn.Own
 	if c.shareID != "" {
 		pool = turn.Shared
