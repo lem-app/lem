@@ -154,11 +154,19 @@ func (h *Hub) replace(p auth.Principal, req *wire.ConnectionCreateRequest, tab *
 	}
 }
 
-// A machine's guests share one allowance, apart from its owner's. The caller's own limits come first:
-// a request they refuse spends nothing that others share.
+// A machine's guests share one allowance, apart from its owner's. A request any limit refuses is
+// counted in none: the longer window of another would outlast the refusal.
 func (h *Hub) allowConnect(userID string, req *wire.ConnectionCreateRequest, pool turn.Pool, now time.Time) bool {
-	return h.connectsUser.Allow(userID, now) && h.connectsResource.Allow(userID+"/"+req.Resource, now) &&
-		h.connectsMachine.Allow(req.MachineID+"/"+string(pool), now)
+	resource, machine := userID+"/"+req.Resource, req.MachineID+"/"+string(pool)
+	h.connectSpend.Lock()
+	defer h.connectSpend.Unlock()
+	if h.connectsUser.Exceeded(userID, now) || h.connectsResource.Exceeded(resource, now) || h.connectsMachine.Exceeded(machine, now) {
+		return false
+	}
+	h.connectsUser.Add(userID, now)
+	h.connectsResource.Add(resource, now)
+	h.connectsMachine.Add(machine, now)
+	return true
 }
 
 // The pool is the caller's, from the authorisation; nothing in the request chooses it.

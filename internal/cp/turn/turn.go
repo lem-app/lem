@@ -171,9 +171,12 @@ func (m *Minter) ICEServers(userID, machineID string, pool Pool) ([]wire.ICEServ
 			Credential: c.server.Credential}), nil
 	}
 	// Only a new credential is counted: the limits bound how many exist, not how often one is handed out.
-	if !m.perUser.Allow(userID+"/"+string(pool), now) || !m.perMachine.Allow(machineID+"/"+string(pool), now) {
+	byUser, byMachine := userID+"/"+string(pool), machineID+"/"+string(pool)
+	if m.perUser.Exceeded(byUser, now) || m.perMachine.Exceeded(byMachine, now) {
 		return nil, ErrLimited
 	}
+	m.perUser.Add(byUser, now)
+	m.perMachine.Add(byMachine, now)
 	expires := now.Add(m.cfg.TTL)
 	user := fmt.Sprintf("%d:%s", expires.Unix(), PoolHandle(m.cfg.Secret, userID, pool))
 	server := wire.ICEServer{URLs: relay, Username: user, Credential: Credential(m.cfg.Secret, user)}

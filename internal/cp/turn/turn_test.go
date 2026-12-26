@@ -237,6 +237,22 @@ func TestGuestsMintsNeverSpendTheOwners(t *testing.T) {
 	}
 }
 
+func TestAMintTheMachineRefusesIsNotTheUsers(t *testing.T) {
+	m := turn.New(turn.Config{URLs: []string{"turn:t:3478"}, Secret: secret, TTL: time.Minute}, nil)
+	for i := range turn.MintsPerMachine {
+		relayEntry(t, m, "u_other_"+strconv.Itoa(i), "m_full", turn.Shared)
+	}
+	for range turn.MintsPerUser {
+		if _, err := m.ICEServers(bob, "m_full", turn.Shared); err != turn.ErrLimited {
+			t.Fatalf("at the machine's limit: %v", err)
+		}
+	}
+	if n := m.Minted(bob, turn.Shared); n != 0 {
+		t.Errorf("%d refused mints counted as the user's", n)
+	}
+	relayEntry(t, m, bob, "m_other", turn.Shared)
+}
+
 func relayEntry(t *testing.T, m *turn.Minter, user, machine string, pool turn.Pool) (username, credential string) {
 	t.Helper()
 	ice, err := m.ICEServers(user, machine, pool)

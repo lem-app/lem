@@ -4,10 +4,16 @@
 package live_test
 
 import (
+	"fmt"
 	"net/http"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lem-app/lem/internal/cp/cptest"
+	"github.com/lem-app/lem/internal/cp/live"
+	"github.com/lem-app/lem/internal/cp/turn"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -126,4 +132,71 @@ func TestTheOwnersOwnLimitBindsTheOwnerAlone(t *testing.T) {
 		t.Errorf("the owner's 31st request in the minute: %d %s", r.Status, r.Body)
 	}
 	w.mayConnect("a guest", w.bob.GuestConnection(s.ID, w.m.ID, trm, "auto"))
+}
+
+// A count spent by a request another count refused would outlast that refusal.
+func TestARefusedConnectIsCountedNowhere(t *testing.T) {
+	start := time.Unix(1_800_000_000, 0)
+	hub := func(t *testing.T) (allowed func(n int, user, resource string, at time.Duration) int) {
+		h := live.New(live.Options{})
+		return func(n int, user, resource string, at time.Duration) (ok int) {
+			for range n {
+				if h.AllowConnect(user, "m_shared", resource, turn.Shared, start.Add(at)) {
+					ok++
+				}
+			}
+			return ok
+		}
+	}
+	want := func(t *testing.T, what string, got, want int) {
+		t.Helper()
+		if got != want {
+			t.Errorf("%s: %d allowed, want %d", what, got, want)
+		}
+	}
+	t.Run("refused by the machine's", func(t *testing.T) {
+		allowed := hub(t)
+		for _, r := range []string{trm, trm2, trm3} {
+			want(t, "two guests' twenty on "+r, allowed(10, "bob", r, 0)+allowed(10, "carol", r, 0), 20)
+		}
+		want(t, "a third guest in the minute", allowed(live.ConnectsPerResource, "dave", trm, time.Second), 0)
+		want(t, "the third guest once it is over", allowed(live.ConnectsPerResource, "dave", trm, time.Minute), live.ConnectsPerResource)
+	})
+	t.Run("refused by the person's", func(t *testing.T) {
+		allowed := hub(t)
+		for _, r := range []string{trm, trm2, trm3} {
+			want(t, "ten on "+r, allowed(10, "bob", r, 0), 10)
+		}
+		want(t, "a fourth resource in the minute", allowed(live.ConnectsPerResource, "bob", app1, time.Second), 0)
+		want(t, "another guest beside them", allowed(10, "carol", trm, time.Second), 10)
+		want(t, "the fourth once it is over", allowed(live.ConnectsPerResource, "bob", app1, time.Minute), live.ConnectsPerResource)
+	})
+	t.Run("refused by the resource's", func(t *testing.T) {
+		allowed := hub(t)
+		want(t, "one resource", allowed(60, "bob", trm, 0), live.ConnectsPerResource)
+		want(t, "his next one", allowed(10, "bob", trm2, 0), 10)
+	})
+}
+
+func TestConnectsAtOnceStayWithinTheLimits(t *testing.T) {
+	h, now := live.New(live.Options{}), time.Unix(1_800_000_000, 0)
+	for round := range 300 {
+		machine := fmt.Sprintf("m_%d", round)
+		var allowed atomic.Int64
+		var wg sync.WaitGroup
+		begin := make(chan struct{})
+		for i := range 80 {
+			wg.Go(func() {
+				<-begin
+				if h.AllowConnect(fmt.Sprintf("u_%d_%d", round, i), machine, trm, turn.Shared, now) {
+					allowed.Add(1)
+				}
+			})
+		}
+		close(begin)
+		wg.Wait()
+		if n := allowed.Load(); n != 60 {
+			t.Fatalf("round %d: %d of 80 guests at once allowed, want 60", round, n)
+		}
+	}
 }

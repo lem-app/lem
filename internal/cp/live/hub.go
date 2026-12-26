@@ -144,6 +144,7 @@ type Hub struct {
 	inviteFails *ratelimit.Window
 	previews    *ratelimit.Window
 
+	connectSpend     sync.Mutex // the check of the three below and the count in each, as one
 	connectsUser     *ratelimit.Window
 	connectsMachine  *ratelimit.Window
 	connectsResource *ratelimit.Window
