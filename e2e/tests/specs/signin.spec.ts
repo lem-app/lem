@@ -120,14 +120,13 @@ test('what needed one more sign-in on Home is there again after it', async ({ br
   try {
     const page = await ctx.newPage();
     await signIn(page, 'alice', '/', 'idp', 'Not now');
-    await createTerminal(page, await machineId(page, 'a'));
-    await page.goto(D);
-    // Home shows a few terminals, and the new one need not be among them. They change places as the
-    // machines are read, so the name is that of the one that opened.
-    await page.getByRole('main').getByRole('button', { name: /^More: t-/ }).first().click();
-    const details = page.getByRole('dialog');
-    const label = await details.getByRole('heading').innerText();
-    await details.getByRole('button', { name: 'Share…' }).click();
+    const { label } = await createTerminal(page, await machineId(page, 'a'));
+    // Home shows the few used last, as it read them once: the machine says a moment later that this one was.
+    await expect(async () => {
+      await page.goto(D);
+      await page.getByRole('main').getByRole('button', { name: `More: ${label}` }).click({ timeout: 5_000 });
+    }).toPass({ timeout: 45_000 });
+    await page.getByRole('dialog', { name: label }).getByRole('button', { name: 'Share…' }).click();
     const share = page.getByRole('dialog', { name: `Share "${label}"` });
     await share.getByRole('textbox', { name: 'Email' }).fill('bob@lem.test');
     await share.getByRole('button', { name: 'Invite' }).click();
