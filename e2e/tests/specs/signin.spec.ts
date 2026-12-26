@@ -122,11 +122,12 @@ test('what needed one more sign-in on Home is there again after it', async ({ br
     await signIn(page, 'alice', '/', 'idp', 'Not now');
     await createTerminal(page, await machineId(page, 'a'));
     await page.goto(D);
-    // Home shows a few terminals, and the new one need not be among them.
-    const more = page.getByRole('main').getByRole('button', { name: /^More: t-/ }).first();
-    const label = ((await more.getAttribute('aria-label')) ?? '').slice('More: '.length);
-    await more.click();
-    await page.getByRole('dialog', { name: label }).getByRole('button', { name: 'Share…' }).click();
+    // Home shows a few terminals, and the new one need not be among them. They change places as the
+    // machines are read, so the name is that of the one that opened.
+    await page.getByRole('main').getByRole('button', { name: /^More: t-/ }).first().click();
+    const details = page.getByRole('dialog');
+    const label = await details.getByRole('heading').innerText();
+    await details.getByRole('button', { name: 'Share…' }).click();
     const share = page.getByRole('dialog', { name: `Share "${label}"` });
     await share.getByRole('textbox', { name: 'Email' }).fill('bob@lem.test');
     await share.getByRole('button', { name: 'Invite' }).click();
