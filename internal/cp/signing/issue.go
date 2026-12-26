@@ -50,6 +50,8 @@ var (
 		// Every operation a browser asks: the permit relays sealed bytes to the machine, which
 		// opens them only under this permit.
 		protocol.ActMachineOperate: true,
+		// The same, asked only by a handler that saw a recent sign-in.
+		protocol.ActMachineOperateRecent: true,
 		// Only for an engine below the sealed version, which reads machine.update in the clear.
 		protocol.ActMachineUpdate: true,
 		// Minted by the control plane itself after a fresh re-authentication, never from a document a page sent.
@@ -179,7 +181,7 @@ func (s *FileSigner) IssueOperation(ctx context.Context, p auth.Principal, t aut
 		}
 		rqh = protocol.RequestHash(req.Request)
 	}
-	if (req.Action == protocol.ActMachineOperate || req.Action == protocol.ActMachineUpdate) && req.Resource != t.Machine.ID {
+	if req.Action != protocol.ActShareGrant && req.Resource != t.Machine.ID {
 		return Issued{}, ErrNotAllowed
 	}
 	c.Resource, c.Action = req.Resource, req.Action

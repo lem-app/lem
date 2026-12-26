@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -263,12 +264,14 @@ func TestPermitsVerifyOnTheHost(t *testing.T) {
 	priv, _ := ecdh.P256().GenerateKey(rand.Reader)
 	epk := priv.PublicKey().Bytes()
 	for name, bad := range map[string]signing.OperationRequest{
-		"another act":    {Resource: c.MachineID, Action: protocol.ActTerminalCreate, OpKey: "s", SecretKey: epk},
-		"with a request": {Resource: c.MachineID, Action: protocol.ActMachineOperate, OpKey: "s", SecretKey: epk, Request: req},
-		"a short key":    {Resource: c.MachineID, Action: protocol.ActMachineOperate, OpKey: "s", SecretKey: epk[:64]},
+		"another act":                        {Resource: c.MachineID, Action: protocol.ActTerminalCreate, OpKey: "s", SecretKey: epk},
+		"with a request":                     {Resource: c.MachineID, Action: protocol.ActMachineOperate, OpKey: "s", SecretKey: epk, Request: req},
+		"a short key":                        {Resource: c.MachineID, Action: protocol.ActMachineOperate, OpKey: "s", SecretKey: epk[:64]},
+		"for a restart":                      {Resource: c.MachineID, Action: protocol.ActMachineOperateRecent, OpKey: "s", SecretKey: epk},
+		"for a restart, with a lock.request": {Resource: c.MachineID, Action: protocol.ActMachineOperateRecent, OpKey: "s", Lock: append(slices.Clone(epk), 0, 0, 0, 0)},
 	} {
 		if _, err := s.IssueOperation(ctx, p, op, bad, now); err == nil {
-			t.Fatalf("a secret permit %s", name)
+			t.Errorf("a secret permit %s", name)
 		}
 	}
 	sp, err := s.IssueOperation(ctx, p, op, signing.OperationRequest{Resource: c.MachineID, Action: protocol.ActMachineOperate, OpKey: "s", SecretKey: epk}, now)

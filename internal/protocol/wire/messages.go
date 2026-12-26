@@ -189,6 +189,8 @@ type InventorySnapshot struct {
 	Resources  []InventoryItem `json:"resources"`
 	Grants     []ShareItem     `json:"grants,omitempty"`
 	AttachedBy []Attachment    `json:"attached_by,omitempty"`
+	// From v14.
+	TerminalsLack []string `json:"terminals_lack,omitempty"`
 }
 
 type ShareItem struct {
@@ -821,6 +823,7 @@ type OperationCreateRequest struct {
 	Key       string `json:"key"`
 	Request   string `json:"request"`
 	Lock      string `json:"lock,omitempty"`
+	Recent    bool   `json:"recent,omitempty"`
 }
 
 type SecretCreateRequest struct {
@@ -1105,11 +1108,12 @@ type MachineListResponse struct {
 }
 
 type ResourceListResponse struct {
-	MachineID string          `json:"machine_id"`
-	StateID   string          `json:"state_id"`
-	Seq       uint64          `json:"seq"`
-	Resources []InventoryItem `json:"resources"`
-	Unknown   []Ref           `json:"unknown"`
+	MachineID     string          `json:"machine_id"`
+	StateID       string          `json:"state_id"`
+	Seq           uint64          `json:"seq"`
+	Resources     []InventoryItem `json:"resources"`
+	Unknown       []Ref           `json:"unknown"`
+	TerminalsLack []string        `json:"terminals_lack,omitempty"`
 }
 
 type MachineRevokeRequest struct{}
@@ -1589,6 +1593,14 @@ type LockStartArgs struct {
 	LockID  string `json:"lock_id"`
 	Head    string `json:"head"`
 	Genesis string `json:"genesis"`
+}
+
+type TerminalsRestart struct {
+	Key      string    `json:"key"`
+	NotAfter uint64    `json:"not_after"`
+	Kind     string    `json:"kind"`
+	Target   Ref       `json:"target"`
+	Args     EmptyArgs `json:"args"`
 }
 
 type ShareGrant struct {

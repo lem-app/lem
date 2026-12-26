@@ -28,7 +28,7 @@ import (
 // only those is refused, and one that offers 7 too connects at 7 and is asked only to update.
 var SupportedProto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart,
 	wire.VersionUpdate, wire.VersionAgentView, wire.VersionSealed, wire.VersionLock,
-	wire.VersionNames, wire.VersionLockNames}
+	wire.VersionNames, wire.VersionLockNames, wire.VersionTerminals}
 
 func negotiate(supported, offered []int) (int, bool) {
 	best := 0
@@ -59,6 +59,8 @@ type engineSession struct {
 	epochV   uint64
 	// No guest connection is routed to the machine until its first snapshot is reconciled with the shares.
 	reconciled bool
+	// From the last snapshot: said by a machine that is online, and kept nowhere else.
+	terminalsLack []string
 }
 
 func (a *engineSession) sharing() bool { return a.proto >= wire.VersionSharing }
@@ -81,6 +83,18 @@ func (a *engineSession) appSharing() bool { return a.proto >= wire.VersionAppSha
 func (a *engineSession) sealsNames() bool { return a.proto >= wire.VersionNames }
 
 func (a *engineSession) agentView() bool { return a.proto >= wire.VersionAgentView }
+
+func (a *engineSession) setTerminalsLack(lack []string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.terminalsLack = lack
+}
+
+func (a *engineSession) lackOfTerminals() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.terminalsLack
+}
 
 func (a *engineSession) setReconciled() {
 	a.mu.Lock()

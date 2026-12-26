@@ -7,7 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"net"
+	"os/exec"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -61,9 +65,9 @@ type SupervisorConfig struct {
 }
 
 // Supervisor keeps one holder answering for the engine's user: it starts one when none
-// answers, and starts the next when that one is gone. It never stops a holder, and ending the
-// supervisor leaves the holder running: an engine that restarts or is updated finds the same
-// holder, with its shells, on the socket.
+// answers, and starts the next when that one is gone. It stops one only when told to (Restart),
+// and ending the supervisor leaves the holder running: an engine that restarts or is updated
+// finds the same holder, with its shells, on the socket.
 //
 // A holder that is gone took its terminals with it. The starts that follow are spaced by a
 // wait that doubles, so a holder that cannot run costs one start every MaxBackoff and no more.
@@ -135,6 +139,79 @@ func (s *Supervisor) State() State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.st
+}
+
+// Lacks is what the holder that answers lacks (Info.Lacks); nil when none does.
+func (s *Supervisor) Lacks() []string {
+	if st := s.State(); st.Phase == PhaseAnswers {
+		return st.Info.Lacks()
+	}
+	return nil
+}
+
+// ErrNoHolder is Restart's when the terminals are closed and no next holder answered in time.
+var ErrNoHolder = errors.New("no terminal holder answers")
+
+// Restart stops a holder that lacks something, which ends every terminal in it, and returns once
+// the next answers. One that lacks nothing, or that this engine could not replace, is left alone.
+func (s *Supervisor) Restart(ctx context.Context) error {
+	level, err := s.stopOlder(ctx)
+	if err != nil {
+		return fmt.Errorf("holder: not stopped: %w", err)
+	}
+	if level {
+		return nil
+	}
+	if err := s.Ensure(ctx); err != nil {
+		return fmt.Errorf("%w: %w", ErrNoHolder, err)
+	}
+	return nil
+}
+
+// stopOlder leaves no holder, or one that lacks nothing (level).
+func (s *Supervisor) stopOlder(ctx context.Context) (level bool, err error) {
+	s.work.Lock()
+	defer s.work.Unlock()
+	hctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	info, err := s.client.Hello(hctx)
+	cancel()
+	switch {
+	case err != nil && s.held():
+		return false, err
+	case err != nil:
+		return false, nil
+	case len(info.Lacks()) == 0:
+		return true, nil
+	}
+	s.mu.Lock()
+	ended := s.ended
+	s.mu.Unlock()
+	if ended {
+		return false, errEnded
+	}
+	if err := s.cfg.Starter.check(); err != nil {
+		return false, err
+	}
+	if _, err := exec.LookPath(s.cfg.Starter.Self); err != nil {
+		return false, err
+	}
+	if err := s.cfg.Starter.stop(ctx); err != nil {
+		if s.held() {
+			return false, err
+		}
+		s.logf("terminal holder: gone, though its stop failed: %v", err)
+	}
+	return false, nil
+}
+
+// held is whether a process listens on the socket, answering or not. Only a refused connection or no
+// socket at all says that none does.
+func (s *Supervisor) held() bool {
+	c, err := net.Dial("unix", s.client.Socket)
+	if err == nil {
+		_ = c.Close()
+	}
+	return !errors.Is(err, syscall.ECONNREFUSED) && !errors.Is(err, fs.ErrNotExist)
 }
 
 func (s *Supervisor) logf(format string, args ...any) {

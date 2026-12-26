@@ -299,7 +299,7 @@ export class HttpApi implements Api {
     const r = must(
       await this.call(
         'GET',
-        `/v1/machines/${encodeURIComponent(machineId)}/resources?names=1`,
+        `/v1/machines/${encodeURIComponent(machineId)}/resources?names=1&terminals=1`,
         'resource.list.response',
         200,
       ),

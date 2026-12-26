@@ -145,6 +145,9 @@ type testHolder struct {
 	done   func()
 	began  int64
 	onRun  func(ptyholder.Info)
+	// What it is said to lack, until it is restarted.
+	lacks    []string
+	restarts int
 }
 
 func startTestHolder(t *testing.T, boot func() (string, error), lim ptyholder.Limits) *testHolder {
@@ -230,6 +233,25 @@ func (h *testHolder) OnRun(f func(ptyholder.Info)) {
 	h.mu.Lock()
 	h.onRun = f
 	h.mu.Unlock()
+}
+
+func (h *testHolder) Lacks() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.lacks
+}
+
+func (h *testHolder) Restart(context.Context) error {
+	if len(h.Lacks()) == 0 {
+		return nil
+	}
+	h.stop()
+	h.start()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.lacks = nil
+	h.restarts++
+	return nil
 }
 
 func (h *testHolder) info(id string) ptyholder.TermInfo {

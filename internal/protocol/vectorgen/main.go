@@ -1356,7 +1356,7 @@ func operationCases() []casePermit {
 
 	first := okC("op-ok-machine-operate", "machine.operate", "machine", machineID)
 	first.SignedByGo = true
-	cs := []casePermit{first}
+	cs := []casePermit{first, okC("op-ok-machine-operate-recent", "machine.operate_recent", "machine", machineID)}
 	life60 := mk("op-ok-lifetime-60", hdr, create)
 	life60.OK, life60.Grant = true, opGrant("machine.operate", "machine", machineID, create)
 	cs = append(cs, life60)
@@ -1382,6 +1382,7 @@ func operationCases() []casePermit {
 		rej(mk("op-attach-on-machine", hdr, create.set("act", q("terminal.attach"))), "scope", "a stream action"),
 		rej(mk("op-operate-other-machine", hdr, create.set("res", q(otherMach))), "scope", ""),
 		rej(mk("op-operate-on-terminal", hdr, create.set("res", q(termID))), "scope", "an operation names the machine; what it acts on is sealed"),
+		rej(mk("op-operate-recent-on-terminal", hdr, opClaims("machine.operate_recent", termID)), "scope", ""),
 		rej(mk("op-act-terminal-create", hdr, opClaims("terminal.create", machineID)), "scope",
 			"the permit no longer names the operation: one act for all, machine.operate"),
 		rej(mk("op-act-terminal-stop", hdr, opClaims("terminal.stop", termID)), "scope", ""),

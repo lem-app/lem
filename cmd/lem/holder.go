@@ -49,7 +49,7 @@ var holderRun func(ctx context.Context, argv []string) ([]byte, int, error)
 // the engine can then say whether terminals will work before anyone needs one, and a start
 // that fails is in the log and in lem status while the person who installed is still there.
 // It is a service of its own, so the engine's end, restart or update leaves it and its shells
-// running; nothing here ever stops it.
+// running; only the owner's word stops it (terminals.restart).
 func newHolderSupervisor(logger *log.Logger, dir *devstate.Dir, l install.Layout, extraArgs []string) *ptyholder.Supervisor {
 	// Without its own path the engine can start no holder, and says so in its state like any
 	// other start that fails: everything that needs no terminal goes on.

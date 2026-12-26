@@ -495,7 +495,9 @@ async function api(req, res, url) {
         if (rm && req.method === 'GET') {
             const m = ownMachine(s, decodeURIComponent(rm[1]));
             if (!m) return problem(res, 404, 'not_found', 'Not found');
-            return json(res, 200, 'resource.list.response', { machine_id: decodeURIComponent(rm[1]), state_id: 'AAAAAAAAAAAAAAAAAAAAAA', seq: 1, resources: m.resources, unknown: [] });
+            // Session hook old-terminals:<machine>: its terminals' program is from an older release.
+            const lack = s.hooks.has(`old-terminals:${rm[1]}`) && url.searchParams.get('terminals') === '1' ? { terminals_lack: ['agents', 'folders'] } : {};
+            return json(res, 200, 'resource.list.response', { machine_id: decodeURIComponent(rm[1]), state_id: 'AAAAAAAAAAAAAAAAAAAAAA', seq: 1, resources: m.resources, unknown: [], ...lack });
         }
         if (p === '/v1/workspace' && (req.method === 'GET' || req.method === 'PUT')) return await workspace(req, res, s);
         if (ownTab() && p.startsWith('/v1/tabs')) {
@@ -552,6 +554,7 @@ async function api(req, res, url) {
             const body = parseStrictJSON(text);
             const m = ownMachine(s, body.machine_id);
             if (!m) return problem(res, 404, 'not_found', 'Not found');
+            if (body.recent && !fresh(s)) return problem(res, 401, 'reauth_required', 'Recent sign-in required');
             // As the engine: the CP relays the sealed bytes, and only the machine opens them.
             const request = decodeBase64Url(body.request);
             const docText = openOperation(body.machine_id, request);
@@ -712,6 +715,10 @@ function runOperation(s, machineId, m, doc, request, keep) {
             for (const h of [...s.hooks]) if (h.startsWith(`engine:${machineId}:`)) s.hooks.delete(h);
             s.hooks.add(`engine:${machineId}:lem-${doc.args.version}`);
         }, 1000);
+        return result('succeeded');
+    }
+    if (doc.kind === 'terminals.restart') {
+        s.hooks.delete(`old-terminals:${machineId}`);
         return result('succeeded');
     }
     if (doc.kind === 'terminal.rename' || doc.kind === 'app.rename') {

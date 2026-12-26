@@ -8,6 +8,13 @@ Every release is signed with the release key (see the [README](./README.md#relea
 machine with `lem update`, or by running the installer again. Self-hosters: read
 [upgrading](./docs/operations/upgrade.md) before moving the control plane.
 
+## [Unreleased]
+
+### Added
+
+- A machine whose terminals still run an older version of Lem says so on its page, with what a
+  restart brings, such as the Agent view. **Restart terminals** closes them and starts the new version.
+
 ## [0.3.0] - 2026-12-25
 
 **Upgrade the control plane first, then the machines.** Until a machine runs Lem Engine 0.3.0, its

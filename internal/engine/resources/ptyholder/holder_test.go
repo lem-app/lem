@@ -55,6 +55,8 @@ type testConfig struct {
 	Version int
 	// The holder answers as one from before guests' snapshots were kept apart.
 	MixedGuests bool
+	// The holder answers as one that cannot say whose a process is.
+	NoWhose bool
 	// The most file descriptors the holder may have.
 	NoFile uint64
 	// While this file is there, no screen is made: a create waits.
@@ -114,7 +116,7 @@ func holderMain(js string) int {
 	}
 	acct := hostuser.Account{UID: uint32(os.Getuid()), Home: tc.Home, Shell: tc.Shell}
 	adjust := func(cfg *Config) {
-		cfg.Limits, cfg.peerUID, cfg.version, cfg.mixedGuests = tc.Limits, tc.PeerUID, tc.Version, tc.MixedGuests
+		cfg.Limits, cfg.peerUID, cfg.version, cfg.mixedGuests, cfg.noWhose = tc.Limits, tc.PeerUID, tc.Version, tc.MixedGuests, tc.NoWhose
 	}
 	if tc.ViaMain {
 		return mainWith([]string{tc.Socket}, os.Stderr, newScreen,

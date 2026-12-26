@@ -53,6 +53,8 @@ type Config struct {
 	version int
 	// Answers as a holder from before guests' snapshots were kept apart, for a test.
 	mixedGuests bool
+	// Answers as a holder from before msgWhose, for a test.
+	noWhose bool
 	// The host's processes and the terminal's size; the kernel's unless a test says otherwise.
 	procs   *procTable
 	setsize func(*os.File, *unix.Winsize) error
@@ -282,7 +284,7 @@ func Serve(ctx context.Context, cfg Config) error {
 	}
 	s := &Server{cfg: cfg, lim: cfg.Limits.withDefaults(), terms: map[string]*term{}, creating: map[string]*making{}, uid: uid,
 		procs: hostProcs, setsize: setWinsize,
-		id: Info{V: cfg.version, PID: os.Getpid(), Start: time.Now().Unix(), Emulator: cfg.NewScreen != nil, Guests: !cfg.mixedGuests, Rows: rowsVersions(cfg.NewScreen != nil), Colours: cfg.NewScreen != nil, Folders: true, Whose: true, Fronts: true}}
+		id: Info{V: cfg.version, PID: os.Getpid(), Start: time.Now().Unix(), Emulator: cfg.NewScreen != nil, Guests: !cfg.mixedGuests, Rows: rowsVersions(cfg.NewScreen != nil), Colours: cfg.NewScreen != nil, Folders: true, Whose: !cfg.noWhose, Fronts: true}}
 	if cfg.peerUID != nil {
 		s.uid = *cfg.peerUID
 	}

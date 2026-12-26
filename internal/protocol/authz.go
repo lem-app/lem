@@ -23,22 +23,25 @@ type Principal struct{ Issuer, Subject, Tenant string }
 type Action string
 
 const (
-	ActTerminalCreate Action = "terminal.create"
-	ActTerminalStop   Action = "terminal.stop"
-	ActTerminalRename Action = "terminal.rename"
-	ActTerminalAttach Action = "terminal.attach"
-	ActAppCreate      Action = "app.create"
-	ActAppDelete      Action = "app.delete"
-	ActAppRename      Action = "app.rename"
-	ActAppOpen        Action = "app.open"
-	ActAppDiscover    Action = "app.discover"
-	ActMachineUpdate  Action = "machine.update"
-	ActLockStart      Action = "lock.start"
-	ActTerminalView   Action = "terminal.view"
+	ActTerminalCreate   Action = "terminal.create"
+	ActTerminalStop     Action = "terminal.stop"
+	ActTerminalRename   Action = "terminal.rename"
+	ActTerminalAttach   Action = "terminal.attach"
+	ActAppCreate        Action = "app.create"
+	ActAppDelete        Action = "app.delete"
+	ActAppRename        Action = "app.rename"
+	ActAppOpen          Action = "app.open"
+	ActAppDiscover      Action = "app.discover"
+	ActMachineUpdate    Action = "machine.update"
+	ActLockStart        Action = "lock.start"
+	ActTerminalsRestart Action = "terminals.restart"
+	ActTerminalView     Action = "terminal.view"
 	// The only operation that adds or widens access.
 	ActShareGrant Action = "share.grant"
 	// What an operation permit names: the operation itself is sealed inside the request.
 	ActMachineOperate Action = "machine.operate"
+	// The same, minted only after a recent sign-in: terminals.restart runs under no other.
+	ActMachineOperateRecent Action = "machine.operate_recent"
 )
 
 type Scope struct {

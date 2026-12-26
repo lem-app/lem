@@ -5,7 +5,7 @@
 // terminal running must not pass for current, so the machine's page says so.
 
 import { useCallback, useContext, useSyncExternalStore } from 'react';
-import { awaitInventory, runOperation, TURN_MS } from '@/api/operations';
+import { awaitInventory, OperationUnsettled, runOperation, TURN_MS } from '@/api/operations';
 import type { InventoryItem, OpError, OperationDoc } from '@/api/types';
 import { WireError } from '@/api/wire';
 import { useLem } from '@/app-context';
@@ -13,7 +13,7 @@ import { InventoryContext, useInventory, type InventoryStore } from '@/lib/inven
 import type { CreateDeps } from './create';
 
 export type OperateOutcome =
-  { ok: true; fresh: boolean } | { ok: false; message: string; code?: OpError['code'] };
+  { ok: true; fresh: boolean } | { ok: false; message: string; code?: OpError['code'] | 'reauth_required' };
 
 type ListNotice = { state: 'refreshing' } | { state: 'stale'; doc: OperationDoc };
 
@@ -83,6 +83,7 @@ export async function operate(
       ok: false,
       message:
         e instanceof WireError ? 'That value is not allowed.' : e instanceof Error ? e.message : 'Failed.',
+      ...(e instanceof OperationUnsettled && e.code === 'reauth_required' ? { code: e.code } : {}),
     };
   }
 }

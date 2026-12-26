@@ -165,6 +165,9 @@ type Info struct {
 // protocol that an update left running from an older release. Its restart brings one that does.
 func (i Info) Lacks() []string {
 	var out []string
+	if !i.Whose {
+		out = append(out, "agents")
+	}
 	if !i.Folders {
 		out = append(out, "folders")
 	}

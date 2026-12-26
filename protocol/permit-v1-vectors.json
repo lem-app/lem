@@ -1835,6 +1835,34 @@
       "signed_by_go": true
     },
     {
+      "id": "op-ok-machine-operate-recent",
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1vcCtqd3QiLCJraWQiOiJjcC0yMDI2LTExIn0.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Ik1OclVPY0lVY192LU1TUU8yOEs2MFEiLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoibV8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlNQyIsImFjdCI6Im1hY2hpbmUub3BlcmF0ZV9yZWNlbnQiLCJwdiI6MSwib3BrIjoib3BrZXktbWFjaGluZS5vcGVyYXRlX3JlY2VudCIsInJxaCI6ImJ2UGIwU28tRGFTV1hBZDdsNmZCbmttZXgyeFFWaUlkWW1nWnZ4YXNQNFEifQ.6FM1mED_8J9ecIzPhnMwhNZADqq4cQWaEus06FLMx8jVNL3ltVH2jouVdFkxbXuwhpEnVLhVhq68MGO1wuASAg",
+      "header_json": "{\"alg\":\"EdDSA\",\"typ\":\"lem-op+jwt\",\"kid\":\"cp-2026-11\"}",
+      "payload_json": "{\"iss\":\"https://app.lem.example\",\"aud\":\"lem:machine:m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"sub\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"ten\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"jti\":\"MNrUOcIUc_v-MSQO28K60Q\",\"iat\":1795800000,\"nbf\":1795800000,\"exp\":1795800060,\"pev\":4,\"mkv\":1,\"res\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"act\":\"machine.operate_recent\",\"pv\":1,\"opk\":\"opkey-machine.operate_recent\",\"rqh\":\"bvPb0So-DaSWXAd7l6fBnkmex2xQViIdYmgZvxasP4Q\"}",
+      "op_key": "opkey-machine.operate_recent",
+      "request_hash_hex": "6ef3dbd12a3e0da4965c077b97a7c19e499ec76c5056221d626819bf16ac3f84",
+      "ok": true,
+      "grant": {
+        "actions": [
+          "machine.operate_recent"
+        ],
+        "machine": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC",
+        "not_after": 1795800090,
+        "permit_id": "MNrUOcIUc_v-MSQO28K60Q",
+        "policy_epoch": 4,
+        "principal": {
+          "iss": "https://app.lem.example",
+          "sub": "u_01JDX5Q0Z8K3M4N5P6R7S8T9AB",
+          "ten": "t_01JDX5Q0Z8K3M4N5P6R7S8T9CD"
+        },
+        "resource": {
+          "id": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC",
+          "kind": "machine"
+        }
+      },
+      "permit_hash_hex": "b019ce9ade8541377567f0cab1a1dcdf51d871fbb122dd07136bb11700d0db76"
+    },
+    {
       "id": "op-ok-lifetime-60",
       "token": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1vcCtqd3QiLCJraWQiOiJjcC0yMDI2LTExIn0.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6IlBiVGt2eDh1YzdYUHFCcVE0S3BwTXciLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoibV8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlNQyIsImFjdCI6Im1hY2hpbmUub3BlcmF0ZSIsInB2IjoxLCJvcGsiOiJvcGtleS1tYWNoaW5lLm9wZXJhdGUiLCJycWgiOiItbHdDSlpFMFBiWjlqVkh4aUlMRjdnUFgydjN5ZTJIRWY3clBsS1NfYVJnIn0.pX9AjGGrNyreeAKWXuEFmj0MyyNYv-9G5jcOAtHArcxJqf896k4HyJ3aFk9qheLFYwuoLhDVS6bkCEOp9t24Dg",
       "header_json": "{\"alg\":\"EdDSA\",\"typ\":\"lem-op+jwt\",\"kid\":\"cp-2026-11\"}",
@@ -2044,6 +2072,17 @@
       "reason": "scope",
       "permit_hash_hex": "f87d0832eff38f532027b61972589e6221889c02e867d74d0cac7f6654cff6c9",
       "note": "an operation names the machine; what it acts on is sealed"
+    },
+    {
+      "id": "op-operate-recent-on-terminal",
+      "token": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1vcCtqd3QiLCJraWQiOiJjcC0yMDI2LTExIn0.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Ik1OclVPY0lVY192LU1TUU8yOEs2MFEiLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoidHJtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOVZXIiwiYWN0IjoibWFjaGluZS5vcGVyYXRlX3JlY2VudCIsInB2IjoxLCJvcGsiOiJvcGtleS1tYWNoaW5lLm9wZXJhdGVfcmVjZW50IiwicnFoIjoiYnZQYjBTby1EYVNXWEFkN2w2ZkJua21leDJ4UVZpSWRZbWdadnhhc1A0USJ9.f5PTNvzYgs6Wb8sk4mqHn-tLvDtdd6Y8U_JFQNJb-91fTgscnOJHKj2g_esY21Yt_5Hx4KeB64ai68G5BnXICA",
+      "header_json": "{\"alg\":\"EdDSA\",\"typ\":\"lem-op+jwt\",\"kid\":\"cp-2026-11\"}",
+      "payload_json": "{\"iss\":\"https://app.lem.example\",\"aud\":\"lem:machine:m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"sub\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"ten\":\"t_01JDX5Q0Z8K3M4N5P6R7S8T9CD\",\"jti\":\"MNrUOcIUc_v-MSQO28K60Q\",\"iat\":1795800000,\"nbf\":1795800000,\"exp\":1795800060,\"pev\":4,\"mkv\":1,\"res\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"act\":\"machine.operate_recent\",\"pv\":1,\"opk\":\"opkey-machine.operate_recent\",\"rqh\":\"bvPb0So-DaSWXAd7l6fBnkmex2xQViIdYmgZvxasP4Q\"}",
+      "op_key": "opkey-machine.operate_recent",
+      "request_hash_hex": "6ef3dbd12a3e0da4965c077b97a7c19e499ec76c5056221d626819bf16ac3f84",
+      "ok": false,
+      "reason": "scope",
+      "permit_hash_hex": "bb3a3ea279e2c2e84616ef5a7b92185111da5429eb768a5ba0adf015e2e418d7"
     },
     {
       "id": "op-act-terminal-create",

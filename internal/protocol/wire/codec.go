@@ -51,7 +51,9 @@ const (
 	VersionNames = 12
 	// What the owner calls each passkey of a lock: a lock.request may ask for the key that opens it.
 	VersionLockNames = 13
-	MaxVersion       = VersionLockNames
+	// What a terminal holder left running from an older release lacks, and terminals.restart.
+	VersionTerminals = 14
+	MaxVersion       = VersionTerminals
 )
 
 // What a sealed name's item has as its label. A dashboard loaded before there were sealed names
@@ -199,6 +201,7 @@ func init() {
 		{"app.create", AppCreate{}}, {"app.delete", AppDelete{}}, {"app.discover", AppDiscover{}},
 		{"terminal.rename", TerminalRename{}}, {"app.rename", AppRename{}},
 		{"share.grant", ShareGrant{}}, {"machine.update", MachineUpdate{}}, {"lock.start", LockStart{}},
+		{"terminals.restart", TerminalsRestart{}},
 	} {
 		reg(ChanOperation, r.name, r.v)
 	}
@@ -431,6 +434,7 @@ func (*ShareGrant) UnmarshalJSON([]byte) error                 { return ErrUseDe
 func (*AppDiscover) UnmarshalJSON([]byte) error                { return ErrUseDecode }
 func (*MachineUpdate) UnmarshalJSON([]byte) error              { return ErrUseDecode }
 func (*LockStart) UnmarshalJSON([]byte) error                  { return ErrUseDecode }
+func (*TerminalsRestart) UnmarshalJSON([]byte) error           { return ErrUseDecode }
 
 const (
 	ICEMid        = "0"
@@ -521,16 +525,17 @@ func (e *Envelope) setVersion(v int) { e.V = v }
 func (e *Envelope) setEnvelope(name string)      { e.V, e.Type = Version, name }
 func (e *FrameEnvelope) setEnvelope(name string) { e.V, e.T = Version, name }
 
-func (d *TerminalCreate) setEnvelope(string) { d.Kind = "terminal.create" }
-func (d *TerminalStop) setEnvelope(string)   { d.Kind = "terminal.stop" }
-func (d *AppCreate) setEnvelope(string)      { d.Kind = "app.create" }
-func (d *AppDelete) setEnvelope(string)      { d.Kind = "app.delete" }
-func (d *TerminalRename) setEnvelope(string) { d.Kind = "terminal.rename" }
-func (d *AppRename) setEnvelope(string)      { d.Kind = "app.rename" }
-func (d *ShareGrant) setEnvelope(string)     { d.Kind = "share.grant" }
-func (d *AppDiscover) setEnvelope(string)    { d.Kind = "app.discover" }
-func (d *MachineUpdate) setEnvelope(string)  { d.Kind = "machine.update" }
-func (d *LockStart) setEnvelope(string)      { d.Kind = "lock.start" }
+func (d *TerminalCreate) setEnvelope(string)   { d.Kind = "terminal.create" }
+func (d *TerminalStop) setEnvelope(string)     { d.Kind = "terminal.stop" }
+func (d *AppCreate) setEnvelope(string)        { d.Kind = "app.create" }
+func (d *AppDelete) setEnvelope(string)        { d.Kind = "app.delete" }
+func (d *TerminalRename) setEnvelope(string)   { d.Kind = "terminal.rename" }
+func (d *AppRename) setEnvelope(string)        { d.Kind = "app.rename" }
+func (d *ShareGrant) setEnvelope(string)       { d.Kind = "share.grant" }
+func (d *AppDiscover) setEnvelope(string)      { d.Kind = "app.discover" }
+func (d *MachineUpdate) setEnvelope(string)    { d.Kind = "machine.update" }
+func (d *LockStart) setEnvelope(string)        { d.Kind = "lock.start" }
+func (d *TerminalsRestart) setEnvelope(string) { d.Kind = "terminals.restart" }
 
 // Title and status are fixed by code, so an unknown resource and a forbidden one
 // get identical bytes.

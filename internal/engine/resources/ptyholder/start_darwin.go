@@ -74,3 +74,29 @@ func (s *Starter) start(ctx context.Context) error {
 		time.Sleep(200 * time.Millisecond)
 	}
 }
+
+func (s *Starter) checkPlatform() error { return nil }
+
+// bootout returns before the job is gone, and a holder that still ends its shells keeps the next
+// from its lock.
+func (s *Starter) stop(ctx context.Context) error {
+	out, code, err := s.run(ctx, launchctlPath, "bootout", "gui/"+strconv.Itoa(os.Getuid())+"/"+s.name())
+	if err != nil {
+		return err
+	}
+	bootout := fmt.Errorf("launchctl bootout: exit %d: %s", code, bytes.TrimSpace(out))
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		out, code, err := s.run(ctx, launchctlPath, "list")
+		if err != nil {
+			return err
+		}
+		if loaded, _ := launchdRow(out, s.name()); code == 0 && !loaded {
+			return nil
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			return fmt.Errorf("the job is still loaded after %w", bootout)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
