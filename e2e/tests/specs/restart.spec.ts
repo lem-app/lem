@@ -15,7 +15,7 @@ test('the control plane stops and starts: the open terminal works throughout, re
   const pid = new RegExp(`pid-${mark}-(\\d+)`).exec(await f.locator('.lem-test-rows').innerText())?.[1];
   expect(pid, 'the shell printed its PID').toBeTruthy();
   expect(await reconnectsLeft(page, t), 'reconnects left, as the connection dialog says').toBe(3);
-  const permits = permitRequests(page);
+  const permits = permitRequests(page, [t]);
 
   await ask('stop control');
   try {

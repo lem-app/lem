@@ -1079,7 +1079,8 @@ func TestOverviewMachinesAndSignupsPages(t *testing.T) {
 		lims[l.(map[string]any)["key"].(string)] = l.(map[string]any)
 	}
 	if lims["relay"]["overridden"] != true || lims["relay"]["value"] != "1GB" || lims["relay"]["note"] != e.seed.OverrideNote ||
-		lims["publications"]["value"] != "0" || lims["shares"]["overridden"] != false || lims["shares"]["set_ms"] != nil {
+		lims["publications"]["value"] != "0" || lims["shares"]["overridden"] != false || lims["shares"]["set_ms"] != nil ||
+		lims["agent_view"]["value"] != "on" {
 		t.Errorf("limits %v", lims)
 	}
 	rel := e.get(t, "/admin/api/v1/relay")

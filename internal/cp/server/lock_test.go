@@ -35,7 +35,7 @@ func TestLockIsOfferedOnlyWhereTurnedOn(t *testing.T) {
 			r := b.Do(http.MethodGet, "/v1/me", nil)
 			me := cptest.Body[wire.MeResponse](t, r, "me.response")
 			want := fmt.Sprintf(`{"user":{"id":%q,"issuer":%q,"email":%q,"name":%q},"tenant":{"id":%q,"name":%q},`+
-				`"step_up_fresh":true,"cp_origin":%q,"session_id":%q,%s"panes":true}`, me.User.ID, me.User.Issuer, me.User.Email,
+				`"step_up_fresh":true,"cp_origin":%q,"session_id":%q,%s"agent_view":true,"panes":true}`, me.User.ID, me.User.Issuer, me.User.Email,
 				me.User.Name, me.Tenant.ID, me.Tenant.Name, cptest.Origin, me.SessionID, tc.member)
 			if got := strings.TrimSpace(string(r.Body)); got != want {
 				t.Fatalf("GET /v1/me\n got %s\nwant %s", got, want)

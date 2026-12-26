@@ -265,6 +265,10 @@ plane reads at the user's next connection (for relay, also at the meter's next r
 relayed sessions over a lowered allowance within about 10 s). `<user-id>` is the `u_…` id that
 `lem-admin list` shows. `lem-admin help` lists the keys.
 
+The Agent view is on for every account. `lem-admin entitle <user-id> agent_view=off --note "<why>"`
+turns it off for one, and `agent_view=default` removes that override: in the dashboard when it is
+next loaded, on each of the user's machines when its engine next connects.
+
 The control plane logs new reports as a warning, at most once an hour, with the count since the last
 line, and once a day if the daily cap is reached:
 

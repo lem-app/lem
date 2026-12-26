@@ -50,8 +50,20 @@ async function onlineC(page: Page): Promise<string> {
   return machineId(page, 'c');
 }
 
-function lastEstablished(sig: Signal[]): string {
-  const m = sig.filter((s) => s.dir === 'in' && s.type === 'connection.established').at(-1);
+// The page has connections of its own beside its panes', for the sessions of each machine.
+const madeFor = new Map<string, string>();
+test.beforeEach(({ page }) => {
+  madeFor.clear();
+  page.on('response', async (r) => {
+    if (r.request().method() !== 'POST' || r.url() !== `${D}/v1/connections` || !r.ok()) return;
+    const { resource } = r.request().postDataJSON() as { resource: string };
+    madeFor.set(((await r.json()) as { cid: string }).cid, resource);
+  });
+});
+const isOf = (s: Signal, t: Res) => s.cid !== undefined && madeFor.get(s.cid) === t.id;
+
+function lastEstablished(sig: Signal[], t: Res): string {
+  const m = sig.filter((s) => s.dir === 'in' && s.type === 'connection.established' && isOf(s, t)).at(-1);
   if (m?.cid === undefined) throw new Error('no connection.established yet');
   return m.cid;
 }
@@ -143,10 +155,10 @@ for (const relay of [false, true]) {
     await signIn(page);
     await relayIdle(page);
     const { t, f, mark, pid } = await terminalOnC(page, relay);
-    const cid = lastEstablished(sig);
+    const cid = lastEstablished(sig, t);
     // Relay only from the connection dialog was a reconnect already.
     const left = await reconnectsLeft(page, t);
-    const permits = permitRequests(page);
+    const permits = permitRequests(page, [t]);
     const from = sig.length;
     const at = log(ENGINE_LOG).length;
 
@@ -175,10 +187,10 @@ for (const relay of [false, true]) {
 
       expect(permits, 'no permit was asked for').toEqual([]);
       expect(
-        after(sig, from).filter((s) => s.dir === 'out' && s.type === 'connection.open'),
+        after(sig, from).filter((s) => s.dir === 'out' && s.type === 'connection.open' && isOf(s, t)),
         'no new connection was opened',
       ).toEqual([]);
-      expect(lastEstablished(sig), 'the connection established is the one from before the cut').toBe(cid);
+      expect(lastEstablished(sig, t), 'the connection established is the one from before the cut').toBe(cid);
       const engine = engineSince(at);
       expect(engine).toContain(`connection ${cid}: restart done`);
       expect(engine, 'the engine ended nothing').not.toContain(`connection ${cid}: ended`);
@@ -214,8 +226,8 @@ test('the session ends during a cut: the connection ends on the engine, no resta
   await signIn(page);
   await relayIdle(page);
   const { t, f, mark, pid } = await terminalOnC(page, false);
-  const cid = lastEstablished(sig);
-  const permits = permitRequests(page);
+  const cid = lastEstablished(sig, t);
+  const permits = permitRequests(page, [t]);
   const from = sig.length;
   const at = log(ENGINE_LOG).length;
 
@@ -266,9 +278,9 @@ test('an outage no restart can bridge: the page falls back to a new connection t
   await signIn(page);
   await relayIdle(page);
   const { t, mark, pid } = await terminalOnC(page, true);
-  const cid = lastEstablished(sig);
+  const cid = lastEstablished(sig, t);
   const left = await reconnectsLeft(page, t);
-  const permits = permitRequests(page);
+  const permits = permitRequests(page, [t]);
   const from = sig.length;
   const at = log(ENGINE_LOG).length;
 
@@ -282,7 +294,7 @@ test('an outage no restart can bridge: the page falls back to a new connection t
     await ask('uncut c');
   }
   await expect(tab(page, t)).toHaveAttribute('data-status', 'open', { timeout: 90_000 });
-  const now = lastEstablished(sig);
+  const now = lastEstablished(sig, t);
   expect(now, 'a new connection').not.toBe(cid);
   await typeIn(page, await resourceFrame(page, t), 'echo after-$CUT\r', `after-${mark}-${pid}`);
   // The permit count is not fixed: an attempt that began gathering inside the outage can fail
@@ -358,8 +370,8 @@ test('an engine below the restart version (lem-proto3): the restart is refused a
 
   {
     const { t } = await terminalOnB(page, m, 'v5');
-    const cid = lastEstablished(sig);
-    const permits = permitRequests(page);
+    const cid = lastEstablished(sig, t);
+    const permits = permitRequests(page, [t]);
     const from = sig.length;
     await blip(page, tap);
     const asked = await signal(sig, from, 'out', 'connection.restart', cid, 30_000);
@@ -375,9 +387,9 @@ test('an engine below the restart version (lem-proto3): the restart is refused a
   await onEngineB(page, m, 'proto3', 'lem-proto3 (control versions 1 to 3)', async () => {
     await openAgain(page, t);
     await typeIn(page, await resourceFrame(page, t), 'echo again-$OLD\r', `again-${mark}-${pid}`);
-    const cid = lastEstablished(sig);
+    const cid = lastEstablished(sig, t);
     const left = await reconnectsLeft(page, t);
-    const permits = permitRequests(page);
+    const permits = permitRequests(page, [t]);
     const from = sig.length;
     const at = log('b-engine.log').length;
 
@@ -390,7 +402,7 @@ test('an engine below the restart version (lem-proto3): the restart is refused a
     ).toEqual([]);
     await expect.poll(() => permits.length, { timeout: 30_000, message: 'the page fell back to a new connection' }).toBeGreaterThanOrEqual(1);
     await expect(tab(page, t)).toHaveAttribute('data-status', 'open', { timeout: 60_000 });
-    expect(lastEstablished(sig), 'a new connection').not.toBe(cid);
+    expect(lastEstablished(sig, t), 'a new connection').not.toBe(cid);
     await typeIn(page, await resourceFrame(page, t), 'echo after-$OLD\r', `after-${mark}-${pid}`);
     expect(permits, 'one new connection').toHaveLength(1);
     expect(await reconnectsLeft(page, t), 'the fallback spent one reconnect').toBe(left - 1);
@@ -436,7 +448,7 @@ test('a machine on v0.2.3: its terminal opens after sign-in alone, and Update re
   });
 });
 
-async function bridged(page: Page, sig: Signal[], f: Frame, mark: string, pid: string, cid: string, how: string, label: string): Promise<{ from: number; taken: number }> {
+async function bridged(page: Page, sig: Signal[], t: Res, f: Frame, mark: string, pid: string, cid: string, how: string, label: string): Promise<{ from: number; taken: number }> {
   const from = sig.length;
   await ask(how);
   const cutAt = Date.now();
@@ -451,9 +463,9 @@ async function bridged(page: Page, sig: Signal[], f: Frame, mark: string, pid: s
   );
   await expect(f.locator('.lem-test-rows')).toContainText(`${seq}-${mark}-${pid}`, { timeout: 20_000 });
   await typeIn(page, f, 'echo after-$CUT\r', `after-${mark}-${pid}`);
-  expect(lastEstablished(sig), 'the connection established is the one from before').toBe(cid);
+  expect(lastEstablished(sig, t), 'the connection established is the one from before').toBe(cid);
   expect(
-    after(sig, from).filter((s) => s.dir === 'out' && s.type === 'connection.open'),
+    after(sig, from).filter((s) => s.dir === 'out' && s.type === 'connection.open' && isOf(s, t)),
     'no new connection was opened',
   ).toEqual([]);
   return { from, taken };
@@ -469,14 +481,14 @@ test("a direct path to a machine is cut ('auto'): the same connection comes back
   await ask('direct c');
   try {
     const { t, f, mark, pid } = await terminalOnC(page, false, 'direct');
-    const cid = lastEstablished(sig);
+    const cid = lastEstablished(sig, t);
     expect(log(ENGINE_LOG), 'precondition: the engine runs it on a pair without a relay').toMatch(
       new RegExp(`connection ${cid}: established: pair (host|srflx|prflx)/(host|srflx|prflx)\\n`),
     );
     const left = await reconnectsLeft(page, t);
-    const permits = permitRequests(page);
+    const permits = permitRequests(page, [t]);
     const at = log(ENGINE_LOG).length;
-    await bridged(page, sig, f, mark, pid, cid, 'cut c', 'direct cut');
+    await bridged(page, sig, t, f, mark, pid, cid, 'cut c', 'direct cut');
     expect(permits, 'no permit was asked for').toEqual([]);
     expect(await reconnectsLeft(page, t), 'no reconnect spent').toBe(left);
     const done = new RegExp(`connection ${cid}: restart done: (.*)`).exec(engineSince(at))?.[1];
@@ -499,11 +511,11 @@ test('coturn restarts under a relay-only terminal: the same connection comes bac
   await signIn(page);
   await relayIdle(page);
   const { t, f, mark, pid } = await terminalOnC(page, true);
-  const cid = lastEstablished(sig);
+  const cid = lastEstablished(sig, t);
   const left = await reconnectsLeft(page, t);
-  const permits = permitRequests(page);
+  const permits = permitRequests(page, [t]);
   const at = log(ENGINE_LOG).length;
-  const { taken } = await bridged(page, sig, f, mark, pid, cid, 'restart coturn', 'coturn restart');
+  const { taken } = await bridged(page, sig, t, f, mark, pid, cid, 'restart coturn', 'coturn restart');
   expect(permits, 'no permit was asked for').toEqual([]);
   expect(await reconnectsLeft(page, t), 'no reconnect spent').toBe(left);
   await expect(tab(page, t)).toHaveAttribute('data-path', 'relay');

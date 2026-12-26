@@ -16,6 +16,8 @@ import type { Stop } from '@/lock/stop';
 import type { ConnectionLock } from '@/lock/tab';
 import type { FrameHost, MachineKind, MachineSaid } from './frame-host';
 import type { ConnSnapshot, ConnStatus, ResourceConnection } from './connection';
+import { LIST_MIN_MS } from './list-permits';
+import { resourceKey } from './reconnect';
 import type { FramedTab, MachineConnection, Workspaces } from './workspace';
 
 // The relay gives a user only so many places at once, for all their pages, and each connection holds
@@ -23,7 +25,8 @@ import type { FramedTab, MachineConnection, Workspaces } from './workspace';
 // user opens without.
 export const MOST = 4;
 // On a page that opens panes as it loads, they go first, and may carry what is asked. One that sends
-// the browser on to another page is gone by then.
+// the browser on to another page is gone by then. A terminal that was not there before is most often
+// opened by whoever made it, and its pane goes first too.
 export const START_MS = 3_000;
 export const HIDDEN_MS = 5 * 60_000;
 export const RETRY_MS = 2 * 60_000;
@@ -92,7 +95,7 @@ function stopOf({ status, lock, revoked }: ConnSnapshot): 'locked' | 'stopped' |
 }
 
 export interface MachineChannelsDeps {
-  workspace: Pick<Workspaces, 'snapshot' | 'subscribe' | 'signal'> & {
+  workspace: Pick<Workspaces, 'snapshot' | 'subscribe' | 'signal' | 'listPermits'> & {
     machineConnection: (
       machineId: string,
       terminal: TerminalItem,
@@ -114,6 +117,8 @@ export class MachineChannels {
   private readonly never = new Set<string>();
   // The machines Lock keeps this from, each with what ends the wait for that to be put right.
   private readonly held = new Map<string, { was: Stop; off: () => void }>();
+  // The terminals of each machine since its list was first read, and when each came to be on it.
+  private readonly seen = new Map<string, Map<string, number>>();
   private readonly paneOffs = new Map<ResourceConnection, () => void>();
   private readonly offs: (() => void)[] = [];
   private readonly startAt: number;
@@ -276,6 +281,7 @@ export class MachineChannels {
         now = Date.now();
         this.again = false;
         this.watchPanes();
+        this.watchTerminals(now);
         next = [...this.lines.values()].map((line) => this.settleLine(line, now));
       } while (this.again && !this.over);
     } finally {
@@ -303,6 +309,21 @@ export class MachineChannels {
           conn,
           conn.subscribe(() => this.settle()),
         );
+  }
+
+  private watchTerminals(now: number): void {
+    const { resources, terminals } = this.d.inventory.getSnapshot();
+    const first = new Set<string>();
+    for (const [id, read] of Object.entries(resources))
+      if (read.state === 'ok' && !this.seen.has(id)) {
+        first.add(id);
+        this.seen.set(id, new Map());
+      }
+    for (const { machine, item } of terminals) {
+      const seen = this.seen.get(machine.machine_id);
+      if (seen?.has(item.ref.id) === false)
+        seen.set(item.ref.id, first.has(machine.machine_id) ? -Infinity : now);
+    }
   }
 
   private settleLine(line: Line, now: number): Next {
@@ -409,6 +430,13 @@ export class MachineChannels {
       this.is(line, line.failed && !paneComing ? 'failed' : 'waiting');
       return 'change';
     }
+    // Another page took what there was: this machine is asked once there is more.
+    if (c.conn.snapshot.spent === true) {
+      line.retryAt = Date.now() + LIST_MIN_MS;
+      this.drop(line);
+      this.is(line, line.failed && !paneComing ? 'failed' : 'waiting');
+      return line.retryAt;
+    }
     const never = NEVER_AGAIN.has(status);
     if (never) this.never.add(line.machineId);
     if (lock !== undefined && !PASSING.has(lock)) this.hold(line.machineId, lock, c);
@@ -477,15 +505,21 @@ export class MachineChannels {
     return [notYet, 'change'];
   }
 
-  // One to make a connection through, else when there may be one.
+  // One to make a connection through, that least used for it, else when there may be one.
   private terminalOf(line: Line, now: number): TerminalItem | Next {
     let next: Next = 'change';
+    let best: { item: TerminalItem; used: number } | null = null;
     for (const { machine, item } of this.d.inventory.getSnapshot().terminals) {
       if (machine.machine_id !== line.machineId || item.state !== 'running') continue;
-      const free = (line.ended.get(item.ref.id) ?? -Infinity) + ENDED_MS;
-      if (free <= now) return item;
-      next = next === 'change' ? free : Math.min(next, free);
+      const permits = this.d.workspace.listPermits.look(resourceKey(line.machineId, item.ref.id), now);
+      const free = Math.max(
+        (line.ended.get(item.ref.id) ?? -Infinity) + ENDED_MS,
+        (this.seen.get(line.machineId)?.get(item.ref.id) ?? -Infinity) + START_MS,
+        permits.freeAt,
+      );
+      if (free > now) next = next === 'change' ? free : Math.min(next, free);
+      else if (best === null || permits.used < best.used) best = { item, used: permits.used };
     }
-    return next;
+    return best?.item ?? next;
   }
 }
