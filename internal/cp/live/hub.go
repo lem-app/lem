@@ -82,7 +82,7 @@ const (
 	ConnectsPerResource   = 12
 	ReconnectWindow       = 5 * time.Minute
 	connectsPerUserPerMin = 30
-	connectsPerMachine    = 60 // per minute
+	connectsPerMachine    = 60 // per minute for its owner, and as many for its guests together
 	opsPerUserPerMin      = 60
 	// Turning Lock on is at most five requests a machine, its secret and the operation included. This
 	// has room for that on twenty machines, twice over, and for as much beside it as everything else is

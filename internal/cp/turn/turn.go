@@ -25,8 +25,8 @@ import (
 )
 
 const (
-	MintsPerUser    = 90 // per pool, per MintWindow; creating a resource opens it, so each creation costs one
-	MintsPerMachine = 120
+	MintsPerUser    = 90  // per pool, per MintWindow; creating a resource opens it, so each creation costs one
+	MintsPerMachine = 120 // per pool, per MintWindow
 	MintWindow      = 10 * time.Minute
 )
 
@@ -122,7 +122,7 @@ func (m *Minter) LimitedFor(userID, machineID string, pool Pool) time.Duration {
 	if d := m.perUser.FreeIn(userID+"/"+string(pool), now); d > 0 {
 		return d
 	}
-	if m.perMachine.FreeIn(machineID, now) > 0 {
+	if m.perMachine.FreeIn(machineID+"/"+string(pool), now) > 0 {
 		return MachineLimitedWait
 	}
 	return 0
@@ -140,8 +140,9 @@ func (m *Minter) RelayAvailable() bool {
 	return false
 }
 
-// The mint limit is per user and pool: a shared resource that makes its guest's runtime mint on cue
-// spends the guest's shared mints, never those of their own machines.
+// The mint limits are per pool: a shared resource that makes its guest's runtime mint on cue spends
+// the guest's shared mints, never those of their own machines, and a machine's guests never spend
+// its owner's.
 func (m *Minter) ICEServers(userID, machineID string, pool Pool) ([]wire.ICEServer, error) {
 	if !pool.Valid() {
 		return nil, fmt.Errorf("turn: no pool %q", pool)
@@ -170,7 +171,7 @@ func (m *Minter) ICEServers(userID, machineID string, pool Pool) ([]wire.ICEServ
 			Credential: c.server.Credential}), nil
 	}
 	// Only a new credential is counted: the limits bound how many exist, not how often one is handed out.
-	if !m.perUser.Allow(userID+"/"+string(pool), now) || !m.perMachine.Allow(machineID, now) {
+	if !m.perUser.Allow(userID+"/"+string(pool), now) || !m.perMachine.Allow(machineID+"/"+string(pool), now) {
 		return nil, ErrLimited
 	}
 	expires := now.Add(m.cfg.TTL)
