@@ -134,6 +134,12 @@ The relay meter on the TURN instance runs the lem-control image too. After a pro
 prints the image to set there; follow [`upgrade.md`](upgrade.md) step 5 with that digest in place of
 the loaded tar.
 
+The engine release the dashboard offers is no part of a promotion: production raises it by itself
+(`lem-offer-release`, every 15 minutes) once it runs a published stable release's commit
+([the release runbook](../release/README.md#2-a-release), step 7). Its timer is a host unit:
+`provision.sh`, run once by hand after the promotion that brings it, installs it. Staging has the
+timer too, and there it does nothing.
+
 ## Checking an image by hand
 
 The workflow and the bundle name `lem-app/lem` and `ghcr.io/lem-app/lem-control`: a fork that runs

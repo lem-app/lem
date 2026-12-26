@@ -79,7 +79,15 @@ case "$1" in
       ls) sed 's/^/id-/' "$FX/local" ;;
       rm) id="${!#}"; grep -vxF "${id#id-}" "$FX/local" >"$FX/local.x"; mv "$FX/local.x" "$FX/local"; echo "rm $id" >>"$FX/removed" ;;
     esac ;;
-  run) a=("$@"); d="${a[$#-2]}"; cat "$FX/schema.${d##*@}" 2>/dev/null || exit 125 ;;
+  run)
+    # lem-control verify-release: a signature here is the word "signed".
+    if [ "${*: -2:1}" = verify-release ]; then
+      dir="$(sed -n 's/.* --volume \([^:]*\):.*/\1/p' <<<"$*")"
+      [ "$(cat "$dir/lem-release.txt.minisig")" = signed ] || { echo "release: signed by no pinned key" >&2; exit 1; }
+      sed -n 's/^version //p; s/^commit //p' "$dir/lem-release.txt" | paste -sd' '
+      exit
+    fi
+    a=("$@"); d="${a[$#-2]}"; cat "$FX/schema.${d##*@}" 2>/dev/null || exit 125 ;;
   compose)
     case " $* " in
       *" exec "*) [ ! -e "$FX/appdown.$(running)" ] || exit 1 ;;
@@ -180,7 +188,9 @@ cp -p "$REPO"/deploy/bin/* "$SRC/deploy/bin/"
 cat >"$SRC/deploy/bin/lem-up" <<'EOF'
 #!/usr/bin/env bash
 img="$(sed -n 's/^LEM_CONTROL_IMAGE=//p' "$LEM_ENV")"
+[ ! -e "$FX/up-fails" ] || { echo "lem-up fails" >>"$FX/calls"; exit 1; }
 echo "$img" >"$FX/running"
+sed -n 's/^LEM_ENGINE_RELEASE=\(.*\)/{"engine_release": "\1"}/p' "$LEM_ENV" >"$LEM_ETC/control/control.json"
 echo "lem-up $img $(cat "$(dirname "$0")/../../VERSION")" >>"$FX/calls"
 EOF
 cat >"$SRC/deploy/bin/lem-backup" <<'EOF'
@@ -1452,6 +1462,172 @@ promote --allow-rollback "${C[2]}"
 RC=$?
 check "rollback: ... its e2e.yml run cancelled (a newer push's, as main cancelled them): refused" \
   bash -c '[ "$1" != 0 ] && grep -q "not green" "$2" && [ "$(sed -n "s/^LEM_CONTROL_IMAGE=//p" "$3")" = "$4" ]' _ "$RC" "$T/out" "$T/etc/lem.env" "$IMG@${D[3]}"
+
+# lem-offer-release: the engine release the dashboard offers.
+export LEM_GATE="$T/etc/enabled"
+LATEST=https://github.com/lem-app/lem/releases/latest/download
+latest() { # VERSION N [SIGNATURE]: GitHub's latest release, of commit N
+  printf 'lem-release v3\nversion %s\ncommit %s\n' "$1" "${C[$2]}" >"$(fxurl "$LATEST/lem-release.txt")"
+  echo "${3:-signed}" >"$(fxurl "$LATEST/lem-release.txt.minisig")"
+}
+oworld() { # N [OFFERED]: production on commit N, offering OFFERED (v0.3.0)
+  world off
+  mkdir "$LEM_GATE"
+  on "$1"
+  echo "LEM_ENGINE_RELEASE=${2-v0.3.0}" >>"$T/etc/lem.env"
+  "$T/opt/lem/deploy/bin/lem-up"
+  : >"$FX/calls"
+}
+offer() { "$T/opt/lem/deploy/bin/lem-offer-release" >"$T/out" 2>&1; }
+offers() { # VERSION UPS: lem.env and lem-control offer it, lem-up ran UPS times
+  [ "$(sed -n 's/^LEM_ENGINE_RELEASE=//p' "$T/etc/lem.env")" = "$1" ] &&
+    [ "$(jq -r .engine_release "$T/etc/control/control.json")" = "$1" ] && [ "$(grep -c '^lem-up' "$FX/calls")" = "$2" ]
+}
+kept() { [ "$RC" = "$1" ] && said "$2" && offers v0.3.0 0; } # EXIT WHY: still the old one, nothing started
+
+oworld 2
+latest 0.3.1 2
+offer
+check "offer: a stable release of the running commit is offered" offers v0.3.1 1
+check "... and the image is left alone" test "$(env_image)" = "$IMG@${D[2]}"
+offer
+check "offer: again: nothing more is done" offers v0.3.1 1
+oworld 3 ""
+latest 0.3.1 2
+offer
+check "offer: none offered before, production on a later commit: offered" offers v0.3.1 1
+oworld 2 v0.9.0
+latest 0.10.0 2
+offer
+check "offer: 0.10.0 is newer than 0.9.0" offers v0.10.0 1
+
+oworld 1
+latest 0.3.1 2
+offer
+RC=$?
+check "offer: published before its commit is promoted: waits" kept 0 "does not have its commit ${C[2]}"
+api 2 green
+image 2
+staging_runs 2 45
+promote "${C[2]}"
+offer
+check "... and is offered once lem-promote has taken it" offers v0.3.1 2
+oworld 5
+latest 0.3.1 3
+offer
+RC=$?
+check "offer: a release of a commit production does not have: waits" kept 0 "does not have its commit ${C[3]}"
+
+oworld 2
+latest 0.3.1-rc.1 2
+offer
+RC=$?
+check "offer: a candidate is refused, signed as it is" kept 1 "v0.3.1-rc.1 is not a stable release"
+oworld 2
+latest 0.3.1 2 forged
+offer
+RC=$?
+check "offer: a release that does not verify is refused" kept 1 "does not verify: release: signed by no pinned key"
+oworld 2
+latest 0.3.1 2
+rm "$(fxurl "$LATEST/lem-release.txt.minisig")"
+offer
+RC=$?
+check "offer: a release with no signature is refused" kept 1 "served no lem-release.txt.minisig"
+oworld 2
+offer
+RC=$?
+check "offer: a tag with nothing published (GitHub has no release) changes nothing" kept 1 "served no lem-release.txt"
+oworld 2
+latest 0.2.9 2
+offer
+RC=$?
+check "offer: never an older release" kept 0 "v0.3.0 is offered, newer than the latest release v0.2.9"
+oworld 2
+latest 0.3.1 2
+mv "$SRC" "$SRC.away"
+sed -i "s/^commit .*/commit ${C[1]}/" "$(fxurl "$LATEST/lem-release.txt")"
+offer
+RC=$?
+mv "$SRC.away" "$SRC"
+check "offer: main's history cannot be read: nothing changes" kept 1 "could not tell from main's history"
+
+oworld 2
+latest 0.3.1 2
+echo 1 >"$FX/restarts.${D[2]}"
+offer
+RC=$?
+check "offer: lem-control unhealthy before: left alone" kept 1 "lem-control is not healthy"
+oworld 2
+latest 0.3.1 2
+touch "$FX/up-fails"
+offer
+RC=$?
+check "offer: lem-up fails: the old one is put back, and it says why" \
+  bash -c '[ "$1" = 1 ] && grep -qx LEM_ENGINE_RELEASE=v0.3.0 "$2" && grep -q "could not be offered (lem-up failed): back to v0.3.0" "$3"' _ "$RC" "$T/etc/lem.env" "$T/out"
+rm "$FX/up-fails"
+: >"$FX/calls"
+offer
+RC=$?
+check "... and is not tried again by itself" kept 0 "offer-paused"
+rm "$T/promote/offer-paused"
+offer
+check "... until the file is removed" offers v0.3.1 1
+oworld 2
+latest 0.3.1 2
+printf '%s\necho 1 >"$FX/restarts.%s"\n' "$(cat "$SRC/deploy/bin/lem-up")" "${D[2]}" >"$T/opt/lem/deploy/bin/lem-up"
+offer
+RC=$?
+check "offer: lem-control unhealthy after: the old one is put back" bash -c '[ "$1" = 1 ] && grep -q "lem-control restarted 1 times): back to v0.3.0" "$2"' _ "$RC" "$T/out"
+check "... and rendered" offers v0.3.0 2
+oworld 2
+latest 0.3.1 2
+sed -i 's/^LEM_ENGINE_RELEASE=.*/LEM_ENGINE_RELEASE=v0.3.1/' "$T/etc/lem.env"
+offer
+check "offer: cut short after lem.env was set: the next run finishes it" offers v0.3.1 1
+oworld 2
+latest 0.3.1 2
+LEM_TEST_FULL=lem.env offer
+RC=$?
+check "offer: lem.env cannot be written (full disk): nothing changes" kept 1 "could not set LEM_ENGINE_RELEASE"
+
+oworld 2
+latest 0.3.1 2
+mkdir -p "$T/promote"
+exec {held}>"$T/promote/lock"
+flock -n "$held"
+offer
+RC=$?
+exec {held}>&-
+check "offer: not while a promotion runs" kept 0 "a lem-promote holds"
+oworld 2
+latest 0.3.1 2
+mkdir -p "$T/promote/pre-current"
+: >"$T/promote/pre-current/switching"
+offer
+RC=$?
+check "offer: not over a promotion cut short" kept 0 "a promotion was cut short"
+oworld 2
+latest 0.3.1 2
+rmdir "$LEM_GATE"
+offer
+RC=$?
+check "offer: not during a restore" kept 0 "a restore is in progress"
+
+for mark in env marker image; do
+  oworld 2
+  latest 0.3.1 2
+  : >"$FX/curl.log"
+  case "$mark" in
+    env) sed -i 's/^LEM_STAGING=off/LEM_STAGING=on/' "$T/etc/lem.env" ;;
+    marker) echo app.test >"$LEM_STAGING_MARKER" ;;
+    image) sed -i "s/^LEM_CONTROL_IMAGE=.*/LEM_CONTROL_IMAGE=${D[2]}/" "$T/etc/lem.env" ;;
+  esac
+  offer
+  RC=$?
+  check "offer: staging's mark or a release's own image ($mark): nothing done" bash -c '[ "$1" = 0 ] && [ ! -s "$2" ]' _ "$RC" "$FX/calls"
+  check "... and nothing asked" asked_nothing
+done
 
 seams() {
   env -u LEM_TEST LEM_COSIGN=/bin/true LEM_GITHUB_API=https://elsewhere.test LEM_STAGING_MARKER=/tmp/m LEM_TEST_CRASH=env \

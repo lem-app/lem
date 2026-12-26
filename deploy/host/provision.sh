@@ -259,6 +259,15 @@ elif [ -e /etc/systemd/system/lem-staging-pull.timer ]; then
   changed "removed lem-staging-pull (not the staging instance: LEM_STAGING=on and the marker are both needed)"
 fi
 
+if [ "$role" = cp ]; then
+  reload=0
+  for u in lem-offer-release.service lem-offer-release.timer; do
+    install_file "$BUNDLE/deploy/host/systemd/$u" "/etc/systemd/system/$u" 0644 && reload=1
+  done
+  [ "$reload" = 0 ] || systemctl daemon-reload
+  systemctl enable --now lem-offer-release.timer >/dev/null
+fi
+
 step "what is still missing"
 missing=0
 check_secret() { # path owner

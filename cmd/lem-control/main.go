@@ -21,6 +21,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/relaymeter"
 	"github.com/lem-app/lem/internal/cp/server"
 	"github.com/lem-app/lem/internal/cp/stunprobe"
+	"github.com/lem-app/lem/internal/release"
 )
 
 func main() {
@@ -33,6 +34,10 @@ func main() {
 		code := admin.Main(ctx, os.Args[2:], os.LookupEnv, os.ReadFile, os.Stdout, os.Stderr, nil)
 		stop()
 		os.Exit(code)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "verify-release" {
+		stop()
+		os.Exit(verifyRelease(release.Pinned(), os.Args[2:], os.Stdout, os.Stderr))
 	}
 	if len(os.Args) > 1 && os.Args[1] == "relay-meter-key" {
 		stop()

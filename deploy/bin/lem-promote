@@ -72,7 +72,7 @@ st_host="${LEM_STAGING_URL#https://}" st_host="${st_host%%[:/]*}"
 lem_deploy_tools
 install -d -m 0700 "$LEM_DEPLOY_DIR"
 exec 9>"$LEM_DEPLOY_DIR/lock"
-flock -n 9 || lem_die "REFUSED: another lem-promote holds $LEM_DEPLOY_DIR/lock"
+flock -n 9 || lem_die "REFUSED: another lem-promote, or lem-offer-release, holds $LEM_DEPLOY_DIR/lock"
 lem_api_expire
 
 save="$LEM_DEPLOY_DIR/pre-current"

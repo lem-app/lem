@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# The dashboard's Update offers the latest stable release once this instance
+# runs its commit (deploy/bin/lem-offer-release, docs/release/README.md).
+[Unit]
+Description=Lem: offer machines the latest stable release
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# git and docker read their settings under HOME, which systemd leaves unset
+# for a root service.
+Environment=HOME=/root
+ExecStart=/opt/lem/deploy/bin/lem-offer-release
+# main's history, two lem-ups and their health checks: well under.
+TimeoutStartSec=15min

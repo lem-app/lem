@@ -263,13 +263,30 @@ one, `release-build.sh` refuses the stable tag and names the promotion instead.
 
    Both `cmp` print nothing. Until they do, the release is not finished.
 
-7. **The dashboard's Update**, for a stable release (never a candidate): on the production CP
-   instance set `LEM_ENGINE_RELEASE=vX.Y.Z` in `/etc/lem/lem.env` and run
-   `sudo /opt/lem/deploy/bin/lem-up`. The Machines page then offers the release to machines whose
-   engine is older and can update itself; until this step it offers the release set before or,
-   with the setting empty, the release its own image was built as (none for a source build). The
-   engine still installs only a signed release newer than its own, whatever the setting says. A
-   candidate is refused there.
+7. **The dashboard's Update** follows by itself: there is nothing to do. Every 15 minutes production
+   (`deploy/bin/lem-offer-release`) reads the latest stable release's signed manifest from GitHub and
+   offers that release to machines whose engine is older and can update itself, by setting
+   `LEM_ENGINE_RELEASE` in `/etc/lem/lem.env` and running `lem-up`, which reconnects every open tab
+   once. It does so only when the running `lem-control` verifies the signature, the release is newer
+   than the one offered, and production's commit has the release's commit in its history: published
+   before its commit is promoted, it is offered after the promotion. A candidate, or a release
+   published with `--not-latest`, is never offered. The engine still installs only a signed release
+   newer than its own. What it did:
+
+   ```sh
+   journalctl -t lem | grep offer-release
+   ```
+
+   To offer another release, or to withdraw one, pause it first, then set the value by hand:
+
+   ```sh
+   sudo touch /var/lib/lem/promote/offer-paused     # removed, it goes back to the latest release
+   sudoedit /etc/lem/lem.env                        # LEM_ENGINE_RELEASE=vX.Y.Z
+   sudo /opt/lem/deploy/bin/lem-up
+   ```
+
+   If `lem-control` is not healthy with a new release set, the old value is put back and the same
+   file is written, with the reason in it.
 
 Advisories: GitHub Security Advisories on `lem-app/lem` and the release notes; a
 fix release names the advisory.

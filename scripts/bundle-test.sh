@@ -1064,6 +1064,9 @@ c_release_bits() {
     { echo "the release image does not keep lem-control beside its signed manifest (/usr/lib/lem-control)"; return 1; }
   cmp -s <(docker run --rm --network none --label "$LEM_LABEL=bundle" --entrypoint cat "$CONTROL_IMAGE" /usr/lib/lem-control/lem-release.txt) "$REL/good/lem-release.txt" ||
     { echo "the manifest beside lem-control is not the release's"; return 1; }
+  # As deploy/bin/lem-offer-release asks it.
+  v="$(docker run --rm --network none --label "$LEM_LABEL=bundle" --entrypoint lem-control "$CONTROL_IMAGE" verify-release /usr/lib/lem-control)"
+  [ "$v" = "$RELV $c" ] || { echo "verify-release of the image's own manifest says: $v"; return 1; }
   [ "$(docker inspect --format '{{.Image}}' "$CP-control-1")" = "$CONTROL_IMAGE" ]
 }
 if c_release_bits >>"$PLOG" 2>&1; then
