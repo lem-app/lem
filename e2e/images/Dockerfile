@@ -31,16 +31,16 @@ RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
 # fails.
 RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
     f=internal/engine/host/control.go \
- && [ "$(grep -c '^var supportedProto = \[\]int{wire.Version, wire.VersionSealed, wire.VersionLock, wire.VersionNames, wire.VersionLockNames, wire.VersionTerminals}$' "$f")" = 1 ] \
- && sed 's/^\(var supportedProto = \[\]int{wire.Version\), wire.VersionSealed, wire.VersionLock, wire.VersionNames, wire.VersionLockNames, wire.VersionTerminals}$/\1, wire.VersionSharing, wire.VersionDiscovery}/' "$f" >/tmp/control-proto3.go \
+ && [ "$(grep -c '^var supportedProto = \[\]int{wire.Version, wire.VersionSealed, wire.VersionLock, wire.VersionNames, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList}$' "$f")" = 1 ] \
+ && sed 's/^\(var supportedProto = \[\]int{wire.Version\), wire.VersionSealed, wire.VersionLock, wire.VersionNames, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList}$/\1, wire.VersionSharing, wire.VersionDiscovery}/' "$f" >/tmp/control-proto3.go \
  && [ "$(diff "$f" /tmp/control-proto3.go | grep -c '^[<>]')" = 2 ] \
  && printf '{"Replace":{"%s":"/tmp/control-proto3.go"}}' "$PWD/$f" >/tmp/proto3.json \
  && go build -trimpath -overlay /tmp/proto3.json -o /out/lem-proto3 ./cmd/lem
 # Likewise one from before a lock's passkeys had names, for the lock lane.
 RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
     f=internal/engine/host/control.go \
- && [ "$(grep -c '^var supportedProto = .*, wire.VersionLockNames, wire.VersionTerminals}$' "$f")" = 1 ] \
- && sed '/^var supportedProto = /s/, wire.VersionLockNames, wire.VersionTerminals}$/}/' "$f" >/tmp/control-proto12.go \
+ && [ "$(grep -c '^var supportedProto = .*, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList}$' "$f")" = 1 ] \
+ && sed '/^var supportedProto = /s/, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList}$/}/' "$f" >/tmp/control-proto12.go \
  && [ "$(diff "$f" /tmp/control-proto12.go | grep -c '^[<>]')" = 2 ] \
  && printf '{"Replace":{"%s":"/tmp/control-proto12.go"}}' "$PWD/$f" >/tmp/proto12.json \
  && go build -trimpath -overlay /tmp/proto12.json -o /out/lem-proto12 ./cmd/lem

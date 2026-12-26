@@ -11,9 +11,10 @@ import (
 )
 
 // A stream of type "sessions" lists the machine's live agent sessions, those of all its terminals,
-// for the owner's typing permit of any one of them (router.go):
+// for the owner's typing permit of any one of them, or for the owner's permit to list them, which
+// names the machine and opens nothing else (router.go):
 //
-//	{"type":"sessions","resource":"trm_…","v":1}
+//	{"type":"sessions","resource":"trm_…" or the machine's ID,"v":1}
 //
 // The engine answers {"v":1}, then its DATs are one run of bytes: JSON objects, each on a line of
 // its own and each the whole list, the first at once and another whenever it changed. The page

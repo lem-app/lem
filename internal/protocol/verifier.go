@@ -226,7 +226,8 @@ func (v *PermitVerifier) verifyConnection(evidence []byte, b ConnBinding) (*Conn
 	if rerr != nil {
 		return nil, rerr
 	}
-	if !v.cfg.Resources(scope.Resource) {
+	// Only the machine's own ID passes scope and checkBindings, and it is in no list of resources.
+	if scope.Resource.Kind != KindMachine && !v.cfg.Resources(scope.Resource) {
 		return nil, reject(ReasonResource, "no such resource")
 	}
 	if rerr := v.checkConnPrincipal(c, scope, now, sess); rerr != nil {

@@ -70,6 +70,9 @@ func NewEngineBudget() *Budget {
 	return b
 }
 
+// LimitStreams holds the connection to n open streams, fewer than MaxStreams. Set before its first frame.
+func (s *Session) LimitStreams(n int) { s.budget = NewBudget(n, MaxQueuedBytes) }
+
 func NewResourceBudget() *Budget { return NewBudget(ResourceMaxStreams, ResourceMaxQueuedBytes) }
 
 func (b *Budget) takeStream() bool {

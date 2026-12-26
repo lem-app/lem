@@ -1090,6 +1090,8 @@ func connectionCases() []casePermit {
 	cs = append(cs, relayAuto)
 	cs = append(cs, okCase(signed("conn-ok-app", hdr, claims.set("res", q(appID)).set("act", q("app.open"))),
 		connGrant(appID, "app", "app.open", "relay")))
+	list := claims.set("res", q(machineID)).set("act", q("sessions.list"))
+	cs = append(cs, okCase(signed("conn-ok-sessions-list", hdr, list), connGrant(machineID, "machine", "sessions.list", "relay")))
 	cs = append(cs, okCase(signed("conn-ok-header-reordered", obj{{"kid", q(anchorKid)}, {"typ", q("lem-conn+jwt")}, {"alg", q("EdDSA")}}, claims),
 		connGrant(termID, "terminal", "terminal.attach", "relay")))
 	cs = append(cs, okCase(signed("conn-ok-lifetime-120", hdr, claims.set("exp", n(iat+120))), connGrant(termID, "terminal", "terminal.attach", "relay")))
@@ -1290,11 +1292,16 @@ func connectionCases() []casePermit {
 		sc("conn-res-ulid-letter-u", claims.set("res", q("trm_01JDX5Q0Z8K3M4N5P6R7S8T9VU")), "U is not Crockford"),
 		sc("conn-res-machine", claims.set("res", q(machineID)), "no machine-wide attach"),
 		sc("conn-res-long", claims.set("res", q(termID+"0")), ""),
+		sc("conn-list-on-terminal", list.set("res", q(termID)), "the list is the machine's"),
+		sc("conn-list-on-app", list.set("res", q(appID)), ""),
+		sc("conn-list-of-other-machine", list.set("res", q(otherMach)), "aud names this machine"),
+		sc("conn-list-under-a-share", list.set("sub", q(otherUser)).set("pv", "2").add("grt", q("shr_"+termID[4:])), "the owner's alone"),
 	)
 	cs = append(cs, rej(signed("conn-res-nonexistent", hdr, claims.set("res", q(missingTrm))), "resource", "well-formed, not on this machine"))
 	cs = append(cs, rej(signed("conn-res-wrong-kind", hdr, claims.set("res", q("app_"+termID[4:])).set("act", q("app.open"))), "resource", "no app has this ULID (a terminal does)"))
 
-	cs = append(cs, rej(signed("conn-sub-not-owner", hdr, claims.set("sub", q(otherUser))), "principal", "same tenant, another user"))
+	cs = append(cs, rej(signed("conn-sub-not-owner", hdr, claims.set("sub", q(otherUser))), "principal", "same tenant, another user"),
+		rej(signed("conn-list-sub-not-owner", hdr, list.set("sub", q(otherUser))), "principal", ""))
 	return cs
 }
 
@@ -1386,6 +1393,7 @@ func operationCases() []casePermit {
 		rej(mk("op-act-terminal-create", hdr, opClaims("terminal.create", machineID)), "scope",
 			"the permit no longer names the operation: one act for all, machine.operate"),
 		rej(mk("op-act-terminal-stop", hdr, opClaims("terminal.stop", termID)), "scope", ""),
+		rej(mk("op-act-sessions-list", hdr, opClaims("sessions.list", machineID)), "scope", "a stream action"),
 		rej(mk("op-act-machine-update", hdr, opClaims("machine.update", machineID)), "scope", "the control plane mints it in the clear for an engine below the sealed version only; this one takes none"),
 		rej(mk("op-sub-not-owner", hdr, create.set("sub", q(otherUser))), "principal", ""),
 		rej(mk("op-aud-other-machine", hdr, create.set("aud", q("lem:machine:"+otherMach)).set("res", q(otherMach))), "binding", ""),

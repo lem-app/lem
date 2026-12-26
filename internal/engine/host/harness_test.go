@@ -886,12 +886,20 @@ func (cp *fakeCP) cpNow() time.Time {
 	return time.Now().Add(cp.serverSkew)
 }
 
+// actionOn is the act of the owner's own connection permit for res.
+func actionOn(res string) protocol.Action {
+	switch {
+	case res == testMachine:
+		return protocol.ActSessionsList
+	case strings.HasPrefix(res, "app_"):
+		return protocol.ActAppOpen
+	}
+	return protocol.ActTerminalAttach
+}
+
 func (cp *fakeCP) connPermit(t *testing.T, fp protocol.Fingerprint, res string, mut func(*protocol.ConnectionClaims)) (permit, cid, jti string) {
 	t.Helper()
-	act := protocol.ActTerminalAttach
-	if strings.HasPrefix(res, "app_") {
-		act = protocol.ActAppOpen
-	}
+	act := actionOn(res)
 	cp.mu.Lock()
 	epoch, kid, key := cp.epoch, cp.kid, cp.signKey
 	cp.mu.Unlock()

@@ -53,7 +53,9 @@ const (
 	VersionLockNames = 13
 	// What a terminal holder left running from an older release lacks, and terminals.restart.
 	VersionTerminals = 14
-	MaxVersion       = VersionTerminals
+	// The engine admits a connection permit for the machine's list of sessions alone.
+	VersionSessionsList = 15
+	MaxVersion          = VersionSessionsList
 )
 
 // What a sealed name's item has as its label. A dashboard loaded before there were sealed names

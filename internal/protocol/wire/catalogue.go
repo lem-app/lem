@@ -174,10 +174,14 @@ func Catalogue() []byte {
 			continue
 		}
 		name, ok := versionNames[v]
-		if !ok || len(items[v]) == 0 {
+		marked := items[v]
+		if p, ok := versionPermits[v]; ok {
+			marked = append(marked, p)
+		}
+		if !ok || len(marked) == 0 {
 			panic(fmt.Sprintf("wire: version %d has no name or nothing marked from it", v))
 		}
-		w("| %d | %s | %s |\n", v, name, strings.Join(items[v], ", "))
+		w("| %d | %s | %s |\n", v, name, strings.Join(marked, ", "))
 	}
 	w("\nVersion %d also brings guest permits (`pv` %d, `grt`, `terminal.view`) and version %d app guest\n", VersionSharing, protocol.PermitVersionGuest, VersionAppSharing)
 	w("permits (`app.open` under `grt`): the CP sends what a version adds, and mints those permits, only on\n")
@@ -579,14 +583,21 @@ func Catalogue() []byte {
 	w("### Sessions stream\n")
 	w("\n")
 	w("Lists the machine's live agent sessions, those of all its terminals, for the owner's own permit to\n")
-	w("type in any one of them. The connection needs no terminal attached. Anyone else, a guest who may type\n")
-	w("included, and everyone while the account has no agent view, is reset `not_found`. No `mode`.\n")
+	w("type in any one of them, or from v%d for the owner's permit with act `%s` on the machine.\n", VersionSessionsList, protocol.ActSessionsList)
+	w("The connection needs no terminal attached. Anyone else, a guest who may type included, and everyone\n")
+	w("while the account has no agent view, is reset `not_found`. No `mode`.\n")
 	w("\n")
-	w("SYN `{\"type\":\"sessions\",\"resource\":<trm_ id>,\"v\":1}`, no other member. The engine answers `{\"v\":1}`; its\n")
+	w("A permit with act `%s` opens this stream and no other, one at a time: any other type, or a\n", protocol.ActSessionsList)
+	w("terminal's ID here, is reset `not_found`, and one beside an open stream `busy`. The engine takes at\n")
+	w("most 16 such connections, of the 64 it has open or pending.\n")
+	w("\n")
+	w("SYN `{\"type\":\"sessions\",\"resource\":<trm_ id, or the machine's>,\"v\":1}`, whichever the permit names, no\n")
+	w("other member. The engine answers `{\"v\":1}`; its\n")
 	w("DATs are then one run of bytes, JSON objects of at most %s each on a line of its own, and a DAT may\n", size(MaxSessionsLine))
 	w("end anywhere in one. Each is the whole list and takes the place of the one before: the first comes at\n")
 	w("once, another when it changed, at most two a second. The page sends nothing: a DAT resets\n")
-	w("`invalid_argument`. A FIN means the terminal asked through has ended, not that there are no sessions.\n")
+	w("`invalid_argument`. A FIN means the terminal asked through has ended, not that there are no sessions;\n")
+	w("asked through the machine, the list outlives every terminal.\n")
 	w("\n")
 	w("`{\"sessions\":[{\"terminal\",\"title\",\"folder\",\"state\",\"since\"}],\"more\"[,\"agents\"]}`\n")
 	w("\n")
@@ -1075,17 +1086,23 @@ var SignalingCloses = []CloseCode{
 }
 
 var versionNames = map[int]string{
-	VersionSharing:    "sharing between Lem users",
-	VersionDiscovery:  "app discovery",
-	VersionAppSharing: "sharing apps",
-	VersionRestart:    "the ICE restart",
-	VersionUpdate:     "updating the engine from the dashboard",
-	VersionAgentView:  "the agent view",
-	VersionSealed:     "sealed operations: the control plane relays operations it holds no key to, answered under the machine's signature",
-	VersionLock:       "Lock: what a browser shows a machine that asks for a pass, why it was refused, and the machine's lock",
-	VersionNames:      "sealed names: a terminal's and an app's name, as the machine sealed it",
-	VersionLockNames:  "the names of a lock's passkeys: a browser asks for the key that opens them, as the machine sealed it",
-	VersionTerminals:  "restarting terminals left running from an older release, and what they lack",
+	VersionSharing:      "sharing between Lem users",
+	VersionDiscovery:    "app discovery",
+	VersionAppSharing:   "sharing apps",
+	VersionRestart:      "the ICE restart",
+	VersionUpdate:       "updating the engine from the dashboard",
+	VersionAgentView:    "the agent view",
+	VersionSealed:       "sealed operations: the control plane relays operations it holds no key to, answered under the machine's signature",
+	VersionLock:         "Lock: what a browser shows a machine that asks for a pass, why it was refused, and the machine's lock",
+	VersionNames:        "sealed names: a terminal's and an app's name, as the machine sealed it",
+	VersionLockNames:    "the names of a lock's passkeys: a browser asks for the key that opens them, as the machine sealed it",
+	VersionTerminals:    "restarting terminals left running from an older release, and what they lack",
+	VersionSessionsList: "a permit for the machine's list of agent sessions and nothing else",
+}
+
+// What a version brings that no message shows: a permit the engine admits from then on.
+var versionPermits = map[int]string{
+	VersionSessionsList: "a connection permit with act `" + string(protocol.ActSessionsList) + "`",
 }
 
 // Everything the schema marks "since", by version, so the table cannot omit or invent one.
