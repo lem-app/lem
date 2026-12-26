@@ -6,7 +6,7 @@
 import type { Frame, Page } from '@playwright/test';
 import { test, expect } from '../lib/fixtures.ts';
 import {
-  D, OWN_TABS, SUFFIX, admissions, connectApp, contentFrame, createTerminal, machineId, open, originOf, plant, probe, reconnect, resourceFrame, seen,
+  D, OWN_TABS, SUFFIX, admissions, connectApp, contentFrame, createTerminal, listAsks, machineId, open, originOf, plant, probe, reconnect, resourceFrame, seen,
   signIn, storageOf, expectProbeSees, typeIn, type Res,
   pressChrome,
 } from '../lib/lem.ts';
@@ -73,7 +73,7 @@ test('app script cannot poison routing so that apps share an origin; each app ha
   });
   await open(page, w.a2);
   await contentFrame(page, w.a2);
-  expect(page.frames().map((f) => new URL(f.url()).origin).filter((o) => o.endsWith(`.${SUFFIX}`)).every((o) => origins.includes(o))).toBe(true);
+  expect(page.frames().map((f) => new URL(f.url())).filter((u) => u.pathname !== '/__bb/machine').map((u) => u.origin).filter((o) => o.endsWith(`.${SUFFIX}`)).every((o) => origins.includes(o))).toBe(true);
 });
 
 test('dashboard messages forged by app content or another app change nothing', async ({ page }) => {
@@ -125,11 +125,34 @@ test('neither another app nor a foreign popup opens a stream through the connect
   expect((await seen(a1, t0)).filter((s) => s.path === '/evil-ws'), 'a stream opened through A1 from outside').toEqual([]);
 });
 
-test('whatever app script asks, the host admits only http/websocket for this app', async ({ page }) => {
+test('whatever app script asks, the host admits only http/websocket for this app', async ({ page: maker, browser }) => {
+  await signIn(maker);
+  const w = await world(maker);
+  await maker.close();
+  // A browser with no pane of the terminal, which would carry the list of sessions itself.
+  const page = await (await browser.newContext()).newPage();
+  const began = Date.now();
+  const permits: { resource: string; cid: string; at: number }[] = [];
+  page.on('response', async (r) => {
+    if (r.request().method() !== 'POST' || r.url() !== `${D}/v1/connections` || !r.ok()) return;
+    const { resource } = r.request().postDataJSON() as { resource: string };
+    permits.push({ resource, cid: ((await r.json()) as { cid: string }).cid, at: r.request().timing().startTime });
+  });
   await signIn(page);
-  const w = await world(page);
   await open(page, w.a1);
   const a1 = await contentFrame(page, w.a1);
+  // The page's own connection for the machine's sessions is there for the app to try.
+  const ma = await machineId(page, 'a');
+  await expect
+    .poll(
+      async () => {
+        const ofList = await listAsks(page, ma);
+        const own = permits.filter((c) => ofList(c.at)).map((c) => c.cid);
+        return admissions('a', began).some((l) => own.includes(l.cid));
+      },
+      { timeout: 60_000, message: 'the list of sessions has its connection' },
+    )
+    .toBe(true);
   const t0 = Date.now();
   await a1.evaluate(async ({ trm, other }) => {
     const forged = [
@@ -142,11 +165,19 @@ test('whatever app script asks, the host admits only http/websocket for this app
     await fetch('/whoami?o7', { method: 'POST', headers: { 'x-resource': trm } });
     await new Promise((r) => setTimeout(r, 2000));
   }, { trm: w.t.id, other: w.a2.id });
-  const adm = admissions('a', t0);
+  const cids = permits.filter((c) => c.resource === w.a1.id).map((c) => c.cid);
+  const all = admissions('a', t0);
+  const adm = all.filter((l) => cids.includes(l.cid));
+  // The page's own connection for the machine's sessions opens its one stream, whatever the app asks.
+  const beside = all.filter((l) => !cids.includes(l.cid) && l.outcome === 'admitted');
+  expect(beside.filter((l) => l.action !== 'terminal.attach'), 'a stream through another connection of the page').toEqual([]);
+  const ever = admissions('a', began).filter((l) => l.outcome === 'admitted');
+  for (const { cid } of beside) expect(ever.filter((l) => l.cid === cid), 'one stream a connection').toHaveLength(1);
   expect(adm.length, 'precondition: SYNs were admitted').toBeGreaterThan(0);
   for (const l of adm.filter((x) => x.outcome === 'admitted')) {
     expect([l.action, l.resource]).toEqual(['app.open', w.a1.id]);
   }
+  await page.context().close();
 });
 
 test('an app URL opened top-level is never the app: its own tab asks first, or the refusal page where own tabs are off', async ({ page, context }) => {

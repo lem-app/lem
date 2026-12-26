@@ -101,11 +101,16 @@ export function relayHeldSince(handle: string, before: Set<string>): number {
   return [...relaySessions(handle).held].filter((s) => !before.has(s)).length;
 }
 
+/** The page is left meanwhile, and loaded again: its own connections for the sessions of each machine
+ * hold allocations too. */
 export async function relayIdle(page: Page, timeoutMs = 120_000): Promise<void> {
   const handle = await relayHandle(page);
+  const at = page.url();
+  await page.goto('about:blank');
   await expect
     .poll(() => relayHeld(handle), { timeout: timeoutMs, intervals: [500], message: 'the relay allocations of earlier specs to end' })
     .toBe(0);
+  await page.goto(at);
 }
 
 /** scripts/e2e.sh acts only on its own fixed list of actions. */
@@ -274,10 +279,13 @@ export async function tapSignaling(page: Page): Promise<{ seen: Signal[]; drop()
   };
 }
 
-export function permitRequests(page: Page): number[] {
+/** When the page asked for permits; with `of`, for those resources alone. */
+export function permitRequests(page: Page, of?: Res[]): number[] {
   const at: number[] = [];
   page.on('request', (r) => {
-    if (r.method() === 'POST' && r.url() === `${D}/v1/connections`) at.push(Date.now());
+    if (r.method() !== 'POST' || r.url() !== `${D}/v1/connections`) return;
+    const { resource } = r.postDataJSON() as { resource: string };
+    if (of === undefined || of.some((x) => x.id === resource)) at.push(Date.now());
   });
   return at;
 }
@@ -924,13 +932,13 @@ export async function seen(f: Frame, since = 0): Promise<Seen[]> {
   return (all as Seen[]).filter((s) => s.at >= since);
 }
 
-export function admissions(m: MachineName, since: number): { resource: string; action: string; outcome: string }[] {
-  const out: { resource: string; action: string; outcome: string }[] = [];
+export function admissions(m: MachineName, since: number): { cid: string; resource: string; action: string; outcome: string }[] {
+  const out: { cid: string; resource: string; action: string; outcome: string }[] = [];
   for (const line of log(`${m}-engine.log`).split('\n')) {
-    const x = /^lem: (\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d) admission: connection \S+ permit \S+ resource (\S*) action (\S*): (\S+)$/.exec(line);
+    const x = /^lem: (\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d) admission: connection (\S+) permit \S+ resource (\S*) action (\S*): (\S+)$/.exec(line);
     if (!x || !x[1]) continue;
     const at = Date.parse(x[1].replace(/\//g, '-').replace(' ', 'T') + 'Z');
-    if (at + 1000 >= since) out.push({ resource: x[2] ?? '', action: x[3] ?? '', outcome: x[4] ?? '' });
+    if (at + 1000 >= since) out.push({ cid: x[2] ?? '', resource: x[3] ?? '', action: x[4] ?? '', outcome: x[5] ?? '' });
   }
   return out;
 }
@@ -1104,4 +1112,17 @@ export async function sseUntil(f: Frame, n: number, stallMs = 30_000): Promise<s
       }),
     { n, stallMs },
   );
+}
+
+/**
+ * When the page's browser asked for permits for the lists of a machine's sessions. A list writes
+ * each down as it asks; a pane writes none.
+ */
+export async function listAsks(page: Page, machineId: string): Promise<(at: number) => boolean> {
+  const asked = await page.evaluate((m) => {
+    const key = Object.keys(localStorage).find((k) => k.startsWith('lem.workspace.listpermits.'));
+    const all = JSON.parse(localStorage.getItem(key ?? '') ?? '[]') as { terminal: string; at: number }[];
+    return all.filter((p) => p.terminal.startsWith(`${m}/`)).map((p) => p.at);
+  }, machineId);
+  return (at) => asked.some((l) => Math.abs(at - l) < 500);
 }

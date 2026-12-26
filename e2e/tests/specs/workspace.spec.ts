@@ -39,7 +39,7 @@ test('a workspace made in one browser is there in a fresh one of the same user; 
 
   const ctx = await browser.newContext();
   const two = await ctx.newPage();
-  const permits = permitRequests(two);
+  const permits = permitRequests(two, [t1, t2]);
   await signIn(two, 'alice', '/workspace');
   await expect(two.locator('[data-ws-entry]')).toHaveCount(2);
   await expect(tab(two, t1)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });

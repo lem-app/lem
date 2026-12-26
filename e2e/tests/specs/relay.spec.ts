@@ -59,7 +59,8 @@ test('relay-only tabs: each holds at most 2 relay allocations, and one user hold
   const m = await machineId(page, 'a');
   const per: number[] = [];
   const tabs: Res[] = [];
-  let held = 0;
+  // What the lists of the machines' sessions hold, for as long as the page is open.
+  let held = await relaySettled(handle);
   let refused = '';
   for (let i = 0; i < RELAY_PANES; i++) {
     const t = await createTerminal(page, m, undefined, { wait: false });
@@ -96,13 +97,14 @@ test('a page closed with a relay-only tab gives its relay allocations back withi
   test.setTimeout(240_000);
   await signIn(page);
   await relayIdle(page);
+  const handle = await relayHandle(page);
   // Created on the other page so that this page holds no allocation.
+  await page.goto('about:blank');
   const other = await page.context().newPage();
   const t = await createTerminal(other, await machineId(other, 'a'));
   await relayOnly(other, t);
   await expect(tab(other, t)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
   await expect(tab(other, t)).toHaveAttribute('data-path', 'relay', { timeout: 30_000 });
-  const handle = await relayHandle(page);
   const before = relayHeld(handle);
   expect(before, 'the relay-only tab holds allocations').toBeGreaterThan(0);
   const from = log('coturn.log').length;
@@ -136,7 +138,7 @@ test('a control-plane restart with two relay-only tabs: both reconnect over the 
     await expect(tab(page, t)).toHaveAttribute('data-path', 'relay', { timeout: 30_000 });
     tabs.push(t);
   }
-  const permits = permitRequests(page);
+  const permits = permitRequests(page, tabs);
   const from = log('coturn.log').length;
   const restartAt = new Date().toISOString();
   const record = () =>

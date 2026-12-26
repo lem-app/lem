@@ -234,8 +234,18 @@ async function verify(page: Page, m: MachineName, { wrong }: { wrong: MachineNam
   await expect(dialog).toBeHidden({ timeout: 30_000 });
 }
 
-/** What machine m's engine has let in or refused from now on. */
-function door(m: MachineName) {
+/** The connections the control plane gives a page from now on, by their ids. */
+function connectionsOf(page: Page): readonly string[] {
+  const cids: string[] = [];
+  page.on('response', async (r) => {
+    if (r.request().method() !== 'POST' || r.url() !== `${D}/v1/connections` || !r.ok()) return;
+    cids.push(((await r.json()) as { cid: string }).cid);
+  });
+  return cids;
+}
+
+/** What machine m's engine has let in or refused from now on, but for the connections of except. */
+function door(m: MachineName, except: readonly string[] = []) {
   const from = log(`${m}-engine.log`).length;
   const since = () => log(`${m}-engine.log`).slice(from);
   return {
@@ -243,7 +253,13 @@ function door(m: MachineName) {
       expect
         .poll(since, { timeout: 60_000, message: `machine ${m} refused the browser` })
         .toMatch(/answer refused: lock: |secret request \S+: refused: lock: |operation \S+: refused: lock: /),
-    letNobodyIn: () => expect(since(), `machine ${m} let a browser in`).not.toMatch(/admission: .*: admitted$/m),
+    letNobodyIn: () => {
+      const others = since()
+        .split('\n')
+        .filter((l) => !except.some((cid) => l.includes(` admission: connection ${cid} `)))
+        .join('\n');
+      expect(others, `machine ${m} let a browser in`).not.toMatch(/admission: .*: admitted$/m);
+    },
   };
 }
 
@@ -517,6 +533,7 @@ test.describe('the screens', () => {
     const thief = await seat();
     const a = door('a');
     await openFromMachine(thief.page, unnamed(t));
+    await expect(unlockCard(thief.page)).toBeVisible({ timeout: 60_000 });
     await a.refused();
     await go(thief.page, '/');
     await unlockFails(thief.page);
@@ -784,6 +801,7 @@ test.describe('a tab of its own', () => {
     await turnOn(me);
     const t = await createTerminal(me.page, await machineId(me.page, 'a'));
     await showPane(me.page, t);
+    const mine = connectionsOf(me.page);
     const touches = me.device.signed;
     const own = await ownTab(me, t);
     await live(own);
@@ -794,7 +812,8 @@ test.describe('a tab of its own', () => {
     const address = `${(await originOf(me.page, t)).replace(/^https:\/\/[ar]/, 'https://t')}/`;
     const cold = await seat();
     await me.device.syncTo(cold.device);
-    const a = door('a');
+    // The owner's page asks for its list of sessions once its pane has gone to the tab.
+    const a = door('a', mine);
     const tabPage = await cold.context.newPage();
     await cold.device.ready(tabPage);
     await tabPage.goto(address);
@@ -1314,7 +1333,7 @@ test.describe('the passkeys', () => {
     await own.reload();
     await live(own);
 
-    const a = door('a');
+    const mine = connectionsOf(me.page);
     await openSettings(me.page, 'Security');
     const press = me.page.getByRole('button', { name: 'Sign out other browsers', exact: true });
     await press.click();
@@ -1330,6 +1349,8 @@ test.describe('the passkeys', () => {
       await expect(answered).toBeVisible();
     }
     await picture(me.page, 'sign-out-others');
+    // What this page asks again with its new pass, for the list of sessions, is not somebody let in.
+    const a = door('a', mine);
     await ask.getByRole('button', { name: 'Sign out others' }).click();
     const over = me.page.getByRole('dialog', { name: 'Other browsers need your passkey again' });
     await expect(over).toBeVisible({ timeout: 60_000 });
@@ -1868,6 +1889,7 @@ test.describe('every passkey lost', () => {
     const next = await seat();
     const a = door('a');
     await openFromMachine(next.page, unnamed(t));
+    await expect(unlockCard(next.page)).toBeVisible({ timeout: 60_000 });
     await a.refused();
     a.letNobodyIn();
     await go(next.page, '/');

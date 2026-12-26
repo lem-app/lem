@@ -9,7 +9,7 @@ import type { Page } from '@playwright/test';
 import { test, expect } from '../lib/fixtures.ts';
 import {
   accountMenu,
-  D, ENROLL_SESSION, MACHINES, ask, createTerminal, handLine, holdSignaling, log, machineId, machines, me, open, permitRequests, resourceFrame, sessionCookie,
+  D, ENROLL_SESSION, MACHINES, ask, createTerminal, handLine, holdSignaling, log, listAsks, machineId, machines, me, open, resourceFrame, sessionCookie,
   signIn, tab, typeIn,
 } from '../lib/lem.ts';
 
@@ -33,7 +33,11 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   await open(blip, t2);
   const f2 = await resourceFrame(blip, t2);
   await typeIn(blip, f2, 'echo before-blip\r', 'before-blip');
-  const permits = permitRequests(blip);
+  const asks: { at: number; status: number }[] = [];
+  blip.on('response', (r) => {
+    if (r.request().method() !== 'POST' || r.url() !== `${D}/v1/connections`) return;
+    if ((r.request().postDataJSON() as { machine_id: string }).machine_id === old) asks.push({ at: r.request().timing().startTime, status: r.status() });
+  });
   sig.drop();
   await typeIn(blip, f2, 'echo in-blip\r', 'in-blip');
   const engineLog = log('b-engine.log').length;
@@ -61,7 +65,14 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   });
   console.log(`the terminal in a blip closed ${Date.now() - start} ms after the removal`);
   sig.release();
-  expect(permits, 'a permit was asked for the removed machine').toEqual([]);
+  // wait-ok: that it does not ask again has no event to wait for.
+  await blip.waitForTimeout(5_000);
+  const ofList = await listAsks(blip, old);
+  expect(asks.filter((a) => !ofList(a.at)), 'a pane asked for the removed machine').toEqual([]);
+  // The page may ask once more for the list of the machine's sessions before it hears of the removal.
+  expect(asks.length, 'permits asked for the list of the removed machine').toBeLessThanOrEqual(1);
+  expect(asks.filter((a) => a.status !== 404), 'a permit was given for the removed machine').toEqual([]);
+  await expect(blip.getByRole('alert')).toHaveCount(0);
   await blip.close();
   await expect.poll(() => log('b-engine.log').slice(engineLog), { timeout: 30_000 }).toContain('exited: exit status 3 (status 3)');
   const after = log('b-engine.log').slice(engineLog);
