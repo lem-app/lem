@@ -621,6 +621,7 @@ func TestSupervisorRestart(t *testing.T) {
 			return nil, 0, nil
 		}
 	})
+	defer func() { sv.stop(); <-sv.done }() // before the cleanups, whose stopped holder it would replace at once
 	waitFor(t, "the first holder", func() bool { return sv.sup.State().Phase == PhaseAnswers })
 	first := sv.sup.State().Info.PID
 	refuse.Store(true)
