@@ -91,7 +91,8 @@ type Holder interface {
 	OnRun(f func(ptyholder.Info))
 	// What the holder that answers lacks (ptyholder.Info.Lacks); nil when none does.
 	Lacks() []string
-	// Ends the holder and every terminal in it, and has this engine's own started.
+	// Ends a holder that lacks something, with every terminal in it, and has this engine's own
+	// started; ptyholder.ErrNoHolder when none answers after.
 	Restart(ctx context.Context) error
 }
 

@@ -57,7 +57,8 @@ function RestartDialog({
       </DialogHeader>
       <DialogBody>
         <DialogDescription className="text-foreground">
-          Every terminal open on {alias} closes now, and whatever runs in them stops. This cannot be undone.
+          Every terminal open on {alias} closes now, and everything started from them stops, even in the
+          background. This cannot be undone.
         </DialogDescription>
         {error !== null && <Alert variant="destructive">{error}</Alert>}
       </DialogBody>
@@ -79,7 +80,10 @@ function RestartDialog({
 }
 
 // The words the machine sends that a person would miss something by; the rest only draw better.
-const BRINGS: Record<string, string> = { agents: 'the Agent view', folders: 'the files panel' };
+const BRINGS = new Map([
+  ['agents', 'the Agent view'],
+  ['folders', 'the files panel'],
+]);
 
 export function RestartTerminals({
   machineId,
@@ -96,7 +100,7 @@ export function RestartTerminals({
   const [open, setOpen] = useState(asking);
   const brings = lack
     .filter((l) => l !== 'agents' || agentViewOn(session))
-    .flatMap((l) => BRINGS[l] ?? [])
+    .flatMap((l) => BRINGS.get(l) ?? [])
     .join(' and ');
   return (
     <>

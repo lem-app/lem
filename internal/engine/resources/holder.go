@@ -5,8 +5,10 @@ package resources
 
 import (
 	"context"
+	"errors"
 	"log"
 
+	"github.com/lem-app/lem/internal/engine/resources/ptyholder"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/protocol"
 )
@@ -41,11 +43,16 @@ func (m *Manager) terminalsRestart(ctx context.Context, g protocol.Grant, req pr
 		return fail(resource.Errorf(resource.ErrBusy, "The terminals on this machine are restarting.", ""))
 	}
 	defer m.holderMu.Unlock()
-	if len(m.terminalsLack()) > 0 {
-		if err := m.cfg.Holder.Restart(ctx); err != nil {
-			log.Printf("resources: %s: %v", req.Kind, err)
-			return fail(resource.Errorf(resource.ErrUnavailable, "The terminals did not restart. lem status on the machine says why.", ""))
+	if m.cfg.Holder == nil {
+		return fail(errNoHolder)
+	}
+	if err := m.cfg.Holder.Restart(ctx); err != nil {
+		log.Printf("resources: %s: %v", req.Kind, err)
+		said := "The terminals did not restart, and those open stay open. Lem Engine's log on the machine says why."
+		if errors.Is(err, ptyholder.ErrNoHolder) {
+			said = "The terminals are closed, and the new version has not started yet. lem status on the machine says why."
 		}
+		return fail(resource.Errorf(resource.ErrUnavailable, said, ""))
 	}
 	m.journalMachine(g, req, "", nil)
 	return Outcome{Key: req.Key, State: resource.OpSucceeded}

@@ -15,21 +15,7 @@ const defaultName = SystemdUnit
 
 // A transient unit of the user manager: its own control group, started by the manager and not
 // by the engine, gone from the manager when the holder ends.
-func (s *Starter) stop(ctx context.Context) error {
-	out, code, err := s.run(ctx, "systemctl", "--user", "stop", s.name()+".service")
-	if err == nil && code != 0 {
-		err = fmt.Errorf("systemctl stop: exit %d: %s", code, bytes.TrimSpace(out))
-	}
-	return err
-}
-
 func (s *Starter) start(ctx context.Context) error {
-	if err := hostuser.SystemdUserRunning(); err != nil {
-		return fmt.Errorf("systemd --user is not running: %w", err)
-	}
-	if err := checkCommand(s.command()); err != nil {
-		return err
-	}
 	out, code, err := s.run(ctx, systemdRunArgv(s.name(), s.command(), true)...)
 	if err == nil && code != 0 && bytes.Contains(out, []byte("OOMPolicy")) {
 		out, code, err = s.run(ctx, systemdRunArgv(s.name(), s.command(), false)...)
@@ -44,4 +30,19 @@ func (s *Starter) start(ctx context.Context) error {
 		return fmt.Errorf("systemd-run: exit %d: %s", code, bytes.TrimSpace(out))
 	}
 	return nil
+}
+
+func (s *Starter) checkPlatform() error {
+	if err := hostuser.SystemdUserRunning(); err != nil {
+		return fmt.Errorf("systemd --user is not running: %w", err)
+	}
+	return checkCommand(s.command())
+}
+
+func (s *Starter) stop(ctx context.Context) error {
+	out, code, err := s.run(ctx, "systemctl", "--user", "stop", s.name()+".service")
+	if err == nil && code != 0 {
+		err = fmt.Errorf("systemctl stop: exit %d: %s", code, bytes.TrimSpace(out))
+	}
+	return err
 }

@@ -188,7 +188,9 @@ describe('terminals left running from an older release', () => {
     );
     fireEvent.click(within(n).getByRole('button', { name: 'Restart terminals' }));
     const ask = screen.getByRole('alertdialog', { name: 'Restart the terminals on alpha' });
-    expect(ask.textContent).toContain('Every terminal open on alpha closes now');
+    expect(ask.textContent).toContain(
+      'Every terminal open on alpha closes now, and everything started from them stops, even in the background.',
+    );
     expect(ran).not.toHaveBeenCalled();
     fireEvent.click(within(ask).getByRole('button', { name: 'Restart terminals' }));
     await waitFor(() => expect(notice()).toBeNull());
@@ -207,6 +209,12 @@ describe('terminals left running from an older release', () => {
     renderView({ ...old(['agents']), machines: async () => ({ machines: [] }) });
     await screen.findByText('There is no such machine in your account.');
     expect(notice()).toBeNull();
+  });
+
+  it('a word it does not know is passed over whatever it spells, and the Agent view while that is off', async () => {
+    renderView(old(['agents', 'constructor', '__proto__', 'folders']));
+    const n = await screen.findByRole('region', { name: 'Terminals restart' });
+    expect(n.textContent).toContain('Restarting brings the files panel, and closes');
   });
 
   it('without a recent sign-in: the step-up, then the dialog again for one more click', async () => {

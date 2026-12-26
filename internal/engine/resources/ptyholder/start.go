@@ -86,8 +86,8 @@ func (s *Starter) Ensure(ctx context.Context) error {
 	case errors.Is(err, ErrOtherVersion):
 		return err
 	}
-	if !filepath.IsAbs(s.Self) || !filepath.IsAbs(s.Socket) {
-		return fmt.Errorf("holder: %q and %q must be absolute paths", s.Self, s.Socket)
+	if err := s.check(); err != nil {
+		return fmt.Errorf("holder: not started: %w", err)
 	}
 	startErr := s.start(ctx)
 	wait := s.Wait
@@ -111,6 +111,14 @@ func (s *Starter) Ensure(ctx context.Context) error {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+// check is what of a start can be known before it.
+func (s *Starter) check() error {
+	if !filepath.IsAbs(s.Self) || !filepath.IsAbs(s.Socket) {
+		return fmt.Errorf("%q and %q must be absolute paths", s.Self, s.Socket)
+	}
+	return s.checkPlatform()
 }
 
 // The service manager already has the holder's service: it is coming up, or it is there and

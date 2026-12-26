@@ -242,6 +242,9 @@ func (h *testHolder) Lacks() []string {
 }
 
 func (h *testHolder) Restart(context.Context) error {
+	if len(h.Lacks()) == 0 {
+		return nil
+	}
 	h.stop()
 	h.start()
 	h.mu.Lock()

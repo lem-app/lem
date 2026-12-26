@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -554,6 +555,8 @@ func TestTerminalsRestartNeedsTheRecentPermit(t *testing.T) {
 	}{
 		"without a recent sign-in":            {restart, o.owner(), ActMachineOperate, ReasonScope},
 		"another account":                     {restart, guest, ActMachineOperateRecent, ReasonPrincipal},
+		"another machine's terminals":         {strings.Replace(restart, o.machine(), "m_other", 1), o.owner(), ActMachineOperateRecent, ReasonOperation},
+		"one terminal":                        {strings.Replace(restart, `"kind":"machine"`, `"kind":"terminal"`, 1), o.owner(), ActMachineOperateRecent, ReasonOperation},
 		"another operation under that permit": {o.createDoc("K", "/tmp"), o.owner(), ActMachineOperateRecent, ReasonScope},
 	} {
 		if err := send(c.doc, c.sub, c.act); reasonOf(err) != string(c.want) {
@@ -568,6 +571,13 @@ func TestTerminalsRestartNeedsTheRecentPermit(t *testing.T) {
 	p := o.permitHash(t, o.owner(), "S", SecretRequestHash(epk), o.machine(), ActMachineOperateRecent)
 	if err := o.h.v.VerifySecretRequest(p, epk); reasonOf(err) != string(ReasonScope) {
 		t.Errorf("the machine's secret under that permit: %v", err)
+	}
+	ask := append(slices.Clone(epk), 0, 0, 0, 0)
+	for act, want := range map[Action]string{ActMachineOperate: "", ActMachineOperateRecent: string(ReasonScope)} {
+		_, err := o.h.v.VerifyLockRequest(o.permitHash(t, o.owner(), "S", LockRequestHash(ask), o.machine(), act), ask)
+		if (err == nil) != (want == "") || err != nil && reasonOf(err) != want {
+			t.Errorf("a lock.request under %s: %v", act, err)
+		}
 	}
 	if err := send(restart, o.owner(), ActMachineOperateRecent); err != nil {
 		t.Fatalf("the owner after a recent sign-in: %v", err)

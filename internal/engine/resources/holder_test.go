@@ -5,7 +5,10 @@ package resources
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -96,5 +99,56 @@ func TestHolderRunSendsTheInventory(t *testing.T) {
 	case <-e.m.Changes():
 	case <-time.After(10 * time.Second):
 		t.Fatal("no inventory follows a new run")
+	}
+}
+
+type oneRestart struct {
+	Holder
+	begun chan struct{}
+	end   chan error
+}
+
+func (h oneRestart) Restart(context.Context) error {
+	h.begun <- struct{}{}
+	return <-h.end
+}
+
+// A second request while the first runs starts no other, and one that failed says what became of
+// the terminals.
+func TestTerminalsRestartOneAtATime(t *testing.T) {
+	parallel(t)
+	e, _ := oldHolderEnv(t)
+	h := oneRestart{e.m.cfg.Holder, make(chan struct{}, 2), make(chan error, 2)}
+	e.m.cfg.Holder = h
+	for key, c := range map[string]struct {
+		err  error
+		says string
+	}{
+		"left":   {errors.New("not permitted"), "those open stay open"},
+		"closed": {fmt.Errorf("%w: too slow", ptyholder.ErrNoHolder), "The terminals are closed"},
+	} {
+		h.end <- c.err
+		o := e.op(key, resource.OpTerminalsRestart, machine, `{}`)
+		if o.State != resource.OpFailed || o.Error == nil || o.Error.Code != resource.ErrUnavailable || !strings.Contains(o.Error.Message, c.says) {
+			t.Fatalf("%s: %+v %v", key, o, o.Error)
+		}
+		<-h.begun
+	}
+	first, second := make(chan Outcome, 1), make(chan Outcome, 1)
+	go func() { first <- e.op("r1", resource.OpTerminalsRestart, machine, `{}`) }()
+	<-h.begun
+	go func() { second <- e.op("r2", resource.OpTerminalsRestart, machine, `{}`) }()
+	select {
+	case o := <-second:
+		if o.Error == nil || o.Error.Code != resource.ErrBusy {
+			t.Errorf("a second: %+v", o)
+		}
+	case <-h.begun:
+		t.Error("a second restart began beside the first")
+		h.end <- nil
+	}
+	h.end <- nil
+	if o := <-first; o.State != resource.OpSucceeded {
+		t.Errorf("the first: %+v", o)
 	}
 }

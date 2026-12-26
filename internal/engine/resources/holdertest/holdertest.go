@@ -8,7 +8,6 @@ package holdertest
 
 import (
 	"context"
-	"errors"
 	"log"
 	"os"
 	"path/filepath"
@@ -105,7 +104,7 @@ func (h *Holder) Provider() *ptyholder.Provider {
 // OnRun is never called: this holder runs once.
 func (h *Holder) OnRun(func(ptyholder.Info)) {}
 
-// Lacks is nothing: it is of the release under test, and so is never restarted.
+// Lacks is nothing: it is of the release under test, and so Restart leaves it alone.
 func (h *Holder) Lacks() []string { return nil }
 
-func (h *Holder) Restart(context.Context) error { return errors.New("holdertest: it runs once") }
+func (h *Holder) Restart(context.Context) error { return nil }

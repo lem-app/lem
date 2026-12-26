@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"sync"
 	"time"
 )
@@ -61,9 +62,9 @@ type SupervisorConfig struct {
 }
 
 // Supervisor keeps one holder answering for the engine's user: it starts one when none
-// answers, and starts the next when that one is gone. It stops one only when told to (Restart), and ending the
-// supervisor leaves the holder running: an engine that restarts or is updated finds the same
-// holder, with its shells, on the socket.
+// answers, and starts the next when that one is gone. It stops one only when told to (Restart),
+// and ending the supervisor leaves the holder running: an engine that restarts or is updated
+// finds the same holder, with its shells, on the socket.
 //
 // A holder that is gone took its terminals with it. The starts that follow are spaced by a
 // wait that doubles, so a holder that cannot run costs one start every MaxBackoff and no more.
@@ -145,15 +146,64 @@ func (s *Supervisor) Lacks() []string {
 	return nil
 }
 
-// Restart stops the holder, which ends every terminal in it, and returns once the next answers.
+// ErrNoHolder is Restart's when the terminals are closed and no next holder answered in time.
+var ErrNoHolder = errors.New("no terminal holder answers")
+
+// Restart stops a holder that lacks something, which ends every terminal in it, and returns once
+// the next answers. One that lacks nothing, or that this engine could not replace, is left alone.
 func (s *Supervisor) Restart(ctx context.Context) error {
-	s.work.Lock()
-	err := s.cfg.Starter.stop(ctx)
-	s.work.Unlock()
+	level, err := s.stopOlder(ctx)
 	if err != nil {
 		return fmt.Errorf("holder: not stopped: %w", err)
 	}
-	return s.Ensure(ctx)
+	if level {
+		return nil
+	}
+	if err := s.Ensure(ctx); err != nil {
+		return fmt.Errorf("%w: %w", ErrNoHolder, err)
+	}
+	return nil
+}
+
+// stopOlder leaves no holder, or one that lacks nothing (level).
+func (s *Supervisor) stopOlder(ctx context.Context) (level bool, err error) {
+	s.work.Lock()
+	defer s.work.Unlock()
+	hello := func() (Info, error) {
+		hctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		return s.client.Hello(hctx)
+	}
+	info, err := hello()
+	switch {
+	case errors.Is(err, ErrOtherVersion):
+		return false, err
+	case errors.Is(err, ErrUnreachable):
+		return false, nil
+	case err != nil:
+		return false, err
+	case len(info.Lacks()) == 0:
+		return true, nil
+	}
+	s.mu.Lock()
+	ended := s.ended
+	s.mu.Unlock()
+	if ended {
+		return false, errEnded
+	}
+	if err := s.cfg.Starter.check(); err != nil {
+		return false, err
+	}
+	if _, err := exec.LookPath(s.cfg.Starter.Self); err != nil {
+		return false, err
+	}
+	if err := s.cfg.Starter.stop(ctx); err != nil {
+		if _, herr := hello(); !errors.Is(herr, ErrUnreachable) {
+			return false, err
+		}
+		s.logf("terminal holder: gone, though its stop failed: %v", err)
+	}
+	return false, nil
 }
 
 func (s *Supervisor) logf(format string, args ...any) {

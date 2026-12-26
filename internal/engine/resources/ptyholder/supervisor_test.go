@@ -596,13 +596,15 @@ func TestASecondHolderLeavesTheFirstItsSocket(t *testing.T) {
 	}
 }
 
-// Told to, the supervisor stops the unit and has the next holder answering when it returns. One the
-// service manager does not stop is left with its terminals, and the caller is told.
-func TestSupervisorRestart(t *testing.T) {
+// restartable is a supervisor whose first holder lacks something, and which the test's service
+// manager stops as systemd does, or as stop says.
+func restartable(t *testing.T, mod func(*SupervisorConfig), stop func(end func()) ([]byte, int, error)) (*supervised, *atomic.Int32) {
+	t.Helper()
 	var stops atomic.Int32
-	refuse := atomic.Bool{}
 	sv := supervise(t, func(sv *supervised, cfg *SupervisorConfig) {
 		cfg.MinBackoff = time.Nanosecond
+		cfg.Starter.Self = os.Args[0]
+		sv.tc.NoWhose = true
 		start := cfg.Starter.Run
 		cfg.Starter.Run = func(c context.Context, argv []string) ([]byte, int, error) {
 			if argv[0] != "systemctl" {
@@ -612,30 +614,113 @@ func TestSupervisorRestart(t *testing.T) {
 				t.Errorf("asked %q", got)
 			}
 			stops.Add(1)
-			if refuse.Load() {
-				return []byte("not permitted"), 1, nil
-			}
-			h := sv.holder(0)
-			_ = h.cmd.Process.Signal(syscall.SIGTERM)
-			<-h.done
-			return nil, 0, nil
+			return stop(func() {
+				sv.mu.Lock()
+				h := sv.holders[len(sv.holders)-1]
+				sv.mu.Unlock()
+				_ = h.cmd.Process.Signal(syscall.SIGTERM)
+				<-h.done
+				sv.tc.NoWhose = false
+			})
+		}
+		if mod != nil {
+			mod(cfg)
 		}
 	})
+	return sv, &stops
+}
+
+func (sv *supervised) firstPID() int {
+	sv.t.Helper()
+	waitFor(sv.t, "the first holder", func() bool { return sv.sup.State().Phase == PhaseAnswers })
+	if len(sv.sup.Lacks()) == 0 {
+		sv.t.Fatal("the first holder lacks nothing")
+	}
+	return sv.sup.State().Info.PID
+}
+
+// Told to, the supervisor stops the unit and has the next holder answering when it returns, which no
+// request beside the first or after it stops.
+func TestSupervisorRestart(t *testing.T) {
+	stopping, goOn := make(chan struct{}, 2), make(chan struct{})
+	sv, stops := restartable(t, nil, func(end func()) ([]byte, int, error) {
+		stopping <- struct{}{}
+		<-goOn
+		end()
+		return nil, 0, nil
+	})
 	defer func() { sv.stop(); <-sv.done }() // before the cleanups, whose stopped holder it would replace at once
-	waitFor(t, "the first holder", func() bool { return sv.sup.State().Phase == PhaseAnswers })
-	first := sv.sup.State().Info.PID
-	refuse.Store(true)
-	if err := sv.sup.Restart(ctx(t)); err == nil || !strings.Contains(err.Error(), "not permitted") || sv.sup.State().Info.PID != first {
-		t.Fatalf("a holder that was not stopped: %v", err)
+	first := sv.firstPID()
+	errs := make(chan error, 2)
+	c := ctx(t)
+	go func() { errs <- sv.sup.Restart(c) }()
+	<-stopping
+	go func() { errs <- sv.sup.Restart(c) }()
+	close(goOn)
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
 	}
-	refuse.Store(false)
-	if err := sv.sup.Restart(ctx(t)); err != nil {
-		t.Fatal(err)
+	if err := sv.sup.Restart(c); err != nil {
+		t.Errorf("asked again once the next answers: %v", err)
 	}
-	if st := sv.sup.State(); st.Phase != PhaseAnswers || st.Info.PID == first || stops.Load() != 2 {
+	if st := sv.sup.State(); st.Phase != PhaseAnswers || st.Info.PID == first || stops.Load() != 1 {
 		t.Fatalf("after a restart: %+v, first %d, %d stops", st, first, stops.Load())
 	}
 	if l := sv.sup.Lacks(); l != nil {
 		t.Errorf("this release's own holder lacks %q", l)
+	}
+}
+
+// A holder that could not be replaced, or that is not stopped, is left with its terminals.
+func TestSupervisorRestartLeavesTheHolder(t *testing.T) {
+	for name, c := range map[string]struct {
+		self  string
+		stops int32
+		says  string
+	}{
+		"the engine does not know its path":    {"", 0, "absolute paths"},
+		"a path systemd would rewrite":         {"/home/a$b/lem", 0, "systemd would rewrite"},
+		"a binary that is gone":                {"/nonexistent/lem", 0, "no such file"},
+		"the service manager does not stop it": {os.Args[0], 1, "not permitted"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sv, stops := restartable(t, nil, func(func()) ([]byte, int, error) { return []byte("not permitted"), 1, nil })
+			defer func() { sv.stop(); <-sv.done }()
+			first := sv.firstPID()
+			sv.sup.work.Lock()
+			sv.sup.cfg.Starter.Self = c.self
+			sv.sup.work.Unlock()
+			err := sv.sup.Restart(ctx(t))
+			if err == nil || errors.Is(err, ErrNoHolder) || !strings.Contains(err.Error(), c.says) || stops.Load() != c.stops {
+				t.Errorf("%v, %d stops", err, stops.Load())
+			}
+			if info, err := sv.holder(0).c.Hello(ctx(t)); err != nil || info.PID != first {
+				t.Errorf("the holder after it: %+v, %v", info, err)
+			}
+		})
+	}
+}
+
+// Once the holder is stopped its terminals are closed, whatever the stop answered: that the next one
+// does not come up is told apart from a holder that was left.
+func TestSupervisorRestartWithoutANextHolder(t *testing.T) {
+	for _, code := range []int{0, 1} {
+		t.Run(fmt.Sprintf("its stop exits %d", code), func(t *testing.T) {
+			var sv *supervised
+			sv, _ = restartable(t, func(cfg *SupervisorConfig) { cfg.EnsureWait = 200 * time.Millisecond }, func(end func()) ([]byte, int, error) {
+				end()
+				sv.mu.Lock()
+				sv.start = func() ([]byte, int, error) { return nil, 0, nil }
+				sv.mu.Unlock()
+				return nil, code, nil
+			})
+			defer func() { sv.stop(); <-sv.done }()
+			sv.firstPID()
+			if err := sv.sup.Restart(ctx(t)); !errors.Is(err, ErrNoHolder) {
+				t.Error(err)
+			}
+		})
 	}
 }
