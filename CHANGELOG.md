@@ -10,6 +10,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-26
+
 ### Added
 
 - A machine whose terminals still run an older version of Lem says so on its page, with what a
