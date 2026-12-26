@@ -337,7 +337,7 @@ Envelope: `kind` (the message name), beside the message's own members.
 |---|---|
 | 4000 | Reconnect and authenticate again: the session's age limit, a changed anchor set, the CP restarting, or a socket that fell behind |
 | 4001 | Any authentication failure, unknown machine included |
-| 4002 | Protocol: oversize, malformed, unknown type or member, other `v` |
+| 4002 | Protocol: oversize, malformed, unknown type or member, other `v`, or over 1,200 messages a minute besides those that the `connection.request`s and `connection.restart`s sent to the engine call for |
 | 4003 | No common version. The engine retries on its normal backoff, which a 4003 session never resets |
 | 4009 | Superseded by a newer session of the same machine |
 | 4010 | Machine revoked: the engine stops retrying |

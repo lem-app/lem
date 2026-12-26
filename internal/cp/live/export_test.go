@@ -218,6 +218,14 @@ func (h *Hub) Forget(cid string) { h.forget(cid) }
 
 func (h *Hub) Sweep() { h.sweep() }
 
+type Rounds struct{ r rounds }
+
+func NewRounds() *Rounds { return &Rounds{} }
+
+func (r *Rounds) Begin(cid string, now time.Time)  { r.r.begin(cid, now) }
+func (r *Rounds) Take(msg any, now time.Time) bool { return r.r.take(msg, now) }
+func (r *Rounds) Len() int                         { return len(r.r.left) }
+
 func (h *Hub) RestartBudgets() int {
 	n := 0
 	h.restartsConn.Retain(func(string) bool { n++; return true })

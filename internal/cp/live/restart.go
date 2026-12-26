@@ -93,6 +93,7 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 	_, bSlow := b.p.enqueue(&wire.ConnectionRestarting{Envelope: env(), CID: cid, ICEServers: ice})
 	_, aSlow := a.p.enqueue(&wire.LeaseExtend{Envelope: env(), CID: cid})
 	if !aSlow {
+		a.rounds.begin(cid, time.Now())
 		_, aSlow = a.p.enqueue(&wire.ConnectionRestart{Envelope: env(), CID: cid, ICEServers: hostICE(ice, transport)})
 	}
 	h.mu.Unlock()

@@ -228,6 +228,9 @@ func (h *Hub) open(b *browserSession, cid string) {
 		return
 	}
 	a := h.engine(c.machineID)
+	if a != nil {
+		a.rounds.begin(cid, time.Now())
+	}
 	if a == nil || !a.p.send(&wire.ConnectionRequest{Envelope: env(), CID: cid, Permit: c.permit,
 		Transport: c.transport, ICEServers: hostICE(c.ice, c.transport)}) {
 		h.forget(cid)
