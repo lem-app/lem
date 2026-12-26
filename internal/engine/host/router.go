@@ -80,8 +80,13 @@ func (hc *hostConn) admitSteps(syn []byte) (streamtype.StreamHandler, protocol.R
 		ref, act = protocol.Ref{Kind: protocol.KindTerminal, ID: head.resource}, protocol.ActTerminalAttach
 	case string(StreamHTTP), string(StreamWebSocket):
 		ref, act = protocol.Ref{Kind: protocol.KindApp, ID: head.resource}, protocol.ActAppOpen
-	case string(StreamFile), string(StreamFolder), string(StreamRead), string(StreamList), string(StreamAgent), string(StreamAgentSetup), string(StreamSessions), string(StreamOpen):
+	case string(StreamFile), string(StreamFolder), string(StreamRead), string(StreamList), string(StreamAgent), string(StreamAgentSetup), string(StreamOpen):
 		ref, act = protocol.Ref{Kind: protocol.KindTerminal, ID: head.resource}, protocol.ActTerminalAttach
+	case string(StreamSessions):
+		ref, act = protocol.Ref{Kind: protocol.KindTerminal, ID: head.resource}, protocol.ActTerminalAttach
+		if head.resource == a.verifier.SecretBinding().MachineID {
+			ref, act = protocol.Ref{Kind: protocol.KindMachine, ID: head.resource}, protocol.ActSessionsList
+		}
 	default:
 		return nil, protocol.Ref{}, "", refuseNotFound
 	}
@@ -123,7 +128,7 @@ func (hc *hostConn) admitSteps(syn []byte) (streamtype.StreamHandler, protocol.R
 	if len(g.Scopes) != 1 || g.Scopes[0].Resource != ref || !hasAction(g.Scopes[0].Actions, act) {
 		return nil, ref, act, refuseNotFound
 	}
-	if !a.cfg.Resources.Exists(ref) {
+	if ref.Kind != protocol.KindMachine && !a.cfg.Resources.Exists(ref) {
 		return nil, ref, act, refuseNotFound
 	}
 	switch StreamType(head.typ) {

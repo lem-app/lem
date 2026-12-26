@@ -36,6 +36,8 @@ const (
 	ActLockStart        Action = "lock.start"
 	ActTerminalsRestart Action = "terminals.restart"
 	ActTerminalView     Action = "terminal.view"
+	// The machine's list of agent sessions, read by its owner, and nothing else.
+	ActSessionsList Action = "sessions.list"
 	// The only operation that adds or widens access.
 	ActShareGrant Action = "share.grant"
 	// What an operation permit names: the operation itself is sealed inside the request.

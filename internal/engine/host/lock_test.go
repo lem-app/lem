@@ -81,7 +81,7 @@ func (r *lockRig) proves(lb *locktest.Browser, bend func(*lock.ConnectionProof))
 			r.t.Error(err)
 		}
 		p := lock.ConnectionProof{Machine: r.machine(), Head: r.lock.Head(), ConnectionID: b.cid, PermitHash: sha256.Sum256([]byte(b.permit)),
-			Resource: b.o.res, Action: string(protocol.ActTerminalAttach), HostFingerprint: host, BrowserFingerprint: b.fp}
+			Resource: b.o.res, Action: string(actionOn(b.o.res)), HostFingerprint: host, BrowserFingerprint: b.fp}
 		if bend != nil {
 			bend(&p)
 		}
@@ -97,7 +97,6 @@ func (r *lockRig) enter(lb *locktest.Browser) *browser {
 func (r *lockRig) refused(what string, o browserOpts, code string) {
 	r.t.Helper()
 	srds := r.srds.Load()
-	o.res = trmA
 	b := r.newBrowser(o)
 	e := r.expectConnError(b.cid)
 	if e.Code != "rejected" || e.Reason != string(protocol.ReasonPrincipal) || e.Lock != code {

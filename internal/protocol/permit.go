@@ -165,6 +165,8 @@ func (c ConnectionClaims) validateClaims() *RejectError {
 		return reject(ReasonClaims, "grt: not shr_ and a ULID")
 	case c.Version == PermitVersion && c.Action == ActTerminalView:
 		return reject(ReasonScope, "act: terminal.view is a guest permit's")
+	case c.Version == PermitVersionGuest && c.Action == ActSessionsList:
+		return reject(ReasonScope, "act: sessions.list is the owner's own")
 	}
 	return nil
 }
@@ -230,6 +232,8 @@ func (c PermitClaims) scope(typ string) (Scope, *RejectError) {
 			kind = KindTerminal
 		case ActAppOpen:
 			kind = KindApp
+		case ActSessionsList:
+			kind = KindMachine
 		default:
 			return Scope{}, reject(ReasonScope, "act: not a connection action")
 		}
@@ -262,7 +266,7 @@ func (c PermitClaims) scope(typ string) (Scope, *RejectError) {
 	switch kind {
 	case KindMachine:
 		if c.Resource != c.MachineID() {
-			return Scope{}, reject(ReasonScope, "res: a create names this machine")
+			return Scope{}, reject(ReasonScope, "res: not this machine")
 		}
 	default:
 		if !validResourceID(kind, c.Resource) {

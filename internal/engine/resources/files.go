@@ -161,8 +161,13 @@ func (m *Manager) admitOwner(l lease, ref protocol.Ref) error {
 
 // ownerOnly is admitOwner without its journal entry.
 func (m *Manager) ownerOnly(l lease, ref protocol.Ref) (protocol.Grant, error) {
+	return m.ownerMay(l, protocol.ActTerminalAttach, ref, resource.KindTerminal)
+}
+
+// ownerMay admits the owner's own permit for act on ref, never one under a share.
+func (m *Manager) ownerMay(l lease, act protocol.Action, ref protocol.Ref, kind resource.Kind) (protocol.Grant, error) {
 	g, live := l.Grant()
-	_, err := m.admit(g, live, protocol.ActTerminalAttach, ref, resource.KindTerminal)
+	_, err := m.admit(g, live, act, ref, kind)
 	if err == nil && (g.Principal != m.cfg.Owner || g.Via != "") {
 		err = resource.NotFound()
 	}

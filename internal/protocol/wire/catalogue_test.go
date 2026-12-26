@@ -65,6 +65,8 @@ var docFacts = []docFact{
 	{dir: "internal/engine/session", name: "GuestEngineMaxStreams", phrase: "guests on one engine at most %v of its"},
 	{dir: "internal/engine/session", name: "EngineMaxStreams", phrase: "at most 256 of its %v, and"},
 	{dir: "internal/engine/session", name: "GuestEngineMaxQueuedBytes", unit: miB, phrase: "while guests hold %v MiB"},
+	{dir: "internal/engine/host", name: "maxListConns", phrase: "at most %v such connections"},
+	{dir: "internal/engine/host", name: "maxConns", phrase: "of the %v it has open or pending"},
 	{dir: "internal/engine/host", name: "tagStdin", phrase: "| %v stdin |"},
 	{dir: "internal/engine/host", name: "tagStdout", phrase: "| %v stdout |"},
 	{dir: "internal/engine/host", name: "tagResize", phrase: "| %v resize |"},

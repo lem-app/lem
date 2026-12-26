@@ -183,7 +183,7 @@
     "control": {
       "title": "Engine ↔ control plane control channel",
       "transport": "WSS /v1/engine/control; the engine dials with full TLS validation",
-      "envelope": {"members": {"v": {"type": "integer", "min": 1, "max": 14, "except": [8, 9]}, "type": null, "id": "ulid"}, "discriminator": "type"},
+      "envelope": {"members": {"v": {"type": "integer", "min": 1, "max": 15, "except": [8, 9]}, "type": null, "id": "ulid"}, "discriminator": "type"},
       "max_bytes": 262144,
       "messages": {
         "auth.challenge": {"dir": "cp→engine", "frozen": true, "when": "first message after the socket opens; single use, valid 30 s", "fields": {"challenge": "b64_32"}},

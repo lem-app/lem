@@ -28,7 +28,7 @@ terminal bytes, HTTP content or secrets other than the CP's own (TURN credential
 
 Engine ↔ control plane control channel. WSS /v1/engine/control; the engine dials with full TLS validation. Cap: 256 KiB per message.
 
-Envelope: `type` (the message name), `v` integer 1..14 except 8 except 9, `id` `ulid`, beside the message's own members.
+Envelope: `type` (the message name), `v` integer 1..15 except 8 except 9, `id` `ulid`, beside the message's own members.
 
 | Name | Direction | When | Fields | Cap |
 |---|---|---|---|---|
@@ -384,7 +384,7 @@ Self-hosted engines upgrade apart from the CP, so this is the one hop that negot
   not list closes 4003 too.
 - A change is a new version, never a tolerated unknown member or a new `hello.capabilities` value.
   What is marked "from vN" is refused, like an unknown member, in a message of an earlier version.
-- Versions are cumulative, and the CP offers 1 to 7 and 10 to 14: 8 and 9 are retired, offered by
+- Versions are cumulative, and the CP offers 1 to 7 and 10 to 15: 8 and 9 are retired, offered by
   nobody. Below 10 the CP sends no sealed operation and no `secret.request`: only `machine.update`,
   in the clear, so an engine that cannot read a sealed one can still be updated from the dashboard;
   any other operation asked of it is 409 `engine_outdated`.
@@ -406,6 +406,7 @@ Self-hosted engines upgrade apart from the CP, so this is the one hop that negot
 | 12 | sealed names: a terminal's and an app's name, as the machine sealed it | `inventory_item.name` |
 | 13 | the names of a lock's passkeys: a browser asks for the key that opens them, as the machine sealed it | `lock.request.names` |
 | 14 | restarting terminals left running from an older release, and what they lack | `inventory.snapshot.terminals_lack`, operation `terminals.restart` |
+| 15 | a permit for the machine's list of agent sessions and nothing else | a connection permit with act `sessions.list` |
 
 Version 2 also brings guest permits (`pv` 2, `grt`, `terminal.view`) and version 4 app guest
 permits (`app.open` under `grt`): the CP sends what a version adds, and mints those permits, only on
@@ -844,14 +845,21 @@ before, resets `invalid_argument`.
 ### Sessions stream
 
 Lists the machine's live agent sessions, those of all its terminals, for the owner's own permit to
-type in any one of them. The connection needs no terminal attached. Anyone else, a guest who may type
-included, and everyone while the account has no agent view, is reset `not_found`. No `mode`.
+type in any one of them, or from v15 for the owner's permit with act `sessions.list` on the machine.
+The connection needs no terminal attached. Anyone else, a guest who may type included, and everyone
+while the account has no agent view, is reset `not_found`. No `mode`.
 
-SYN `{"type":"sessions","resource":<trm_ id>,"v":1}`, no other member. The engine answers `{"v":1}`; its
+A permit with act `sessions.list` opens this stream and no other, one at a time: any other type, or a
+terminal's ID here, is reset `not_found`, and one beside an open stream `busy`. The engine takes at
+most 16 such connections, of the 64 it has open or pending.
+
+SYN `{"type":"sessions","resource":<trm_ id, or the machine's>,"v":1}`, whichever the permit names, no
+other member. The engine answers `{"v":1}`; its
 DATs are then one run of bytes, JSON objects of at most 64 KiB each on a line of its own, and a DAT may
 end anywhere in one. Each is the whole list and takes the place of the one before: the first comes at
 once, another when it changed, at most two a second. The page sends nothing: a DAT resets
-`invalid_argument`. A FIN means the terminal asked through has ended, not that there are no sessions.
+`invalid_argument`. A FIN means the terminal asked through has ended, not that there are no sessions;
+asked through the machine, the list outlives every terminal.
 
 `{"sessions":[{"terminal","title","folder","state","since"}],"more"[,"agents"]}`
 

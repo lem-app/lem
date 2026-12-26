@@ -39,6 +39,9 @@ const (
 	// give, for the reflexive and relayed ones, which are what reaches the machine from elsewhere.
 	otherICEPlaces = 20
 	maxConns       = 64
+	// Of them those that list the machine's sessions, so that any number of pages leaves the
+	// terminals and apps the rest.
+	maxListConns = 16
 
 	// As ICE-controlling agent the host withholds nominating a relay pair so a direct pair can
 	// win. A direct pair that works is valid within a few round trips of the browser's
@@ -76,10 +79,12 @@ var (
 )
 
 type hostConn struct {
-	a        *Engine
-	cid      string
-	lease    *protocol.ConnectionLease
-	relay    bool
+	a     *Engine
+	cid   string
+	lease *protocol.ConnectionLease
+	relay bool
+	// Its permit lists the machine's sessions and opens nothing else.
+	lists    bool
 	pc       *webrtc.PeerConnection
 	dc       *webrtc.DataChannel
 	startGen uint64
@@ -160,17 +165,19 @@ func (a *Engine) onConnectionRequest(m *wire.ConnectionRequest) {
 		a.sendConnError(m.CID, reason)
 		return
 	}
+	_, scope, _ := lease.Asked()
 	hc := &hostConn{a: a, cid: m.CID, lease: lease, relay: lease.Transport() == protocol.TransportRelay, startGen: a.policyGen.Load(),
-		done: make(chan struct{})}
+		lists: hasAction(scope.Actions, protocol.ActSessionsList), done: make(chan struct{})}
 
 	limit := maxConns
 	if a.cfg.hooks.maxConns > 0 {
 		limit = a.cfg.hooks.maxConns
 	}
 	a.mu.Lock()
-	if n := len(a.conns); n >= limit || a.conns[m.CID] != nil {
+	if n, lists := len(a.conns), a.listConns(); n >= limit || hc.lists && lists >= maxListConns || a.conns[m.CID] != nil {
 		a.mu.Unlock()
-		a.logf("connection %s: refused: %d connections open or pending (at most %d), or the cid in use", m.CID, n, limit)
+		a.logf("connection %s: refused: %d connections open or pending (at most %d), %d of them lists of sessions (at most %d), or the cid in use",
+			m.CID, n, limit, lists, maxListConns)
 		lease.Close()
 		a.sendConnError(m.CID, protocol.ReasonLease)
 		return
@@ -187,6 +194,16 @@ func (a *Engine) onConnectionRequest(m *wire.ConnectionRequest) {
 			hc.fail()
 		}
 	}()
+}
+
+// listConns is called with a.mu held.
+func (a *Engine) listConns() (n int) {
+	for _, c := range a.conns {
+		if c.lists {
+			n++
+		}
+	}
+	return n
 }
 
 // If the lease ended, watch closes it with the true reason instead.
@@ -806,6 +823,9 @@ func (hc *hostConn) attach() {
 func (hc *hostConn) newSession() *session.Session {
 	s := session.New(hc.dc, false)
 	s.Admit = hc.admit
+	if hc.lists {
+		s.LimitStreams(1)
+	}
 	if len(hc.grant.Scopes) == 1 {
 		ref := hc.grant.Scopes[0].Resource
 		s.Resource = hc.a.resourceBudget(ref.ID)

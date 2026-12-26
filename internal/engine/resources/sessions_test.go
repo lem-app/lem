@@ -45,7 +45,9 @@ func TestSessionsAreTheOwnersAlone(t *testing.T) {
 	app := e.createApp(3000)
 	elsewhere := e.lease(trm(id), protocol.ActTerminalAttach)
 	elsewhere.g.Machine = "m_other"
-	appRef := protocol.Ref{Kind: protocol.KindApp, ID: app}
+	appRef, otherMachine := protocol.Ref{Kind: protocol.KindApp, ID: app}, protocol.Ref{Kind: protocol.KindMachine, ID: "m_other"}
+	listElsewhere := e.lease(machine, protocol.ActSessionsList)
+	listElsewhere.g.Machine = "m_other"
 	for name, c := range map[string]struct {
 		l   *fakeLease
 		ref protocol.Ref
@@ -61,6 +63,15 @@ func TestSessionsAreTheOwnersAlone(t *testing.T) {
 		"a terminal not here":         {e.lease(trm(resource.NewID(resource.PrefixTerminal, time.Now())), protocol.ActTerminalAttach), trm(id)},
 		"an app's permit":             {e.lease(appRef, protocol.ActAppOpen), trm(id)},
 		"an app":                      {e.lease(appRef, protocol.ActAppOpen), appRef},
+		"the machine's, by a guest":   {e.guestLease(guest, shrB, machine, protocol.ActSessionsList), machine},
+		"the machine's, by another":   {e.guestLease(protocol.Principal{Issuer: owner.Issuer, Subject: "u_x", Tenant: owner.Tenant}, "", machine, protocol.ActSessionsList), machine},
+		"the machine's, by a share":   {e.guestLease(owner, shrB, machine, protocol.ActSessionsList), machine},
+		"a permit to type, for all":   {e.lease(trm(id), protocol.ActTerminalAttach), machine},
+		"to type in the machine":      {e.lease(machine, protocol.ActTerminalAttach), machine},
+		"the list's, for a terminal":  {e.lease(machine, protocol.ActSessionsList), trm(id)},
+		"the list of a terminal":      {e.lease(trm(id), protocol.ActSessionsList), trm(id)},
+		"the list of another machine": {e.lease(otherMachine, protocol.ActSessionsList), otherMachine},
+		"another machine's list":      {listElsewhere, machine},
 	} {
 		if p, err := e.m.openSessions(c.l, c.ref); p != nil || resource.CodeOf(err) != resource.ErrNotFound {
 			t.Errorf("%s: %v", name, err)
@@ -73,6 +84,38 @@ func TestSessionsAreTheOwnersAlone(t *testing.T) {
 	on.Store(true)
 	if _, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id)); err != nil {
 		t.Errorf("the owner: %v", err)
+	}
+	if _, err := e.m.openSessions(e.lease(machine, protocol.ActSessionsList), machine); err != nil {
+		t.Errorf("the owner, of the machine: %v", err)
+	}
+}
+
+// Whatever the streams' router and the verifier let through, the list's permit opens no terminal,
+// app, file or conversation, and runs nothing.
+func TestTheListsPermitDoesNothingElse(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	e.m.cfg.AgentView = func() bool { return true }
+	id := e.createTerminal("one")
+	app := e.createApp(3000)
+	for _, ref := range []protocol.Ref{machine, trm(id)} {
+		l := e.lease(ref, protocol.ActSessionsList)
+		_, _, folder := e.m.terminalFolder(context.Background(), l, trm(id))
+		_, file := e.m.openFile(context.Background(), l, trm(id), IntoPaste, "", "a.txt", 1)
+		_, read := e.m.openRead(context.Background(), l, trm(id), "a.txt", false)
+		_, list := e.m.listFolder(context.Background(), l, trm(id), "/")
+		_, conversation := e.m.openAgent(l, trm(id), "", 0)
+		for name, err := range map[string]error{
+			"a terminal": openTerm(e, l, trm(id)), "an app": openApp(e, l, protocol.Ref{Kind: protocol.KindApp, ID: app}),
+			"its folder": folder, "a file into it": file, "a file of it": read, "a folder of it": list, "its agent": conversation,
+		} {
+			if resource.CodeOf(err) != resource.ErrNotFound {
+				t.Errorf("%s, by the list of %s: %v", name, ref.Kind, err)
+			}
+		}
+		if o := e.apply(e.grant(ref, protocol.ActSessionsList), randomID(), resource.OpTerminalStop, trm(id), `{}`); o.State == resource.OpSucceeded || o.Error == nil {
+			t.Errorf("terminal.stop, by the list of %s: %+v", ref.Kind, o)
+		}
 	}
 }
 
@@ -422,20 +465,28 @@ func TestSessionsEndWithTheirPermit(t *testing.T) {
 		// The last: the engine ends its agents' links for it.
 		{"switched off", func(*fakeLease) { on.Store(false) }, agent.ErrOff},
 	} {
-		l := e.lease(trm(id), protocol.ActTerminalAttach)
-		p, err := e.m.openSessions(l, trm(id))
-		if err != nil {
-			t.Fatal(err)
+		leases := []*fakeLease{e.lease(trm(id), protocol.ActTerminalAttach), e.lease(machine, protocol.ActSessionsList)}
+		pages := make([]*SessionsPage, len(leases))
+		for i, l := range leases {
+			p, err := e.m.openSessions(l, l.g.Scopes[0].Resource)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.until(t, c.name, func(l sessionList) bool { return len(l.Sessions) == 1 && l.Sessions[0].Terminal == other })
+			pages[i] = p
 		}
-		p.until(t, c.name, func(l sessionList) bool { return len(l.Sessions) == 1 && l.Sessions[0].Terminal == other })
-		c.stop(l)
+		for _, l := range leases {
+			c.stop(l)
+		}
 		// Something to tell, and what the switch leaves of the link: it may have ended it.
 		n++
 		say(agentState([]string{"busy", "waiting"}[n%2]))
-		if got, err := p.list(t); !errors.Is(err, c.want) {
-			t.Errorf("%s: %+v, %v", c.name, got, err)
+		for i, p := range pages {
+			if got, err := p.list(t); !errors.Is(err, c.want) {
+				t.Errorf("%s, by %s: %+v, %v", c.name, leases[i].g.Scopes[0].Actions[0], got, err)
+			}
+			p.Close()
 		}
-		p.Close()
 	}
 	on.Store(true)
 	p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id))

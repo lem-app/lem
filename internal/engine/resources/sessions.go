@@ -85,10 +85,10 @@ type title struct {
 	read time.Time
 }
 
-// OpenSessions opens the list for the owner's typing permit of any one terminal of the machine,
-// ref: whoever has it can type in that terminal, and so ask the machine all of this. Anyone else,
-// a guest who may type included, is refused as if the terminal did not exist, and so is everyone
-// while the switch is off.
+// OpenSessions opens the list for the owner's permit to list the machine's sessions, ref the
+// machine, or for the owner's typing permit of any one of its terminals, ref: whoever has that can
+// type in the terminal, and so ask the machine all of this. Anyone else, a guest who may type
+// included, is refused as if ref did not exist, and so is everyone while the switch is off.
 func (m *Manager) OpenSessions(l *protocol.ConnectionLease, ref protocol.Ref) (*SessionsPage, error) {
 	return m.openSessions(l, ref)
 }
@@ -97,7 +97,10 @@ func (m *Manager) openSessions(l lease, ref protocol.Ref) (*SessionsPage, error)
 	if !m.agentView() {
 		return nil, resource.NotFound()
 	}
-	if err := m.admitOwner(l, ref); err != nil {
+	act, kind := listing(ref)
+	g, err := m.ownerMay(l, act, ref, kind)
+	m.logAdmission(g, act, ref, err)
+	if err != nil {
 		return nil, err
 	}
 	changed, unwatch := m.agents.Watch()
@@ -121,6 +124,14 @@ func (m *Manager) openSessions(l lease, ref protocol.Ref) (*SessionsPage, error)
 		unregister()
 	}()
 	return p, nil
+}
+
+// listing is what a permit for ref must allow to be told the list.
+func listing(ref protocol.Ref) (protocol.Action, resource.Kind) {
+	if ref.Kind == resource.KindMachine {
+		return protocol.ActSessionsList, resource.KindMachine
+	}
+	return protocol.ActTerminalAttach, resource.KindTerminal
 }
 
 func (p *SessionsPage) Done() <-chan struct{} { return p.done }
@@ -152,7 +163,8 @@ func (p *SessionsPage) Next() ([]byte, error) {
 		default:
 		}
 		p.followPanes()
-		if _, err := p.m.ownerOnly(p.l, p.ref); err != nil || !p.m.agentView() {
+		act, kind := listing(p.ref)
+		if _, err := p.m.ownerMay(p.l, act, p.ref, kind); err != nil || !p.m.agentView() {
 			return nil, agent.ErrOff
 		}
 		p.at = time.Now()
