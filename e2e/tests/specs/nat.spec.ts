@@ -15,7 +15,6 @@ import {
   machineId,
   machines,
   relayHandle,
-  relayHeld,
   relayIdle,
   relayOnly,
   resourceFrame,
@@ -23,6 +22,7 @@ import {
   showPane,
   tab,
   typeIn,
+  udpOpenAfter,
 } from '../lib/lem.ts';
 import type { Page } from '@playwright/test';
 
@@ -31,18 +31,6 @@ const AUTO_OPEN_MS = 18_000;
 /** The engine's 3 s wait for a direct path before it takes the relay, and the rest of an opening:
  * up to 5 s on a loaded runner, against about 9 s with the 8 s wait it had before. */
 const RELAYED_OPEN_MS = 8_000;
-
-/** Reopens UDP only once the page is gone and its allocations given back: a retransmitted
- * Allocate reaching coturn after its connection closed is held by nobody for 2 min, which the
- * next spec's relayIdle would wait out. */
-async function udpOpenAfter(page: Page, handle: string): Promise<void> {
-  await page.goto('about:blank').catch(() => {});
-  await expect
-    .poll(() => relayHeld(handle), { timeout: 30_000, intervals: [500] })
-    .toBe(0)
-    .catch(() => {});
-  await ask('udp-open c');
-}
 
 async function onlineC(page: Page): Promise<string> {
   await expect

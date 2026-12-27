@@ -19,6 +19,7 @@ import {
   choosePane,
   createTerminal,
   go,
+  listRequests,
   log,
   machineId,
   machines,
@@ -35,6 +36,7 @@ import {
   showPane,
   signIn,
   signOut,
+  startAgent,
   tab,
   typeIn,
   uniq,
@@ -42,6 +44,7 @@ import {
   workspace,
   LOGS,
   MACHINES,
+  type ListAsk,
   type MachineName,
   type Person,
   type Res,
@@ -234,8 +237,8 @@ async function verify(page: Page, m: MachineName, { wrong }: { wrong: MachineNam
   await expect(dialog).toBeHidden({ timeout: 30_000 });
 }
 
-/** What machine m's engine has let in or refused from now on. */
-function door(m: MachineName) {
+/** What machine m's engine has let in or refused from now on, but for the lists `except` of another page. */
+function door(m: MachineName, except: readonly ListAsk[] = []) {
   const from = log(`${m}-engine.log`).length;
   const since = () => log(`${m}-engine.log`).slice(from);
   return {
@@ -243,7 +246,12 @@ function door(m: MachineName) {
       expect
         .poll(since, { timeout: 60_000, message: `machine ${m} refused the browser` })
         .toMatch(/answer refused: lock: |secret request \S+: refused: lock: |operation \S+: refused: lock: /),
-    letNobodyIn: () => expect(since(), `machine ${m} let a browser in`).not.toMatch(/admission: .*: admitted$/m),
+    letNobodyIn: () => {
+      const others = since()
+        .split('\n')
+        .filter((l) => !except.some(({ cid }) => cid !== undefined && l.includes(` admission: connection ${cid} `)));
+      expect(others.join('\n'), `machine ${m} let a browser in`).not.toMatch(/admission: .*: admitted$/m);
+    },
   };
 }
 
@@ -517,6 +525,7 @@ test.describe('the screens', () => {
     const thief = await seat();
     const a = door('a');
     await openFromMachine(thief.page, unnamed(t));
+    await expect(unlockCard(thief.page)).toBeVisible({ timeout: 60_000 });
     await a.refused();
     await go(thief.page, '/');
     await unlockFails(thief.page);
@@ -784,6 +793,8 @@ test.describe('a tab of its own', () => {
     await turnOn(me);
     const t = await createTerminal(me.page, await machineId(me.page, 'a'));
     await showPane(me.page, t);
+    // It asks for the machine's list once its pane has gone to the tab.
+    const mine = listRequests(me.page);
     const touches = me.device.signed;
     const own = await ownTab(me, t);
     await live(own);
@@ -794,7 +805,7 @@ test.describe('a tab of its own', () => {
     const address = `${(await originOf(me.page, t)).replace(/^https:\/\/[ar]/, 'https://t')}/`;
     const cold = await seat();
     await me.device.syncTo(cold.device);
-    const a = door('a');
+    const a = door('a', mine);
     const tabPage = await cold.context.newPage();
     await cold.device.ready(tabPage);
     await tabPage.goto(address);
@@ -1304,6 +1315,7 @@ test.describe('the passkeys', () => {
     const t = await createTerminal(me.page, await machineId(me.page, 'a'));
     // Its own pane would connect again at once, with its new pass, and be taken for somebody let in.
     await me.page.goto(`${D}/`);
+    const mine = listRequests(me.page);
     const other = await seat();
     await me.device.syncTo(other.device);
     await unlockAnew(other, t);
@@ -1314,7 +1326,6 @@ test.describe('the passkeys', () => {
     await own.reload();
     await live(own);
 
-    const a = door('a');
     await openSettings(me.page, 'Security');
     const press = me.page.getByRole('button', { name: 'Sign out other browsers', exact: true });
     await press.click();
@@ -1330,6 +1341,7 @@ test.describe('the passkeys', () => {
       await expect(answered).toBeVisible();
     }
     await picture(me.page, 'sign-out-others');
+    const a = door('a', mine);
     await ask.getByRole('button', { name: 'Sign out others' }).click();
     const over = me.page.getByRole('dialog', { name: 'Other browsers need your passkey again' });
     await expect(over).toBeVisible({ timeout: 60_000 });
@@ -1719,6 +1731,50 @@ test.describe('a browser the person does not trust', () => {
     await unlock(me);
     await open(me.page, t);
   });
+
+  // The attack: a browser with the sign-in alone reads what the agents of a locked machine work on.
+  test('its agent sessions are listed after an unlock alone, and go once it is no longer trusted', async ({ seat }) => {
+    test.setTimeout(400_000);
+    const me = await seat();
+    await turnOn(me);
+    const a = await machineId(me.page, 'a');
+    const t = await createTerminal(me.page, a);
+    await open(me.page, t);
+    const title = uniq('agent');
+    await startAgent(me.page, t, title);
+
+    const next = await seat();
+    const { page } = next;
+    await me.device.syncTo(next.device);
+    const listed = page.getByRole('list', { name: 'Sessions' }).getByRole('listitem').filter({ hasText: title });
+    const locked = page.getByText(`${MACHINES.a} is locked. Use your passkey to see its sessions.`);
+    const lists = listRequests(page);
+    const ofA = () => lists.filter((l) => l.machine === a);
+    const nothing = async (most: number) => {
+      const engine = door('a');
+      const before = ofA().length;
+      await go(page, '/');
+      await page.reload();
+      await expect(locked).toBeVisible({ timeout: 90_000 });
+      // wait-ok: that it asks no more has no event to wait for.
+      await page.waitForTimeout(5_000);
+      await expect(listed).toHaveCount(0);
+      expect(ofA().length - before, 'lists asked for by a browser that must unlock').toBeLessThanOrEqual(most);
+      engine.letNobodyIn();
+    };
+    // It never unlocked, so it keeps nothing of the lock: the machine tells each page it loads.
+    await nothing(2);
+    await picture(page, 'sessions-locked');
+    await unlock(next);
+    await expect(listed.first()).toBeVisible({ timeout: 90_000 });
+    await expect(locked).toHaveCount(0);
+
+    await stopTrusting(page);
+    // It knows of the lock.
+    await nothing(0);
+    await unlock(next);
+    await expect(listed.first()).toBeVisible({ timeout: 90_000 });
+  });
 });
 
 test.describe('a machine added from a browser that never met the lock', () => {
@@ -1888,6 +1944,7 @@ test.describe('every passkey lost', () => {
     const next = await seat();
     const a = door('a');
     await openFromMachine(next.page, unnamed(t));
+    await expect(unlockCard(next.page)).toBeVisible({ timeout: 60_000 });
     await a.refused();
     a.letNobodyIn();
     await go(next.page, '/');

@@ -124,7 +124,7 @@ RUN ln -s lem-e2e-userd /usr/local/bin/systemd-run
 COPY --from=go-build /out/testapp /usr/local/bin/testapp
 # What scripts/term-bench.sh runs in a terminal; no suite uses it.
 COPY --from=go-build /out/termload /usr/local/bin/termload
-COPY e2e/config/machine-engine.sh e2e/config/lock-cli.sh /usr/local/bin/
+COPY e2e/config/machine-engine.sh e2e/config/lock-cli.sh e2e/config/agent.sh /usr/local/bin/
 USER lem
 WORKDIR /data
 ENV XDG_RUNTIME_DIR=/run/user/10001 XDG_CONFIG_HOME=/data/.config XDG_STATE_HOME=/data/.local/state \

@@ -7,13 +7,16 @@ import {
   D,
   activateFrame,
   asPage,
+  askPermit,
   createTerminal,
   go,
   machineId,
   openActivity,
+  listRequests,
   permitRequests,
   resourceFrame,
   sleep,
+  startAgent,
   paneHead,
   tab,
   typeIn,
@@ -60,6 +63,9 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
   test.setTimeout(300_000);
   const { owner, grantee, stranger } = people;
   const a = await machineId(owner, 'a');
+  // What the owner's agents work on is not in what is shared.
+  const agent = uniq('agent');
+  await startAgent(owner, await createTerminal(owner, a), agent);
   const r = await createTerminal(owner, a, uniq('view'));
 
   // The CP may ask for a fresh sign-in first: an email invitation gives
@@ -114,7 +120,9 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
   const theirs = await stranger.request.get(`${D}/v1/shared`, { headers: await asPage(stranger) });
   expect(JSON.stringify(await theirs.json()), "the stranger's Shared with me lists the share").not.toContain(r.id);
 
+  const lists = listRequests(grantee);
   const permits = permitRequests(grantee);
+  const asked = grantee.waitForRequest((q) => q.method() === 'POST' && q.url() === `${D}/v1/connections`);
   await go(grantee, '/shared');
   await grantee.getByRole('list', { name: 'Shared with you' }).getByRole('button', { name: `Open ${r.label}` }).click({ timeout: 30_000 });
   await expect(grantee).toHaveURL(new RegExp(`^${D}/workspaces?(?:/|$)`));
@@ -158,6 +166,12 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
   await owner.setViewportSize({ width: 860, height: 520 });
   await expect.poll(() => viewSize(grantee), { message: "the size line after the owner's resize", timeout: 20_000 }).not.toBe(first);
   expect(await viewSize(grantee)).toMatch(/^\d+x\d+$/);
+
+  const { user_id, fp_b } = (await asked).postDataJSON() as { user_id: string; fp_b: string };
+  expect(lists, "the guest's page asked for a list").toEqual([]);
+  const forged = await askPermit(grantee, { user_id, machine_id: a, sessions: true, fp_b, transport: 'auto' });
+  expect(forged, "a guest asks for the list of the owner's machine").toBe(404);
+  await expect(grantee.getByText(agent)).toHaveCount(0);
 
   const before = permits.length;
   await (await paneMenuItem(owner, r, 'Stop sharing')).click();

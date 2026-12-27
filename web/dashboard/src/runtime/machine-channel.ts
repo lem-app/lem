@@ -69,10 +69,19 @@ interface Line {
   carrier: Carrier | null;
   state: ChannelState;
   making: boolean;
-  retryAt: number;
-  retryMs: number;
-  // The last try came to nothing, which stands while the next is under way.
+  readonly tries: Tries;
+}
+
+interface Tries {
+  // None before this, and how long the wait after the next that fails.
+  at: number;
+  ms: number;
+  // The last came to nothing, which stands while the next is under way.
   failed: boolean;
+  // The last was a good connection until it was lost.
+  lost: boolean;
+  // The engine all of this is of.
+  version: string | undefined;
 }
 
 const WAITS: ReadonlySet<ConnStatus> = new Set<ConnStatus>(['loading', 'connecting']);
@@ -88,6 +97,10 @@ function stopOf({ status, lock, revoked }: ConnSnapshot): 'locked' | 'stopped' |
   const stopped =
     status === 'identity_failed' || revoked === true || (lock !== undefined && !PASSING.has(lock));
   return stopped ? 'stopped' : null;
+}
+
+function startAnew(tries: Tries): void {
+  Object.assign(tries, { at: 0, ms: RETRY_MS, failed: false });
 }
 
 export interface MachineChannelsDeps {
@@ -118,6 +131,9 @@ export class MachineChannels {
   private readonly limited = new Map<string, { until: number; ms: number }>();
   // The machines it called too old, by the engine they had then.
   private readonly old = new Map<string, string | undefined>();
+  // Kept over a machine that goes away and comes back, or one that does so all the time would be
+  // asked each time.
+  private readonly tries = new Map<string, Tries>();
   // The terminals of each machine since its list was first read, and when each came to be on it.
   private readonly seen = new Map<string, Map<string, number>>();
   private readonly paneOffs = new Map<ResourceConnection, () => void>();
@@ -156,11 +172,16 @@ export class MachineChannels {
         carrier: null,
         state: 'waiting',
         making: false,
-        retryAt: 0,
-        retryMs: RETRY_MS,
-        failed: false,
+        tries: this.tries.get(machineId) ?? {
+          at: 0,
+          ms: RETRY_MS,
+          failed: false,
+          lost: false,
+          version: this.machine(machineId)?.engine_version,
+        },
       };
       this.lines.set(machineId, line);
+      this.tries.set(machineId, line.tries);
     }
     const at = line;
     const a = asker as unknown as AnyAsker;
@@ -242,10 +263,22 @@ export class MachineChannels {
     this.settle();
   }
 
+  private machine(machineId: string): MachineSummary | undefined {
+    return this.d.inventory.getSnapshot().active.find((m) => m.machine_id === machineId);
+  }
+
+  private wasGood({ carrier, tries }: Line): void {
+    if (typeof carrier?.openAt !== 'number' || Date.now() - carrier.openAt < GOOD_MS) return;
+    tries.ms = RETRY_MS;
+    tries.lost = true;
+  }
+
   private fail(line: Line, state: ChannelState): void {
-    line.retryAt = Date.now() + line.retryMs;
-    line.retryMs = Math.min(line.retryMs * 2, RETRY_MAX_MS);
-    line.failed = true;
+    const { tries } = line;
+    this.wasGood(line);
+    tries.at = Date.now() + tries.ms;
+    tries.ms = Math.min(tries.ms * 2, RETRY_MAX_MS);
+    tries.failed = true;
     this.drop(line);
     this.is(line, state);
   }
@@ -292,6 +325,7 @@ export class MachineChannels {
         this.again = false;
         this.watchPanes();
         this.watchTerminals(now);
+        this.watchMachines();
         next = [...this.lines.values()].map((line) => this.settleLine(line, now));
       } while (this.again && !this.over);
     } finally {
@@ -336,8 +370,27 @@ export class MachineChannels {
     }
   }
 
+  // Back again, a machine that was lost by going away is asked at once, and so is another engine.
+  private watchMachines(): void {
+    for (const { machine_id, online, engine_version } of this.d.inventory.getSnapshot().active) {
+      const tries = this.tries.get(machine_id);
+      if (tries === undefined) continue;
+      if ((!online && tries.lost) || tries.version !== engine_version) startAnew(tries);
+      tries.version = engine_version;
+    }
+  }
+
   private settleLine(line: Line, now: number): Next {
     if (line.askers.size === 0) {
+      // The list stops asking when the machine goes away: a try that had no answer by then failed.
+      const { carrier: c, tries } = line;
+      if (
+        c?.own === true &&
+        c.openAt === null &&
+        !tries.lost &&
+        this.machine(line.machineId)?.online !== true
+      )
+        this.fail(line, 'failed');
       this.drop(line);
       if (!line.making) this.lines.delete(line.machineId);
       return 'change';
@@ -361,9 +414,7 @@ export class MachineChannels {
       // Lock let the pane through.
       this.held.get(line.machineId)?.off();
       this.held.delete(line.machineId);
-      line.retryAt = 0;
-      line.retryMs = RETRY_MS;
-      line.failed = false;
+      startAnew(line.tries);
       this.is(line, 'open');
       return 'change';
     }
@@ -428,21 +479,21 @@ export class MachineChannels {
         c.openAt = Date.now();
         for (const kind of line.askers.keys()) this.listen(line, kind);
       }
-      line.failed = false;
+      line.tries.failed = false;
+      line.tries.lost = false;
       this.is(line, 'open');
       return 'change';
     }
-    if (c.openAt !== null && Date.now() - c.openAt >= GOOD_MS) line.retryMs = RETRY_MS;
     if (WAITS.has(status)) {
+      this.wasGood(line);
       // Asked again once it is open: what was said before belongs to the attempt that is over.
       if (c.openAt !== null) for (const kind of line.askers.keys()) c.host.ask(kind, null);
       c.openAt = null;
-      this.is(line, line.failed && !paneComing ? 'failed' : 'waiting');
+      this.is(line, line.tries.failed && !paneComing ? 'failed' : 'waiting');
       return 'change';
     }
     if (refused?.code === 'engine_outdated') {
-      const machine = this.d.inventory.getSnapshot().active.find((m) => m.machine_id === line.machineId);
-      this.old.set(line.machineId, machine?.engine_version);
+      this.old.set(line.machineId, this.machine(line.machineId)?.engine_version);
       this.drop(line);
       this.is(line, 'old');
       return 'change';
@@ -450,14 +501,14 @@ export class MachineChannels {
     if (refused?.code === 'rate_limited') {
       const until = this.limit(line.machineId, refused.retryAfter);
       this.drop(line);
-      this.is(line, line.failed && !paneComing ? 'failed' : 'waiting');
+      this.is(line, line.tries.failed && !paneComing ? 'failed' : 'waiting');
       return until;
     }
     const never = NEVER_AGAIN.has(status);
     if (never) this.never.add(line.machineId);
     if (lock !== undefined && !PASSING.has(lock)) this.hold(line.machineId, lock, c);
     this.fail(line, stopOf(c.conn.snapshot) ?? (never ? 'stopped' : 'failed'));
-    return line.retryAt;
+    return line.tries.at;
   }
 
   // As long as it said, and a little more so that pages refused together do not ask together. Refused
@@ -475,35 +526,24 @@ export class MachineChannels {
     this.held.get(machineId)?.off();
     const off = c.lock?.changed?.(was, () => {
       this.held.delete(machineId);
-      const line = this.lines.get(machineId);
-      if (line !== undefined) {
-        line.retryAt = 0;
-        line.retryMs = RETRY_MS;
-        line.failed = false;
-      }
+      const tries = this.tries.get(machineId);
+      if (tries !== undefined) startAnew(tries);
       this.settle();
     });
     this.held.set(machineId, { was, off: off ?? (() => undefined) });
   }
 
   private make(line: Line, paneComing: boolean, now: number): [ChannelState, Next] {
-    const machine = this.d.inventory.getSnapshot().active.find((m) => m.machine_id === line.machineId);
-    if (machine?.online !== true) {
-      // Back again, it is asked at once: what failed was the machine that went away.
-      line.retryAt = 0;
-      line.retryMs = RETRY_MS;
-      line.failed = false;
-      this.old.delete(line.machineId);
-      return ['waiting', 'change'];
-    }
+    const machine = this.machine(line.machineId);
+    if (machine?.online !== true) return ['waiting', 'change'];
     if (paneComing) return ['waiting', 'change'];
     if (this.isOld(machine)) return ['old', 'change'];
     const held = this.held.get(line.machineId);
     if (held?.was === 'unlock') return ['locked', 'change'];
     if (held !== undefined || this.never.has(line.machineId)) return ['stopped', 'change'];
-    const notYet = line.failed ? 'failed' : 'waiting';
+    const notYet = line.tries.failed ? 'failed' : 'waiting';
     if (line.making) return [notYet, 'change'];
-    const from = Math.max(this.startAt, line.retryAt, this.limited.get(line.machineId)?.until ?? 0);
+    const from = Math.max(this.startAt, line.tries.at, this.limited.get(line.machineId)?.until ?? 0);
     if (now < from) return [notYet, from];
     const terminal = this.terminalOf(line, now);
     if (typeof terminal !== 'object') return ['waiting', terminal];
@@ -516,11 +556,12 @@ export class MachineChannels {
       .then((made) => {
         line.making = false;
         if (made === null) {
-          line.failed = true;
-          line.retryAt = Date.now() + line.retryMs;
+          line.tries.failed = true;
+          line.tries.at = Date.now() + line.tries.ms;
         } else if (this.over || this.asleep || line.askers.size === 0 || line.carrier !== null) {
           made.conn.close();
         } else {
+          line.tries.lost = false;
           this.take(line, { ...made, own: true });
           void made.conn.start(document.body);
         }

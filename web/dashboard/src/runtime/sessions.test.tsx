@@ -373,6 +373,7 @@ describe('SessionsStore', () => {
     x.link(A).set('connecting');
     x.link(A).set('open');
     expect(x.is(A), 'the list of before the loss').not.toMatchObject({ state: 'listed' });
+    await later(60_000);
     x.link(A).set('connecting');
     x.setMachines([[{ ...A, online: false }, [aTerminal('1')]]]);
     expect(x.is(A)).toEqual({ state: 'offline' });

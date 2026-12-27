@@ -10,6 +10,7 @@ import type { ProblemCode } from '@/api/types';
 import type { ConnectionAsk, ConnectionLock } from '@/lock/tab';
 import { FP, base, flush, sdpWith, setup } from '@/test-connection';
 import { AUTO_FALLBACK_MS, ResourceConnection } from './connection';
+import { RECONNECT_LIMIT, resourceKey } from './reconnect';
 
 const HOUR = 60 * 60_000;
 const PLAIN = { user_id: 'u_1', machine_id: base.machine_id, sessions: true };
@@ -112,5 +113,21 @@ describe('the connection for a list', () => {
     await flush();
     expect(relay.creates.map((c) => c.transport)).toEqual(['auto', 'relay']);
     expect(relay.conn.snapshot).toMatchObject({ status: 'failed', refused: { code, retryAfter } });
+  });
+
+  // Planted: counted by the terminal that lends it its origin, each new one would give it three more.
+  it('lost and refused, stays so, and what it spent is counted by its machine', async () => {
+    const s = list({ refuse: [] });
+    await answered(s);
+    s.refuseCreate.push(...Array.from({ length: 9 }, () => problem(503, 'unavailable')));
+    s.signalingClosed(1006, true);
+    s.signalingOpened();
+    await vi.advanceTimersByTimeAsync(AUTO_FALLBACK_MS - 1);
+    expect(s.creates).toHaveLength(2);
+    expect(s.limiter.left(resourceKey(base.machine_id, base.machine_id))).toBe(RECONNECT_LIMIT - 1);
+    expect(s.limiter.left(s.key)).toBe(RECONNECT_LIMIT);
+    await vi.advanceTimersByTimeAsync(HOUR);
+    expect(s.creates).toHaveLength(2);
+    expect(s.conn.snapshot).toMatchObject({ status: 'failed', refused: { code: 'unavailable' } });
   });
 });

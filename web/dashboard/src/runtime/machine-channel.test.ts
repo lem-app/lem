@@ -188,7 +188,7 @@ describe('MachineChannels', () => {
     expect(b.states).toEqual(['waiting', 'open']);
   });
 
-  it('tries a machine that fails again, later and later, and one that comes back at once', async () => {
+  it('tries a machine that fails again, later and later', async () => {
     const x = channels([[A, [aTerminal('1')]]]);
     x.c.ask(A.machine_id, 'sessions', asker().a);
     await later(START_MS);
@@ -201,15 +201,66 @@ describe('MachineChannels', () => {
       await later(1);
       expect(x.made).toHaveLength(n + 1);
     }
-    x.made.at(-1)?.set('failed');
-    const n = x.made.length;
+  });
+
+  // Planted: a machine whose link to the control plane comes and goes, for an hour. The list stops
+  // asking for a machine that is offline, and asks anew once it is back.
+  it.each([
+    ['cannot be reached', {}, 7],
+    ['does not answer', null, 7],
+    ['is called too old', OUTDATED, 1],
+    ['is past its limit', limited(null), 7],
+  ] as const)('one that comes and goes and %s is asked no more often for it', async (_, why, most) => {
+    const x = channels([[A, [aTerminal('1')]]], false);
+    let stop = x.c.ask(A.machine_id, 'sessions', asker().a);
+    for (let i = 0; i < 360; i++) {
+      await later(5_000);
+      if (why !== null && x.made.at(-1)?.snapshot.status === 'loading') x.made.at(-1)?.set('failed', why);
+      x.setMachines([[{ ...A, online: false }, [aTerminal('1')]]]);
+      stop();
+      await later(5_000);
+      x.setMachines([[A, [aTerminal('1')]]]);
+      stop = x.c.ask(A.machine_id, 'sessions', asker().a);
+    }
+    expect(x.made.length).toBeGreaterThan(0);
+    expect(x.made.length).toBeLessThanOrEqual(most);
+  });
+
+  it.each([
+    ['cannot be reached', {}],
+    ['is called too old', OUTDATED],
+  ] as const)('one that %s is asked at once when it is back with another engine', async (_, why) => {
+    const x = channels([[A, [aTerminal('1')]]], false);
+    x.c.ask(A.machine_id, 'sessions', asker().a);
+    await later(0);
+    x.made[0]?.set('failed', why);
     x.setMachines([[{ ...A, online: false }, [aTerminal('1')]]]);
-    await later(RETRY_MAX_MS * 2);
-    expect(x.made).toHaveLength(n);
     x.setMachines([[A, [aTerminal('1')]]]);
     await later(0);
-    expect(x.made).toHaveLength(n + 1);
+    expect(x.made).toHaveLength(1);
+    x.setMachines([[{ ...A, engine_version: 'lem-9.9.9' }, [aTerminal('1')]]]);
+    await later(0);
+    expect(x.made).toHaveLength(2);
   });
+
+  it.each(['connecting', 'open'] as const)(
+    'one that was lost by going away, %s until then, is asked at once when it is back',
+    async (last) => {
+      const x = channels([[A, [aTerminal('1')]]], false);
+      x.c.ask(A.machine_id, 'sessions', asker().a);
+      await later(0);
+      x.made[0]?.set('open');
+      await later(60_000);
+      x.made[0]?.set(last);
+      x.made[0]?.set('failed');
+      await later(10_000);
+      expect(x.made).toHaveLength(1);
+      x.setMachines([[{ ...A, online: false }, [aTerminal('1')]]]);
+      x.setMachines([[A, [aTerminal('1')]]]);
+      await later(0);
+      expect(x.made).toHaveLength(2);
+    },
+  );
 
   // Planted: a host that is not who it says it is.
   it.each(['identity_failed', 'stale'] as const)('does not go back to a machine after %s', async (status) => {
@@ -353,12 +404,8 @@ describe('MachineChannels', () => {
     await later(RETRY_MS);
     x.made[1]?.set('connecting');
     expect(a.states).toEqual(['waiting', 'failed']);
-    // Gone and back: what was found out is no longer of it.
-    x.made[1]?.set('failed');
-    x.setMachines([[{ ...A, online: false }, [aTerminal('1')]]]);
-    x.setMachines([[A, [aTerminal('1')]]]);
-    await later(0);
-    expect(a.states.at(-1)).toBe('waiting');
+    x.made[1]?.set('open');
+    expect(a.states).toEqual(['waiting', 'failed', 'open']);
   });
 
   it('asks its own connection anew once another attempt of it is open', async () => {
@@ -474,6 +521,19 @@ describe('MachineChannels', () => {
     const n = x.made.length;
     await later(RETRY_MS - 1);
     expect(x.made).toHaveLength(n);
+  });
+
+  it('refused together with other pages, does not ask together with them', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    const x = channels([[A, [aTerminal('1')]]], false);
+    x.c.ask(A.machine_id, 'sessions', asker().a);
+    await later(0);
+    x.made[0]?.set('failed', limited(60));
+    vi.restoreAllMocks();
+    await later(66_000 - 1);
+    expect(x.made).toHaveLength(1);
+    await later(1);
+    expect(x.made).toHaveLength(2);
   });
 
   it('asks a machine with an older engine over a pane alone, and as before once it has a newer one', async () => {

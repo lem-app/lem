@@ -45,7 +45,8 @@ test('a signaling blip, then the session ends elsewhere: the kept terminal ends 
   const before = log('a-engine.log').length;
   const start = Date.now();
   expect(await page.evaluate(async () => (await fetch('/auth/logout', { method: 'POST' })).status)).toBe(204);
-  await expect(tab(page, t), 'the terminal outlived the session').not.toHaveAttribute('data-status', 'open', { timeout: 20_000 });
+  // The page may be at its sign-in by the first look, with no tab at all.
+  await expect(tab(page, t).and(page.locator('[data-status="open"]')), 'the terminal outlived the session').toHaveCount(0, { timeout: 20_000 });
   await expect.poll(() => log('a-engine.log').slice(before), { timeout: 20_000, message: 'the host kept the attachment' }).toMatch(
     /attachment ended/,
   );
