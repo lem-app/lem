@@ -892,9 +892,9 @@ describe("FrameHost: a terminal's agent bar", () => {
     expect(f.host.agent()).toBeNull();
   });
 
-  it('says each of the three layouts', () => {
+  it('says each of the four layouts', () => {
     const f = inited();
-    for (const layout of ['agent', 'terminal', 'both']) {
+    for (const layout of ['agent', 'terminal', 'both', 'asking']) {
       f.deliver({ ...WAITING, layout });
       expect(f.host.agent()).toEqual({ state: 'waiting', layout });
     }
@@ -908,7 +908,7 @@ describe("FrameHost: a terminal's agent bar", () => {
       { state: ['idle'] },
       { state: undefined },
       { state: 'rm -rf build' },
-      { layout: 'asking' },
+      { layout: 'ask' },
       { layout: 'Shall I run it?' },
       { layout: ['both'] },
       { layout: 1 },

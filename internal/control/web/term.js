@@ -1180,8 +1180,8 @@ export function panelColours({ background: bg, foreground: fg, blue }) {
 // A change of the grid's measure (font, size, line height, weight, padding) is laid out once the
 // look stops changing: a slider dragged would tell the program a size at every step.
 export const LOOK_SETTLE_MS = 250;
-// A pane that shows the conversation has every step of a divider dragged (Tiling.tsx holds the
-// others): the terminal in it is laid out once they stop.
+// A pane that shows the conversation alone has every step of a divider dragged (Tiling.tsx holds the
+// others): the terminal behind it is laid out once they stop.
 export const RESIZE_SETTLE_MS = 250;
 
 // coloursPayload is tag 14's payload, the tag left out: 19 RGB triples
@@ -5819,7 +5819,7 @@ function terminal(frame, trip, early) {
     let layNow = false;
     const pane = new ResizeObserver(() => {
         clearTimeout(resizeWait);
-        if (!layNow && (agentView?.layout ?? 'terminal') !== 'terminal') {
+        if (!layNow && agentView?.layout === 'agent') {
             resizeWait = setTimeout(layPane, RESIZE_SETTLE_MS);
             return;
         }

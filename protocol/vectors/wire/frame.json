@@ -2517,6 +2517,12 @@
       "ok": true
     },
     {
+      "id": "agent-asking",
+      "name": "agent",
+      "json": "{\"v\":1,\"t\":\"agent\",\"state\":\"waiting\",\"layout\":\"asking\"}",
+      "ok": true
+    },
+    {
       "id": "agent-none",
       "name": "agent",
       "json": "{\"v\":1,\"t\":\"agent\",\"state\":\"none\",\"layout\":\"none\"}",
@@ -3817,7 +3823,7 @@
     {
       "id": "agent-layout",
       "name": "agent",
-      "json": "{\"v\":1,\"t\":\"agent\",\"state\":\"idle\",\"layout\":\"asking\"}",
+      "json": "{\"v\":1,\"t\":\"agent\",\"state\":\"idle\",\"layout\":\"ask\"}",
       "ok": false,
       "note": "layout is one of its words"
     },
@@ -3883,6 +3889,13 @@
       "json": "{\"v\":1,\"t\":\"agent_started\",\"is\":\"done\",\"text\":\"hello\"}",
       "ok": false,
       "note": "agent_started carries no text"
+    },
+    {
+      "id": "agent-layout-asking",
+      "name": "agent_layout",
+      "json": "{\"v\":1,\"t\":\"agent_layout\",\"layout\":\"asking\"}",
+      "ok": false,
+      "note": "the pane's bar asks for one of the three"
     },
     {
       "id": "agent-layout-none",

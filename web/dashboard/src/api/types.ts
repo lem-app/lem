@@ -797,7 +797,8 @@ export type AgentStart = 'start' | 'resume' | 'wait' | 'hold';
 export type AgentLayout = 'agent' | 'terminal' | 'both';
 export interface AgentBar {
   state: 'none' | 'idle' | 'busy' | 'waiting' | 'ended' | 'reconnecting';
-  layout: AgentLayout;
+  // asking: the Agent view, with the terminal shown while the agent asks in it.
+  layout: AgentLayout | 'asking';
 }
 
 // A machine's live agent sessions as its frame tells them, or why it has none to tell.

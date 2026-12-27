@@ -75,7 +75,8 @@ export const AGENT_VIEW: { view: AgentView; label: string; icon: Icon }[] = [
   { view: 'terminal', label: 'Terminal', icon: TerminalIcon },
 ];
 
-export const inView = (layout: AgentLayout, view: AgentView): boolean => layout === view || layout === 'both';
+export const inView = (layout: AgentBar['layout'], view: AgentView): boolean =>
+  layout === 'both' || view === (layout === 'asking' ? 'agent' : layout);
 
 export type AgentHost = NonNullable<Tab['host']>;
 
@@ -87,7 +88,8 @@ export function showLayout(host: AgentHost, layout: AgentLayout, giveKeys: () =>
 }
 
 /** The view the key changes to. From both, the terminal: the key is known for it elsewhere. */
-export const otherView = (layout: AgentLayout): AgentView => (layout === 'terminal' ? 'agent' : 'terminal');
+export const otherView = (layout: AgentBar['layout']): AgentView =>
+  layout === 'terminal' ? 'agent' : 'terminal';
 
 export const VIEW_KEY = 'Ctrl+`';
 

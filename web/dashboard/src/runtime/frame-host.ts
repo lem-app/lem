@@ -71,7 +71,7 @@ const AGENT_STATES: ReadonlySet<unknown> = new Set([
   'ended',
   'reconnecting',
 ]);
-const AGENT_LAYOUTS: ReadonlySet<unknown> = new Set(['agent', 'terminal', 'both']);
+const AGENT_LAYOUTS: ReadonlySet<unknown> = new Set(['agent', 'terminal', 'both', 'asking']);
 
 const SESSION_STATES: ReadonlySet<unknown> = new Set(['idle', 'working', 'blocked']);
 const SESSIONS_MAX = 64;

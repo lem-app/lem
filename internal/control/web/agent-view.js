@@ -789,7 +789,7 @@ export class AgentView {
 
     tell() {
         const shown = this.layout !== null;
-        const layout = !shown ? 'none' : this.layout === 'asking' ? 'agent' : this.layout;
+        const layout = this.layout ?? 'none';
         const state = !shown ? 'none' : this.ended ? 'ended' : !this.stream.live ? 'reconnecting' : this.model.state?.status ?? 'none';
         if (`${state} ${layout}` !== this.told) {
             this.told = `${state} ${layout}`;
