@@ -12,6 +12,7 @@ import { stepUpUrl } from '@/api/client';
 import { useLem } from '@/app-context';
 import {
   NewLocked,
+  SILENT_TEXT,
   UnsureButtons,
   UNSURE_TEXT,
   useEnrolFlow,
@@ -19,6 +20,7 @@ import {
 } from '@/components/dialogs/AddMachineDialog';
 import { UNTOLD } from '@/components/lock/standing';
 import { UnlockCard } from '@/components/lock/UnlockCard';
+import { Dot } from '@/components/brand';
 import { Button } from '@/components/ui/button';
 import { Alert, Card, FieldError, Input, Label } from '@/components/ui/card';
 import { aliasOf, ENROL_TEXT, type EnrolFlow, type EnrolState } from '@/machine/link';
@@ -46,7 +48,14 @@ export const ADD_TEXT = {
 } as const;
 
 // Where the link is done with, added or not: it opens nothing more, so the tab keeps no secret.
-const DONE: ReadonlySet<EnrolState['s']> = new Set(['added', 'claimed', 'expired', 'bad', 'failed']);
+const DONE: ReadonlySet<EnrolState['s']> = new Set([
+  'added',
+  'silent',
+  'claimed',
+  'expired',
+  'bad',
+  'failed',
+]);
 
 export function AddPage() {
   const { session } = useLem();
@@ -121,12 +130,15 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
 
   useEffect(() => {
     if (DONE.has(s)) forgetAddLink(tabStorage());
-    if (s === 'added') void reload.current();
     follow(s);
   }, [s]);
   useEffect(() => {
     if (going === 'pressed' && s === 'confirm' && listed !== 'loading') goOn();
   }, [going, s, listed]);
+  const up = state.s === 'added' ? state.up : null;
+  useEffect(() => {
+    if (up !== null) void reload.current();
+  }, [up]);
   useEffect(() => {
     const shown = (e: PageTransitionEvent) => onShown(e);
     window.addEventListener('pageshow', shown);
@@ -206,10 +218,25 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
           <h1 className="text-xl font-semibold tracking-tight break-words">
             Added <bdi className="font-mono">{state.name}</bdi>
           </h1>
-          <NewLocked machineId={state.machineId} />
-          <Button size="lg" className="w-full" onClick={() => navigate(machinePath(state.machineId))}>
+          <div className="-mt-3 flex flex-col gap-1">
+            <NewUp up={state.up} />
+            <NewLocked machineId={state.machineId} />
+          </div>
+          <Button
+            size="lg"
+            className="w-full sm:w-auto sm:self-end"
+            onClick={() => navigate(machinePath(state.machineId))}
+          >
             Open machine
           </Button>
+        </Frame>
+      );
+    case 'silent':
+      return (
+        <Frame>
+          <Alert role="status">
+            <bdi>{state.name}</bdi> {SILENT_TEXT}
+          </Alert>
         </Frame>
       );
     case 'claimed':
@@ -308,6 +335,20 @@ function AddForm({
         )}
       </Button>
     </form>
+  );
+}
+
+const UP_TEXT = { connecting: 'Connecting…', online: 'Online', offline: 'Offline' } as const;
+
+function NewUp({ up }: { up: keyof typeof UP_TEXT }) {
+  return (
+    <p role="status" data-testid="new-up" className="flex items-center gap-1.5 text-sm text-muted-foreground">
+      <Dot
+        tone={up === 'online' ? 'green' : up === 'connecting' ? 'amber' : 'grey'}
+        pulse={up === 'connecting'}
+      />
+      {UP_TEXT[up]}
+    </p>
   );
 }
 

@@ -1346,6 +1346,36 @@
         "file": "session/step-up.test.ts",
         "name": "a step-up > is over once the tab loads somewhere else"
       }
+    },
+    {
+      "id": "added-before-it-confirmed",
+      "file": "machine/link.ts",
+      "find": "if (listed) this.set(",
+      "put": "if (list !== null) this.set(",
+      "test": {
+        "file": "machine/link.test.ts",
+        "name": "EnrolFlow > a machine that was sent its answer > is added once the account lists it, and online once it is"
+      }
+    },
+    {
+      "id": "added-a-machine-that-was-removed",
+      "file": "machine/link.ts",
+      "find": "x.machine_id === m.machineId && x.status === 'active'",
+      "put": "x.machine_id === m.machineId",
+      "test": {
+        "file": "machine/link.test.ts",
+        "name": "EnrolFlow > a machine that was sent its answer > is added once the account lists it, and online once it is"
+      }
+    },
+    {
+      "id": "added-never-said-silent",
+      "file": "machine/link.ts",
+      "find": "else if (list !== null && late && this.state.s === 'adding') this.set({ s: 'silent', name: m.name });",
+      "put": "",
+      "test": {
+        "file": "components/AddPage.test.tsx",
+        "name": "AddPage > a machine that never confirms: said so, by the name it was to have, and not called added"
+      }
     }
   ]
 }

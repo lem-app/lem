@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError, type Api } from '@/api/client';
 import type { LinkHello } from '@/api/types';
 import { ascii, concat, sha256 } from '@/machine/codec';
-import { ENROL_TEXT, linkKeys, seal } from '@/machine/link';
+import { ANSWER_MS, ENROL_TEXT, linkKeys, POLL_MS, seal } from '@/machine/link';
 import { LockStop } from '@/lock/keeper';
 import { fakeLock, type FakeLock } from '@/test-lock';
 import { at, known } from '@/test-lock-screens';
@@ -76,6 +76,7 @@ function page(
     lock?: FakeLock;
     hello?: LinkHello;
     saved?: string;
+    joins?: () => ReturnType<typeof machine>[];
   } = {},
 ) {
   if (opts.stored !== false) sessionStorage.setItem('lem.add', VALUE);
@@ -88,7 +89,10 @@ function page(
   });
   const linkHello = vi.fn(async () => opts.hello ?? HELLO);
   const api: Partial<Api> = {
-    machines: vi.fn(async () => ({ machines: opts.machines ?? [] })),
+    machines: vi.fn(async () => {
+      const joined = replyLink.mock.calls.length > 0 ? (opts.joins?.() ?? [machine(NEW, 'build-box')]) : [];
+      return { machines: [...(opts.machines ?? []), ...joined] };
+    }),
     linkHello,
     claimLink,
     replyLink,
@@ -378,6 +382,40 @@ describe('AddPage', () => {
     page({ hello: await helloFrom(hostname) });
     expect(await screen.findByText(ADD_TEXT.bad)).toBeTruthy();
     expect(screen.queryByLabelText('Name')).toBeNull();
+  });
+
+  it('says Added once the account lists the machine, then where it stands', async () => {
+    let list: ReturnType<typeof machine>[] = [];
+    const joins = vi.fn(() => list);
+    page({ joins });
+    await pressAdd();
+    await waitFor(() => expect(joins).toHaveBeenCalled());
+    await act(() => new Promise((r) => setTimeout(r, 50))); // wait-ok: proves an absence: sent is not added
+    expect(screen.getByRole('button', { name: 'Adding…' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: /^Added/ })).toBeNull();
+    list = [machine(NEW, 'build-box', { online: false })];
+    expect((await screen.findByTestId('new-up', undefined, { timeout: 4000 })).textContent).toBe(
+      'Connecting…',
+    );
+    list = [machine(NEW, 'build-box')];
+    await waitFor(() => expect(screen.getByTestId('new-up').textContent).toBe('Online'), { timeout: 4000 });
+  });
+
+  it('a machine that never confirms: said so, by the name it was to have, and not called added', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true });
+    try {
+      const joins = vi.fn(() => []);
+      page({ joins });
+      await pressAdd();
+      await waitFor(() => expect(joins).toHaveBeenCalled());
+      await act(async () => void (await vi.advanceTimersByTimeAsync(ANSWER_MS + POLL_MS)));
+      const said = await screen.findByText(/has not answered/);
+      expect(said.textContent).toBe('build-box has not answered. Look at its terminal.');
+      expect(screen.queryByRole('heading', { name: /^Added/ })).toBeNull();
+      expect(sessionStorage.getItem('lem.add')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('no secret in this tab: the link is asked for again, and nothing is fetched', async () => {

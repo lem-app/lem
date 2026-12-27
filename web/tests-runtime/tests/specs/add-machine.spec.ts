@@ -144,6 +144,9 @@ test("the machine's own link: opened signed out, signed in, added with one click
   expect((await cpState()).claims.filter((c) => c.rid === b64(rid))).toEqual([]);
   await add.click();
   await expect(page.getByRole('heading', { name: 'Added build-box' })).toBeVisible();
+  await expect(page.getByTestId('new-up')).toHaveText('Connecting…');
+  expect((await page.request.post(`${D}/__rt/links/online?rid=${b64(rid)}`)).status()).toBe(204);
+  await expect(page.getByTestId('new-up')).toHaveText('Online');
   const r = await reply(rid);
   const read = await readReply(k, rid, keys, r);
   expect(read?.enrol).toEqual({ machine_id: r.machine.machine_id, key_version: 1, owner: U1, tenant: T1 });

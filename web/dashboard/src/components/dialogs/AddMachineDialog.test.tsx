@@ -67,7 +67,9 @@ function setup(opts: { listed?: MachineSummary[]; stale?: boolean } = {}) {
     return { machine_id: NEW, key_version: 1, alias };
   });
   const api: Partial<Api> = {
-    machines: vi.fn(async () => ({ machines: opts.listed ?? [] })),
+    machines: vi.fn(async () => ({
+      machines: [...(opts.listed ?? []), ...(replies.length > 0 ? [machine(NEW, 'build-box')] : [])],
+    })),
     openLink: vi.fn(async () => {
       if (opts.stale === true)
         throw new ProblemError({ type: 'about:blank', title: 'x', status: 401, code: 'reauth_required' });

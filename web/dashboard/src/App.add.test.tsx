@@ -31,6 +31,7 @@ const L = sealedVectors.link;
 const E = L.shown;
 const LINK = `/add#k=${must(E.link).split('#k=')[1] ?? ''}`;
 const RID = encodeBase64Url(fromHex(L.rid_hex));
+const NEW = 'm_01JZ0000000000000000000000';
 const MINUTE = 60_000;
 const NOT_SIGNED_IN = 'You did not sign in. Nothing was added.';
 
@@ -77,8 +78,9 @@ function server({ fresh = false } = {}) {
           if (!s.fresh) return problem(401, 'reauth_required');
           s.claims++;
           s.name = (JSON.parse(String(init?.body)) as { alias: string }).alias;
-          return json({ machine_id: 'm_01JZ0000000000000000000000', key_version: 1, alias: s.name });
+          return json({ machine_id: NEW, key_version: 1, alias: s.name });
         case `${link}/reply`:
+          s.machines.push({ machine_id: NEW, alias: s.name, status: 'active', online: true, key_version: 1 });
           return new Response(null, { status: 204 });
         default:
           return problem(404, 'not_found');

@@ -58,6 +58,9 @@ for (const w of WIDTHS) {
     await page.getByRole('button', { name: 'Add', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Added build-box' })).toBeVisible();
     await snap(page, `add-page-added-${w}`);
+    await fetch(`${D}/__rt/links/online?rid=${b64(rid)}`, { method: 'POST' });
+    await expect(page.getByTestId('new-up')).toHaveText('Online');
+    await snap(page, `add-page-online-${w}`);
   });
 }
 

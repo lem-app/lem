@@ -9,7 +9,7 @@ import {
   encodeStr16,
   humanFingerprint,
 } from '@lem/runtime/lem-protocol.js';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError } from '@/api/client';
 import type { LinkHello, MachineSummary } from '@/api/types';
 import { LockStop, STOP_TEXT } from '@/lock/keeper';
@@ -28,13 +28,16 @@ import { fromHex, machineReadsEnrolReply, must, sealedVectors, toHex, type LinkW
 import { ascii, concat, sha256 } from './codec';
 import {
   aliasOf,
+  ANSWER_MS,
   buildReply,
   checkHello,
   enrolCommand,
   EnrolFlow,
+  LINK_MS,
   linkKeys,
   linkToken,
   parseMachineKeys,
+  POLL_MS,
   replyPlaintext,
   seal,
   STARTING_MS,
@@ -174,6 +177,14 @@ describe('EnrolFlow', () => {
   const owner = { user: 'u_1', tenant: 't_1' };
   // An id of the control plane's shape.
   const NEW = 'm_01JZ0000000000000000000000';
+  const listedAs = (machine_id: string, over: Partial<MachineSummary> = {}): MachineSummary => ({
+    machine_id,
+    alias: L.hostname,
+    status: 'active',
+    online: true,
+    key_version: 1,
+    ...over,
+  });
 
   // The machine's hello under the token's keys, over keys and a name of the test's.
   async function tokenHello(k: Uint8Array, hostname = L.hostname): Promise<LinkHello> {
@@ -203,6 +214,7 @@ describe('EnrolFlow', () => {
       reply?: Error;
       lock?: EnrolLock;
       machines?: MachineSummary[];
+      joins?: () => MachineSummary[];
     } = {},
   ) {
     const calls: string[] = [];
@@ -211,8 +223,9 @@ describe('EnrolFlow', () => {
     const opened: string[] = [];
     const api: EnrolApi = {
       machines: async () => {
-        if (opts.machines === undefined) throw new Error('offline');
-        return { machines: opts.machines };
+        const added = replies.length > 0 ? (opts.joins?.() ?? [listedAs(NEW)]) : null;
+        if (opts.machines === undefined && added === null) throw new Error('offline');
+        return { machines: [...(opts.machines ?? []), ...(added ?? [])] };
       },
       openLink: async (r) => {
         calls.push('open');
@@ -263,6 +276,7 @@ describe('EnrolFlow', () => {
       name: L.hostname,
       fingerprint: await humanFingerprint(keys.slice(0, 32)),
       machineId: NEW,
+      up: 'online',
     });
     expect(h.calls).toEqual(['open', 'hello', 'claim', 'reply']);
     expect(h.claims).toEqual([{ rid: encodeBase64Url(rid), tenant: 't_1', alias: L.hostname }]);
@@ -670,6 +684,63 @@ describe('EnrolFlow', () => {
     await g.flow.add();
     expect(g.replies).toHaveLength(0);
     expect(other.calls.at(-1)).toEqual({ what: 'forget', args: [NEW] });
+  });
+
+  describe('a machine that was sent its answer', () => {
+    async function sent(joins: () => MachineSummary[]) {
+      const h = harness(helloOf(L.shown), { joins });
+      await h.flow.open(rid, secret);
+      await h.settled('confirm');
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      void h.flow.add();
+      await vi.waitFor(() => expect(h.replies).toHaveLength(1));
+      await vi.advanceTimersByTimeAsync(0);
+      return h;
+    }
+    afterEach(() => vi.useRealTimers());
+    const up = (h: Awaited<ReturnType<typeof sent>>) =>
+      h.flow.snapshot.s === 'added' ? h.flow.snapshot.up : h.flow.snapshot.s;
+
+    it('is added once the account lists it, and online once it is', async () => {
+      let list: MachineSummary[] = [];
+      const h = await sent(() => list);
+      expect(up(h)).toBe('adding');
+      list = [listedAs(NEW, { status: 'revoked' }), listedAs('m_01JZ0000000000000000000009')];
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+      expect(up(h)).toBe('adding');
+      list = [listedAs(NEW, { online: false })];
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+      expect(up(h)).toBe('connecting');
+      list = [listedAs(NEW)];
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+      expect(up(h)).toBe('online');
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('and never confirms is not called added, until it does after all', async () => {
+      let list: MachineSummary[] = [];
+      const h = await sent(() => list);
+      await vi.advanceTimersByTimeAsync(ANSWER_MS - POLL_MS);
+      expect(up(h)).toBe('adding');
+      await vi.advanceTimersByTimeAsync(2 * POLL_MS);
+      expect(h.flow.snapshot).toEqual({ s: 'silent', name: L.hostname });
+      list = [listedAs(NEW, { online: false })];
+      await vi.advanceTimersByTimeAsync(2 * POLL_MS);
+      expect(up(h)).toBe('offline');
+    });
+
+    it('is asked after no longer than its link lasts, nor once the page is left', async () => {
+      const asked = vi.fn((): MachineSummary[] => []);
+      const h = await sent(asked);
+      await vi.advanceTimersByTimeAsync(LINK_MS);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(h.flow.snapshot.s).toBe('silent');
+      const g = await sent(asked);
+      g.flow.stop();
+      asked.mockClear();
+      await vi.advanceTimersByTimeAsync(ANSWER_MS);
+      expect(asked).not.toHaveBeenCalled();
+    });
   });
 
   const claimRefusals: [ProblemError, EnrolState][] = [

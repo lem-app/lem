@@ -23,6 +23,8 @@ export const LINK_MS = 600_000;
 export const POLL_MS = 1_000;
 // A machine added a moment ago is listed before it is online.
 export const STARTING_MS = 15_000;
+// By then a machine that got its answer has confirmed, and connected.
+export const ANSWER_MS = 20_000;
 const AGAIN_MS = 2_000;
 const RESPONDER = 'lem-link-v1 responder';
 const INITIATOR = 'lem-link-v1 initiator';
@@ -259,7 +261,16 @@ export type EnrolState =
   | { s: 'unsure'; hostname: string; fingerprint: string }
   | { s: 'adding'; hostname: string; fingerprint: string }
   // name: the one the control plane saved, with a number where another machine had it first.
-  | { s: 'added'; hostname: string; name: string; fingerprint: string; machineId: string }
+  | {
+      s: 'added';
+      hostname: string;
+      name: string;
+      fingerprint: string;
+      machineId: string;
+      up: 'connecting' | 'online' | 'offline';
+    }
+  // It was sent its answer and has not confirmed.
+  | { s: 'silent'; name: string }
   // Another account added it first.
   | { s: 'claimed'; hostname: string }
   | { s: 'expired' }
@@ -560,6 +571,22 @@ export class EnrolFlow {
       this.end({ s: 'failed', text: ENROL_TEXT.replyFailed });
       return;
     }
-    this.end({ s: 'added', hostname, name: claim.alias, fingerprint, machineId: claim.machine_id });
+    await this.follow({ hostname, name: claim.alias, fingerprint, machineId: claim.machine_id });
+  }
+
+  // The account lists a machine once it has confirmed, and only then is it added.
+  private async follow(m: { hostname: string; name: string; fingerprint: string; machineId: string }) {
+    const since = Date.now();
+    while (!this.stopped && Date.now() - since < LINK_MS) {
+      const list = await this.api.machines().catch(() => null);
+      if (this.stopped) return;
+      const late = Date.now() - since >= ANSWER_MS;
+      const listed = list?.machines.find((x) => x.machine_id === m.machineId && x.status === 'active');
+      if (listed?.online) return this.end({ s: 'added', ...m, up: 'online' });
+      if (listed) this.set({ s: 'added', ...m, up: late ? 'offline' : 'connecting' });
+      else if (list !== null && late && this.state.s === 'adding') this.set({ s: 'silent', name: m.name });
+      await new Promise((r) => setTimeout(r, late ? AGAIN_MS : POLL_MS));
+    }
+    this.stop();
   }
 }

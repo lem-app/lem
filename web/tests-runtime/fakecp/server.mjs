@@ -489,6 +489,11 @@ async function api(req, res, url) {
                 const base = { machine_id: id, alias: m.alias, status: 'active', online, key_version: 1, ...(v === undefined ? {} : { engine_version: v }) };
                 return online ? base : { ...base, last_seen: now() - 120_000 };
             });
+            // One a page added confirms at once and comes online when the spec says (/__rt/links/online). Listed in
+            // the session that added it alone, so no other spec finds it.
+            for (const l of links.values())
+                if (l.claimedIn === s.sid && l.reply !== null)
+                    machines.push({ ...l.machine, status: 'active', online: l.online === true, ...(l.online === true ? {} : { last_seen: now() }) });
             return json(res, 200, 'machine.list.response', { machines });
         }
         const rm = /^\/v1\/machines\/([^/]+)\/resources$/.exec(p);
@@ -531,6 +536,7 @@ async function api(req, res, url) {
             if (l.shown && !fresh(s)) return problem(res, 401, 'reauth_required', 'Recent sign-in required');
             if (l.claimedBy !== null && l.claimedBy !== s.user) return problem(res, 409, 'conflict', 'Conflict');
             l.claimedBy = s.user;
+            l.claimedIn = s.sid;
             l.machine ??= { machine_id: `m_${ulid()}`, key_version: 1, alias: body.alias };
             log.claims.push({ at: now(), rid: lc[1], user: s.user, tenant: body.tenant_id, ...l.machine });
             return json(res, 200, 'link.claim.response', l.machine);
@@ -1000,6 +1006,12 @@ async function testApi(req, res, url) {
         const l = links.get(url.searchParams.get('rid') ?? '');
         if (!l || l.reply === null) return send(res, 204, '');
         return send(res, 200, JSON.stringify({ ...l.reply, machine: l.machine }), { 'Content-Type': 'application/json' });
+    }
+    if (url.pathname === '/__rt/links/online' && req.method === 'POST') {
+        const l = links.get(url.searchParams.get('rid') ?? '');
+        if (!l || l.reply === null) return send(res, 409, 'not added');
+        l.online = true;
+        return send(res, 204, '');
     }
     if (url.pathname === '/__rt/requests/reset' && req.method === 'POST') {
         log.requests.length = 0;

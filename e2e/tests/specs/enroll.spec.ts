@@ -35,6 +35,7 @@ test('the machines are added: a by the link it shows, b and c by the dashboard l
   await page.unroute(`${D}/v1/me`);
   await page.locator('button[data-sub="alice"]').click();
   await expect(page.getByRole('heading', { name: `Added ${hostnameOf('a')}` })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId('new-up')).toHaveText('Online', { timeout: 60_000 });
   await addedBy('a');
 
   // b and c: the line the dialog shows, run on the machine.

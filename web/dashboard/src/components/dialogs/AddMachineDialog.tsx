@@ -211,6 +211,12 @@ function AddMachineBody({
       );
     case 'reauth':
       return null;
+    case 'silent':
+      return (
+        <Alert role="status">
+          <bdi>{state.name}</bdi> {SILENT_TEXT}
+        </Alert>
+      );
     case 'claimed':
       return (
         <Alert variant="destructive">
@@ -225,6 +231,8 @@ function AddMachineBody({
       return <Alert variant="destructive">{state.text}</Alert>;
   }
 }
+
+export const SILENT_TEXT = 'has not answered. Look at its terminal.';
 
 export const UNSURE_TEXT =
   'Not all of your machines could say whether Lock is on. Added without Lock, this one opens in any browser signed in to your account.';
