@@ -62,6 +62,36 @@ it('warns of a pass about to end once on every page, a workspace included', asyn
   }
 });
 
+it('takes the names a machine sealed off the page when told, and asks nobody', async () => {
+  history.replaceState(null, '', '/');
+  let hide: (id: string) => void = () => {};
+  const names: Lem['names'] = {
+    subscribe: () => () => {},
+    watchHidden: (fn) => {
+      hide = fn;
+      return () => {};
+    },
+  };
+  const build = { ...aTerminal('1'), label: 'build', name: 'AAAA' };
+  const resources = vi.fn(async () => list('m_1', [build]));
+  const api = new Proxy({} as Partial<Api>, {
+    get: (_, what) =>
+      what === 'machines'
+        ? async () => ({ machines: [machine('m_1', 'alpha')] })
+        : what === 'resources'
+          ? resources
+          : () => new Promise(() => {}),
+  });
+  const workspace = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1');
+  const Shell = () => <AppShell lem={useLem()} />;
+  renderSignedIn(<Shell />, { api, lem: { lock: fakeLock(), workspace, names } });
+  expect((await screen.findAllByText('build')).length).toBeGreaterThan(0);
+  resources.mockClear();
+  act(() => hide('m_1'));
+  expect(screen.queryByText('build')).toBeNull();
+  expect(resources).not.toHaveBeenCalled();
+});
+
 const A = aMachine('a');
 
 async function shell(

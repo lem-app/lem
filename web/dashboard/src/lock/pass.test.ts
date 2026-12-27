@@ -26,8 +26,8 @@ const BACK = 300;
 const END = START - BACK + SHORT_LIFE;
 const ALL = [{ machine_id: 'mch_1', online: true, status: 'active' }] as unknown as MachineSummary[];
 
-const short = (endsAt = END, session = 'sd_1'): BrowserTrust => ({ is: 'short', session, endsAt });
-const trusted = (session = 'sd_1'): BrowserTrust => ({ is: 'trusted', session });
+const short = (endsAt = END, session = 'sd_1'): BrowserTrust => ({ is: 'short', session, asked: 0, endsAt });
+const trusted = (session = 'sd_1'): BrowserTrust => ({ is: 'trusted', session, asked: 0 });
 const at = (browser: BrowserTrust, outs = '0'): SignIn => ({ browser, outs });
 
 // A pass of half a day, and the state it is good on.

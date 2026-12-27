@@ -41,14 +41,14 @@ export class PageSignIn {
     store?: Storage | null,
     lockOffered = false,
     user?: MeResponse['user'],
-    told = new ToldTrust({}),
+    told = new ToldTrust({}, Date.now()),
   ) {
     const foreign = () => {
       // The other user's page empties the rest: only this one's own is this page's to remove.
       void this.accounts.forget();
       this.end(onForeign);
     };
-    this.accounts = new AccountStore({ cpOrigin: cfg.cpOrigin, id: userId });
+    this.accounts = new AccountStore({ cpOrigin: cfg.cpOrigin, id: userId }, () => !this.lock.holdsUntrusted);
     this.userId = userId;
     this.told = told;
     this.api = meApi.forUser(userId, foreign, () => told.now().is === 'short');
@@ -63,7 +63,11 @@ export class PageSignIn {
       offered: lockOffered,
       store: new IdbLockStore(),
       trust: told,
-      untrusted: (machineId) => this.dropSecret(machineId),
+      untrusted: (machineId) => {
+        const gone = this.dropSecret(machineId);
+        this.names.hide(machineId);
+        return gone;
+      },
       run: (machineId, doc) => runOperation(this.api, this.signaling, this.workspace, machineId, doc),
       names: this.accounts,
       secret: (machineId) => this.secret(machineId),

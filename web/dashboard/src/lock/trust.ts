@@ -9,7 +9,8 @@ import { MAX_LIFE } from './state';
 import { SHORT_LIFE } from './statements';
 
 // session: this sign-in's own, which no other has.
-export type BrowserTrust = { session: string } & (
+// asked: when the page asked for the answer that says so, in Unix milliseconds.
+export type BrowserTrust = { session: string; asked: number } & (
   | { is: 'trusted' }
   // endsAt: when the sign-in does, in Unix seconds.
   | { is: 'short'; endsAt: number }
@@ -37,18 +38,21 @@ const CLEAR = 'clear';
 interface Note {
   session: string;
   endsAt: number;
+  asked: number;
   // What was kept from before this sign-in was short is gone.
   isClear: boolean;
 }
 
-const noteOf = ({ session, endsAt, isClear }: Note): string =>
-  [session, endsAt, ...(isClear ? [CLEAR] : [])].join(' ');
+const noteOf = ({ session, endsAt, asked, isClear }: Note): string =>
+  [session, endsAt, asked, ...(isClear ? [CLEAR] : [])].join(' ');
 
 const noted = (account: string): Note | null =>
   read(SHORT + account, null, (text) => {
-    const [session, end, clear] = (text ?? '').split(' ');
+    const [session, end, asked, clear] = (text ?? '').split(' ');
     const endsAt = Number(end);
-    return session && Number.isSafeInteger(endsAt) ? { session, endsAt, isClear: clear === CLEAR } : null;
+    return session && Number.isSafeInteger(endsAt)
+      ? { session, endsAt, asked: Number(asked) || 0, isClear: clear === CLEAR }
+      : null;
   });
 
 // Another page of this browser may have heard first that it is not trusted.
@@ -56,15 +60,18 @@ export function trustNow(account: string, told: BrowserTrust): BrowserTrust {
   const note = noted(account);
   return note === null || told.is === 'short'
     ? told
-    : { is: 'short', session: told.session, endsAt: note.endsAt };
+    : { is: 'short', session: told.session, asked: told.asked, endsAt: note.endsAt };
 }
 
 // True while something may be kept from before this sign-in was short.
 export function noteTrust(account: string, t: BrowserTrust): boolean {
   const was = noted(account);
   const isClear = t.is === 'short' && was?.session === t.session && was.isClear;
+  const asked = Math.max(t.asked, was?.asked ?? 0);
   try {
-    mustWrite(SHORT + account, t.is === 'short' ? noteOf({ ...t, isClear }) : null);
+    if (t.is === 'short') mustWrite(SHORT + account, noteOf({ ...t, asked, isClear }));
+    // An answer from before the note is not one that the person trusts this browser again.
+    else if (t.asked === asked) mustWrite(SHORT + account, null);
   } catch {
     // A pass names its sign-in itself. Only the clearing hangs on the note.
   }
@@ -75,6 +82,16 @@ export function noteTrust(account: string, t: BrowserTrust): boolean {
 export function noteClear(account: string): void {
   const note = noted(account);
   if (note !== null) write(SHORT + account, noteOf({ ...note, isClear: true }));
+}
+
+// A page that comes back from the back/forward cache was told of nothing meanwhile.
+export function watchReturn(fn: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const back = (e: PageTransitionEvent) => {
+    if (e.persisted) fn();
+  };
+  window.addEventListener('pageshow', back);
+  return () => window.removeEventListener('pageshow', back);
 }
 
 const withKey = (prefix: string): string[] => keysFrom(prefix).map((k) => k.slice(prefix.length));

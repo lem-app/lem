@@ -145,7 +145,7 @@ export async function journey(seed: number): Promise<string[]> {
   const trusts = (tab: Tab, session = tab.trust.now().session) => {
     const is: BrowserTrust['is'] = pick(['trusted', 'short']);
     told.say(is, session, `in ${tabs.indexOf(tab)}`);
-    tab.trust.say({ is, session, endsAt: now + pick([2 * HOUR, 12 * HOUR]) });
+    tab.trust.say({ is, session, asked: now * 1000, endsAt: now + pick([2 * HOUR, 12 * HOUR]) });
   };
   // The person signs out, here or in another tab, while the passkey dialog is up.
   const inHand = (tab: Tab): Passkeys => ({

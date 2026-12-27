@@ -49,7 +49,7 @@ export class SignInEnd {
   constructor(
     private readonly page: Page,
     private readonly signingOut: () => boolean,
-    private readonly found: { there: (me: MeResponse) => void; over: () => void },
+    private readonly found: { there: (me: MeResponse, asked: number) => void; over: () => void },
   ) {
     // A look's own answer is no news.
     page.api.onSignedOut = () => void (this.reading === 0 && this.look());
@@ -68,10 +68,11 @@ export class SignInEnd {
   async look(): Promise<void> {
     if (this.page.ended || this.signingOut()) return;
     this.reading++;
+    const asked = Date.now();
     const me = await this.page.api.me().catch(() => undefined);
     this.reading--;
     if (me === undefined || this.page.ended) return;
-    if (me !== null) this.found.there(me);
+    if (me !== null) this.found.there(me, asked);
     else if (!this.signingOut()) this.found.over();
   }
 }

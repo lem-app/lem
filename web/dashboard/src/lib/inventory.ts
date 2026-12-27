@@ -7,6 +7,7 @@ import type { AppItem, InventoryItem, MachineSummary, ResourceListResponse, Term
 import type { Loaded } from '@/app-context';
 import { upFirst } from '@/lib/resource-status';
 import { stamp } from '@/lib/stamp';
+import { placeholder } from '@/machine/names';
 
 export const CONCURRENCY = 4;
 export const REFOCUS_MS = 15_000;
@@ -84,6 +85,13 @@ function message(e: unknown): string {
   return e instanceof Error ? e.message : 'Failed to load.';
 }
 
+const hidden = (list: ResourceListResponse): ResourceListResponse => ({
+  ...list,
+  resources: list.resources.map((r) =>
+    r.name === undefined ? r : { ...r, label: placeholder(r.ref.kind, r.ref.id) },
+  ),
+});
+
 async function pool<T>(items: readonly T[], n: number, fn: (t: T) => Promise<unknown>): Promise<void> {
   let next = 0;
   const worker = async () => {
@@ -102,7 +110,10 @@ export class InventoryStore {
   private readonly concurrency: number;
   private machinesGen = 0;
   private readonly readGen = new Map<string, number>();
+  private readonly hides = new Map<string, number>();
   private lastLoad = 0;
+  private readonly again = new Set<string>();
+  private readers = 0;
 
   constructor(api: Pick<Api, 'machines' | 'resources'>, concurrency = CONCURRENCY) {
     this.api = api;
@@ -168,13 +179,41 @@ export class InventoryStore {
     return this.read(machineId);
   };
 
+  // Names may be shown now, of many machines at once.
+  readAgain = (machineId: string): void => {
+    this.again.add(machineId);
+    if (this.readers < this.concurrency) void this.readThose();
+  };
+
+  private async readThose(): Promise<void> {
+    this.readers++;
+    for (const id of this.again) {
+      this.again.delete(id);
+      await this.reloadMachine(id);
+    }
+    this.readers--;
+  }
+
+  // The names that a machine sealed go from what is held here, and from a read already on its way.
+  hide = (machineId: string): void => {
+    this.hides.set(machineId, (this.hides.get(machineId) ?? 0) + 1);
+    const r = this.snap.resources[machineId];
+    if (r?.state !== 'ok') return;
+    this.set(this.snap.machines, {
+      ...this.snap.resources,
+      [machineId]: { state: 'ok', value: hidden(r.value) },
+    });
+  };
+
   private async read(machineId: string): Promise<ResourceListResponse | null> {
     const gen = (this.readGen.get(machineId) ?? 0) + 1;
     this.readGen.set(machineId, gen);
     const at = stamp();
+    const hides = this.hides.get(machineId);
     let next: Loaded<ResourceListResponse>;
     try {
-      next = { state: 'ok', value: await this.api.resources(machineId) };
+      const list = await this.api.resources(machineId);
+      next = { state: 'ok', value: hides === this.hides.get(machineId) ? list : hidden(list) };
     } catch (e) {
       next = { state: 'error', message: message(e) };
     }

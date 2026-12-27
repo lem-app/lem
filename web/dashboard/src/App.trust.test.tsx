@@ -9,6 +9,7 @@ import { SESSION_ENDED, SignalingSocket } from './api/signaling';
 import type { DashboardConfig, Provider } from './lib/config';
 import { LockKeeper } from './lock/core';
 import { IdbLockStore } from './lock/store';
+import { noteTrust, trustNow } from './lock/trust';
 import { notifyKey } from './runtime/notify';
 import {
   Pusher,
@@ -23,7 +24,7 @@ import { recordOrigin, pendingClears } from './session/origins';
 import { SESSION_CHANNEL } from './session/signout';
 import { askOnReturn, owesNo, toAsk } from './session/trust';
 import { leavePage } from './lib/sharing';
-import { markUntrusted } from './session/untrusted';
+import { markUntrusted, untrustedUser } from './session/untrusted';
 import { FakeIdb } from './test-idb';
 
 const GOOGLE: Provider = { slug: 'google', name: 'Google', mark: 'google' };
@@ -793,6 +794,27 @@ describe('a browser that is not trusted', () => {
     fireEvent.click(stop);
     await waitFor(() => expect(heard).toHaveBeenCalledWith('trust'));
     other.close();
+  });
+
+  it('Stop trusting in another tab while this one waits for its first answer is not undone by that', async () => {
+    const s = server({ short: false });
+    const was = globalThis.fetch;
+    let answer = () => {};
+    vi.stubGlobal('fetch', async (i: RequestInfo | URL, init?: RequestInit) => {
+      const said = await was(i, init);
+      if (String(i).endsWith('/v1/me')) await new Promise<void>((r) => (answer = r));
+      return said;
+    });
+    render(<App cfg={CFG} />);
+    await waitFor(() => expect(s.seen).toContain('/v1/me'));
+    const soon = Date.now();
+    await waitFor(() => expect(Date.now()).toBeGreaterThan(soon));
+    noteTrust(USER, { is: 'short', session: s.id, asked: Date.now(), endsAt: Math.floor(s.endsAt / 1000) });
+    markUntrusted(localStorage, USER);
+    answer();
+    await inside();
+    expect(trustNow(USER, { is: 'trusted', session: s.id, asked: 0 }).is).toBe('short');
+    expect(untrustedUser(localStorage)).toBe(USER);
   });
 
   it('Stop trusting in another tab is followed here, and the page stays up', async () => {

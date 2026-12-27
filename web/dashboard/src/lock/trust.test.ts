@@ -3,7 +3,7 @@
 
 // @vitest-environment node
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { MachineSummary } from '@/api/types';
 import { clearUntrusted } from '@/session/lock-left';
 import {
@@ -25,7 +25,7 @@ import { createdPasskey, decodeSigned } from './passkey';
 import { MAX_LIFE } from './state';
 import { passIn, SHORT_LIFE, type Pass } from './statements';
 import { flagOf, forgetPasses, keepAnswer, type KeptChain, type Me } from './store';
-import { noteTrust, trustNow, type BrowserTrust } from './trust';
+import { noteClear, noteTrust, trustNow, type BrowserTrust } from './trust';
 
 const START = 1_800_000_000;
 const BACK = 300;
@@ -38,10 +38,13 @@ let cp: FakeControlPlane;
 let phone: FakeAuthenticator;
 let store: MemoryLockStore;
 
-const trusted = (session: string): BrowserTrust => ({ is: 'trusted', session });
+// Each answer is asked for a moment after the one before.
+let asked = 0;
+const trusted = (session: string): BrowserTrust => ({ is: 'trusted', session, asked: ++asked });
 const short = (session: string, endsAt = now + SHORT_LIFE): BrowserTrust => ({
   is: 'short',
   session,
+  asked: ++asked,
   endsAt,
 });
 holdStill();
@@ -180,21 +183,21 @@ describe('how long an unlock lasts', () => {
 });
 
 describe('an unlock in a browser the person does not trust', () => {
-  it.each([short('sd_2', START + SHORT_LIFE), trusted('sd_2')])(
-    'opens nothing under another sign-in of the same account: $is',
-    async (t) => {
-      const { lock } = await unlocked(short('sd_1'));
-      expect(await shows(lock)).toBe(true);
-      lock.close();
-      // Nothing was cleared, and nothing can be deleted.
-      store.dropMe = () => Promise.reject(new Error('disk'));
-      const again = page(new FakeTrust(t));
-      await quiet();
-      expect(await store.me('u_1')).not.toBeNull();
-      expect(await shows(again)).toBe(false);
-      expect(again.view.state).toBe('locked');
-    },
-  );
+  it.each([
+    { is: 'short', next: () => short('sd_2', START + SHORT_LIFE) },
+    { is: 'trusted', next: () => trusted('sd_2') },
+  ])('opens nothing under another sign-in of the same account: $is', async ({ next }) => {
+    const { lock } = await unlocked(short('sd_1'));
+    expect(await shows(lock)).toBe(true);
+    lock.close();
+    // Nothing was cleared, and nothing can be deleted.
+    store.dropMe = () => Promise.reject(new Error('disk'));
+    const again = page(new FakeTrust(next()));
+    await quiet();
+    expect(await store.me('u_1')).not.toBeNull();
+    expect(await shows(again)).toBe(false);
+    expect(again.view.state).toBe('locked');
+  });
 
   it('is deleted under another sign-in, even where nothing was cleared', async () => {
     (await unlocked(short('sd_1'))).lock.close();
@@ -288,6 +291,24 @@ describe('an unlock of 30 days', () => {
     expect(next.mock.calls).toEqual([['mch_1']]);
   });
 
+  it('takes the secrets of every machine, and all of them again where one could not be deleted', async () => {
+    const { lock, trust } = await unlocked(trusted('sd_1'), { untrusted: async (id) => id !== 'mch_2' });
+    cp.machines.set('mch_2', await LockedMachine.make('mch_2'));
+    await lock.lockMachine('mch_2');
+    trust.say(short('sd_1'));
+    await quiet();
+    const next = vi.fn(async () => true);
+    await visit(short('sd_1'), { untrusted: next });
+    expect(next.mock.calls).toEqual([['mch_1'], ['mch_2']]);
+  });
+
+  it('takes them again in the next sign-in that is not trusted, though they were gone in the one before', () => {
+    noteTrust('u_1', short('sd_1'));
+    noteClear('u_1');
+    expect(noteTrust('u_1', short('sd_1'))).toBe(false);
+    expect(noteTrust('u_1', short('sd_2'))).toBe(true);
+  });
+
   it('takes them once more in a page that was told of a trust in between', async () => {
     const untrusted = vi.fn(async () => true);
     await unlocked(trusted('sd_1'));
@@ -335,7 +356,8 @@ describe('an unlock of 30 days in a page that no one told', () => {
 
   it('goes by its own sign-in, and by the end that the other tab noted', () => {
     noteTrust('u_1', short('sd_1', START + 60));
-    expect(trustNow('u_1', trusted('sd_2'))).toEqual(short('sd_2', START + 60));
+    const told = trusted('sd_2');
+    expect(trustNow('u_1', told)).toEqual({ ...short('sd_2', START + 60), asked: told.asked });
   });
 
   it('is deleted by then, and the page asks for the passkey', async () => {
@@ -347,6 +369,71 @@ describe('an unlock of 30 days in a page that no one told', () => {
     await vi.waitFor(() => expect(lock.view.state).toBe('locked'));
     await lock.unlock(phone);
     expect(lock.view.until).toBe(START - BACK + SHORT_LIFE);
+  });
+
+  it('may keep nothing more of them from that moment, until it has dropped what it holds', async () => {
+    const { lock } = await unlocked(trusted('sd_1'));
+    const other = await visit(trusted('sd_1'));
+    expect(lock.holdsUntrusted).toBe(false);
+    other.trust.say(short('sd_1'));
+    expect(lock.holdsUntrusted).toBe(true);
+    await quiet();
+    store.wrote();
+    await quiet();
+    expect(lock.holdsUntrusted).toBe(false);
+  });
+
+  it('comes up as not trusted, and leaves it noted, where its own answer is from before', async () => {
+    (await unlocked(trusted('sd_1'))).lock.close();
+    const other = await visit(trusted('sd_1'));
+    const before = trusted('sd_1');
+    other.trust.say(short('sd_1'));
+    await quiet();
+    const untrusted = vi.fn(async () => true);
+    const { lock, trust } = await visit(before, { untrusted });
+    expect(lock.view).toMatchObject({ state: 'locked', trusted: false });
+    expect(untrusted.mock.calls).toEqual([['mch_1']]);
+    expect(trustNow('u_1', trusted('sd_1')).is).toBe('short');
+    trust.say(trusted('sd_1'));
+    expect(lock.view.trusted).toBe(true);
+    expect(trustNow('u_1', trusted('sd_1')).is).toBe('trusted');
+  });
+
+  it('leaves it noted on an answer from before, once the secrets are gone too', () => {
+    const before = trusted('sd_1');
+    noteTrust('u_1', short('sd_1'));
+    noteClear('u_1');
+    noteTrust('u_1', before);
+    expect(trustNow('u_1', before).is).toBe('short');
+  });
+
+  it('is trusted again by any answer, where the note does not say when it was asked for', () => {
+    localStorage.setItem('lem.lock-short.v1:u_1', `sd_1 ${START + SHORT_LIFE}`);
+    const again = trusted('sd_1');
+    noteTrust('u_1', again);
+    expect(trustNow('u_1', again).is).toBe('trusted');
+  });
+
+  it('may keep names where no lock is known, which are not under one', async () => {
+    const { lock } = await visit(short('sd_1'));
+    expect(lock.holdsUntrusted).toBe(false);
+  });
+
+  it('takes them as the page comes back from the back/forward cache, where it heard nothing', async () => {
+    const win = new EventTarget();
+    vi.stubGlobal('window', win);
+    onTestFinished(() => void vi.stubGlobal('window', undefined));
+    const untrusted = vi.fn(async () => true);
+    await unlocked(trusted('sd_1'), { untrusted });
+    noteTrust('u_1', short('sd_1'));
+    const shown = (persisted: boolean) =>
+      win.dispatchEvent(Object.assign(new Event('pageshow'), { persisted }));
+    shown(false);
+    await quiet();
+    expect(untrusted).not.toHaveBeenCalled();
+    shown(true);
+    await quiet();
+    expect(untrusted.mock.calls).toEqual([['mch_1']]);
   });
 
   it('takes the machines’ secrets out of that page too, and leaves it those of the short one', async () => {

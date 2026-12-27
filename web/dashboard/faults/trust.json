@@ -418,6 +418,106 @@
       }
     },
     {
+      "id": "names-key-kept-after-another-tab-s-delete",
+      "file": "session/page.ts",
+      "find": "() => !this.lock.holdsUntrusted",
+      "put": "() => true",
+      "test": {
+        "file": "session/page.test.ts",
+        "name": "PageSignIn: once the person stopped trusting this browser > a page that has not heard of it saves no key after another page deleted it"
+      }
+    },
+    {
+      "id": "names-key-gone-by-a-sign-in-that-is-over",
+      "file": "machine/names-store.ts",
+      "find": "return !this.over;\n    } catch {\n      // Not kept",
+      "put": "return true;\n    } catch {\n      // Not kept",
+      "test": {
+        "file": "session/page.test.ts",
+        "name": "PageSignIn: once the person stopped trusting this browser > it is not said to be gone where it could not be deleted, or by a sign-in that is over"
+      }
+    },
+    {
+      "id": "a-late-secret-kept-in-the-place-of-another",
+      "file": "api/operations.ts",
+      "find": "const s = await secrets.ask(machineId, () => askSecret(true));",
+      "put": "const s = await askSecret(true);\n      secrets.keep(machineId, s);",
+      "test": {
+        "file": "api/operations.test.ts",
+        "name": "runOperation > asks again where one was dropped while it asked for the secret in the place of another"
+      }
+    },
+    {
+      "id": "names-stay-on-the-screen",
+      "file": "session/page.ts",
+      "find": "        this.names.hide(machineId);\n",
+      "put": "",
+      "test": {
+        "file": "session/page.test.ts",
+        "name": "PageSignIn: once the person stopped trusting this browser > its names are hidden as its secret goes, and read again once the page may ask it"
+      }
+    },
+    {
+      "id": "names-stay-in-the-list",
+      "file": "components/shell/AppShell.tsx",
+      "find": "  useEffect(() => lem.names?.watchHidden(store.hide), [lem.names, store]);\n",
+      "put": "",
+      "test": {
+        "file": "components/shell/AppShell.test.tsx",
+        "name": "takes the names a machine sealed off the page when told, and asks nobody"
+      }
+    },
+    {
+      "id": "names-come-back-with-a-read-on-its-way",
+      "file": "lib/inventory.ts",
+      "find": "hides === this.hides.get(machineId) ? list : hidden(list)",
+      "put": "list",
+      "test": {
+        "file": "lib/inventory.test.ts",
+        "name": "InventoryStore > hides the names a machine sealed without asking anybody, and from a read already on its way"
+      }
+    },
+    {
+      "id": "names-key-asked-about-as-its-transaction-is-made",
+      "file": "machine/names-store.ts",
+      "find": "      s.get(at).onsuccess = () => {\n        if (!this.over && this.mayKeep()) s.put(k, at);\n      };",
+      "put": "      if (this.mayKeep()) s.put(k, at);",
+      "test": {
+        "file": "machine/names.test.ts",
+        "name": "what this browser keeps (names-store.ts) > the key of a machine’s names > is not kept where that is forbidden by the time its transaction runs"
+      }
+    },
+    {
+      "id": "first-answer-dated-as-it-is-heard",
+      "file": "App.tsx",
+      "find": "return { session, asked: at };",
+      "put": "return { session, asked: Date.now() };",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "a browser that is not trusted > Stop trusting in another tab while this one waits for its first answer is not undone by that"
+      }
+    },
+    {
+      "id": "mark-removed-by-an-answer-from-before",
+      "file": "App.tsx",
+      "find": "const { is } = trustNow(p.userId, p.told.now());",
+      "put": "const { is } = p.told.now();",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "a browser that is not trusted > Stop trusting in another tab while this one waits for its first answer is not undone by that"
+      }
+    },
+    {
+      "id": "every-list-read-at-once",
+      "file": "lib/inventory.ts",
+      "find": "if (this.readers < this.concurrency) void",
+      "put": "void",
+      "test": {
+        "file": "lib/inventory.test.ts",
+        "name": "InventoryStore > reads the machines whose names may be shown now a few at a time, and each once"
+      }
+    },
+    {
       "id": "refused-once-for-good-though-short",
       "file": "session/page.ts",
       "find": "() => told.now().is === 'short'",

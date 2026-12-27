@@ -626,6 +626,22 @@ describe('what this browser keeps (names-store.ts)', () => {
       expect(k.key.usages).toEqual(['decrypt']);
     });
 
+    it('is not kept where that is forbidden by the time its transaction runs', async () => {
+      let may = true;
+      const other = new AccountStore(acct, () => may);
+      const key = await nameKeyOf(acct, m0);
+      // As the first request in it is made: the transaction may still wait for another page's.
+      const db = idb as unknown as { request: (...a: unknown[]) => unknown };
+      const request = db.request.bind(idb);
+      vi.spyOn(db, 'request').mockImplementationOnce((...a) => {
+        may = false;
+        return request(...a);
+      });
+      await other.keepNameKey(key);
+      expect(may).toBe(false);
+      expect(await keysOf()).toBeNull();
+    });
+
     it('goes at sign-out, and when another account signs in, and stays when this one does', async () => {
       await store.keepNameKey(await nameKeyOf(acct, m0));
       await store.load();

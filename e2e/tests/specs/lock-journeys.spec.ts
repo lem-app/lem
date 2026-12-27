@@ -1680,24 +1680,60 @@ test.describe('a browser the person does not trust', () => {
     expect(await me.device.passkeys()).toEqual([]);
   });
 
-  test('no longer trusted: a list read again gives no name back, on that page or the next', async ({ seat }) => {
+  const terminals = (page: Page) => page.getByRole('list', { name: 'Terminals' });
+  const listed = (page: Page, { label }: Res) =>
+    terminals(page).getByRole('button', { name: `Resume ${label}`, exact: true });
+
+  test('no longer trusted: every name is gone at once, and on the next page', async ({ seat }) => {
     test.setTimeout(300_000);
     const me = await seat();
     await turnOn(me);
-    await me.page.clock.install();
     const t = await createTerminal(me.page, await machineId(me.page, 'a'));
-    const listed = ({ label }: Res) =>
-      me.page.getByRole('list', { name: 'Terminals' }).getByRole('button', { name: `Resume ${label}`, exact: true });
     await go(me.page, `/machines/${t.machine}`);
-    await expect(listed(t)).toBeVisible();
+    await expect(listed(me.page, t)).toBeVisible();
+    // No list is read again: the names go all the same.
+    await me.page.route(/\/resources\?/, () => {});
     await stopTrusting(me.page);
-    // Past the 15 seconds in which a page does not read its lists again.
-    await me.page.clock.fastForward(20_000);
     await go(me.page, `/machines/${t.machine}`);
-    await expect(listed(unnamed(t))).toBeVisible({ timeout: 30_000 });
+    await expect(listed(me.page, unnamed(t))).toBeVisible();
+    await expect(me.page.getByText(t.label)).toHaveCount(0);
+    await me.page.unroute(/\/resources\?/);
     await me.page.reload();
-    await expect(listed(unnamed(t))).toBeVisible({ timeout: 60_000 });
-    await expect(listed(t)).toHaveCount(0);
+    await expect(listed(me.page, unnamed(t))).toBeVisible({ timeout: 60_000 });
+    await expect(listed(me.page, t)).toHaveCount(0);
+  });
+
+  test('no longer trusted: another tab that has not heard of it gives no name back', async ({ seat }) => {
+    test.setTimeout(300_000);
+    const me = await seat();
+    await turnOn(me);
+    const machine = await machineId(me.page, 'a');
+    const deaf = await me.context.newPage();
+    await deaf.addInitScript(() => {
+      BroadcastChannel.prototype.addEventListener = () => {};
+      Object.defineProperty(BroadcastChannel.prototype, 'onmessage', { set: () => {} });
+    });
+    await me.device.ready(deaf);
+    await deaf.goto(`${D}/`);
+    await allOnline(deaf);
+    // The secret it asks for makes a key to the names only once it reads the list, after the other tab's delete.
+    let read = () => {};
+    const stopped = new Promise<void>((r) => (read = r));
+    await deaf.route(/\/resources\?/, async (route) => (await stopped, await route.continue()));
+    const name = uniq('t');
+    const sent = deaf.waitForResponse((r) => new URL(r.url()).pathname === '/v1/operations');
+    const making = createTerminal(deaf, machine, name).catch(() => null);
+    await sent;
+    await stopTrusting(me.page);
+    read();
+    await making;
+    await go(deaf, `/machines/${machine}`);
+    await expect(terminals(deaf).getByText(name)).toBeVisible();
+    await deaf.close();
+    await me.page.reload();
+    await go(me.page, `/machines/${machine}`);
+    await expect(terminals(me.page).getByRole('button', { name: /^Resume Terminal · / })).toBeVisible({ timeout: 60_000 });
+    await expect(terminals(me.page).getByText(name)).toHaveCount(0);
   });
 
   test('no longer trusted: its unlock of 30 days is over at once', async ({ seat }) => {

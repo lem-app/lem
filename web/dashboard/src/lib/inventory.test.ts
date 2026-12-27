@@ -100,6 +100,70 @@ describe('InventoryStore', () => {
     expect(seen).toHaveBeenCalled();
   });
 
+  it('hides the names a machine sealed without asking anybody, and from a read already on its way', async () => {
+    const answers: ((r: ResourceListResponse) => void)[] = [];
+    const store = new InventoryStore({
+      machines: async () => ({ machines: [A, C] }),
+      resources: (id) =>
+        id === 'm_a'
+          ? new Promise((res) => answers.push(res))
+          : Promise.resolve(list(id, [term('t_old1', 'of an engine that seals none')])),
+    });
+    const sealed = (label: string) => list('m_a', [{ ...term('t_9xyz', label), name: 'AAAA' }]);
+    const shown = () => store.getSnapshot().terminals.map((e) => e.item.label);
+    const loading = store.reload();
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    answers[0]?.(sealed('build'));
+    await loading;
+    expect(shown()).toEqual(['build', 'of an engine that seals none']);
+    const reading = store.reloadMachine('m_a');
+    store.hide('m_a');
+    store.hide('m_c');
+    const hidden = ['Terminal · 9xyz', 'of an engine that seals none'];
+    expect(shown()).toEqual(hidden);
+    expect(answers).toHaveLength(2);
+    answers[1]?.(sealed('build'));
+    await reading;
+    expect(shown()).toEqual(hidden);
+    const later = store.reloadMachine('m_a');
+    answers[2]?.(sealed('build'));
+    await later;
+    expect(shown()).toEqual(['build', 'of an engine that seals none']);
+  });
+
+  it('reads the machines whose names may be shown now a few at a time, and each once', async () => {
+    const all = Array.from({ length: 6 }, (_, i) => machine(`m_${i}`, `n${i}`));
+    let held = false;
+    const answers: (() => void)[] = [];
+    const asked: string[] = [];
+    const store = new InventoryStore(
+      {
+        machines: async () => ({ machines: all }),
+        resources: async (id) => {
+          if (held) {
+            asked.push(id);
+            await new Promise<void>((r) => answers.push(r));
+          }
+          return list(id, []);
+        },
+      },
+      2,
+    );
+    await store.reload();
+    held = true;
+    for (const m of [...all, ...all.slice(2)]) store.readAgain(m.machine_id);
+    expect(asked).toEqual(['m_0', 'm_1']);
+    for (let n = 1; n <= 6; n++) {
+      await vi.waitFor(() => expect(answers.length).toBeGreaterThan(0));
+      answers.shift()?.();
+      await vi.waitFor(() => expect(asked).toHaveLength(Math.min(n + 2, 6)));
+    }
+    expect(asked).toEqual(all.map((m) => m.machine_id));
+    await new Promise((r) => setTimeout(r));
+    store.readAgain('m_0');
+    expect(asked).toHaveLength(7);
+  });
+
   it('a machine not known yet reloads everything', async () => {
     let machines = [A];
     const store = new InventoryStore({

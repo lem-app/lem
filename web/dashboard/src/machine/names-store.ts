@@ -98,10 +98,13 @@ const newer = (x: Seen | null, y: Seen | null) =>
 // under way when the store was emptied does not bring the record back.
 export class AccountStore {
   private readonly a: Account;
+  private readonly mayKeep: () => boolean;
   private over = false;
 
-  constructor(a: Account) {
+  // mayKeep: whether a machine's names key may be kept here now.
+  constructor(a: Account, mayKeep = () => true) {
     this.a = a;
+    this.mayKeep = mayKeep;
   }
 
   // What is kept for this account; every other account's goes, as one browser is one person's at a
@@ -178,8 +181,15 @@ export class AccountStore {
   }
 
   // One for each machine: what was sealed before the machine's secret changed opens here no more.
+  // Whether it may be kept is asked once the transaction has begun: another page's delete is then either
+  // done, and what it wrote before it is there to see, or it comes after this.
   async keepNameKey(k: HeldNameKey): Promise<void> {
-    await this.onNameKeys((s) => s.put(k, [this.a.id, k.machineId]));
+    const at = [this.a.id, k.machineId];
+    await this.onNameKeys((s) => {
+      s.get(at).onsuccess = () => {
+        if (!this.over && this.mayKeep()) s.put(k, at);
+      };
+    });
   }
 
   // False where it may still be there.

@@ -700,7 +700,7 @@ export function memoryStorage(): Storage {
 /** What the person says of the browser, one page or more. */
 export class FakeTrust implements Trusting {
   private readonly watchers = new Set<() => void>();
-  constructor(private last: BrowserTrust = { is: 'trusted', session: 'sd_1' }) {}
+  constructor(private last: BrowserTrust = { is: 'trusted', session: 'sd_1', asked: 0 }) {}
   now = () => this.last;
   watch = (fn: () => void) => {
     this.watchers.add(fn);
