@@ -115,6 +115,33 @@ test('after Not now nobody at that browser can trust it without signing in again
   }
 });
 
+test('a cancelled sign-in for Trust trusts nothing, though the person confirmed something else a moment before', async ({ browser }) => {
+  const ctx = await browser.newContext();
+  try {
+    const page = await ctx.newPage();
+    await signIn(page, 'alice', '/', 'idp', 'Not now');
+    await page.goto(`${D}/auth/step-up?return_to=%2Fsettings%2Fsecurity`);
+    await page.locator('button[data-sub="alice"]').click();
+    const trust = page.getByRole('button', { name: 'Trust this browser' });
+    await expect(trust).toBeVisible();
+    expect((await me(page)).step_up_fresh, 'precondition: Trust would be taken now').toBe(true);
+    await trust.click();
+    await expect(page.locator('button[data-sub="alice"]')).toBeVisible();
+    // The provider's answer to Cancel, which this one has no button for.
+    const asked = new URL(page.url()).searchParams;
+    const answer = new URL(asked.get('redirect_uri') ?? '');
+    answer.search = new URLSearchParams({ error: 'access_denied', state: asked.get('state') ?? '' }).toString();
+    await page.goto(answer.href);
+    await expect(page.getByRole('heading', { name: 'Confirmation cancelled' })).toBeVisible();
+    await page.getByRole('link', { name: 'Back to Lem' }).click();
+    await expect(page).toHaveURL(`${D}/settings/security`);
+    await expect(trust).toBeVisible();
+    expect((await me(page)).short_session, 'the cancelled Trust was carried out').toBeDefined();
+  } finally {
+    await ctx.close();
+  }
+});
+
 test('what needed one more sign-in on Home is there again after it', async ({ browser }) => {
   const ctx = await browser.newContext();
   try {

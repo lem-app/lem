@@ -98,6 +98,7 @@ export function renderSignedIn(
     machineNotices: new NoticesStore(api as Api, { notices: [], more: false }),
     lock: fakeLock(),
     takePressedFor: () => null,
+    takeAddTrip: () => null,
     ...lem,
   } as unknown as Lem;
   const store = new InventoryStore(api as Api);

@@ -11,6 +11,7 @@ import type { Lock, LockView } from '@/lock/keeper';
 import type { Names } from '@/machine/open-names';
 import type { Workspaces } from '@/runtime/workspace';
 import type { SyncHandle } from '@/runtime/workspace-sync';
+import type { AddTrip } from '@/session/add-press';
 import type { PressedFor } from '@/session/step-up';
 import { endOf } from '@/session/trust';
 
@@ -32,6 +33,8 @@ export interface Lem {
   signInAgain: () => void;
   // What the person goes on with, now that they came back from trusting this browser for it. Once.
   takePressedFor: () => PressedFor | null;
+  // The step-up this load ended, for the page of the link to add. Once.
+  takeAddTrip: () => AddTrip | null;
 }
 
 export const LemContext = createContext<Lem | null>(null);

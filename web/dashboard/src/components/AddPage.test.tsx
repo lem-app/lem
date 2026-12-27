@@ -3,10 +3,9 @@
 
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { encodeBase64Url, humanFingerprint } from '@lem/runtime/lem-protocol.js';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError, type Api } from '@/api/client';
 import type { LinkHello } from '@/api/types';
-import { leavePage } from '@/lib/sharing';
 import { ENROL_TEXT } from '@/machine/link';
 import { LockStop } from '@/lock/keeper';
 import { fakeLock, type FakeLock } from '@/test-lock';
@@ -30,6 +29,11 @@ const HELLO: LinkHello = {
 };
 
 const NEW = 'm_01JZ0000000000000000000000';
+const pressAdd = async () => {
+  const add = await screen.findByRole('button', { name: 'Add' });
+  await act(() => vi.advanceTimersByTimeAsync(ARM_MS));
+  press(add);
+};
 const press = (el: HTMLElement) => {
   fireEvent.pointerDown(el);
   fireEvent.click(el, { detail: 1 });
@@ -37,8 +41,13 @@ const press = (el: HTMLElement) => {
 // The names sit in <bdi>, which jsdom spaces apart as it would a block.
 const ASKED = /^Add ?build-box ?to ?ada@lem\.test ?\?$/;
 
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+});
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   sessionStorage.clear();
 });
@@ -51,7 +60,6 @@ function page(
     machines?: ReturnType<typeof machine>[];
     stored?: boolean;
     lock?: FakeLock;
-    fresh?: boolean;
   } = {},
 ) {
   if (opts.stored !== false) sessionStorage.setItem('lem.add', VALUE);
@@ -77,14 +85,14 @@ function page(
       session: {
         user: { id: 'u_1', issuer: 'https://id.example', name: 'Ada', email: 'ada@lem.test' },
         tenant: { id: 't_1', name: 'Ada' },
-        step_up_fresh: opts.fresh ?? true,
+        step_up_fresh: true,
       },
     } as never,
   });
   return { claimLink, replyLink, linkHello };
 }
 
-const problem = (status: number, code: 'conflict' | 'not_found' | 'reauth_required') =>
+const problem = (status: number, code: 'conflict' | 'not_found') =>
   new ProblemError({ type: 'about:blank', title: code, status, code });
 
 describe('AddPage', () => {
@@ -97,7 +105,7 @@ describe('AddPage', () => {
     expect(p.claimLink).not.toHaveBeenCalled();
     expect(p.replyLink).not.toHaveBeenCalled();
     expect(sessionStorage.getItem('lem.add')).toBe(VALUE);
-    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    await pressAdd();
     expect(await screen.findByRole('heading', { name: 'Added build-box' })).toBeTruthy();
     expect(p.claimLink).toHaveBeenCalledWith(expect.any(String), 't_1', 'build-box');
     expect(p.replyLink).toHaveBeenCalledTimes(1);
@@ -107,35 +115,11 @@ describe('AddPage', () => {
     await waitFor(() => expect(sessionStorage.getItem('lem.add')).toBeNull());
   });
 
-  it('without a recent sign-in: says so, and Add signs in again and comes back to the same link', async () => {
-    const to = vi.spyOn(leavePage, 'to').mockImplementation(() => {});
-    const p = page({ fresh: false });
-    expect(await screen.findByText("You'll sign in again first.")).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
-    expect(to.mock.calls).toEqual([['/auth/step-up?return_to=%2Fadd']]);
-    expect(p.claimLink).not.toHaveBeenCalled();
-    expect(sessionStorage.getItem('lem.add')).toBe(VALUE);
-    cleanup();
-    page();
-    await screen.findByRole('heading', { name: ASKED });
-    expect(screen.queryByText("You'll sign in again first.")).toBeNull();
-    to.mockRestore();
-  });
-
-  it('refused for want of a recent sign-in: the same way back', async () => {
-    const to = vi.spyOn(leavePage, 'to').mockImplementation(() => {});
-    page({ claim: problem(401, 'reauth_required') });
-    fireEvent.click(await screen.findByRole('button', { name: 'Add' }));
-    await waitFor(() => expect(to.mock.calls).toEqual([['/auth/step-up?return_to=%2Fadd']]));
-    expect(sessionStorage.getItem('lem.add')).toBe(VALUE);
-    to.mockRestore();
-  });
-
   it('under Lock: sent is not locked, until the machine itself says so', async () => {
     const lock = fakeLock({ state: 'open' });
     lock.forNew = () => ({ id: new Uint8Array(32), head: new Uint8Array(32) });
     page({ lock });
-    fireEvent.click(await screen.findByRole('button', { name: 'Add' }));
+    await pressAdd();
     expect(await screen.findByText(NEW_TEXT)).toBeTruthy();
     expect(screen.queryByText('Locked')).toBeNull();
     act(() => lock.show(known({ [NEW]: at('locked') })));
@@ -169,7 +153,7 @@ describe('AddPage', () => {
       throw new LockStop('unlock');
     };
     const p = page({ lock });
-    fireEvent.click(await screen.findByRole('button', { name: 'Add' }));
+    await pressAdd();
     expect(await screen.findByTestId('unlock-card')).toBeTruthy();
     expect(p.claimLink).not.toHaveBeenCalled();
     lock.forNew = () => ({ id: new Uint8Array(32), head: new Uint8Array(32) });
@@ -183,9 +167,8 @@ describe('AddPage', () => {
     lock.answer('look', async () => {
       throw new LockStop('busy');
     });
-    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
     const p = page({ lock, machines: [machine('m_a', 'alpha')] });
-    fireEvent.click(await screen.findByRole('button', { name: 'Add' }));
+    await pressAdd();
     expect(await screen.findByText(UNTOLD)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     lock.answer('look', async () => 'locked');
@@ -202,14 +185,14 @@ describe('AddPage', () => {
 
   it('with Lock off nothing is said of it', async () => {
     page();
-    fireEvent.click(await screen.findByRole('button', { name: 'Add' }));
+    await pressAdd();
     expect(await screen.findByRole('heading', { name: 'Added build-box' })).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/lock/i);
   });
 
   it('a machine another account added first: said so, without saying who', async () => {
     page({ claim: problem(409, 'conflict') });
-    fireEvent.click(await screen.findByRole('button', { name: 'Add' }));
+    await pressAdd();
     const said = await screen.findByText(/was already added to Lem\./);
     expect(said.textContent).toBe('build-box was already added to Lem.');
     await waitFor(() => expect(sessionStorage.getItem('lem.add')).toBeNull());
@@ -217,7 +200,7 @@ describe('AddPage', () => {
 
   it('a link that expired or was used: a new one is asked for', async () => {
     page({ claim: problem(404, 'not_found') });
-    fireEvent.click(await screen.findByRole('button', { name: 'Add' }));
+    await pressAdd();
     expect(await screen.findByText(ADD_TEXT.expired)).toBeTruthy();
     await waitFor(() => expect(sessionStorage.getItem('lem.add')).toBeNull());
   });
@@ -231,7 +214,7 @@ describe('AddPage', () => {
   for (const [what, opts, text] of failures) {
     it(`${what}: said so, and the link is forgotten`, async () => {
       page(opts);
-      fireEvent.click(await screen.findByRole('button', { name: 'Add' }));
+      await pressAdd();
       expect(await screen.findByText(text)).toBeTruthy();
       await waitFor(() => expect(sessionStorage.getItem('lem.add')).toBeNull());
     });

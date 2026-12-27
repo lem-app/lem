@@ -404,7 +404,7 @@ func (s *Service) startAuthorization(w http.ResponseWriter, r *http.Request, slu
 	p, err := s.provider(ctx, slug)
 	if err != nil {
 		slog.Warn("cp: OIDC provider unavailable", "issuer", slug, "err", err)
-		s.ProblemOr(w, r, "unavailable", unavailablePage(f, name, known))
+		s.ProblemOr(w, r, "unavailable", unavailablePage(f, name, known).steppingUp(f, returnTo))
 		return
 	}
 	cookie, state, nonce := token.Secret(), token.Secret(), token.Secret()
@@ -428,7 +428,7 @@ func (s *Service) startAuthorization(w http.ResponseWriter, r *http.Request, slu
 		return
 	}
 	if err != nil {
-		s.internalOr(w, r, err, callbackPage(f, name, known, "", ""))
+		s.internalOr(w, r, err, callbackPage(f, name, known, "", "").steppingUp(f, returnTo))
 		return
 	}
 	// A nonce and max_age=0 are OIDC's; GitHub has neither.
@@ -449,7 +449,7 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 	ipAddr, _ := httpx.ClientAddr(r, s.cfg.TrustProxyHeaders)
 
 	// Until the attempt is read, a sign-in at the provider of the path.
-	f := flowSignIn
+	f, returnTo := flowSignIn, "/"
 	name, known := s.pageProvider(slug)
 	fail := func(typ audit.Type, reason string, actor, sid string) {
 		if typ == audit.SignInFailed {
@@ -457,7 +457,7 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 		} else if err := s.db.Record(ctx, audit.Event{Type: typ, Reason: reason, ActorID: actor, SessionSID: sid, ClientIP: ipAddr}); err != nil {
 			slog.Error("cp: audit", "err", err)
 		}
-		s.ProblemOr(w, r, "bad_request", callbackPage(f, name, known, reason, r.URL.Query().Get("error")))
+		s.ProblemOr(w, r, "bad_request", callbackPage(f, name, known, reason, r.URL.Query().Get("error")).steppingUp(f, returnTo))
 	}
 
 	clearCookie(w, PreauthCookie)
@@ -476,6 +476,7 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 		s.internalOr(w, r, err, callbackPage(f, name, known, "", ""))
 		return
 	}
+	returnTo = a.ReturnTo
 	failType, failSID := audit.SignInFailed, a.StepUpSID
 	switch {
 	case a.StepUpSID != "":
@@ -512,7 +513,7 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 	p, err := s.provider(ctx, slug)
 	if err != nil {
 		slog.Warn("cp: OIDC provider unavailable", "issuer", slug, "err", err)
-		s.ProblemOr(w, r, "unavailable", unavailablePage(f, name, known))
+		s.ProblemOr(w, r, "unavailable", unavailablePage(f, name, known).steppingUp(f, returnTo))
 		return
 	}
 	// RFC 9207: an iss parameter must equal the authorization server's issuer, and is required when

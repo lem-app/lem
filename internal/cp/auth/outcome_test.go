@@ -192,15 +192,14 @@ func TestStepUpOutcomes(t *testing.T) {
 	b.Login("idp", cptest.Alice.Subject)
 	body := page(t, b.DoHeader(http.MethodGet, b.Authorize(b.StartStepUp(), cptest.Bob.Subject), nil, navigation.Clone()),
 		http.StatusBadRequest, "That’s a different IdP account")
-	if !strings.Contains(body, `href="/"`) {
-		t.Fatalf("no way back to Lem:\n%s", body)
+	if !strings.Contains(body, `href="/add"`) {
+		t.Fatalf("no way back to where it was asked for:\n%s", body)
 	}
 	problem(t, b.DoHeader(http.MethodGet, b.Authorize(b.StartStepUp(), cptest.Bob.Subject), nil, apiCall.Clone()),
 		http.StatusBadRequest, "bad_request")
 	if got := reasons(t, h, audit.StepUpFailed); len(got) != 2 || got[0] != "identity_mismatch" || got[1] != "identity_mismatch" {
 		t.Fatalf("audit %v", got)
 	}
-
 	// Signed out: a page that leads to sign-in, or the problem for a script.
 	out := h.NewBrowser()
 	nav := navigation.Clone()
@@ -208,6 +207,95 @@ func TestStepUpOutcomes(t *testing.T) {
 	page(t, out.DoHeader(http.MethodGet, "/auth/step-up?return_to=/", nil, nav), http.StatusUnauthorized, "You’re signed out")
 	api := apiCall.Clone()
 	problem(t, out.DoHeader(http.MethodGet, "/auth/step-up?return_to=/", nil, api), http.StatusUnauthorized, "unauthenticated")
+}
+
+// The dashboard acts on a press it carried through a step-up only when it comes back with the secret in
+// return_to, so a step-up that did not succeed gives that back nowhere, however recent the session's last
+// one is. A step-up that succeeded does.
+func TestStepUpThatFailedKeepsItsSecret(t *testing.T) {
+	const secret = "6f1c1c0e-1111-4222-8333-944444444444"
+	start := func(b *cptest.Browser, returnTo string) *cptest.Response {
+		nav := navigation.Clone()
+		nav.Set("Sec-Fetch-Site", "same-origin")
+		return b.DoHeader(http.MethodGet, "/auth/step-up?"+url.Values{"return_to": {returnTo}}.Encode(), nil, nav)
+	}
+	callback := func(t *testing.T, b *cptest.Browser, returnTo, sub string, set func(url.Values)) string {
+		return withQuery(t, b.Authorize(start(b, returnTo).Location, sub), set)
+	}
+	follow := func(b *cptest.Browser, cb string) *cptest.Response {
+		return b.DoHeader(http.MethodGet, cb, nil, navigation.Clone())
+	}
+	as := func(sub string, set func(url.Values)) func(*testing.T, *cptest.Harness, *cptest.Browser, string) *cptest.Response {
+		return func(t *testing.T, _ *cptest.Harness, b *cptest.Browser, returnTo string) *cptest.Response {
+			return follow(b, callback(t, b, returnTo, sub, set))
+		}
+	}
+	providerDown := func(h *cptest.Harness) {
+		h.IdP.Close()
+		auth.ForgetProviders(h.Core.Auth)
+	}
+	ends := []struct {
+		name, title string
+		status      int
+		end         func(t *testing.T, h *cptest.Harness, b *cptest.Browser, returnTo string) *cptest.Response
+	}{
+		{"cancelled", "Confirmation cancelled", http.StatusBadRequest, as(cptest.Alice.Subject, func(q url.Values) {
+			q.Del("code")
+			q.Set("error", "access_denied")
+		})},
+		{"as someone else", "That’s a different IdP account", http.StatusBadRequest, as(cptest.Bob.Subject, func(url.Values) {})},
+		{"with another state", "Couldn’t confirm it’s you", http.StatusBadRequest, as(cptest.Alice.Subject, func(q url.Values) {
+			q.Set("state", "x")
+		})},
+		{"provider down before", "IdP isn’t responding", http.StatusServiceUnavailable,
+			func(_ *testing.T, h *cptest.Harness, b *cptest.Browser, returnTo string) *cptest.Response {
+				providerDown(h)
+				return start(b, returnTo)
+			}},
+		{"provider down after", "IdP isn’t responding", http.StatusServiceUnavailable,
+			func(t *testing.T, h *cptest.Harness, b *cptest.Browser, returnTo string) *cptest.Response {
+				cb := callback(t, b, returnTo, cptest.Alice.Subject, func(url.Values) {})
+				providerDown(h)
+				return follow(b, cb)
+			}},
+		{"no attempt could be kept", "Couldn’t confirm it’s you", http.StatusInternalServerError,
+			func(t *testing.T, h *cptest.Harness, b *cptest.Browser, returnTo string) *cptest.Response {
+				if _, err := h.Core.DB.SQL().Exec(`DROP TABLE login_attempts`); err != nil {
+					t.Fatal(err)
+				}
+				return start(b, returnTo)
+			}},
+	}
+	for _, e := range ends {
+		for returnTo, back := range map[string]string{
+			"/settings/security?back=" + secret: "/settings/security",
+			"/add":                              "/add",
+			"//evil.test/?back=" + secret:       "/",
+			"javascript:alert(1)":               "/",
+		} {
+			t.Run(e.name+" "+returnTo, func(t *testing.T) {
+				h := cptest.New(t)
+				b := h.NewBrowser()
+				b.Login("idp", cptest.Alice.Subject)
+				b.StepUp(cptest.Alice.Subject)
+				resp := e.end(t, h, b, returnTo)
+				body := page(t, resp, e.status, e.title)
+				if !strings.Contains(body, `<a class="primary" href="`+back+`"`) {
+					t.Errorf("not back to %s:\n%s", back, body)
+				}
+				if strings.Contains(body, secret) || strings.Contains(resp.Location, secret) {
+					t.Errorf("the failed step-up gives back its secret:\n%s", body)
+				}
+			})
+		}
+	}
+	h := cptest.New(t)
+	b := h.NewBrowser()
+	b.Login("idp", cptest.Alice.Subject)
+	returnTo := "/settings/security?back=" + secret
+	if resp := follow(b, callback(t, b, returnTo, cptest.Alice.Subject, func(url.Values) {})); resp.Location != returnTo {
+		t.Fatalf("a step-up that succeeded goes back to %q", resp.Location)
+	}
 }
 
 func TestLoginStartOutcomes(t *testing.T) {

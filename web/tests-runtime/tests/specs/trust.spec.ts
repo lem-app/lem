@@ -47,7 +47,8 @@ test('the question comes before a deep link, by keyboard, and Trust signs in aga
 
 for (const [how, back] of [
   ['by Back', (page: Page) => page.goBack()],
-  ['by the way home its page gives', (page: Page) => page.goto(D)],
+  // The control plane's page for a step-up that failed leaves the query out.
+  ['by the way back its page gives', (page: Page) => page.goto(D + (new URL(page.url()).searchParams.get('return_to') ?? '').split('?')[0])],
 ] as const) {
   test(`the sign-in for Trust given up ${how}: nothing is trusted, whatever the person signs in for next`, async ({ page, context }) => {
     await shortFor(context);
@@ -133,29 +134,25 @@ test('a sign-in to confirm something else does not ask', async ({ page, context 
   await expect(card(page)).toHaveCount(0);
 });
 
-const FIRST = "You'll sign in again first.";
-
 const freshly = async (page: Page) => ((await (await page.request.get(`${D}/v1/me`)).json()) as { step_up_fresh: boolean }).step_up_fresh;
 
 for (const heard of [true, false]) {
-  test(`adding a machine after Not now${heard ? '' : ' that did not get through'}: one more sign-in, said before it, and it is added`, async ({ page, context }) => {
+  test(`adding a machine after Not now${heard ? '' : ' that did not get through'}: one more sign-in, said before it, and one press adds it`, async ({ page, context }) => {
     await shortFor(context);
     await signInByHand(page, await machineLink());
     if (!heard) await page.route('**/v1/session/untrust', (r) => r.abort());
     await answer(page, 'Not now').click();
-    await expect(page.getByText(FIRST)).toBeVisible();
+    const add = page.getByRole('button', { name: 'Sign in and add' });
+    await expect(add).toBeVisible();
     // Going to sign in and coming back is quick here: the page that comes back is the one that must not send it.
     await Promise.all([
       page.waitForRequest(/\/auth\/step-up/).then(() => page.unroute('**/v1/session/untrust')),
-      page.getByRole('button', { name: 'Add', exact: true }).click(),
+      add.click(),
     ]);
-    await expect(page.getByRole('heading', { name: /^Add build-box to / })).toBeVisible();
-    await expect(page.getByText(FIRST)).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Added build-box' })).toBeVisible();
     await expect(card(page)).toHaveCount(0);
     await page.waitForTimeout(1500); // wait-ok: past the first retry, that nothing is sent has no event
     expect(await freshly(page), 'the sign-in was taken back').toBe(true);
-    await page.getByRole('button', { name: 'Add', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Added build-box' })).toBeVisible();
     expect(await isShort(page)).toBe(true);
   });
 }
@@ -165,7 +162,6 @@ test('after Trust a machine is added with no second sign-in', async ({ page, con
   await signInByHand(page, await machineLink());
   await answer(page, 'Trust').click();
   await expect(page.getByRole('heading', { name: /^Add build-box to / })).toBeVisible();
-  await expect(page.getByText(FIRST)).toHaveCount(0);
   await page.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Added build-box' })).toBeVisible();
 });

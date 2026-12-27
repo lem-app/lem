@@ -6,7 +6,7 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { D, signIn } from '../lib/rt.ts';
-import { b64, enrollingKeys, linkKeys, machineHello, splitToken } from '../lib/machine-link.ts';
+import { b64, enrollingKeys, linkKeys, machineHello, machineLink, splitToken } from '../lib/machine-link.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 240_000 });
@@ -56,6 +56,24 @@ for (const w of WIDTHS) {
     await page.getByRole('button', { name: 'Add', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Added build-box' })).toBeVisible();
     await snap(page, `add-page-added-${w}`);
+  });
+}
+
+for (const w of WIDTHS) {
+  test(`the /add page, the sign-in too old, at ${w}`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: height(w) });
+    await page.goto(`${D}/auth/login?as=u1&stale=1&return_to=%2F`);
+    await page.goto(`${D}${await machineLink()}`);
+    const add = page.getByRole('button', { name: 'Sign in and add' });
+    await expect(add).toBeVisible();
+    await snap(page, `add-page-signin-${w}`);
+    await page.route('**/auth/step-up*', (r) => r.fulfill({ status: 204 }));
+    await add.click();
+    await expect(page.getByRole('button', { name: 'Adding…' })).toBeVisible();
+    await snap(page, `add-page-adding-${w}`);
+    await page.reload();
+    await expect(page.getByText('You did not sign in. Nothing was added.')).toBeVisible();
+    await snap(page, `add-page-gaveup-${w}`);
   });
 }
 

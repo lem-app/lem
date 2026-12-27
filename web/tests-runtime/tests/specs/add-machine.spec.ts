@@ -76,6 +76,32 @@ test('the install line: copied from the dialog, run on the machine, and the mach
   await nothingCarries(spellings(rid, secret));
 });
 
+test('one press on Add adds the machine across a sign-in; given up there, it says so and adds nothing', async ({ page }) => {
+  const rid = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const secret = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const k = await linkKeys(rid, secret, true);
+  await plant(rid, true, await machineHello(k, rid, enrollingKeys(), 'build-box'));
+  const claims = async () => (await cpState()).claims.filter((c) => c.rid === b64(rid)).length;
+  await page.goto(`${D}/auth/login?as=u1&stale=1&return_to=%2F`);
+  await page.goto(`${D}/add#k=${b64(new Uint8Array([...rid, ...secret]))}`);
+  const add = page.getByRole('button', { name: 'Sign in and add' });
+  await expect(add).toBeVisible();
+
+  await page.route('**/auth/step-up*', (r) => r.fulfill({ contentType: 'text/html', body: '<h1>Provider</h1>' }));
+  await add.click();
+  await expect(page.getByRole('heading', { name: 'Provider' })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByText('You did not sign in. Nothing was added.')).toBeVisible();
+  await expect(add).toBeEnabled();
+  expect(await claims()).toBe(0);
+
+  await page.unroute('**/auth/step-up*');
+  await add.click();
+  await expect(page.getByRole('heading', { name: 'Added build-box' })).toBeVisible();
+  expect(await claims()).toBe(1);
+  expect(page.url()).toBe(`${D}/add`);
+});
+
 test("the machine's own link: opened signed out, signed in, added with one click; its secret never leaves the browser", async ({ page }) => {
   const rid = globalThis.crypto.getRandomValues(new Uint8Array(16));
   const secret = globalThis.crypto.getRandomValues(new Uint8Array(16));

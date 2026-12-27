@@ -103,7 +103,7 @@ test('one more sign-in, to add a machine and to share', async ({ page }) => {
   await page.goto(D + (await machineLink()));
   await page.getByRole('link', { name: 'Sign in with Google' }).click();
   await card(page).getByRole('button', { name: 'Not now' }).click();
-  await expect(page.getByText("You'll sign in again first.")).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign in and add' })).toBeVisible();
   await shots(page, 'add-link');
   await page.goto(`${D}/machines`);
   await page.getByRole('button', { name: 'Add machine' }).first().click();

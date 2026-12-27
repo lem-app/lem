@@ -445,6 +445,7 @@ export interface Me {
   user: { id: string; email?: string };
   tenant: { id: string };
   session_id?: string;
+  step_up_fresh: boolean;
   short_session?: { ends_at: number };
   notices?: { seq: number; kind: 'added' | 'rekeyed'; machine_id: string; alias: string; at: number; network?: string }[];
 }
