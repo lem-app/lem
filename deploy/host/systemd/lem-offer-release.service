@@ -2,7 +2,8 @@
 # Copyright (c) 2025 Lem
 #
 # The dashboard's Update offers the latest stable release once this instance
-# runs its commit (deploy/bin/lem-offer-release, docs/release/README.md).
+# runs its commit (deploy/bin/lem-offer-release, docs/release/README.md). A run
+# that fails is lem-selfcheck's notice.
 [Unit]
 Description=Lem: offer machines the latest stable release
 Requires=docker.service
@@ -15,5 +16,5 @@ Type=oneshot
 # for a root service.
 Environment=HOME=/root
 ExecStart=/opt/lem/deploy/bin/lem-offer-release
-# main's history, two lem-ups and their health checks: well under.
-TimeoutStartSec=15min
+# The first run fetches main's history: well under.
+TimeoutStartSec=5min

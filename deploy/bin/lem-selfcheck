@@ -7,7 +7,7 @@
 # listener stops; each holds a Route 53 alarm. It clears itself when the
 # cause goes.
 #
-# A notice (the relay's STUN not answering) never reaches /healthz: the byte
+# A notice (the relay's STUN not answering, no new engine release offered) never reaches /healthz: the byte
 # stop stops coturn on purpose for the rest of the month, and a warning would
 # hold the CP's only liveness alarm in ALARM all that time, hiding a real
 # outage behind it.
@@ -176,7 +176,15 @@ warnings() {
 # notices: what an operator should see but no health check should read.
 notices() {
   [ "$LEM_ROLE" = cp ] || return 0
-  lem_stun_problem
+  local n=() stun="" paused="${LEM_OFFER_STATE:-/var/lib/lem/offer}/paused"
+  stun="$(lem_stun_problem)"
+  [ -z "$stun" ] || n+=("$stun")
+  if systemctl is-failed --quiet lem-offer-release.service 2>/dev/null; then
+    n+=("the dashboard may not offer the latest release: lem-offer-release failed (journalctl -u lem-offer-release)")
+  fi
+  [ ! -e "$paused" ] || n+=("the dashboard offers no new release: paused by hand ($paused)")
+  local IFS=';'
+  echo "${n[*]}"
 }
 
 signal() {

@@ -105,6 +105,9 @@ type Config struct {
 	// The engine release, vX.Y.Z, the dashboard offers machines to update to. Empty: the
 	// release this control plane was built as, if it was built as one.
 	EngineRelease string
+	// The file deploy/bin/lem-offer-release keeps that release in, read while EngineRelease is
+	// empty. Empty: none.
+	EngineReleaseFile string
 }
 
 type Staging struct {
@@ -454,8 +457,9 @@ type fileConfig struct {
 	Plans        json.RawMessage `json:"plans"` // read by decodePlans, which refuses duplicate keys
 	AbuseContact *string         `json:"abuse_contact"`
 	// A pre-release is never offered: a machine on a stable release would refuse it anyway.
-	EngineRelease *string `json:"engine_release"`
-	Staging       *struct {
+	EngineRelease     *string `json:"engine_release"`
+	EngineReleaseFile string  `json:"engine_release_file"`
+	Staging           *struct {
 		Commit string `json:"commit"`
 		Image  string `json:"image"`
 		Runs   string `json:"runs"`
@@ -640,6 +644,10 @@ func Load(env Env, readFile func(string) ([]byte, error)) (*Config, error) {
 		if !engineReleaseRE.MatchString(c.EngineRelease) {
 			errs = append(errs, fmt.Errorf("config: engine_release %q is not a stable release vX.Y.Z, or empty (LEM_ENGINE_RELEASE in lem.env)", c.EngineRelease))
 		}
+	}
+	c.EngineReleaseFile = f.EngineReleaseFile
+	if p := c.EngineReleaseFile; p != "" && (!filepath.IsAbs(p) || filepath.Clean(p) != p) {
+		errs = append(errs, fmt.Errorf("config: engine_release_file %q is not an absolute, clean path or empty", p))
 	}
 	if f.Staging != nil {
 		c.Staging = &Staging{Commit: f.Staging.Commit, Image: f.Staging.Image, Runs: f.Staging.Runs}

@@ -12,8 +12,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ### Changed
 
-- On the hosted service, the dashboard's **Update** offers a new stable release by itself, within 15
-  minutes of its publication. Self-hosters: a control plane built from a signed release still offers
+- On the hosted service, the dashboard's **Update** offers a new stable release by itself, soon after
+  it is published and checked, and nothing reconnects for it. Self-hosters: a control plane built from a signed release still offers
   the release it is, and asks GitHub nothing.
 
 ## [0.3.1] - 2026-12-26

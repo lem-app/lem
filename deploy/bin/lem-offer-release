@@ -9,99 +9,111 @@
 #
 #   lem-offer-release         one run (the timer's)
 #
-# It asks GitHub for the latest release's signed manifest and sets lem.env's
-# LEM_ENGINE_RELEASE to it, then runs lem-up, only when:
+# It asks GitHub for the latest release's signed manifest and writes that
+# release to $LEM_ETC/control/engine-release, which lem-control reads each time
+# it is asked: nothing restarts. Only when:
 #   - the running lem-control verifies the signature with the key it pins;
 #   - it is a stable release, newer than the one offered now;
 #   - the commit production runs has the release's commit in its history: a
-#     page older than the engine may not read what the engine sends.
-# Until then it changes nothing and the next run asks again, so a release may
-# be published before its commit is promoted or after.
+#     page older than the engine may not read what the engine sends;
+#   - release-verify.yml passed on it: the release as shipped, installed.
+# Until then it changes nothing and the next run asks again. After a rollback
+# to a commit that lacks the offered release's, that release is withdrawn.
 #
-# lem-control unhealthy with the new setting: the old one is put back, and
-# $LEM_DEPLOY_DIR/offer-paused holds why. No run changes anything while that
-# file is there; a person may make it too, to offer another release.
+# LEM_ENGINE_RELEASE in lem.env, when set, wins over the file. While
+# $LEM_DEPLOY_DIR/paused is there the file is a person's.
 set -euo pipefail
 # shellcheck source=lem-common.sh
 . "$(dirname "$(readlink -f "$0")")/lem-common.sh"
 lem_load
-LEM_DEPLOY_DIR="${LEM_PROMOTE_STATE:-/var/lib/lem/promote}"
+LEM_DEPLOY_DIR="${LEM_OFFER_STATE:-/var/lib/lem/offer}"
 # shellcheck source=lem-deploy.sh
 . "$LEM_BUNDLE/deploy/bin/lem-deploy.sh"
 
 [ $# = 0 ] || lem_die "usage: lem-offer-release"
 [ "$LEM_ROLE" = cp ] && [ "$LEM_STAGING" != on ] && ! lem_staging_marker_present || exit 0
-image="$(lem_env_get LEM_CONTROL_IMAGE)"
-[[ "$image" == "$LEM_DEV_IMAGE@"* ]] || exit 0
-[ -n "${LEM_TEST:-}" ] || [ "$(id -u)" = 0 ] || lem_die "run as root (sudo)"
+[[ "$(lem_env_get LEM_CONTROL_IMAGE)" == "$LEM_DEV_IMAGE@"* ]] || exit 0
 lem_deploy_tools
 install -d -m 0700 "$LEM_DEPLOY_DIR"
 
 say() { lem_say "offer-release: $*"; }
-fail() { say "$*"; exit 1; }
+fail() { say "$*; nothing changed"; exit 1; }
 wait_for() { say "$*; the next run looks again"; exit 0; }
 
-paused="$LEM_DEPLOY_DIR/offer-paused"
-[ ! -e "$paused" ] || { say "paused ($paused): $(head -c 300 "$paused" | tr '\n' ' ')"; exit 0; }
-lem_gate_open || wait_for "a restore is in progress"
+exec 9>"$LEM_DEPLOY_DIR/lock"
+flock -n 9 || wait_for "another run holds $LEM_DEPLOY_DIR/lock"
+paused="$LEM_DEPLOY_DIR/paused"
+[ ! -e "$paused" ] || { say "paused ($paused)"; exit 0; }
 
-# At every run: it keeps the proof that lem-control started, which Docker's log
-# rotation takes away.
-why="$(lem_health_once "$image" existing)" || fail "lem-control is not healthy ($why); nothing changed"
+# What runs, not what lem.env names: a promotion may be half done.
+id="$(lem_compose ps --quiet control 2>/dev/null)" && [ -n "$id" ] || fail "lem-control does not run"
+image="$(docker inspect --format '{{.Config.Image}}' "$id")" || fail "cannot inspect lem-control"
+running="$(lem_image_commit "$image")" || fail "$running"
 
-offered() { jq -r '.engine_release // ""' "$LEM_ETC/control/control.json" 2>/dev/null || true; }
+# The file: the release, its commit, and the commit of production it was
+# checked against.
+served="$LEM_ETC/control/engine-release"
+was="$(cat "$served" 2>/dev/null || true)"
+read -r now commit checked <<<"$was" || true
+put() { # LINE: it becomes the file, unless a person paused or wrote it meanwhile
+  [ ! -e "$paused" ] || wait_for "paused meanwhile ($paused)"
+  [ "$(cat "$served" 2>/dev/null || true)" = "$was" ] || wait_for "$served was changed meanwhile"
+  { printf '%s' "$1" >"$served.new" && chmod 0644 "$served.new" && mv -f "$served.new" "$served"; } 2>/dev/null ||
+    { rm -f "$served.new"; fail "could not write $served"; }
+  was="$1"
+}
+has() { # COMMIT: production's commit is it, or has it in its history
+  local rc=0
+  [ "$1" = "$running" ] || lem_descends "$1" "$running" || rc=$?
+  [ "$rc" != 2 ] || fail "could not tell from main's history ($LEM_GIT_URL) whether $running has $1"
+  return "$rc"
+}
+
+if [ -n "$now" ] && [ "$checked" != "$running" ]; then
+  if [ -n "$commit" ] && has "$commit"; then
+    put "$now $commit $running"
+  else
+    put ""
+    say "$now is no longer offered: it is not known to be in the history of $running, which production runs"
+    now=""
+  fi
+fi
+
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 # The container's user reads it: a public file and its signature.
 chmod 0755 "$work"
 latest() { # NAME: that file of the latest release, never a draft or a pre-release
   curl -fsSL --max-time 30 --max-filesize 16384 -o "$work/$1" "https://github.com/$LEM_REPO/releases/latest/download/$1" 2>/dev/null ||
-    fail "GitHub served no $1 of the latest release; nothing changed"
+    fail "GitHub served no $1 of the latest release"
   chmod 0644 "$work/$1"
 }
 latest lem-release.txt
 # Nearly every run ends here. Not verified yet, so it decides nothing else.
-now="$(lem_env_get LEM_ENGINE_RELEASE)"
-[ "v$(sed -n '2s/^version //p' "$work/lem-release.txt")" != "$now" ] || [ "$(offered)" != "$now" ] || exit 0
-
-exec 9>"$LEM_DEPLOY_DIR/lock"
-flock -n 9 || wait_for "a lem-promote holds $LEM_DEPLOY_DIR/lock"
-[ ! -e "$LEM_DEPLOY_DIR/pre-current/switching" ] || wait_for "a promotion was cut short: run lem-promote"
-# Read again: a promotion may have ended since.
-image="$(lem_env_get LEM_CONTROL_IMAGE)" now="$(lem_env_get LEM_ENGINE_RELEASE)"
+[ "v$(sed -n '2s/^version //p' "$work/lem-release.txt")" != "$now" ] || exit 0
 
 latest lem-release.txt.minisig
-signed="$(timeout 60 docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-  --user 10001:10001 --volume "$work:/release:ro" --entrypoint lem-control "$image" verify-release /release 2>"$work/why")" ||
-  fail "the latest release does not verify: $(head -c 300 "$work/why" | tr '\n' ' '); nothing changed"
+signed="$(lem_bare_control "$image" "$work:/release:ro" verify-release /release 2>"$work/why")" ||
+  fail "the latest release does not verify: $(head -c 300 "$work/why" | tr '\n' ' ')"
 read -r version commit <<<"$signed"
 new="v$version"
-[[ "$new" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && [[ "$commit" =~ ^[0-9a-f]{40}$ ]] ||
-  fail "$new is not a stable release; nothing changed"
-if [ "$new" != "$now" ] && [ "$(printf '%s\n' "$now" "$new" | sort -V | tail -1)" != "$new" ]; then
+[[ "$new" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "$new is not a stable release"
+if [ "$(printf '%s\n' "$now" "$new" | sort -V | tail -1)" != "$new" ]; then
   say "$now is offered, newer than the latest release $new; nothing changed"
   exit 0
 fi
-running="$(lem_image_commit "$image")" || fail "$running; nothing changed"
-rc=0
-[ "$commit" = "$running" ] || lem_descends "$commit" "$running" || rc=$?
-case "$rc" in
-  0) ;;
-  1) wait_for "$new is published, and production's $running does not have its commit $commit: promote it or a later one" ;;
-  *) fail "could not tell from main's history ($LEM_GIT_URL) whether $running has $new's commit $commit; nothing changed" ;;
+has "$commit" || wait_for "$new is published, and production's $running does not have its commit $commit: promote it or a later one"
+
+# Without a token GitHub allows 60 requests an hour: this one is made only
+# while a release waits. It can only hold a signed release back.
+checks="$(lem_api "repos/$LEM_REPO/actions/workflows/release-verify.yml/runs?event=release&branch=$new&per_page=10" |
+  jq -r --arg c "$commit" '[.workflow_runs[] | select(.head_sha == $c)][0] | "\(.status) \(.conclusion)"')" ||
+  fail "could not read release-verify.yml's run on $new"
+case "$checks" in
+  "completed success") ;;
+  completed*) fail "release-verify.yml did not pass on $new ($checks)" ;;
+  *) wait_for "release-verify.yml has not finished on $new" ;;
 esac
 
-lem_env_set LEM_ENGINE_RELEASE "$new" || fail "could not set LEM_ENGINE_RELEASE in $LEM_ENV; nothing changed"
-if ! "$LEM_OPT/deploy/bin/lem-up" >&2; then
-  why="lem-up failed"
-elif [ "$(offered)" != "$new" ]; then
-  why="lem-up did not render it"
-elif why="$(lem_healthy "$image")"; then
-  say "the dashboard now offers $new (before: ${now:-none})"
-  exit 0
-fi
-# Paused first: a run that tried again would restart lem-control every time.
-echo "$new could not be offered: $why. Remove this file to try again." >"$paused" || say "could not write $paused"
-lem_env_set LEM_ENGINE_RELEASE "$now" || fail "$new could not be offered ($why), and $LEM_ENV could not be put back to ${now:-none}"
-"$LEM_OPT/deploy/bin/lem-up" >&2 || say "lem-up failed"
-fail "$new could not be offered ($why): back to ${now:-none}, and paused ($paused)"
+put "$new $commit $running"
+say "the dashboard now offers $new (before: ${now:-none})"

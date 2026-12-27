@@ -489,6 +489,17 @@ for v in 0.2.2 v0.2.2-rc.1 v0.2 v0.02.2 latest; do
   if engine_release_render "$v" >/dev/null; then out+=" $v-rendered"
   elif ! grep -q 'LEM_ENGINE_RELEASE must be a stable release' "$STAGE/engine-release.err"; then out+=" $v-refusal-unnamed"; fi
 done
+# lem-offer-release's file: on production's builds of main alone.
+engine_file() { # IMAGE STAGING
+  cp "$STAGE/cp.env" "$STAGE/engine-release.env"
+  printf 'LEM_CONTROL_IMAGE=%s\nLEM_STAGING=%s\n' "$1" "$2" >>"$STAGE/engine-release.env"
+  cp_x env LEM_ENV="$STAGE/engine-release.env" deploy/bin/lem-render control-json 2>/dev/null |
+    docker run --rm -i --network none "$(image_of tools)" jq -r '.engine_release_file // "none"'
+}
+dev="ghcr.io/lem-app/lem-control@sha256:$(printf '%064d' 1)"
+[ "$(engine_file "$dev" off)" = /etc/lem-control/engine-release ] || out+=" main-build-no-file"
+[ "$(engine_file "$dev" on)" = none ] || out+=" staging-file"
+[ "$(engine_file "sha256:$(printf '%064d' 1)" off)" = none ] || out+=" release-image-file"
 if [ -z "$out" ]; then row "LEM_ENGINE_RELEASE renders engine_release" "lem-render: unset, v0.2.2, bad values" "-" "pass"; else
   fail "LEM_ENGINE_RELEASE:$out"; row "LEM_ENGINE_RELEASE renders engine_release" "lem-render: unset, v0.2.2, bad values" "-" "FAIL"; fi
 panes_render() { # VALUE: lem-render control-json under LEM_PANES=VALUE ("": unset)

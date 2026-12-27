@@ -76,14 +76,6 @@ type Options struct {
 
 var releaseVersion = regexp.MustCompile(`^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$`)
 
-// The release the dashboard offers: the configured engine_release, else this build's own.
-func EngineRelease(cfg *config.Config, version string) string {
-	if cfg.EngineRelease != "" {
-		return cfg.EngineRelease
-	}
-	return LatestEngineVersion(version)
-}
-
 func LatestEngineVersion(version string) string {
 	if !releaseVersion.MatchString(version) {
 		return ""
@@ -165,13 +157,14 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 		GrantExists: reportableShare(cfg, db, now)})
 	// auth is built after the hub (its revocation listener is the hub's).
 	var a *auth.Service
+	engineRelease := EngineRelease(cfg, o.Version)
 	hub := live.New(live.Options{Config: cfg, DB: db, Authz: az, Signer: signer, Now: now, Timing: o.Timing,
 		TURN: turn.New(turn.Config{URLs: cfg.TURN.URLs, Secret: cfg.TURN.Secret, TTL: cfg.TURN.TTL}, now), Relay: ledger,
 		Entitlements: ents, Reports: intake, StepUpFresh: func(s store.Session) bool { return a.StepUpFresh(s) },
 		SessionPrincipal: func(ctx context.Context, sid, user string) (auth.Principal, error) {
 			return a.SessionPrincipal(ctx, sid, user)
 		},
-		EngineRelease: strings.TrimPrefix(EngineRelease(cfg, o.Version), "v")})
+		EngineRelease: func() string { return strings.TrimPrefix(engineRelease(), "v") }})
 	// Neither listener blocks on a socket.
 	listener := func(ctx context.Context, s store.Session) {
 		hub.SessionRevoked(ctx, s)
@@ -182,7 +175,7 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 	a = auth.New(auth.Options{
 		Config: cfg, DB: db, HTTPClient: o.HTTPClient, ProviderTimeout: o.ProviderTimeout, Now: now, OnSessionRevoked: listener,
 		OnTabsEnded:         hub.TabsEnded,
-		LatestEngineVersion: EngineRelease(cfg, o.Version), AgentView: ents.AgentView, Fonts: srv.Fonts(),
+		LatestEngineVersion: engineRelease, AgentView: ents.AgentView, Fonts: srv.Fonts(),
 	})
 	links := link.New(now, cfg.TrustProxyHeaders, func(p auth.Principal) bool { return a.StepUpFresh(p.Session) },
 		func(p auth.Principal) bool { return auth.VouchedFor(p.Session) })

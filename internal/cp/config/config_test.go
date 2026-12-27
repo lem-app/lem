@@ -294,6 +294,7 @@ func TestInvalidConfigRefused(t *testing.T) {
 		"engine release zero lead": {file: edit(`"signup"`, `"engine_release": "v0.02.2", "signup"`), want: "engine_release"},
 		"engine release latest":    {file: edit(`"signup"`, `"engine_release": "latest", "signup"`), want: "engine_release"},
 		"engine release url":       {file: edit(`"signup"`, `"engine_release": "https://example.org/v0.2.2", "signup"`), want: "engine_release"},
+		"engine release file":      {file: edit(`"signup"`, `"engine_release_file": "engine-release", "signup"`), want: "engine_release_file"},
 		"engine release space":     {file: edit(`"signup"`, `"engine_release": "v0.2.2 ", "signup"`), want: "engine_release"},
 	}
 	for name, c := range cases {

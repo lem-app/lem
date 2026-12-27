@@ -265,28 +265,34 @@ one, `release-build.sh` refuses the stable tag and names the promotion instead.
 
 7. **The dashboard's Update** follows by itself: there is nothing to do. Every 15 minutes production
    (`deploy/bin/lem-offer-release`) reads the latest stable release's signed manifest from GitHub and
-   offers that release to machines whose engine is older and can update itself, by setting
-   `LEM_ENGINE_RELEASE` in `/etc/lem/lem.env` and running `lem-up`, which reconnects every open tab
-   once. It does so only when the running `lem-control` verifies the signature, the release is newer
-   than the one offered, and production's commit has the release's commit in its history: published
-   before its commit is promoted, it is offered after the promotion. A candidate, or a release
-   published with `--not-latest`, is never offered. The engine still installs only a signed release
-   newer than its own. What it did:
+   offers that release to machines whose engine is older and can update itself. It writes it to
+   `/etc/lem/control/engine-release`, which `lem-control` reads at each request: nothing restarts,
+   and a page shows it when it is next loaded. A release is offered only when:
+
+   - the running `lem-control` verifies its signature, and it is newer than the one offered;
+   - production's commit has the release's commit in its history: published before its commit is
+     promoted, it is offered after the promotion;
+   - `release-verify.yml` (step 5) passed on it. If that failed for a cause outside the release, run
+     its failed jobs again.
+
+   A candidate, or a release published with `--not-latest`, is never offered. The engine still
+   installs only a signed release newer than its own. After a rollback of production to a commit
+   without the offered release's, the next run withdraws the offer.
 
    ```sh
-   journalctl -t lem | grep offer-release
+   journalctl -t lem | grep offer-release                 # what it did, and what it waits for
+   sudo /opt/lem/deploy/bin/lem-selfcheck status          # a notice while it fails or is paused
    ```
 
-   To offer another release, or to withdraw one, pause it first, then set the value by hand:
+   To withdraw a release, or to offer another, pause it first:
 
    ```sh
-   sudo touch /var/lib/lem/promote/offer-paused     # removed, it goes back to the latest release
-   sudoedit /etc/lem/lem.env                        # LEM_ENGINE_RELEASE=vX.Y.Z
-   sudo /opt/lem/deploy/bin/lem-up
+   sudo touch /var/lib/lem/offer/paused                   # removed, it goes back to the latest release
+   echo vX.Y.Z | sudo tee /etc/lem/control/engine-release # or, for none: sudo truncate -s 0 on it
    ```
 
-   If `lem-control` is not healthy with a new release set, the old value is put back and the same
-   file is written, with the reason in it.
+   `LEM_ENGINE_RELEASE` in `/etc/lem/lem.env` wins over all of this, and needs `lem-up`, which
+   reconnects every open tab: production leaves it empty.
 
 Advisories: GitHub Security Advisories on `lem-app/lem` and the release notes; a
 fix release names the advisory.

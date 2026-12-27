@@ -2,7 +2,7 @@
 # Copyright (c) 2025 Lem
 #
 # Every 15 minutes, on a CP instance. Pause: touch
-# /var/lib/lem/promote/offer-paused.
+# /var/lib/lem/offer/paused.
 [Unit]
 Description=Lem: offer machines the latest stable release, every 15 minutes
 
