@@ -627,8 +627,28 @@ func (h *Hub) revokeMachine(w http.ResponseWriter, r *http.Request, p auth.Princ
 		return
 	}
 	ip, _ := httpx.ClientAddr(r, h.cfg.TrustProxyHeaders)
-	changed, err := h.db.RevokeMachine(ctx, id, h.now(), audit.Event{Type: audit.MachineRevoked, ActorID: p.User.ID,
-		TenantID: t.Tenant.ID, SessionSID: p.Session.SID, ClientIP: ip})
+	ev := audit.Event{Type: audit.MachineRevoked, ActorID: p.User.ID, TenantID: t.Tenant.ID,
+		SessionSID: p.Session.SID, ClientIP: ip}
+	var changed bool
+	if q := r.URL.Query(); q.Has("last_seen") {
+		ms, perr := strconv.ParseInt(q.Get("last_seen"), 10, 64)
+		if perr != nil {
+			httpx.Problem(w, "bad_request")
+			return
+		}
+		// Asked before the database: whoever comes online after this has its last_seen written there.
+		if h.Online(id) {
+			httpx.Problem(w, "conflict")
+			return
+		}
+		changed, err = h.db.RevokeUnseenMachine(ctx, id, time.UnixMilli(ms), h.now(), ev)
+	} else {
+		changed, err = h.db.RevokeMachine(ctx, id, h.now(), ev)
+	}
+	if errors.Is(err, store.ErrMachineSeen) {
+		httpx.Problem(w, "conflict")
+		return
+	}
 	if err != nil {
 		httpx.Internal(w, r, err)
 		return

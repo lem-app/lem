@@ -16,6 +16,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   `--remove-from-account` does it and `--yes` alone leaves it. A copy of the machine, such as a cloned
   disk image, shares its key and is removed with it. The dashboard says which machines removed
   themselves. Self-hosters: needs the control plane of this release.
+- Machines not seen for 30 days can be reviewed together, and those you tick removed. None is ever
+  removed by itself, and one that has been online since the list was read is kept.
 
 ### Changed
 
@@ -36,8 +38,6 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 - `lem uninstall` ends by saying that your account still lists the machine, and where to remove it.
 - The Machines page lists offline machines apart, and each machine has a menu to open, rename or remove
   it. A machine you no longer have, or that Lem was uninstalled from, can be removed there.
-- Machines not seen for 30 days can be reviewed together, and those you tick removed. None is ever
-  removed by itself.
 
 ## [0.3.0] - 2026-12-25
 

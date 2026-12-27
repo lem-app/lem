@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { createContext, useContext } from 'react';
+import { createContext, useContext, useLayoutEffect } from 'react';
 import type { ResourceRef, ShareItem } from '@/api/types';
 import type { ShareDraft, Side } from '@/lib/sharing';
 
@@ -57,6 +57,7 @@ export interface Dialogs {
   current: DialogRequest | null;
   open: (d: DialogRequest) => void;
   close: () => void;
+  hold: (on: boolean) => void;
 }
 
 export const DialogsContext = createContext<Dialogs | null>(null);
@@ -65,4 +66,14 @@ export function useDialogs(): Dialogs {
   const v = useContext(DialogsContext);
   if (v === null) throw new Error('useDialogs outside the signed-in shell');
   return v;
+}
+
+/** While on, no other dialog takes this one's place: what it waits for is told here. */
+export function useHoldDialog(on: boolean): void {
+  const { hold } = useDialogs();
+  useLayoutEffect(() => {
+    if (!on) return;
+    hold(true);
+    return () => hold(false);
+  }, [on, hold]);
 }

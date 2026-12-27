@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ActivityDialog } from './ActivityDialog';
 import { AddMachineDialog } from './AddMachineDialog';
 import { AppDialog } from './AppDialog';
@@ -72,11 +72,14 @@ export function isSearchKey(e: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey'
 export function DialogsProvider({ children }: { children: ReactNode }) {
   // seq: a new request mounts a new dialog, even of the same kind.
   const [current, setCurrent] = useState<{ request: DialogRequest; seq: number } | null>(null);
-  const open = useCallback(
-    (request: DialogRequest) => setCurrent((c) => ({ request, seq: (c?.seq ?? 0) + 1 })),
-    [],
-  );
+  const held = useRef(false);
+  const open = useCallback((request: DialogRequest) => {
+    if (!held.current) setCurrent((c) => ({ request, seq: (c?.seq ?? 0) + 1 }));
+  }, []);
   const close = useCallback(() => setCurrent(null), []);
+  const hold = useCallback((on: boolean) => {
+    held.current = on;
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -89,8 +92,8 @@ export function DialogsProvider({ children }: { children: ReactNode }) {
   }, [open]);
 
   const value: Dialogs = useMemo(
-    () => ({ current: current?.request ?? null, open, close }),
-    [current, open, close],
+    () => ({ current: current?.request ?? null, open, close, hold }),
+    [current, open, close, hold],
   );
   return (
     <DialogsContext.Provider value={value}>

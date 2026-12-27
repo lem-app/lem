@@ -36,7 +36,19 @@ async function snap(page: Page, name: string) {
 for (const width of [320, 390, 1280])
   test(`machines at ${width} px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
-    await page.route(`${D}/v1/machines?*`, (r) => r.fulfill({ json: { machines: MACHINES } }));
+    let studioIsBack = false;
+    await page.route((url) => url.origin === D && url.pathname === '/v1/machines', (r) =>
+      r.fulfill({
+        json: { machines: MACHINES.map((m) => (m.alias === 'studio' && studioIsBack ? { ...m, online: true } : m)) },
+      }),
+    );
+    await page.route(`${D}/v1/machines/*/revoke*`, (r) =>
+      r.fulfill({
+        status: 503,
+        contentType: 'application/problem+json',
+        body: JSON.stringify({ type: 'about:blank', title: 'Unavailable', status: 503, code: 'unavailable' }),
+      }),
+    );
     await signIn(page, 'u1', '/machines');
     await page.goto(`${D}/machines`);
     await expect(page.getByRole('list', { name: 'Offline machines' })).toContainText('old-box');
@@ -55,4 +67,8 @@ for (const width of [320, 390, 1280])
     await snap(page, `review-${width}`);
     for (const box of await review.getByRole('checkbox').all()) await box.check();
     await snap(page, `review-ticked-${width}`);
+    studioIsBack = true;
+    await review.getByRole('button', { name: 'Remove 2 machines' }).click();
+    await expect(review.getByRole('alert')).toHaveCount(2);
+    await snap(page, `review-kept-${width}`);
   });

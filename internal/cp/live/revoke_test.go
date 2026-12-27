@@ -6,6 +6,7 @@ package live_test
 import (
 	"bytes"
 	"net/http"
+	"strconv"
 	"testing"
 	"time"
 
@@ -81,6 +82,49 @@ func TestMachineRevokeWhileOffline(t *testing.T) {
 	s.Send(w.m.AuthResponse(t, ch, w.m.A.Priv))
 	if code := s.CloseCode(wait); code != wire.CloseRevoked {
 		t.Fatalf("back with the removed key: closed with %d, want 4010", code)
+	}
+}
+
+// The dashboard removes machines not seen for long by a list it read earlier. One of them may come
+// online after that list, up to the moment its request is acted on.
+func TestMachineRevokeUnlessSeenSince(t *testing.T) {
+	parallel(t)
+	w := setup(t)
+	list := func() wire.MachineSummary {
+		return cptest.Body[wire.MachineListResponse](t, w.b.Do(http.MethodGet, "/v1/machines", nil), "machine.list.response").Machines[0]
+	}
+	revoke := func(lastSeen string) string {
+		r := w.b.Do(http.MethodPost, revokePath(w.m.ID)+"?last_seen="+lastSeen, nil)
+		if r.Status == http.StatusNoContent {
+			return "removed"
+		}
+		return r.Error()
+	}
+	offline := func() {
+		w.ctl.Close()
+		eventually(t, "the machine to be offline", func() bool { return !w.h.Core.Hub.Online(w.m.ID) })
+	}
+	kept := func(when, lastSeen, want string) {
+		t.Helper()
+		if got := revoke(lastSeen); got != want {
+			t.Fatalf("%s: %s, want %s", when, got, want)
+		}
+		if m, err := w.h.Core.DB.MachineByID(t.Context(), w.m.ID); err != nil || m.Status != "active" {
+			t.Fatalf("%s: %+v %v", when, m, err)
+		}
+	}
+	offline()
+	eventually(t, "when it left to be written", func() bool { return list().LastSeen != nil })
+	listed := strconv.FormatInt(*list().LastSeen, 10)
+	w.ctl = w.m.Connect(t, w.h)
+	kept("online again, in the second it was last seen", listed, "conflict")
+	w.h.Clock.Advance(time.Minute)
+	offline()
+	eventually(t, "when it left again to be written", func() bool { return strconv.FormatInt(*list().LastSeen, 10) != listed })
+	kept("online and gone again since", listed, "conflict")
+	kept("no time", "soon", "bad_request")
+	if got := revoke(strconv.FormatInt(*list().LastSeen, 10)); got != "removed" {
+		t.Fatalf("not seen since: %s", got)
 	}
 }
 

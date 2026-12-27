@@ -868,8 +868,29 @@ func (d *DB) MachinesByTenant(ctx context.Context, tenantID string) ([]Machine, 
 
 // Its keys stay recorded, so they are refused at authentication and at any later
 // enrollment start.
+var ErrMachineSeen = errors.New("store: machine seen since")
+
 func (d *DB) RevokeMachine(ctx context.Context, id string, now time.Time, ev audit.Event) (changed bool, err error) {
+	return d.revokeMachine(ctx, id, nil, now, ev)
+}
+
+// RevokeUnseenMachine is refused with ErrMachineSeen once an active machine was seen after lastSeen.
+func (d *DB) RevokeUnseenMachine(ctx context.Context, id string, lastSeen, now time.Time, ev audit.Event) (changed bool, err error) {
+	return d.revokeMachine(ctx, id, &lastSeen, now, ev)
+}
+
+func (d *DB) revokeMachine(ctx context.Context, id string, lastSeen *time.Time, now time.Time, ev audit.Event) (changed bool, err error) {
 	err = d.tx(ctx, func(tx *sql.Tx) error {
+		if lastSeen != nil {
+			var seen bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM machines
+				WHERE id = ? AND status = 'active' AND last_seen_at > ?)`, id, unix(*lastSeen)).Scan(&seen); err != nil {
+				return err
+			}
+			if seen {
+				return ErrMachineSeen
+			}
+		}
 		res, err := tx.ExecContext(ctx, `UPDATE machines SET status = 'revoked', revoked_at = ?,
 			policy_epoch = policy_epoch + 1, continuity_cur_hash = NULL, continuity_pending_hash = NULL
 			WHERE id = ? AND status = 'active'`, unix(now), id)

@@ -4,6 +4,7 @@
 import { CircleNotchIcon, TrashIcon } from '@phosphor-icons/react';
 import { useState } from 'react';
 import { stepUpUrl } from '@/api/client';
+import type { MachineSummary } from '@/api/types';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -16,9 +17,9 @@ import {
 import { useInventory } from '@/lib/inventory';
 import { leavePage, problemCode } from '@/lib/sharing';
 import { countMachines, unseen, UNSEEN_DAYS } from '@/lib/unseen';
-import { since } from '@/lib/utils';
-import type { DialogProps } from './controller';
-import { useRemoveMachine } from './remove';
+import { cn, since } from '@/lib/utils';
+import { useHoldDialog, type DialogProps } from './controller';
+import { SEEN_SINCE, useRemoveMachine, whyNotRemoved } from './remove';
 
 // Back from a step-up the dialog asked for: the Machines page opens it again, with nothing ticked.
 export const REVIEW_MACHINES_RESUME = 'review=machines';
@@ -27,9 +28,12 @@ export function ReviewMachinesDialog({ close }: DialogProps<'review-machines'>) 
   const inv = useInventory();
   const removeMachine = useRemoveMachine();
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
-  const [failed, setFailed] = useState<Readonly<Record<string, string>>>({});
+  const [notes, setNotes] = useState<Readonly<Record<string, string>>>({});
+  // From the press on: a machine that comes back online keeps its row, which says so.
+  const [asked, setAsked] = useState<readonly MachineSummary[] | null>(null);
   const [busy, setBusy] = useState(false);
-  const listed = inv.machines.state === 'ok' ? unseen(inv.machines.value) : [];
+  useHoldDialog(busy);
+  const listed = asked ?? (inv.machines.state === 'ok' ? unseen(inv.machines.value) : []);
   const chosen = listed.filter((m) => ticked.has(m.machine_id));
 
   function tick(machineId: string, on: boolean): void {
@@ -39,23 +43,43 @@ export function ReviewMachinesDialog({ close }: DialogProps<'review-machines'>) 
     setTicked(next);
   }
 
+  function seenSince({ machine_id: id, last_seen }: MachineSummary): boolean {
+    const now = inv.machine(id);
+    return now?.status === 'active' && (now.online || now.last_seen !== last_seen);
+  }
+
   async function remove(): Promise<void> {
     setBusy(true);
-    const errors: Record<string, string> = {};
-    for (const { machine_id: id } of chosen) {
-      try {
-        await removeMachine(id);
-      } catch (e) {
-        if (problemCode(e) === 'reauth_required') {
-          leavePage.to(stepUpUrl(`/machines?${REVIEW_MACHINES_RESUME}`));
-          return;
+    setAsked(listed);
+    const kept: Record<string, string> = {};
+    try {
+      await inv.reloadMachines();
+      for (const m of chosen) {
+        if (seenSince(m)) {
+          kept[m.machine_id] = SEEN_SINCE;
+          continue;
         }
-        errors[id] = e instanceof Error ? e.message : 'Failed.';
+        try {
+          await removeMachine(m);
+        } catch (e) {
+          if (problemCode(e) === 'reauth_required') {
+            leavePage.to(stepUpUrl(`/machines?${REVIEW_MACHINES_RESUME}`));
+            return;
+          }
+          kept[m.machine_id] = whyNotRemoved(e);
+        }
       }
+    } catch (e) {
+      for (const m of chosen) kept[m.machine_id] = whyNotRemoved(e);
     }
-    if (Object.keys(errors).length === 0) close();
-    setFailed(errors);
-    await inv.reload();
+    void inv.reload();
+    if (Object.keys(kept).length === 0) {
+      close();
+      return;
+    }
+    setNotes(kept);
+    setAsked(listed.filter((m) => !ticked.has(m.machine_id) || kept[m.machine_id] !== undefined));
+    setTicked(new Set(Object.keys(kept).filter((id) => kept[id] !== SEEN_SINCE)));
     setBusy(false);
   }
 
@@ -77,17 +101,22 @@ export function ReviewMachinesDialog({ close }: DialogProps<'review-machines'>) 
                   type="checkbox"
                   className="size-4 shrink-0 accent-foreground"
                   checked={ticked.has(m.machine_id)}
-                  disabled={busy}
+                  disabled={busy || notes[m.machine_id] === SEEN_SINCE}
                   onChange={(e) => tick(m.machine_id, e.target.checked)}
                 />
                 <span className="flex min-w-0 flex-col gap-0.5">
                   <span className="truncate text-sm font-medium">{m.alias}</span>
-                  <span className="text-xs text-muted-foreground">
-                    {m.last_seen !== undefined && `Last seen ${since(m.last_seen)}`}
-                  </span>
-                  {failed[m.machine_id] !== undefined && (
-                    <span role="alert" className="text-xs text-red-700">
-                      {failed[m.machine_id]}
+                  {notes[m.machine_id] !== SEEN_SINCE && (
+                    <span className="text-xs text-muted-foreground">
+                      {m.last_seen !== undefined && `Last seen ${since(m.last_seen)}`}
+                    </span>
+                  )}
+                  {notes[m.machine_id] !== undefined && (
+                    <span
+                      role="alert"
+                      className={cn('text-xs', notes[m.machine_id] !== SEEN_SINCE && 'text-red-700')}
+                    >
+                      {notes[m.machine_id]}
                     </span>
                   )}
                 </span>
