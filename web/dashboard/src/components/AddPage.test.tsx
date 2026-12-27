@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError, type Api } from '@/api/client';
 import type { LinkHello } from '@/api/types';
 import { ascii, concat, sha256 } from '@/machine/codec';
-import { ENROL_TEXT, linkKeys, seal } from '@/machine/link';
+import { ANSWER_MS, ENROL_TEXT, linkKeys, POLL_MS, seal } from '@/machine/link';
 import { LockStop } from '@/lock/keeper';
 import { fakeLock, type FakeLock } from '@/test-lock';
 import { at, known } from '@/test-lock-screens';
@@ -76,6 +76,7 @@ function page(
     lock?: FakeLock;
     hello?: LinkHello;
     saved?: string;
+    joins?: () => ReturnType<typeof machine>[];
   } = {},
 ) {
   if (opts.stored !== false) sessionStorage.setItem('lem.add', VALUE);
@@ -88,7 +89,10 @@ function page(
   });
   const linkHello = vi.fn(async () => opts.hello ?? HELLO);
   const api: Partial<Api> = {
-    machines: vi.fn(async () => ({ machines: opts.machines ?? [] })),
+    machines: vi.fn(async () => {
+      const joined = replyLink.mock.calls.length > 0 ? (opts.joins?.() ?? [machine(NEW, 'build-box')]) : [];
+      return { machines: [...(opts.machines ?? []), ...joined] };
+    }),
     linkHello,
     claimLink,
     replyLink,
@@ -225,7 +229,7 @@ describe('AddPage', () => {
   // Every end but added: the link opens nothing more, and the tab keeps no secret.
   const failures: [string, Parameters<typeof page>[0], string | RegExp][] = [
     ['a claim the control plane fails', { claim: problem(500, 'internal' as never) }, ENROL_TEXT.failed],
-    ['an answer that could not be sent', { reply: new Error('down') }, ENROL_TEXT.replyFailed],
+    ['an answer that was refused', { reply: problem(404, 'not_found') }, ENROL_TEXT.replyFailed],
     ['a claim of no new machine', { claimed: { machine_id: NEW, key_version: 2 } }, ADD_TEXT.bad],
   ];
   for (const [what, opts, text] of failures) {
@@ -378,6 +382,57 @@ describe('AddPage', () => {
     page({ hello: await helloFrom(hostname) });
     expect(await screen.findByText(ADD_TEXT.bad)).toBeTruthy();
     expect(screen.queryByLabelText('Name')).toBeNull();
+  });
+
+  it('says Added once the account lists the machine, then where it stands', async () => {
+    let list: ReturnType<typeof machine>[] = [];
+    const joins = vi.fn(() => list);
+    page({ joins });
+    await pressAdd();
+    await waitFor(() => expect(joins).toHaveBeenCalled());
+    await act(() => new Promise((r) => setTimeout(r, 50))); // wait-ok: proves an absence: sent is not added
+    expect(screen.getByRole('button', { name: 'Adding…' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: /^Added/ })).toBeNull();
+    list = [machine(NEW, 'build-box', { online: false })];
+    expect((await screen.findByTestId('new-up', undefined, { timeout: 4000 })).textContent).toBe(
+      'Connecting…',
+    );
+    list = [machine(NEW, 'build-box')];
+    await waitFor(() => expect(screen.getByTestId('new-up').textContent).toBe('Online'), { timeout: 4000 });
+  });
+
+  it('a machine that never confirms: said so, by the name it was to have, and not called added', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true });
+    try {
+      const joins = vi.fn(() => []);
+      page({ joins });
+      await pressAdd();
+      await waitFor(() => expect(joins).toHaveBeenCalled());
+      await act(async () => void (await vi.advanceTimersByTimeAsync(ANSWER_MS + POLL_MS)));
+      const said = await screen.findByText(/has not answered/);
+      expect(said.textContent).toBe('build-box has not answered. Look at its terminal.');
+      expect(screen.queryByRole('heading', { name: /^Added/ })).toBeNull();
+      expect(sessionStorage.getItem('lem.add')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('is asked after only while the page is shown', async () => {
+    let list: ReturnType<typeof machine>[] = [];
+    const joins = vi.fn(() => list);
+    page({ joins });
+    await pressAdd();
+    await waitFor(() => expect(joins).toHaveBeenCalled());
+    const see = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    await act(() => new Promise((r) => setTimeout(r, 1.5 * POLL_MS))); // wait-ok: proves an absence: the poll under way ends
+    joins.mockClear();
+    await act(() => new Promise((r) => setTimeout(r, 1.5 * POLL_MS))); // wait-ok: proves an absence: a hidden page asks nothing
+    expect(joins).not.toHaveBeenCalled();
+    list = [machine(NEW, 'build-box')];
+    see.mockReturnValue('visible');
+    fireEvent(document, new Event('visibilitychange'));
+    expect(await screen.findByRole('heading', { name: 'Added build-box' })).toBeTruthy();
   });
 
   it('no secret in this tab: the link is asked for again, and nothing is fetched', async () => {

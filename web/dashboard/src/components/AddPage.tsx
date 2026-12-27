@@ -12,9 +12,12 @@ import { stepUpUrl } from '@/api/client';
 import { useLem } from '@/app-context';
 import {
   NewLocked,
+  NewUp,
+  NotListed,
   UnsureButtons,
   UNSURE_TEXT,
   useEnrolFlow,
+  useNewUp,
   useSameName,
 } from '@/components/dialogs/AddMachineDialog';
 import { UNTOLD } from '@/components/lock/standing';
@@ -46,7 +49,16 @@ export const ADD_TEXT = {
 } as const;
 
 // Where the link is done with, added or not: it opens nothing more, so the tab keeps no secret.
-const DONE: ReadonlySet<EnrolState['s']> = new Set(['added', 'claimed', 'expired', 'bad', 'failed']);
+const DONE: ReadonlySet<EnrolState['s']> = new Set([
+  'added',
+  'silent',
+  'unread',
+  'removed',
+  'claimed',
+  'expired',
+  'bad',
+  'failed',
+]);
 
 export function AddPage() {
   const { session } = useLem();
@@ -66,8 +78,7 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
   const { session, takeAddTrip } = useLem();
   const [round, setRound] = useState(0);
   const { flow, state } = useEnrolFlow(round, (f: EnrolFlow) => f.open(link.rid, link.secret));
-  const reload = useRef(inv.reload);
-  reload.current = inv.reload;
+  const up = useNewUp(state);
   const s = state.s;
   const rid = encodeBase64Url(link.rid);
   const [came] = useState(() => afterAdd(takeAddTrip(), session, rid));
@@ -121,7 +132,6 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
 
   useEffect(() => {
     if (DONE.has(s)) forgetAddLink(tabStorage());
-    if (s === 'added') void reload.current();
     follow(s);
   }, [s]);
   useEffect(() => {
@@ -206,10 +216,25 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
           <h1 className="text-xl font-semibold tracking-tight break-words">
             Added <bdi className="font-mono">{state.name}</bdi>
           </h1>
-          <NewLocked machineId={state.machineId} />
-          <Button size="lg" className="w-full" onClick={() => navigate(machinePath(state.machineId))}>
+          <div className="-mt-3 flex flex-col gap-1">
+            <NewUp up={up} />
+            <NewLocked machineId={state.machineId} />
+          </div>
+          <Button
+            size="lg"
+            className="w-full sm:w-auto sm:self-end"
+            onClick={() => navigate(machinePath(state.machineId))}
+          >
             Open machine
           </Button>
+        </Frame>
+      );
+    case 'silent':
+    case 'unread':
+    case 'removed':
+      return (
+        <Frame>
+          <NotListed state={state} />
         </Frame>
       );
     case 'claimed':

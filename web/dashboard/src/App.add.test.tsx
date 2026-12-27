@@ -31,6 +31,7 @@ const L = sealedVectors.link;
 const E = L.shown;
 const LINK = `/add#k=${must(E.link).split('#k=')[1] ?? ''}`;
 const RID = encodeBase64Url(fromHex(L.rid_hex));
+const NEW = 'm_01JZ0000000000000000000000';
 const MINUTE = 60_000;
 const NOT_SIGNED_IN = 'You did not sign in. Nothing was added.';
 
@@ -49,6 +50,8 @@ function server({ fresh = false } = {}) {
     name: '',
     machines: [] as object[],
     down: false,
+    replied: false,
+    confirms: true,
   };
   const link = `/v1/links/${RID}`;
   vi.stubGlobal(
@@ -77,8 +80,18 @@ function server({ fresh = false } = {}) {
           if (!s.fresh) return problem(401, 'reauth_required');
           s.claims++;
           s.name = (JSON.parse(String(init?.body)) as { alias: string }).alias;
-          return json({ machine_id: 'm_01JZ0000000000000000000000', key_version: 1, alias: s.name });
+          return json({ machine_id: NEW, key_version: 1, alias: s.name });
         case `${link}/reply`:
+          if (s.replied) return problem(409, 'conflict');
+          s.replied = true;
+          if (s.confirms)
+            s.machines.push({
+              machine_id: NEW,
+              alias: s.name,
+              status: 'active',
+              online: true,
+              key_version: 1,
+            });
           return new Response(null, { status: 204 });
         default:
           return problem(404, 'not_found');
@@ -383,6 +396,21 @@ describe('one press on Add', () => {
     await pressButton('Sign in and add');
     expect(left).toHaveLength(1);
     expect(s.claims).toBe(0);
+  });
+
+  it('again, where the page was loaded again while the machine was being added: added, not refused', async () => {
+    const s = server({ fresh: true });
+    s.confirms = false;
+    load(LINK);
+    await pressButton('Add');
+    await waitFor(() => expect(s.replied).toBe(true));
+    load('/add');
+    await pressButton('Add');
+    await waitFor(() => expect(s.claims).toBe(2));
+    await button('Adding…');
+    s.machines = [{ ...OTHER, machine_id: NEW }];
+    await added();
+    expect(screen.queryByText(ENROL_TEXT.replyFailed)).toBeNull();
   });
 
   it('goes on signing in while the page is only shown for the first time', async () => {

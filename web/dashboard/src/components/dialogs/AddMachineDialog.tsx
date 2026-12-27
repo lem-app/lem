@@ -21,6 +21,7 @@ import { ENROL_TEXT, EnrolFlow, type EnrolState } from '@/machine/link';
 import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import { isTaken, machineNames } from '@/lib/names';
+import { machineUp } from '@/lib/resource-status';
 import { machinePath, navigate } from '@/lib/router';
 import { tabStorage } from '@/lib/sharing';
 import { stepUp } from '@/session/step-up';
@@ -93,18 +94,12 @@ export function AddMachineResume() {
 
 export function AddMachineDialog({ close }: DialogProps<'add-machine'>) {
   const { cfg } = useLem();
-  const inv = useInventory();
   const [round, setRound] = useState(0);
   const { flow, state } = useEnrolFlow(round, (f) => f.start(cfg.installCommand));
   const added = state.s === 'added';
   const unsure = state.s === 'unsure';
   const sameName = useSameName(added ? state.hostname : null, added ? state.machineId : undefined);
-  // The machine is in the account's list now.
-  const reload = useRef(inv.reload);
-  reload.current = inv.reload;
-  useEffect(() => {
-    if (added) void reload.current();
-  }, [added]);
+  const up = useNewUp(state);
   const again = () => setRound((n) => n + 1);
   const retryable =
     state.s === 'expired' || state.s === 'bad' || state.s === 'failed' || state.s === 'claimed';
@@ -125,7 +120,7 @@ export function AddMachineDialog({ close }: DialogProps<'add-machine'>) {
       </DialogHeader>
       {state.s !== 'reauth' && state.s !== 'unsure' && (
         <DialogBody className="gap-4">
-          <AddMachineBody state={state} sameName={sameName} onUnlocked={() => void flow?.resume()} />
+          <AddMachineBody state={state} sameName={sameName} up={up} onUnlocked={() => void flow?.resume()} />
         </DialogBody>
       )}
       <DialogFooter>
@@ -169,10 +164,12 @@ export function AddMachineDialog({ close }: DialogProps<'add-machine'>) {
 function AddMachineBody({
   state,
   sameName,
+  up,
   onUnlocked,
 }: {
   state: Exclude<EnrolState, { s: 'unsure' }>;
   sameName: boolean;
+  up: Up;
   onUnlocked: () => void;
 }) {
   switch (state.s) {
@@ -206,11 +203,18 @@ function AddMachineBody({
       return (
         <>
           <Added name={state.name} fingerprint={sameName ? state.fingerprint : null} />
-          <NewLocked machineId={state.machineId} />
+          <div className="flex flex-col gap-1">
+            <NewUp up={up} />
+            <NewLocked machineId={state.machineId} />
+          </div>
         </>
       );
     case 'reauth':
       return null;
+    case 'silent':
+    case 'unread':
+    case 'removed':
+      return <NotListed state={state} />;
     case 'claimed':
       return (
         <Alert variant="destructive">
@@ -224,6 +228,54 @@ function AddMachineBody({
     case 'failed':
       return <Alert variant="destructive">{state.text}</Alert>;
   }
+}
+
+// What a machine that was sent its answer has instead of a place in the account's list.
+export function NotListed({ state }: { state: Extract<EnrolState, { s: 'silent' | 'unread' | 'removed' }> }) {
+  const name = <bdi>{state.name}</bdi>;
+  return (
+    <Alert role="status">
+      {state.s === 'silent' && <>{name} has not answered. Look at its terminal.</>}
+      {state.s === 'unread' && <>Lem could not check that {name} was added. Look for it in Machines.</>}
+      {state.s === 'removed' && <>{name} was removed from your machines.</>}
+    </Alert>
+  );
+}
+
+const UP_TEXT = { connecting: 'Connecting…', online: 'Online', offline: 'Offline' } as const;
+type Up = keyof typeof UP_TEXT | null;
+
+// Where the added machine stands. The account's list is read again at each step, and once the machine
+// is online the list says it here too.
+export function useNewUp(state: EnrolState): Up {
+  const inv = useInventory();
+  const [read, setRead] = useState(false);
+  const reload = useRef(inv.reload);
+  reload.current = inv.reload;
+  const up = state.s === 'added' ? state.up : null;
+  useEffect(() => {
+    if (up === null) return;
+    let live = true;
+    void reload.current().then(() => live && setRead(up === 'online'));
+    return () => {
+      live = false;
+    };
+  }, [up]);
+  const listed = read && state.s === 'added' ? inv.machine(state.machineId) : undefined;
+  return listed === undefined ? up : machineUp(listed) ? 'online' : 'offline';
+}
+
+export function NewUp({ up }: { up: Up }) {
+  if (up === null) return null;
+  return (
+    <p role="status" data-testid="new-up" className="flex items-center gap-1.5 text-sm text-muted-foreground">
+      <Dot
+        tone={up === 'online' ? 'green' : up === 'connecting' ? 'amber' : 'grey'}
+        pulse={up === 'connecting'}
+      />
+      {UP_TEXT[up]}
+    </p>
+  );
 }
 
 export const UNSURE_TEXT =
