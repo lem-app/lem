@@ -58,9 +58,10 @@ export interface TabStore {
   dropCurrent(jkt: string): Promise<void>;
 }
 
+// Ahead of now too: another window's open may begin after this one and be kept before it.
 export function keepPending(list: readonly PendingOpen[], now: number): PendingOpen[] {
   return list
-    .filter((p) => now - p.time >= 0 && now - p.time < PENDING_MS)
+    .filter((p) => Math.abs(now - p.time) < PENDING_MS)
     .sort((a, b) => b.time - a.time)
     .slice(0, MAX_PENDING);
 }
