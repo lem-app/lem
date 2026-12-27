@@ -229,6 +229,15 @@ func (r *Rounds) TakeOf(msg any, size int, now time.Time) bool {
 	return r.r.take(msg, size, now)
 }
 
+func (h *Hub) RestartOf(machineID string, ago time.Duration) {
+	h.restartsMachine.Allow(machineID+"/"+string(turn.Own), time.Now().Add(-ago))
+}
+
+func (h *Hub) RestartingMachines() (n int) {
+	h.restartsMachine.Retain(func(string) bool { n++; return true })
+	return n
+}
+
 // Spends what is left of the restarts of the machine's owner, or of its guests, and says how many that was.
 func (h *Hub) SpendRestarts(machineID string, pool turn.Pool) (n int) {
 	for h.restartsMachine.Allow(machineID+"/"+string(pool), time.Now()) {

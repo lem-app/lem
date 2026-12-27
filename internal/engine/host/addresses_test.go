@@ -147,7 +147,7 @@ func TestManyAddressesLeaveRoomForTheRelay(t *testing.T) {
 	if ip == nil {
 		t.Fatal("this test needs an address other than loopback")
 	}
-	h := newHarness(t, harnessOpts{cp: restartCP, turn: true, hooks: hooks{listAddresses: func() ([]*transport.Interface, error) {
+	h := newHarness(t, harnessOpts{turn: true, hooks: hooks{listAddresses: func() ([]*transport.Interface, error) {
 		var ifs []*transport.Interface
 		for k := range 150 {
 			ifs = append(ifs, anInterface(fmt.Sprintf("br-%d", k), ip.String()))
@@ -171,11 +171,9 @@ func TestManyAddressesLeaveRoomForTheRelay(t *testing.T) {
 		t.Fatalf("%d messages, %v: want host and relay candidates and at most %d", sent, kinds, wire.MaxICEPerCID)
 	}
 	b = h.establish(browserOpts{res: trmA})
-	h.askRestart(b, []wire.ICEServer{{URLs: []string{h.turnURL}, Username: "lem", Credential: "lempass"}})
-	b.pong(b.ping())
-	waitFor(t, func() bool { return h.established(b.cid) == 2 }, "established after the restart")
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	// Not a restart's offer: it names the candidates gathered by then, and may weigh more.
 	signals := append(slices.Clone(h.log), any(&wire.ConnectionICE{Envelope: env(), CID: b.cid,
 		Candidate: "candidate:3835024012 1 tcp 1694441215 2001:db8:1111:2222:3333:4444:5555:6666 48832 typ srflx " +
 			"raddr 2001:db8:1111:2222:3333:4444:5555:7777 rport 48832 tcptype passive ufrag jQeoswLiwtMWxYgG generation 0"}))

@@ -287,7 +287,19 @@ func TestARoundIsAllOfOneConnectionAndNoMore(t *testing.T) {
 	}
 }
 
+func TestAMachinesRestartsAreForgottenWithTheirTime(t *testing.T) {
+	parallel(t)
+	h := cptest.New(t).Core.Hub
+	h.RestartOf("m_before", live.ReconnectWindow+time.Second)
+	h.RestartOf("m_now", 0)
+	h.Sweep()
+	if n := h.RestartingMachines(); n != 1 {
+		t.Errorf("%d machines' restarts are kept, want the one within its window", n)
+	}
+}
+
 func TestARoundEndsWithItsTime(t *testing.T) {
+	const kept = 60 * time.Second // the most an engine may send in a minute follows from it
 	r, start := live.NewRounds(), time.Unix(1_800_000_000, 0)
 	end := &wire.EngineConnectionError{CID: "c"}
 	r.Begin("c", start)
@@ -297,20 +309,24 @@ func TestARoundEndsWithItsTime(t *testing.T) {
 	}
 	again := start.Add(30 * time.Second)
 	r.Begin("c", again)
+	// These are the first round's, which ends sooner.
+	for range live.MaxICEPerCID {
+		r.Take(&wire.ConnectionICE{CID: "c"}, again)
+	}
 	n := 0
-	for r.Take(&wire.ConnectionICE{CID: "c"}, start.Add(live.RoundKept)) {
+	for r.Take(&wire.ConnectionICE{CID: "c"}, start.Add(kept)) {
 		n++
 	}
 	if n != live.MaxICEPerCID {
 		t.Errorf("%d candidates once the first round's time was over, want the second's %d", n, live.MaxICEPerCID)
 	}
-	if r.Take(end, again.Add(live.RoundKept)) {
+	if r.Take(end, again.Add(kept)) {
 		t.Error("an end after the last round's time was the round's")
 	}
 	for i := range 1000 {
 		r.Begin(fmt.Sprint(i), start.Add(time.Duration(i)*time.Second))
 	}
-	if n, most := r.Len(), int(live.RoundKept/time.Second); n != most {
+	if n, most := r.Len(), int(kept/time.Second); n != most {
 		t.Errorf("%d rounds kept of one a second, want the last %d", n, most)
 	}
 }

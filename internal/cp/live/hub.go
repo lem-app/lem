@@ -479,6 +479,7 @@ func (h *Hub) sweep() {
 	}
 	h.restartsConn.Retain(func(cid string) bool { return h.conns[cid] != nil })
 	h.mu.Unlock()
+	h.restartsMachine.Sweep(now)
 	h.tabs.prune(h.now())
 	for _, c := range lapsed {
 		if c.established {
