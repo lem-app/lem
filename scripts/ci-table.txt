@@ -111,12 +111,14 @@ class dashboard-guard-test review   web                                         
 class dashboard-test       open     web                                                ^web/dashboard/src/(([^/]+/)*[^/]+\.test\.tsx?|test-[^/]+\.tsx?)$
 class lock-go              security web,go,race-cp,race-engine,page,page-ffwk,smoke,lock ^internal/(protocol/lock|engine/gate)/|^internal/(engine/host|cp/live)/locks?(_test)?\.go$
 class lock-cli             security web,go,race-cp,race-engine,page,page-ffwk,smoke,lock,macos ^cmd/lem/lock
-class lock                 security web,page,page-ffwk,smoke,lock,lock-net             ^web/dashboard/src/((components/)?lock/|components/settings/LockPage\.|lib/root-lock)|^e2e/tests/(specs/lock-|lib/(lock|passkeys)\.ts$)
+class lock                 security web,page,page-ffwk,smoke,lock,lock-net             ^web/dashboard/src/((components/)?lock/|components/settings/LockPage\.|lib/root-lock)
+class lock                 security web,page,page-ffwk,smoke,lock,lock-net,harness     ^e2e/tests/(specs/lock-|lib/(lock|passkeys)\.ts$)
 class frames-go            security web,go,race-cp,page,page-ffwk,e2e,samesite,ffwk,lock,bundle ^internal/cp/serve/
 class frames               security web,go,page,page-ffwk,e2e,samesite,ffwk,lock,cut,lock-net ^internal/control/web/(lem-|app-frame|device-shim|ws-shim|label-|clear\.|machine\.|open-stream|connection|runtime-common)
 class lock-calls           security web,page,page-ffwk,e2e,samesite,ffwk,lock,cut,lock-net ^web/dashboard/src/api/operations\.ts$
-class frames               security web,page,page-ffwk,e2e,samesite,ffwk,lock,cut      ^web/dashboard/([^/]+\.html|vite[^/]*\.config\.ts|term-page\.ts|package\.json|pnpm-lock\.yaml)$|^web/dashboard/src/((main|App|SignedOut)\.|(runtime|session|tab|api|admin|components/(own-tab|sharing))/|components/(pages/TabOpen|settings/SharingPage|workspace/(CopyAsk|LinkAsk|OpenAsk|Panes|conn|keys))|lib/(config|own-tab|open-resource|sharing|share-store)\.)
-class deps                 security web,go,race-cp,race-engine,race-holder,page,page-ffwk,e2e,probe,cut,lock,samesite,ffwk,bundle,installer,macos ^go\.(mod|sum)$
+class frames               security web,page,page-ffwk,e2e,samesite,ffwk,lock,cut,harness ^web/dashboard/(package\.json|pnpm-lock\.yaml)$
+class frames               security web,page,page-ffwk,e2e,samesite,ffwk,lock,cut      ^web/dashboard/([^/]+\.html|vite[^/]*\.config\.ts|term-page\.ts)$|^web/dashboard/src/((main|App|SignedOut)\.|(runtime|session|tab|api|admin|components/(own-tab|sharing))/|components/(pages/TabOpen|settings/SharingPage|workspace/(CopyAsk|LinkAsk|OpenAsk|Panes|conn|keys))|lib/(config|own-tab|open-resource|sharing|share-store)\.)
+class deps                 security web,go,race-cp,race-engine,race-holder,page,page-ffwk,e2e,probe,cut,lock,samesite,ffwk,bundle,installer,macos,harness ^go\.(mod|sum)$
 class wire                 security web,go,race-cp,race-engine,race-holder,page,page-ffwk,e2e,probe,cut,lock,samesite,ffwk,lock-net ^(internal/protocol|protocol)/
 class cp-tests             open     go,race-cp                                         ^internal/cp/(cptest|oidctest)/
 class control-plane        security go,race-cp,e2e,samesite,ffwk,probe,cut,lock,bundle ^(internal/cp|cmd/lem-control)/
