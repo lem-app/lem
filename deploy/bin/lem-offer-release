@@ -14,7 +14,7 @@
 # it is asked: nothing restarts. Only when:
 #   - the running lem-control verifies the signature with the key it pins;
 #   - it is a stable release, newer than the one offered now and no older than
-#     any this script ever offered ($LEM_DEPLOY_DIR/highest): GitHub's "latest"
+#     any this script ever offered ($LEM_OFFER_HIGHEST): GitHub's "latest"
 #     is a mark that anyone who may publish there can move back;
 #   - the commit production runs has the release's commit in its history: a
 #     page older than the engine may not read what the engine sends;
@@ -23,8 +23,9 @@
 # the offered release's, that release is withdrawn.
 #
 # LEM_ENGINE_RELEASE in lem.env, when set, wins over the file. While
-# $LEM_DEPLOY_DIR/paused is there the file is a person's; without it, what a
-# person wrote there stays until a release passes all of the above.
+# $LEM_DEPLOY_DIR/paused is there the file is a person's; without it, a release
+# a person wrote there stays until one passes all of the above, or is withdrawn
+# as any other.
 set -euo pipefail
 # shellcheck source=lem-common.sh
 . "$(dirname "$(readlink -f "$0")")/lem-common.sh"
@@ -58,9 +59,13 @@ running="$(lem_image_commit "$image")" || fail "$running"
 served="$LEM_ETC/control/engine-release"
 [ ! -e "$served" ] || [ -f "$served" ] || fail "$served is not a regular file: remove it"
 was="$(cat "$served" 2>/dev/null || true)"
-now="" commit="" checked=""
-# Any other line is a person's, and counts as none offered.
-[[ ! "$was" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\ [0-9a-f]{40}){2}$ ]] || read -r now commit checked <<<"$was"
+now="" commit="" checked="" ours=""
+if [[ "$was" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\ [0-9a-f]{40}){2}$ ]]; then
+  ours=yes
+  read -r now commit checked <<<"$was"
+elif [[ "$was" =~ ^(v[0-9]+\.[0-9]+\.[0-9]+)([[:space:]]|$) ]]; then
+  now="${BASH_REMATCH[1]}"
+fi
 put() { # LINE: it becomes the file, unless a person paused or wrote it meanwhile
   [ ! -e "$paused" ] || wait_for "paused meanwhile ($paused)"
   [ "$(cat "$served" 2>/dev/null || true)" = "$was" ] || wait_for "$served was changed meanwhile"
@@ -73,11 +78,18 @@ has() { # COMMIT: production's commit is it, or has it in its history; 2: cannot
 }
 
 if [ -n "$now" ] && [ "$checked" != "$running" ]; then
-  rc=0
-  has "$commit" || rc=$?
-  case "$rc" in
-    0) put "$now $commit $running" ;;
-    1)
+  rc=2
+  [ -z "$ours" ] || { rc=0; has "$commit" || rc=$?; }
+  if [ "$rc" = 2 ]; then
+    # No commit main holds: a person's line. Its tag's commit, peeled, can
+    # only withdraw it.
+    ours=""
+    commit="$(git ls-remote "$LEM_GIT_URL" "refs/tags/$now" "refs/tags/$now^{}" 2>/dev/null | tail -1 | cut -f1)" || true
+    [ -z "$commit" ] || { rc=0; has "$commit" || rc=$?; }
+  fi
+  case "$ours$rc" in
+    yes0) put "$now $commit $running" ;;
+    *1)
       put ""
       say "$now is no longer offered: its commit is not in the history of $running, which production runs"
       now=""
@@ -96,9 +108,25 @@ latest() { # NAME: that file of the latest release, never a draft or a pre-relea
     fail "GitHub served no $1 of the latest release"
   chmod 0644 "$work/$1"
 }
+
+[ ! -e "$LEM_OFFER_HIGHEST" ] || [ -f "$LEM_OFFER_HIGHEST" ] || fail "$LEM_OFFER_HIGHEST is not a regular file: remove it"
+highest="$(cat "$LEM_OFFER_HIGHEST" 2>/dev/null || true)"
+if [ -e "$LEM_OFFER_HIGHEST" ] && [[ ! "$highest" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  say "$LEM_OFFER_HIGHEST names no release vX.Y.Z: ignored"
+  highest=""
+fi
+not_below() { # RELEASE: no newer one was offered. Else a failure, which lem-selfcheck shows
+  local top
+  top="$(printf '%s\n' "$now" "$highest" "$1" | sort -V | tail -1)"
+  [ "$top" = "$1" ] || fail "the latest release $1 is older than $top, offered before ($served, $LEM_OFFER_HIGHEST)"
+}
+
 latest lem-release.txt
 # Nearly every run ends here. Not verified yet, so it decides nothing else.
-[ "v$(sed -n '2s/^version //p' "$work/lem-release.txt")" != "$now" ] || exit 0
+if [ "v$(sed -n '2s/^version //p' "$work/lem-release.txt")" = "$now" ]; then
+  not_below "$now"
+  exit 0
+fi
 
 latest lem-release.txt.minisig
 signed="$(lem_bare_control "$image" "$work:/release:ro" verify-release /release 2>"$work/why")" ||
@@ -106,12 +134,7 @@ signed="$(lem_bare_control "$image" "$work:/release:ro" verify-release /release 
 read -r version commit <<<"$signed"
 new="v$version"
 [[ "$new" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "$new is not a stable release"
-highest="$LEM_DEPLOY_DIR/highest"
-top="$(printf '%s\n' "$now" "$(cat "$highest" 2>/dev/null || true)" "$new" | sort -V | tail -1)"
-if [ "$top" != "$new" ]; then
-  say "$top was offered, newer than the latest release $new: that one is not offered"
-  exit 0
-fi
+not_below "$new"
 rc=0
 has "$commit" || rc=$?
 case "$rc" in
@@ -131,6 +154,7 @@ case "$checks" in
   *) wait_for "release-verify.yml has not finished on $new" ;;
 esac
 
-{ echo "$new" >"$highest.new" && mv -f "$highest.new" "$highest"; } 2>/dev/null || fail "could not write $highest"
+{ echo "$new" >"$LEM_OFFER_HIGHEST.new" && mv -f "$LEM_OFFER_HIGHEST.new" "$LEM_OFFER_HIGHEST"; } 2>/dev/null ||
+  fail "could not write $LEM_OFFER_HIGHEST"
 put "$new $commit $running"
 say "the dashboard now offers $new (before: ${now:-none})"

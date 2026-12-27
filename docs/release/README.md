@@ -293,6 +293,11 @@ one, `release-build.sh` refuses the stable tag and names the promotion instead.
    echo vX.Y.Z | sudo tee /etc/lem/control/engine-release # or, for none: sudo truncate -s 0 on it
    ```
 
+   The highest release ever offered is kept in `/var/lib/lem/offer/highest`, at first what
+   `LEM_ENGINE_RELEASE` named when `provision.sh` ran. While the latest release is older than it, the
+   run fails with a notice: expected after a bad release is deleted, until the next one. If the file is
+   wrong, remove it.
+
    `LEM_ENGINE_RELEASE` in `/etc/lem/lem.env` wins over all of this, and needs `lem-up`, which
    reconnects every open tab: production leaves it empty.
 
