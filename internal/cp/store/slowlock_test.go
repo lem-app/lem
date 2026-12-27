@@ -101,3 +101,26 @@ func TestSlowLockHoldIsLogged(t *testing.T) {
 		t.Fatalf("no slow-lock line naming the holder:\n%s", out)
 	}
 }
+
+// A sweep that finds nothing asks for no write lock, which a request may be waiting for.
+func TestSweepWithNothingDueTakesNoWriteLock(t *testing.T) {
+	db := open(t, filepath.Join(t.TempDir(), "cp.db"))
+	held, err := db.SQL().Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Rollback() //nolint:errcheck
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	for name, sweep := range map[string]func(context.Context, time.Time) ([]store.Share, error){
+		"expired": db.Sweep, "disabled owners": db.EndSharesOfDisabledOwners,
+		"disabled grantees": db.RevokeSharesOfDisabledGrantees, "removed machines": db.EndSharesOfRemovedMachines,
+	} {
+		if _, err := sweep(ctx, time.Now()); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := db.ScrubInviteEmails(ctx, time.Now()); err != nil {
+		t.Errorf("invitations' addresses: %v", err)
+	}
+}

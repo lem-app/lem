@@ -741,8 +741,17 @@ func (d *DB) applyAll(ctx context.Context, now time.Time, from From, decide func
 	return out, nil
 }
 
+// applyDue is applyAll for a sweep, which runs every few seconds beside requests that write and seldom
+// finds a share: the write lock is taken only for one that is there, and the next sweep has a later one.
+func (d *DB) applyDue(ctx context.Context, now time.Time, decide func(s Share) (change, bool), query string, args ...any) ([]Share, error) {
+	if ss, err := queryShares(ctx, d.db, query, args...); err != nil || len(ss) == 0 {
+		return nil, err
+	}
+	return d.applyAll(ctx, now, From{}, decide, query, args...)
+}
+
 func (d *DB) Sweep(ctx context.Context, now time.Time) ([]Share, error) {
-	return d.applyAll(ctx, now, From{}, func(s Share) (change, bool) {
+	return d.applyDue(ctx, now, func(s Share) (change, bool) {
 		if s.State == ShareActive {
 			return change{to: ShareExpired, event: audit.ShareExpired, reason: string(ShareExpired), revokePending: true}, true
 		}
@@ -753,8 +762,13 @@ func (d *DB) Sweep(ctx context.Context, now time.Time) ([]Share, error) {
 }
 
 func (d *DB) ScrubInviteEmails(ctx context.Context, now time.Time) (int64, error) {
-	res, err := d.exec(ctx, `UPDATE shares SET invite_email = NULL, invite_sid = NULL
-		WHERE invite_email IS NOT NULL AND ended_at IS NOT NULL AND ended_at <= ?`, unix(now.Add(-InviteEmailRetention)))
+	const due = ` WHERE invite_email IS NOT NULL AND ended_at IS NOT NULL AND ended_at <= ?`
+	before := unix(now.Add(-InviteEmailRetention))
+	var found bool
+	if err := d.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM shares`+due+`)`, before).Scan(&found); err != nil || !found {
+		return 0, err
+	}
+	res, err := d.exec(ctx, `UPDATE shares SET invite_email = NULL, invite_sid = NULL`+due, before)
 	if err != nil {
 		return 0, err
 	}
