@@ -400,6 +400,7 @@ test('it has half of the pane, the divider moves it within bounds, and the width
 
 test('opened, moved and closed, what is read in the conversation stays where it is', async ({ page }) => {
   const f = await opened(page, ...TURN, ...Array.from({ length: 60 }, (_, i) => says(`m${i}`, `message ${i} ${'with some more words '.repeat(12)}`)), state('idle'));
+  await expect(units(f).last()).toContainText('message 59');
   await f.locator('.lem-agent-scroll').evaluate((e) => { e.scrollTop = -1500; });
   await expect(f.locator('.lem-agent-down')).toBeVisible();
   const first = await units(f).evaluateAll((l) => l.findIndex((e) => e.getBoundingClientRect().bottom > e.closest('.lem-agent-scroll')!.getBoundingClientRect().top));
