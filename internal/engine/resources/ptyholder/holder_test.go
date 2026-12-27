@@ -1164,9 +1164,12 @@ func TestOutputFloodStaysWithinTheBounds(t *testing.T) {
 		want = flood(t, ty, 20000)
 		h.settled(id, want, f)
 	}
-	// Subscribers that never read: two viewers and a typist.
+	// Subscribers that read no further than their snapshot's head: two viewers and a typist. All
+	// have one before the flood, the same: three of their own would leave no room for the reader's.
 	for _, role := range []string{roleView, roleView, roleType} {
-		hello(t, h.cfg.Socket, role, id)
+		if typ, _, err := readFrame(hello(t, h.cfg.Socket, role, id)); err != nil || typ != msgSnap {
+			t.Fatalf("%s: frame %d, %v", role, typ, err)
+		}
 	}
 	want += flood(t, ty, 150000)
 	total := h.settled(id, want, f)
