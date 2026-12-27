@@ -45,7 +45,11 @@ func (h *Hub) connectList(w http.ResponseWriter, r *http.Request, p auth.Princip
 		httpx.Problem(w, "engine_outdated")
 		return
 	}
-	if wait := h.spendList(p.User.ID, req.MachineID, h.now()); wait > 0 {
+	relayed := req.Transport == string(protocol.TransportRelay)
+	h.mu.Lock()
+	wait := h.listWait(p.User.ID, req.MachineID, relayed, h.now())
+	h.mu.Unlock()
+	if wait > 0 {
 		rateLimited(w, wait)
 		return
 	}
@@ -70,7 +74,6 @@ func (h *Hub) connectList(w http.ResponseWriter, r *http.Request, p auth.Princip
 		httpx.Internal(w, r, err)
 		return
 	}
-	relayed := req.Transport == string(protocol.TransportRelay)
 	ice, note := h.turn.STUN(), h.whyNoRelay(relayState)
 	if relayed {
 		if ice, note, ok = h.iceFor(w, r, p.User.ID, turn.Own, req.MachineID, req.Transport, relayState); !ok {
@@ -80,17 +83,20 @@ func (h *Hub) connectList(w http.ResponseWriter, r *http.Request, p auth.Princip
 	if f := h.ownerMinted.Load(); f != nil {
 		(*f)()
 	}
+	// Asked again as it is counted, for the others minted since: what is refused here or before
+	// counts in no limit.
+	now := h.now()
 	h.mu.Lock()
-	full := relayed && h.relayedLists(p.User.ID) >= RelayedLists
-	if !full {
+	if wait = h.listWait(p.User.ID, req.MachineID, relayed, now); wait == 0 {
+		h.listsUser.Add(p.User.ID, now)
+		h.listsMachine.Add(p.User.ID+"/"+req.MachineID, now)
 		h.conns[issued.CID] = &conn{cid: issued.CID, jti: issued.PermitID, machineID: req.MachineID, userID: p.User.ID,
 			sid: p.Session.SID, permit: issued.Permit, transport: req.Transport, ice: ice, created: time.Now(),
 			resource: req.MachineID}
 	}
 	h.mu.Unlock()
-	if full {
-		// When one of them ends is not known.
-		rateLimited(w, time.Minute)
+	if wait > 0 {
+		rateLimited(w, wait)
 		return
 	}
 	if !h.sessionLive(ctx, p) {
@@ -107,17 +113,13 @@ func (h *Hub) connectList(w http.ResponseWriter, r *http.Request, p auth.Princip
 
 func (c *conn) lists() bool { return c.resource == c.machineID }
 
-// spendList counts one list in both of its windows, or in neither and says how long until it could.
-func (h *Hub) spendList(userID, machineID string, now time.Time) time.Duration {
-	h.listSpend.Lock()
-	defer h.listSpend.Unlock()
-	machine := userID + "/" + machineID
-	if wait := max(h.listsUser.FreeIn(userID, now), h.listsMachine.FreeIn(machine, now)); wait > 0 {
-		return wait
+// How long until the user could be given another list of the machine, 0 when they could now. h.mu
+// is held.
+func (h *Hub) listWait(userID, machineID string, relayed bool, now time.Time) time.Duration {
+	if relayed && h.relayedLists(userID) >= RelayedLists {
+		return time.Minute // when one of them ends is not known
 	}
-	h.listsUser.Add(userID, now)
-	h.listsMachine.Add(machine, now)
-	return 0
+	return max(h.listsUser.FreeIn(userID, now), h.listsMachine.FreeIn(userID+"/"+machineID, now))
 }
 
 // h.mu is held.

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/authz"
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/cp/live"
+	"github.com/lem-app/lem/internal/cp/relay"
 	"github.com/lem-app/lem/internal/cp/signing"
 	"github.com/lem-app/lem/internal/cp/token"
 	"github.com/lem-app/lem/internal/cp/turn"
@@ -92,7 +94,7 @@ func TestListPermitIsForTheMachineAndItsOwner(t *testing.T) {
 	w := listWorld(t)
 	s := w.share(trm, "terminal.typist")
 	sig := w.alice.Signal()
-	cr, _ := w.opened(sig, w.list(w.m.ID, "auto"), true)
+	cr, jti := w.opened(sig, w.list(w.m.ID, "auto"), true)
 	c := claims(t, cr.Permit)
 	if c["act"] != "sessions.list" || c["res"] != w.m.ID || c["aud"] != protocol.AudiencePrefix+w.m.ID || c["sub"] != w.aliceID ||
 		c["pv"] != 1.0 || c["grt"] != nil {
@@ -135,6 +137,9 @@ func TestListPermitIsForTheMachineAndItsOwner(t *testing.T) {
 	o.armed.Store(true)
 	if r := w.list(w.m.ID, "auto"); r.Status != http.StatusUnauthorized || w.h.Core.Hub.Conns() != 0 {
 		t.Errorf("signed out while it was minted: %d %s, %d connections", r.Status, r.Body, w.h.Core.Hub.Conns())
+	}
+	if _, permits := revocations(w.ctl, 300*time.Millisecond); len(permits) != 2 || !slices.Contains(permits, jti) {
+		t.Errorf("revoked %v, want %s and the one just minted", permits, jti)
 	}
 }
 
@@ -337,10 +342,19 @@ func TestAListSaysWhyThereIsNoRelay(t *testing.T) {
 	if cr := created(t, "no relay deployed", w.list(w.m.ID, "auto")); cr.Relay != "unavailable" {
 		t.Errorf("no relay deployed: %q", cr.Relay)
 	}
-	if r := w.list(w.m.ID, "relay"); r.Error() != "unavailable" {
-		t.Errorf("no relay deployed, asked for it: %d %s", r.Status, r.Body)
+	for range live.ListsPerMachinePerMin {
+		if r := w.list(w.m.ID, "relay"); r.Error() != "unavailable" {
+			t.Fatalf("no relay deployed, asked for it: %d %s", r.Status, r.Body)
+		}
 	}
+	created(t, "after what was refused", w.list(w.m.ID, "auto"))
 	w = listWorld(t, withAllowance)
+	created(t, "a relayed list", w.list(w.m.ID, "relay"))
+	meter := &alive{t: t, h: w.h}
+	meter.tick(relay.Interval, relay.Use{Handle: turn.Handle(turnSecret, w.aliceID), Bytes: allowance})
+	if cr := created(t, "the allowance used up", w.list(w.m.ID, "auto")); cr.Relay != "exhausted" {
+		t.Errorf("the allowance used up: %q", cr.Relay)
+	}
 	// The meter has not reported for longer than it may.
 	w.h.Clock.Advance(time.Hour)
 	if cr := created(t, "the meter silent", w.list(w.m.ID, "auto")); cr.Relay != "unavailable" {
@@ -381,4 +395,57 @@ func TestRelayedListsAtOnce(t *testing.T) {
 	created(t, "a relayed terminal", w.alice.Connections(w.m.ID, trm, "relay"))
 	created(t, "the same list again", listReq(w.alice, w.aliceID, ms[len(ms)-1].ID, "relay", map[string]any{"replaces": last.CID}))
 	waits(t, "a fifth after that", w.list(ms[1].ID, "relay"), 60)
+
+	bobs := cptest.EnrollMachine(t, w.bob, w.h.NewEngine("192.0.2.40"))
+	bobs.Proto = w.m.Proto
+	bobs.Connect(t, w.h)
+	created(t, "another account's", listReq(w.bob, w.bobID, bobs.ID, "relay", nil))
+}
+
+// A fifth relayed list costs neither the allowance of lists nor one of the user's relay credentials.
+func TestARefusedRelayedListCostsNothing(t *testing.T) {
+	parallel(t)
+	w := listWorld(t, withTURN, unopenedStay)
+	ms := w.machines(live.RelayedLists + 1)
+	for _, m := range ms[1:] {
+		created(t, "a relayed list", w.list(m.ID, "relay"))
+	}
+	minted := w.h.Core.Hub.MintsOf(w.aliceID, turn.Own)
+	for range live.ListsPerUserPerMin {
+		waits(t, "a fifth", w.list(w.m.ID, "relay"), 60)
+	}
+	if n := w.h.Core.Hub.MintsOf(w.aliceID, turn.Own); n != minted {
+		t.Errorf("%d credentials for what was refused", n-minted)
+	}
+	for range live.ListsPerMachinePerMin {
+		created(t, "a list with a direct path", w.list(w.m.ID, "auto"))
+	}
+}
+
+// Planted: many more at the same moment than may be given, all past the first look at the limits.
+func TestListsAskedAtOnceStayInTheAllowance(t *testing.T) {
+	parallel(t)
+	w := listWorld(t, unopenedStay)
+	const asked = 10 * live.ListsPerMachinePerMin
+	for range 3 {
+		var all sync.WaitGroup
+		all.Add(asked)
+		w.h.Core.Hub.OwnerMinted(func() { all.Done(); all.Wait() })
+		got := make(chan int, asked)
+		for range asked {
+			go func() { got <- w.list(w.m.ID, "auto").Status }()
+		}
+		given := 0
+		for range asked {
+			if s := <-got; s == http.StatusCreated {
+				given++
+			} else if s != http.StatusTooManyRequests {
+				t.Errorf("status %d", s)
+			}
+		}
+		if given != live.ListsPerMachinePerMin {
+			t.Fatalf("%d were given, want %d", given, live.ListsPerMachinePerMin)
+		}
+		w.h.Clock.Advance(time.Minute)
+	}
 }
