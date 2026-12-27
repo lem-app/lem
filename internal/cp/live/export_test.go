@@ -6,8 +6,12 @@ package live
 import (
 	"context"
 	"fmt"
+	"net"
+	"runtime"
 	"sync/atomic"
+	"syscall"
 	"time"
+	"weak"
 
 	"github.com/lem-app/lem/internal/cp/auth"
 	"github.com/lem-app/lem/internal/cp/authz"
@@ -386,14 +390,62 @@ func NewForwards() *Forwards {
 	return q
 }
 
-func (q *Forwards) Add(cid string, pool turn.Pool, msg string) {
+func (q *Forwards) Add(cid string, pool turn.Pool, msg string) { q.add(cid, pool, []byte(msg)) }
+
+func (q *Forwards) add(cid string, pool turn.Pool, msg []byte) {
 	if q.conns[cid] == nil {
 		q.conns[cid] = &conn{cid: cid}
 	}
-	q.r.add(q.conns[cid], time.Time{}, pool, []byte(msg))
+	q.r.add(q.conns[cid], time.Time{}, pool, msg)
 }
 
+func (q *Forwards) Close() { q.r.close() }
+
 func (q *Forwards) Next() string { return string(q.r.next()) }
+
+// AddHeld adds a message of n bytes and returns whether it is still in memory.
+func (q *Forwards) AddHeld(cid string, pool turn.Pool, n int) func() bool {
+	b := make([]byte, n)
+	w := weak.Make(&b[0])
+	q.add(cid, pool, b)
+	return func() bool { runtime.GC(); return w.Value() != nil }
+}
+
+// EngineHeld returns how many bytes of its owner's and its guests' wait for the machine's session, and whether the
+// session itself is still in memory, also once it has ended.
+func (h *Hub) EngineHeld(machineID string) (waiting func() (own, shared int), held func() bool) {
+	a := h.engine(machineID)
+	w, p := weak.Make(a), a.p
+	return func() (own, shared int) {
+			p.forwards.mu.Lock()
+			defer p.forwards.mu.Unlock()
+			for _, x := range p.forwards.own.waiting {
+				for _, m := range x.msgs {
+					own += len(m)
+				}
+			}
+			for _, x := range p.forwards.shared.waiting {
+				for _, m := range x.msgs {
+					shared += len(m)
+				}
+			}
+			return own, shared
+		}, func() bool {
+			runtime.GC()
+			return w.Value() != nil
+		}
+}
+
+func (h *Hub) EngineSendBuffer(machineID string) (n int, err error) {
+	raw, err := h.engine(machineID).p.ws.NetConn().(*net.TCPConn).SyscallConn()
+	if err != nil {
+		return 0, err
+	}
+	if cerr := raw.Control(func(fd uintptr) { n, err = syscall.GetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_SNDBUF) }); cerr != nil {
+		return 0, cerr
+	}
+	return n, err
+}
 
 // TellEngine sends the machine n messages of the control plane's own.
 func (h *Hub) TellEngine(machineID string, n int) {

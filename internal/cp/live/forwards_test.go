@@ -46,6 +46,7 @@ func (w *sworld) slowLink(rate int) (stop *atomic.Bool) {
 		_ = up.(*net.TCPConn).SetReadBuffer(16 << 10)
 		go func() { _, _ = io.Copy(up, down); up.Close() }()
 		buf := make([]byte, rate/50)
+		free := time.Now() // when the link has carried what it was given
 		for {
 			for stop.Load() {
 				time.Sleep(10 * time.Millisecond)
@@ -54,7 +55,12 @@ func (w *sworld) slowLink(rate int) (stop *atomic.Bool) {
 			if _, werr := down.Write(buf[:n]); err != nil || werr != nil {
 				return
 			}
-			time.Sleep(time.Duration(n) * time.Second / time.Duration(rate))
+			// A late wake is made up for, a pause of the sender's is not.
+			if late := time.Now().Add(-100 * time.Millisecond); free.Before(late) {
+				free = late
+			}
+			free = free.Add(time.Duration(n) * time.Second / time.Duration(rate))
+			time.Sleep(time.Until(free))
 		}
 	}()
 	w.ctl.Close()
@@ -116,9 +122,7 @@ func TestGuestsCannotFillTheEnginesQueue(t *testing.T) {
 				for range live.MaxICEPerCID {
 					sig.Send(&wire.ConnectionICE{Envelope: cptest.Env(), CID: cid, Candidate: candidate})
 				}
-				// Refused, once the control plane has read them all.
-				sig.Send(&wire.ConnectionOpen{Envelope: cptest.Env(), CID: cid})
-				cptest.Expect[wire.BrowserConnectionError](t, sig, 5*time.Second)
+				allRead(t, sig, cid)
 				sig.Close()
 			}
 			w.serves("thirty connections of guests", grants...)
@@ -185,9 +189,7 @@ func TestAnEngineThatDoesNotReadIsClosed(t *testing.T) {
 					sig.Send(&wire.ConnectionICE{Envelope: cptest.Env(), CID: cid, Candidate: long})
 				}
 			}
-			// Refused, once the control plane has read them all.
-			sig.Send(&wire.ConnectionOpen{Envelope: cptest.Env(), CID: cids[0]})
-			cptest.Expect[wire.BrowserConnectionError](t, sig, 5*time.Second)
+			allRead(t, sig, cids[0])
 			start := time.Now()
 			w.h.Core.Hub.TellEngine(w.m.ID, c.own)
 			for w.h.Core.Hub.Online(w.m.ID) {
@@ -213,19 +215,20 @@ func TestOnlyACandidateIsPassedOn(t *testing.T) {
 	}
 }
 
-// What waits for a slow engine gives way to the control plane's own messages, and a restart ends what
-// its connection sent before.
+// What waits for a slow engine gives way to the control plane's own messages, and is thrown away once
+// its connection has restarted, ended or lost its browser.
 func TestARestartGoesBeforeWhatWaits(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t, noLeaseRounds)
 	stop := w.slowLink(100 * megabit)
 	w.snap()
-	sig := w.alice.Signal()
+	sig, leaving, others := w.alice.Signal(), w.alice.Signal(), w.alice.Signal()
 	restarting, _ := w.own(sig, "auto")
+	ended, _ := w.own(sig, "auto")
+	left, _ := w.own(leaving, "auto")
 	var cids []string
-	others := w.alice.Signal()
-	for range 10 {
-		cr, _ := w.opened(others, w.alice.Connections(w.m.ID, trm, "auto"), true)
+	for range 9 {
+		cr, _ := w.opened(others, w.alice.Connections(w.m.ID, trm2, "auto"), true)
 		cids = append(cids, cr.CID)
 	}
 	stop.Store(true)
@@ -237,15 +240,20 @@ func TestARestartGoesBeforeWhatWaits(t *testing.T) {
 	for _, cid := range cids {
 		send(others, cid, flushCandidate+strings.Repeat(" x x", 100), live.MaxICEPerCID)
 	}
-	// Refused, once the control plane has read them all.
-	others.Send(&wire.ConnectionOpen{Envelope: cptest.Env(), CID: cids[0]})
-	cptest.Expect[wire.BrowserConnectionError](t, others, 5*time.Second)
-	send(sig, restarting, flushCandidate, 1)
+	allRead(t, others, cids[0])
+	for _, cid := range []string{restarting, ended} {
+		send(sig, cid, flushCandidate, 1)
+	}
+	send(leaving, left, flushCandidate, 1)
+	allRead(t, leaving, left)
+	w.orphaned(leaving, left)
 	askRestart(sig, restarting)
 	cptest.Expect[wire.ConnectionRestarting](t, sig, 5*time.Second)
+	w.ctl.Send(&wire.ConnectionClosed{Envelope: cptest.Env(), CID: ended, Reason: "peer"})
+	cptest.Expect[wire.ConnectionClosed](t, sig, 5*time.Second)
 	send(sig, restarting, "", 1)
 	stop.Store(false)
-	restarted, after := false, 0
+	restarted, renewed, after := false, false, 0
 	for {
 		switch m := w.ctl.Recv(5 * time.Second).(type) {
 		case nil:
@@ -254,20 +262,156 @@ func TestARestartGoesBeforeWhatWaits(t *testing.T) {
 			restarted = true
 		case *wire.ConnectionICE:
 			switch {
-			case m.CID != restarting:
-				if restarted {
-					after++
-				}
-			case !restarted || m.Candidate != "":
+			case m.CID == ended:
+				t.Fatal("a candidate of a connection that ended was passed on")
+			case m.CID == left:
+				t.Fatal("a candidate of a connection without its browser was passed on")
+			case m.CID == restarting && (!restarted || m.Candidate != ""):
 				t.Fatalf("a candidate of the round before was passed on, restarted %v", restarted)
-			default:
-				if after == 0 {
-					t.Error("the restart waited for every candidate before it")
-				}
-				return
+			case m.CID == restarting:
+				renewed = true
+			case restarted:
+				after++
 			}
 		}
+		if renewed && after > 2*len(cids) { // each connection has had its turn
+			return
+		}
 	}
+}
+
+// Two guests fill sixty connections within their limits, restart each and leave half of them.
+func TestGuestsDoNotHoldUpTheOwner(t *testing.T) {
+	parallel(t)
+	w := restartSetup(t, noLeaseRounds, timing(func(tm *live.Timing) {
+		tm.LeaseExtend, tm.Lease, tm.ShareSweep = time.Hour, 2*time.Hour, time.Hour
+		tm.Idle, tm.Handshake = time.Minute, time.Minute
+	}))
+	carol, _ := w.login("idp", cptest.Carol.Subject)
+	type held struct {
+		by *cptest.Browser
+		s  wire.ShareView
+	}
+	var shares []held
+	var grants []wire.ShareItem
+	for _, r := range []string{trm, trm2, trm3} {
+		for _, b := range []*cptest.Browser{w.bob, carol} {
+			s := w.give(b, r, "terminal.viewer")
+			shares, grants = append(shares, held{b, s}), append(grants, item(s))
+		}
+	}
+	w.slowLink(megabit)
+	w.snap(grants...)
+	got := make(chan any, 1<<16)
+	go func() {
+		for v := w.ctl.Recv(time.Minute); v != nil; v = w.ctl.Recv(time.Minute) {
+			got <- v
+		}
+	}()
+	head := flushCandidate + " ufrag "
+	longest := head + strings.Repeat("a", live.MaxCandidateBytes-len(head))
+	for i := range 60 {
+		x := shares[i%len(shares)]
+		sig := x.by.Signal()
+		cr := cptest.Body[wire.ConnectionCreateResponse](t,
+			x.by.GuestConnection(x.s.ID, w.m.ID, x.s.Resource, "auto"), "connection.create.response")
+		sig.Send(&wire.ConnectionOpen{Envelope: cptest.Env(), CID: cr.CID})
+		allRead(t, sig, cr.CID)
+		w.ctl.Send(&wire.ConnectionEstablished{Envelope: cptest.Env(), CID: cr.CID})
+		// The machine's messages are not read while a pong waits for the link.
+		cptest.Expect[wire.ConnectionEstablished](t, sig, 10*time.Second)
+		askRestart(sig, cr.CID)
+		cptest.Expect[wire.ConnectionRestarting](t, sig, 10*time.Second)
+		sig.Send(&wire.ConnectionAnswer{Envelope: cptest.Env(), CID: cr.CID, SDP: strings.Repeat("a", 64<<10)})
+		for range live.MaxICEPerCID {
+			sig.Send(&wire.ConnectionICE{Envelope: cptest.Env(), CID: cr.CID, Candidate: longest})
+		}
+		allRead(t, sig, cr.CID)
+		if i < 48 { // two of each person's on each terminal may stay
+			w.orphaned(sig, cr.CID)
+		}
+	}
+	start := time.Now()
+	sig := w.alice.Signal()
+	cr := cptest.Body[wire.ConnectionCreateResponse](t, w.alice.Connections(w.m.ID, trm, "auto"), "connection.create.response")
+	sig.Send(&wire.ConnectionOpen{Envelope: cptest.Env(), CID: cr.CID})
+	sig.Send(&wire.ConnectionAnswer{Envelope: cptest.Env(), CID: cr.CID, SDP: strings.Repeat("a=x\r\n", 200)})
+	for range 20 {
+		sig.Send(&wire.ConnectionICE{Envelope: cptest.Env(), CID: cr.CID, Candidate: flushCandidate})
+	}
+	for n := 0; n < 20; {
+		select {
+		case v := <-got:
+			if a, ok := v.(*wire.ConnectionAnswer); ok && a.CID == cr.CID {
+				t.Logf("the owner's answer after %v", time.Since(start))
+			}
+			if c, ok := v.(*wire.ConnectionICE); ok && c.CID == cr.CID {
+				n++
+			}
+		case <-time.After(time.Until(start.Add(time.Minute))):
+			t.Fatalf("%d of the owner's 20 candidates in a minute", n)
+		}
+	}
+	took := time.Since(start)
+	t.Logf("the last of the owner's candidates after %v", took)
+	if took > 10*time.Second {
+		t.Errorf("the owner's answer and candidates took %v behind the guests', and the engine gives a handshake 30 s", took)
+	}
+}
+
+func TestWhatWaitedIsFreedWithTheSession(t *testing.T) {
+	parallel(t)
+	w := restartSetup(t, noLeaseRounds)
+	s := w.share(trm, "terminal.viewer")
+	stop := w.slowLink(100 * megabit)
+	w.snap(item(s))
+	sig := w.bob.Signal()
+	cid := w.guest(sig, s).CID
+	long := flushCandidate + strings.Repeat(" x x", 100)
+	own := w.alice.Signal()
+	var cids []string
+	for range 8 {
+		cr, _ := w.opened(own, w.alice.Connections(w.m.ID, trm2, "auto"), false)
+		cids = append(cids, cr.CID)
+	}
+	stop.Store(true)
+	for _, c := range cids {
+		own.Send(&wire.ConnectionAnswer{Envelope: cptest.Env(), CID: c, SDP: strings.Repeat("a", 64<<10)})
+		for range live.MaxICEPerCID {
+			own.Send(&wire.ConnectionICE{Envelope: cptest.Env(), CID: c, Candidate: long})
+		}
+	}
+	allRead(t, own, cids[0])
+	sig.Send(&wire.ConnectionAnswer{Envelope: cptest.Env(), CID: cid, SDP: strings.Repeat("a", 64<<10)})
+	allRead(t, sig, cid)
+	waiting, held := w.h.Core.Hub.EngineHeld(w.m.ID)
+	if own, shared := waiting(); own == 0 || shared < 64<<10 || shared > 65<<10 {
+		t.Fatalf("%d bytes of the owner's and %d of the guest's wait for a machine that does not read, want some and the guest's answer", own, shared)
+	}
+	w.ctl.Close()
+	stop.Store(false)
+	eventually(t, "nothing waiting for the ended session", func() bool { own, shared := waiting(); return own+shared == 0 })
+	if !w.h.Core.Hub.HoldsConn(cid) {
+		t.Fatal("the guest's connection ended with the session: the test shows nothing")
+	}
+	eventually(t, "the ended session freed", func() bool { return !held() })
+}
+
+// Twice what was asked for is what Linux says it gave.
+func TestTheEnginesSendBufferIsSet(t *testing.T) {
+	parallel(t)
+	w := restartSetup(t)
+	n, err := w.h.Core.Hub.EngineSendBuffer(w.m.ID)
+	if err != nil || n != 256<<10 {
+		t.Errorf("the send buffer is %d, %v, want 256 KiB", n, err)
+	}
+}
+
+// allRead returns once the control plane has read all that sig sent: a second open is refused.
+func allRead(t *testing.T, sig *cptest.Socket, cid string) {
+	t.Helper()
+	sig.Send(&wire.ConnectionOpen{Envelope: cptest.Env(), CID: cid})
+	cptest.Expect[wire.BrowserConnectionError](t, sig, 10*time.Second)
 }
 
 func TestConnectionsTakeTurns(t *testing.T) {
@@ -285,6 +429,42 @@ func TestConnectionsTakeTurns(t *testing.T) {
 	}
 	if want := []string{"a1", "b1", "a2", "b2", "a3"}; !slices.Equal(got, want) {
 		t.Errorf("passed on %v, want %v", got, want)
+	}
+}
+
+// The guests' answer of sixty-four KiB is paid for by as much of the owner's.
+func TestOwnerAndGuestsTakeTurnsByBytes(t *testing.T) {
+	q := live.NewForwards()
+	for _, c := range []string{"g1", "g2", "g3"} {
+		q.Add(c, turn.Shared, strings.Repeat(c[1:], 100))
+	}
+	for i := range 12 {
+		q.Add("own", turn.Own, "o"+strings.Repeat(string(rune('a'+i)), 9))
+	}
+	var got []byte
+	for m := q.Next(); m != ""; m = q.Next() {
+		got = append(got, m[0])
+	}
+	if want := "o1oooooooooo2o3"; string(got) != want {
+		t.Errorf("passed on in the order %s, want %s", got, want)
+	}
+}
+
+func TestWhatWasPassedOnIsFreed(t *testing.T) {
+	q := live.NewForwards()
+	held := q.AddHeld("a", turn.Shared, 64<<10)
+	q.Add("a", turn.Shared, "the next")
+	if !held() {
+		t.Fatal("what waits is not in memory: the test shows nothing")
+	}
+	if n := len(q.Next()); n != 64<<10 {
+		t.Fatalf("%d bytes passed on", n)
+	}
+	if held() {
+		t.Error("a message is in memory after it was passed on")
+	}
+	if q.Next() != "the next" {
+		t.Error("the next message is lost")
 	}
 }
 
@@ -309,10 +489,16 @@ func TestWhatWaitsIsBounded(t *testing.T) {
 			q.Add("gone", turn.Shared, kb)
 		}
 		q.Ended["gone"] = true
-		if n := count(); n != 0 {
-			t.Errorf("%d of an ended connection passed on", n)
+		q.Add("guests", turn.Shared, kb)
+		if n := count(); n != 1 {
+			t.Errorf("%d passed on, want the one that took the place of an ended connection's", n)
 		}
 		q.Ended["gone"] = false
+	}
+	q.Close()
+	q.Add("owners", turn.Own, kb)
+	if n := count(); n != 0 {
+		t.Errorf("%d waited after the session had ended", n)
 	}
 }
 
@@ -324,6 +510,11 @@ func TestCandidatesAreWhatICEWrites(t *testing.T) {
 		"candidate:0 1 UDP 2122252543 2001:db8::1 50000 typ host",
 		"candidate:3 1 TCP 2105458943 192.0.2.10 9 typ host tcptype active",
 		"candidate:5 1 udp 41885439 198.51.100.4 3478 typ relay raddr 203.0.113.7 rport 46154",
+		"candidate:842163049 1 udp 1677729535 2001:db8::7 46154 typ srflx raddr :: rport 0 generation 0 ufrag 4ZcD network-cost 999",
+		"candidate:1467250027 1 tcp 1518280447 9b36eaac-bb2e-49bb-bb78-21c41c499900.local 9 typ host tcptype active generation 0 ufrag Hx2k",
+		"candidate:1 1 udp 1845501695 203.0.113.7 46154 typ prflx raddr 10.0.0.1 rport 5000",
+		"candidate:1 1 udp 41885439 198.51.100.4 3478 typ relay raddr 203.0.113.7 rport 46154 generation 0 ufrag 4ZcD network-id 1 network-cost 50 vpn 1",
+		"candidate:1 256 udp 1 192.0.2.1 65535 typ host x a@b y <&>",
 		"candidate:" + strings.Repeat("4", 32) + " 256 tcp 4294967295 2001:db8:1111:2222:3333:4444:5555:6666 65535 typ relay " +
 			"raddr 2001:db8:1111:2222:3333:4444:5555:7777 rport 65535 tcptype passive generation 0 ufrag " +
 			strings.Repeat("a", 256) + " network-id 10 network-cost 999",
@@ -334,9 +525,21 @@ func TestCandidatesAreWhatICEWrites(t *testing.T) {
 	}
 	for _, s := range []string{
 		"candidate:" + strings.Repeat("a", 300),
-		"candidate:1 1 udp 1 192.0.2.10 5000 typ host x <",
 		"candidate:1 1 udp 1 <b> 5000 typ host",
-		"candidate:1 1 udp 1 192.0.2.10 5000 typ host\n",
+		"candidate:1 1 udp 1 ....:::: 5 typ host",
+		"candidate:1 1 udp 1 fe80::1%en0 5000 typ host",
+		"candidate:1 1 udp 1 192.0.2.1 65536 typ host",
+		"candidate:1 0 udp 1 192.0.2.1 5000 typ host",
+		"candidate:1 257 udp 1 192.0.2.1 5000 typ host",
+		"candidate:1 1 udp 4294967296 192.0.2.1 5000 typ host",
+		"candidate:1 1 udp +1 192.0.2.1 5000 typ host",
+		"candidate:1 1 udp 1 192.0.2.1 5000 type host",
+		"candidate:1 1 udp 1 192.0.2.1 5000 typ host x",
+		"candidate:1 1 udp 1 192.0.2.1 5000 typ host raddr <b> rport 0",
+		"candidate:1 1 udp 1 192.0.2.1 5000 typ host rport 65536",
+		"candidate:1 1 udp 1 192.0.2.1  5000 typ host",
+		"candidate:1 1 udp 1 192.0.2.1 5000 typ host ",
+		"candidate:1 1 udp 1 192.0.2.1 5000 typ host x a\n",
 		flushCandidate + strings.Repeat(" x x", 200),
 	} {
 		if live.IsCandidate(s) {

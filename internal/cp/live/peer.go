@@ -162,6 +162,7 @@ func (p *peer) enqueue(msg any) (ok, slow bool) {
 func (p *peer) close(code int, reason string) {
 	p.once.Do(func() {
 		close(p.done)
+		p.forwards.close()
 		p.wmu.Lock()
 		defer p.wmu.Unlock()
 		if p.ws == nil {

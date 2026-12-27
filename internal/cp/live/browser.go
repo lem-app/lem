@@ -249,7 +249,7 @@ func (h *Hub) guestRoutable(c *conn) bool {
 		return true
 	}
 	a := h.engines[c.machineID]
-	return a != nil && a == c.engine && a.routable() && a.sharing() && a.isReconciled() &&
+	return a != nil && a.seq == c.engineSeq && a.routable() && a.sharing() && a.isReconciled() &&
 		(!appID(c.resource) || a.appSharing())
 }
 

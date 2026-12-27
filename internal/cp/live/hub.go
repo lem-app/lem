@@ -218,7 +218,7 @@ type conn struct {
 	permit                           string
 	shareID, ownerID, resource       string
 	// open sends a guest connection to no engine session but the one its permit was minted for.
-	engine     *engineSession
+	engineSeq  uint64
 	guestLimit int64
 	// Only that tab session's sockets under that key open it; a re-key or the tab session's end ends it.
 	tabID, jkt string
