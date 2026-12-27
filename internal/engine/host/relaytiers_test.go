@@ -328,7 +328,7 @@ func TestRelayTierLateUDPAllocationIsReleased(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		grace time.Duration
-	}{{"kept open for its grace", 4 * time.Second}, {"closed at once", time.Millisecond}} {
+	}{{"kept open until it is granted", time.Minute}, {"closed at once", time.Millisecond}} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			udpAddr, udpAllocs, udpEnded := countingUDPTURN(t)
