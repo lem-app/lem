@@ -261,7 +261,7 @@ test('screens: dialogs', async ({ page }) => {
   await escape();
 
   await page.getByRole('button', { name: 'Remove machine' }).click();
-  await expect(page.getByRole('alertdialog', { name: 'Remove alpha' })).toBeVisible();
+  await expect(page.getByRole('alertdialog', { name: 'Remove alpha?' })).toBeVisible();
   await dialogShot(page, '28-dialog-remove-machine');
   await page.keyboard.press('Escape');
 });

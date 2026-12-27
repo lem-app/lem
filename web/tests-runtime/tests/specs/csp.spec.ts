@@ -110,7 +110,7 @@ test('every dialog opens with no CSP violation and no style element in the dashb
   await escape(search);
   await escape(await check('Activity', async () => (await accountItem(page, 'Activity')).click()));
   await go(page, `/machines/${RES.termA.machine}`);
-  await escape(await check('Remove alpha', () => page.getByRole('button', { name: 'Remove machine' }).click(), 'alertdialog'));
+  await escape(await check('Remove alpha?', () => page.getByRole('button', { name: 'Remove machine' }).click(), 'alertdialog'));
   await escape(await check('Rename machine', () => page.getByRole('button', { name: 'Rename', exact: true }).click()));
   expect(seen).toHaveLength(11);
   await page.waitForTimeout(500);

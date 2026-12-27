@@ -84,10 +84,19 @@ export function MachinesSection() {
     );
   if (machines.value.length === 0) return <AddFirstMachine />;
   const live = machines.value.filter((m) => m.status !== 'revoked');
+  const online = live.filter((m) => m.online);
+  const offline = live.filter((m) => !m.online);
   const removed = machines.value.filter((m) => m.status === 'revoked');
   return (
     <div className="flex flex-col gap-3">
-      {live.length > 0 ? <MachineRows machines={live} /> : <Empty>All your machines were removed.</Empty>}
+      {live.length === 0 && <Empty>All your machines were removed.</Empty>}
+      {online.length > 0 && <MachineRows machines={online} />}
+      {offline.length > 0 && (
+        <>
+          <h3 className="text-sm font-semibold not-first:mt-3">Offline</h3>
+          <MachineRows machines={offline} label="Offline machines" />
+        </>
+      )}
       <Collapsible fold="removed" label="Removed" count={removed.length}>
         <MachineRows machines={removed} label="Removed machines" />
       </Collapsible>

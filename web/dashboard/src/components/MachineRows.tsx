@@ -1,11 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { CaretRightIcon, HardDrivesIcon, ProhibitIcon } from '@phosphor-icons/react';
+import {
+  CaretRightIcon,
+  DotsThreeIcon,
+  HardDrivesIcon,
+  PencilSimpleIcon,
+  ProhibitIcon,
+  TrashIcon,
+} from '@phosphor-icons/react';
 import type { MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
 import { Dot } from '@/components/brand';
+import { useDialogs } from '@/components/dialogs/controller';
 import { Badge } from '@/components/ui/card';
+import { MenuButton } from '@/components/ui/menu';
 import { UpdateButton, UpdateStatus } from '@/components/UpdateMachine';
 import { engineStanding, engineVersionText } from '@/lib/engine-version';
 import { canUpdate } from '@/lib/machine-update';
@@ -60,6 +69,35 @@ export function EngineVersion({ m, className }: { m: MachineSummary; className?:
   );
 }
 
+function MachineMenu({ m }: { m: MachineSummary }) {
+  const dialogs = useDialogs();
+  const { machine_id: machineId, alias } = m;
+  return (
+    <MenuButton
+      size="icon-sm"
+      variant="ghost"
+      aria-label={`More: ${alias}`}
+      title="More"
+      menuLabel={alias}
+      items={[
+        { label: 'Open', icon: <HardDrivesIcon />, onSelect: () => navigate(machinePath(machineId)) },
+        {
+          label: 'Rename',
+          icon: <PencilSimpleIcon />,
+          onSelect: () => dialogs.open({ kind: 'rename-machine', machineId }),
+        },
+        {
+          label: 'Remove',
+          icon: <TrashIcon />,
+          onSelect: () => dialogs.open({ kind: 'remove-machine', machineId }),
+        },
+      ]}
+    >
+      <DotsThreeIcon aria-hidden="true" />
+    </MenuButton>
+  );
+}
+
 const columns = 'sm:grid sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_auto] sm:items-center sm:gap-4';
 
 export function MachineRows({
@@ -74,6 +112,7 @@ export function MachineRows({
   const { session } = useLem();
   // One column for every row's button, so the columns stay under their heads.
   const slot = machines.some((m) => canUpdate(m, session.latest_engine_version));
+  const menus = machines.some((m) => m.status !== 'revoked');
   return (
     <div
       className={cn(
@@ -86,7 +125,7 @@ export function MachineRows({
         className={cn(
           'hidden border-b border-border bg-subtle px-4 py-2 font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-muted-foreground',
           columns,
-          slot && 'sm:pr-[6.5rem]',
+          menus && (slot ? 'sm:pr-[8.5rem]' : 'sm:pr-14'),
         )}
       >
         <span>Machine</span>
@@ -136,7 +175,12 @@ export function MachineRows({
                   </span>
                 </span>
                 <MachineStatus m={m} className="max-sm:hidden" />
-                <span className="flex w-4 shrink-0 items-center justify-end sm:w-14 gap-1 text-sm text-muted-foreground group-hover:text-foreground">
+                <span
+                  className={cn(
+                    'flex w-4 shrink-0 items-center justify-end gap-1 text-sm text-muted-foreground group-hover:text-foreground sm:w-14',
+                    !revoked && 'max-sm:hidden',
+                  )}
+                >
                   <span className="max-sm:sr-only">View</span>
                   <CaretRightIcon
                     className="size-4 transition-transform group-hover:translate-x-0.5"
@@ -146,8 +190,13 @@ export function MachineRows({
               </a>
               {/* A phone has no room for a column beside the name: the button takes a line under it. */}
               {slot && (
-                <span className="flex shrink-0 pr-4 max-sm:order-1 max-sm:-mt-1.5 max-sm:basis-full max-sm:pb-3 max-sm:pl-16 max-sm:empty:hidden sm:w-[5.5rem] sm:justify-end">
+                <span className="flex shrink-0 pr-2 max-sm:order-1 max-sm:-mt-1.5 max-sm:basis-full max-sm:pb-3 max-sm:pl-16 max-sm:empty:hidden sm:w-20 sm:justify-end">
                   {!revoked && <UpdateButton m={m} />}
+                </span>
+              )}
+              {!revoked && (
+                <span className="flex w-10 shrink-0">
+                  <MachineMenu m={m} />
                 </span>
               )}
               <UpdateStatus m={m} className="order-2 -mt-1.5 basis-full pb-3 pl-16 pr-4" />
