@@ -5,8 +5,8 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { accountItem, activate, D, RES, go, open, signIn, workspace, type Res, phoneMore, splitPane, choosePane, paneItem, setGlobalHooks, setTheme } from '../lib/rt.ts';
-import { STORY, agent, layoutButton, terminal, view as agentView } from '../lib/agent.ts';
+import { accountItem, activate, D, RES, go, open, signIn, workspace, type Res, phoneMore, splitPane, choosePane, fullScreen, paneItem, setGlobalHooks, setTheme } from '../lib/rt.ts';
+import { STORY, agent, layoutButton, state, terminal, view as agentView } from '../lib/agent.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 240_000 });
@@ -331,3 +331,28 @@ for (const style of ['Compact', 'Comfortable'])
         await agent.off();
       }
     });
+
+test('full screen on a phone on its side, between its notch and its home bar: the conversation, and a question over the terminal', async ({ page }) => {
+  await agent.on();
+  try {
+    await page.setViewportSize({ width: 844, height: 390 });
+    const cdp = await page.context().newCDPSession(page);
+    // (Not in Playwright's CDP types.)
+    await (cdp.send as (m: string, p: object) => Promise<unknown>)('Emulation.setSafeAreaInsetsOverride', { insets: { left: 47, right: 47, bottom: 21 } });
+    const f = await terminal(page);
+    await agent.session();
+    await agent.say(...STORY);
+    await setTheme(page, 'Dracula');
+    await activate(page, RES.termA);
+    await layoutButton(f, 'Agent').click();
+    await expect(agentView(f)).toBeVisible();
+    await page.evaluate(() => Object.defineProperty(Document.prototype, 'fullscreenEnabled', { get: () => false }));
+    await fullScreen(page, RES.termA);
+    await shot(page, 'full-side-agent');
+    await agent.say(state('waiting', { waiting_for: 'permission' }));
+    await expect(f.locator('.xterm')).toBeVisible();
+    await shot(page, 'full-side-asking');
+  } finally {
+    await agent.off();
+  }
+});

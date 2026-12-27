@@ -1181,7 +1181,7 @@ export function panelColours({ background: bg, foreground: fg, blue }) {
 // look stops changing: a slider dragged would tell the program a size at every step.
 export const LOOK_SETTLE_MS = 250;
 // A pane that shows the conversation has every step of a divider dragged (Tiling.tsx holds the
-// others): the terminal in it is laid out at the first step and once they stop.
+// others): the terminal in it is laid out once they stop.
 export const RESIZE_SETTLE_MS = 250;
 
 // coloursPayload is tag 14's payload, the tag left out: 19 RGB triples
@@ -4315,7 +4315,10 @@ function terminal(frame, trip, early) {
                         closeHistory(false);
                         if (!findBar.hidden) findShut(false);
                     },
-                    laid: () => keybar.update(),
+                    laid: () => {
+                        keybar.update();
+                        layPane();
+                    },
                     tell: (state, layout) => frame.post({ v: 1, t: 'agent', state, layout }),
                     mark: (s) => tellAgentStatus(s),
                     files: agentFiles,
@@ -5812,22 +5815,27 @@ function terminal(frame, trip, early) {
     // Safari's own pinch events: the page's zoom, cancelled.
     for (const type of ['gesturestart', 'gesturechange']) el.addEventListener(type, (e) => e.preventDefault());
 
-    const paneLaid = () => {
-        refit();
-        pickRenderer();
-    };
-    let resizedAt = -Infinity;
     let resizeWait = 0;
-    new ResizeObserver(() => {
-        const again = performance.now() - resizedAt < RESIZE_SETTLE_MS;
-        resizedAt = performance.now();
+    let layNow = false;
+    const pane = new ResizeObserver(() => {
         clearTimeout(resizeWait);
-        const layout = agentView?.layout ?? 'terminal';
-        if (again && layout !== 'terminal') resizeWait = setTimeout(paneLaid, RESIZE_SETTLE_MS);
+        if (!layNow && (agentView?.layout ?? 'terminal') !== 'terminal') {
+            resizeWait = setTimeout(layPane, RESIZE_SETTLE_MS);
+            return;
+        }
+        layNow = false;
         // Before this paint: in the next animation frame, a grown frame would first show its bare
         // background.
-        else paneLaid();
-    }).observe(el);
+        refit();
+        pickRenderer();
+    });
+    pane.observe(el);
+    // Observed anew, an element is reported once it has a size: in a hidden pane, when that is shown.
+    function layPane() {
+        layNow = true;
+        pane.unobserve(el);
+        pane.observe(el);
+    }
     pickRenderer();
     document.fonts?.ready.then(() => {
         autoWidth = -1;   // the cell may have changed: measure again
