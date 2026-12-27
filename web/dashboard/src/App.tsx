@@ -64,7 +64,8 @@ import {
   type SignOutDeps,
 } from '@/session/signout';
 import { askOnReturn, endOf, owesNo, sayNo, toAsk } from '@/session/trust';
-import { takeTrip, type PressedFor, type Trip } from '@/session/step-up';
+import type { AddTrip } from '@/session/add-press';
+import { takeTrip, waitingTrip, type PressedFor, type Trip } from '@/session/step-up';
 import { pressHolds, pressTrust } from '@/session/trust-press';
 import { forgetBrowser, markTrusted, markUntrusted, pendOrigins, untrustedUser } from '@/session/untrusted';
 import { forget } from '@/session/waiting';
@@ -304,6 +305,7 @@ export function App({
   const signOutRef = useRef<(then?: string) => void>(() => {});
   const sessionId = useRef<string | null>(null);
   const pressedFor = useRef<PressedFor | null>(null);
+  const addTrip = useRef<AddTrip | null>(null);
   const page = useRef<PageSignIn | null>(null);
   const end = useRef<SignInEnd | null>(null);
   const provider = useRef<Provider | null>(null);
@@ -355,6 +357,7 @@ export function App({
       forget(tabStorage(), 'no');
       forget(tabStorage(), 'trip');
       pressedFor.current = null;
+      addTrip.current = null;
     };
     const pastEnd = (): Left | undefined => {
       const at = end.current?.at ?? null;
@@ -482,7 +485,9 @@ export function App({
       clearInBackground();
     };
     const start = async () => {
+      const waiting = waitingTrip(tabStorage());
       const trip = takeTrip(tabStorage());
+      addTrip.current = waiting === null ? null : { trip: waiting, back: trip !== null };
       // The logout is sent again only for the session it was meant to end; a newer sign-in drops
       // it.
       const r = await resumeSignOut(deps(channel));
@@ -730,6 +735,11 @@ export function App({
           const what = pressedFor.current;
           pressedFor.current = null;
           return what;
+        },
+        takeAddTrip: () => {
+          const ended = addTrip.current;
+          addTrip.current = null;
+          return ended;
         },
         // A new sign-in, for confirming this one makes it no longer. Where the provider is not known the
         // person picks it.

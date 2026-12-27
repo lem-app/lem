@@ -6,7 +6,8 @@
 // person says so; nothing is done on load.
 
 import { CheckIcon, CircleNotchIcon, HardDrivesIcon, PlusIcon } from '@phosphor-icons/react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
 import { stepUpUrl } from '@/api/client';
 import { useLem } from '@/app-context';
 import {
@@ -25,10 +26,13 @@ import { ADD_PATH, addLink, forgetAddLink } from '@/lib/add-link';
 import { useInventory } from '@/lib/inventory';
 import { machinePath, navigate } from '@/lib/router';
 import { leavePage, tabStorage } from '@/lib/sharing';
+import { afterAdd, pressAdd } from '@/session/add-press';
+import { forget } from '@/session/waiting';
 
 export const ADD_TEXT = {
   none: 'Open the link from your terminal again.',
   expired: 'This link expired or was used. Run lem enroll on the machine for a new one.',
+  gaveUp: 'You did not sign in. Nothing was added.',
   bad: `${ENROL_TEXT.bad} Run lem enroll on the machine for a new link.`,
 } as const;
 
@@ -45,38 +49,70 @@ export function AddPage() {
         <Alert role="status">{ADD_TEXT.none}</Alert>
       </Frame>
     );
-  return <AddLink link={link} account={account} fresh={session.step_up_fresh} />;
+  return <AddLink link={link} account={account} />;
 }
 
-function AddLink({
-  link,
-  account,
-  fresh,
-}: {
-  link: { rid: Uint8Array; secret: Uint8Array };
-  account: string;
-  fresh: boolean;
-}) {
+function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Array }; account: string }) {
   const inv = useInventory();
-  const { flow, state } = useEnrolFlow(0, (f: EnrolFlow) => f.open(link.rid, link.secret));
+  const { session, takeAddTrip } = useLem();
+  const [round, setRound] = useState(0);
+  const { flow, state } = useEnrolFlow(round, (f: EnrolFlow) => f.open(link.rid, link.secret));
   const reload = useRef(inv.reload);
   reload.current = inv.reload;
   const s = state.s;
-  const asked = state.s === 'confirm' || state.s === 'adding';
-  const sameName = useSameName(asked ? state.hostname : null);
+  const rid = encodeBase64Url(link.rid);
+  const [came] = useState(() => afterAdd(takeAddTrip(), session, rid));
+  // pressed: before this load, and goes on once the link is read. leaving: to sign in for it.
+  const [going, setGoing] = useState<'pressed' | 'leaving' | null>(came === 'goes-on' ? 'pressed' : null);
+  const [notice, setNotice] = useState<string | null>(came === 'gave-up' ? ADD_TEXT.gaveUp : null);
+  const signedIn = useRef(came === 'goes-on');
+  const machine = useRef<{ hostname: string; fingerprint: string } | null>(null);
+  if (state.s === 'confirm' || state.s === 'adding') machine.current = state;
+  const sameName = useSameName(machine.current?.hostname ?? null);
+
+  const leave = () => {
+    setGoing('leaving');
+    if (!pressAdd(tabStorage(), session, rid)) leavePage.to(stepUpUrl(ADD_PATH));
+  };
+  // The link is read again: the flow may be over.
+  const backToCard = (why: string) => {
+    forget(tabStorage(), 'trip');
+    setGoing(null);
+    setNotice(why);
+    setRound((n) => n + 1);
+  };
+  const follow = useEffectEvent((now: EnrolState['s']) => {
+    if (now === 'confirm' && going === 'pressed') {
+      setGoing(null);
+      void flow?.add();
+    }
+    if (now !== 'reauth') return;
+    // A press signs in once: refused after it, the page would come and go by itself.
+    if (signedIn.current) {
+      signedIn.current = false;
+      backToCard(ENROL_TEXT.failed);
+    } else leave();
+  });
+  // Safari's Back shows the page as it was left.
+  const onShown = useEffectEvent((e: PageTransitionEvent) => {
+    if (e.persisted && going === 'leaving') backToCard(ADD_TEXT.gaveUp);
+  });
+
   useEffect(() => {
     if (DONE.has(s)) forgetAddLink(tabStorage());
     if (s === 'added') void reload.current();
-    // The sign-in is too old to add a machine: renewed, and the person adds it on coming back.
-    if (s === 'reauth') leavePage.to(stepUpUrl(ADD_PATH));
+    follow(s);
   }, [s]);
+  useEffect(() => {
+    const shown = (e: PageTransitionEvent) => onShown(e);
+    window.addEventListener('pageshow', shown);
+    return () => window.removeEventListener('pageshow', shown);
+  }, []);
 
   const add = () => {
-    if (!fresh) {
-      leavePage.to(stepUpUrl(ADD_PATH));
-      return;
-    }
-    void flow?.add();
+    setNotice(null);
+    if (session.step_up_fresh) void flow?.add();
+    else leave();
   };
 
   switch (state.s) {
@@ -85,16 +121,7 @@ function AddLink({
         <Frame>
           <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
             <CircleNotchIcon className="size-4 animate-spin" aria-hidden="true" />
-            Reading the link…
-          </p>
-        </Frame>
-      );
-    case 'reauth':
-      return (
-        <Frame>
-          <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-            <CircleNotchIcon className="size-4 animate-spin" aria-hidden="true" />
-            Confirming it&apos;s you…
+            {going === null ? 'Reading the link…' : 'Adding…'}
           </p>
         </Frame>
       );
@@ -116,28 +143,31 @@ function AddLink({
       );
     case 'confirm':
     case 'adding':
+    case 'reauth': {
+      const ready = state.s === 'confirm' && going === null;
       return (
         <Frame>
           <MachineMark />
           <h1 className="text-xl font-semibold tracking-tight text-balance break-words">
-            Add <bdi className="font-mono">{state.hostname}</bdi> to <bdi>{account}</bdi>?
+            Add <bdi className="font-mono">{machine.current?.hostname}</bdi> to <bdi>{account}</bdi>?
           </h1>
           {sameName && (
             <p className="-mt-2 font-mono text-sm text-muted-foreground" data-testid="add-fingerprint">
-              {state.fingerprint}
+              {machine.current?.fingerprint}
             </p>
           )}
-          {!fresh && <p className="text-sm text-muted-foreground">You&apos;ll sign in again first.</p>}
-          <Button size="lg" className="w-full" disabled={state.s !== 'confirm'} onClick={add}>
-            {state.s === 'confirm' ? (
+          {notice !== null && <Alert>{notice}</Alert>}
+          <Button size="lg" className="w-full" disabled={!ready} onClick={add}>
+            {ready ? (
               <PlusIcon aria-hidden="true" />
             ) : (
               <CircleNotchIcon className="animate-spin" aria-hidden="true" />
             )}
-            {state.s === 'confirm' ? 'Add' : 'Adding…'}
+            {!ready ? 'Adding…' : session.step_up_fresh ? 'Add' : 'Sign in and add'}
           </Button>
         </Frame>
       );
+    }
     case 'added':
       return (
         <Frame>

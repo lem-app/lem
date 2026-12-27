@@ -182,9 +182,19 @@ const (
 
 var (
 	toSignIn   = Action{"Back to sign in", "/"}
-	toLem      = Action{"Back to Lem", "/"}
+	toLem      = backTo("/")
 	toSettings = Action{"Back to Settings", "/settings/account"}
 )
+
+func backTo(path string) Action { return Action{"Back to Lem", path} }
+
+// A step-up that failed leads back to where it was asked for, which says what became of it.
+func (p Page) steppingUp(f flow, returnTo string) Page {
+	if f == flowStepUp {
+		p.Primary = backTo(returnTo)
+	}
+	return p
+}
 
 func retry(slug string) Action {
 	if slug == "" {

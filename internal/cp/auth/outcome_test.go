@@ -192,13 +192,21 @@ func TestStepUpOutcomes(t *testing.T) {
 	b.Login("idp", cptest.Alice.Subject)
 	body := page(t, b.DoHeader(http.MethodGet, b.Authorize(b.StartStepUp(), cptest.Bob.Subject), nil, navigation.Clone()),
 		http.StatusBadRequest, "That’s a different IdP account")
-	if !strings.Contains(body, `href="/"`) {
-		t.Fatalf("no way back to Lem:\n%s", body)
+	if !strings.Contains(body, `href="/add"`) {
+		t.Fatalf("no way back to where it was asked for:\n%s", body)
 	}
 	problem(t, b.DoHeader(http.MethodGet, b.Authorize(b.StartStepUp(), cptest.Bob.Subject), nil, apiCall.Clone()),
 		http.StatusBadRequest, "bad_request")
 	if got := reasons(t, h, audit.StepUpFailed); len(got) != 2 || got[0] != "identity_mismatch" || got[1] != "identity_mismatch" {
 		t.Fatalf("audit %v", got)
+	}
+	cancelled := withQuery(t, b.Authorize(b.StartStepUp(), cptest.Alice.Subject), func(q url.Values) {
+		q.Del("code")
+		q.Set("error", "access_denied")
+	})
+	body = page(t, b.DoHeader(http.MethodGet, cancelled, nil, navigation.Clone()), http.StatusBadRequest, "Confirmation cancelled")
+	if !strings.Contains(body, `href="/add"`) {
+		t.Fatalf("cancelled: no way back to where it was asked for:\n%s", body)
 	}
 
 	// Signed out: a page that leads to sign-in, or the problem for a script.

@@ -21,10 +21,18 @@ test('the machines are added: a by the link it shows, b and c by the dashboard l
   await expect.poll(() => shownLink('a'), { timeout: 60_000, message: "machine a's link" }).not.toBeNull();
   const link = shownLink('a') ?? '';
   expect(log('a-enroll.log')).toContain('Open this yourself: whoever opens it gets this machine.');
+  // As a sign-in too old to add a machine, which one press goes through the provider for.
+  await page.route(`${D}/v1/me`, async (r) => {
+    const answer = await r.fetch();
+    await r.fulfill({ response: answer, json: { ...((await answer.json()) as object), step_up_fresh: false } });
+  });
   await page.goto(link);
   await expect(page).toHaveURL(`${D}/add`);
   await expect(page.getByRole('heading', { name: `Add ${hostnameOf('a')} to alice@lem.test?` })).toBeVisible();
-  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  await page.getByRole('button', { name: 'Sign in and add' }).click();
+  await expect(page.locator('button[data-sub="alice"]')).toBeVisible();
+  await page.unroute(`${D}/v1/me`);
+  await page.locator('button[data-sub="alice"]').click();
   await expect(page.getByRole('heading', { name: `Added ${hostnameOf('a')}` })).toBeVisible({ timeout: 60_000 });
   await addedBy('a');
 

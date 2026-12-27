@@ -4,7 +4,7 @@
 import { stepUpUrl } from '@/api/client';
 import { settingsPath } from '@/lib/settings-pages';
 import { leavePage } from '@/lib/sharing';
-import { keep, take } from './waiting';
+import { keep, read, take } from './waiting';
 
 const PARAM = 'back';
 // The control plane goes back to no address with a query on Home, nor to one with a % in it.
@@ -21,6 +21,8 @@ export interface Trip {
   // The session in which Trust was pressed, if that is what the step-up is for.
   trust?: string;
   what?: PressedFor;
+  // The session in which Add was pressed, and the machine's link it was pressed on.
+  add?: { session: string; rid: string };
 }
 
 // Leaves for a step-up. It comes back to an address only this trip knows, and one that was given up never
@@ -28,7 +30,7 @@ export interface Trip {
 export function stepUpFrom(
   tab: Storage | null,
   path: string,
-  press: Pick<Trip, 'trust' | 'what'> = {},
+  press: Pick<Trip, 'trust' | 'what' | 'add'> = {},
 ): boolean {
   const trip: Trip = { nonce: crypto.randomUUID(), path, at: Date.now(), ...press };
   if (!keep(tab, 'trip', JSON.stringify(trip))) return false;
@@ -38,6 +40,15 @@ export function stepUpFrom(
 
 export function stepUp(tab: Storage | null, path: string): void {
   if (!stepUpFrom(tab, path)) leavePage.to(stepUpUrl(path));
+}
+
+// The trip this tab is on, still to be ended by takeTrip.
+export function waitingTrip(tab: Storage | null): Trip | null {
+  try {
+    return JSON.parse(read(tab, 'trip') ?? 'null') as Trip | null;
+  } catch {
+    return null;
+  }
 }
 
 // Back where the person was. Every load uses the trip up, whatever comes of it.

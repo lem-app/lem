@@ -666,6 +666,96 @@
         "file": "session/waiting.test.ts",
         "name": "a tab that refuses its storage keeps nothing, and says so"
       }
+    },
+    {
+      "id": "add-press-of-another-session",
+      "file": "session/add-press.ts",
+      "find": "    trip.add.session !== session.session_id ||\n",
+      "put": "",
+      "test": {
+        "file": "App.add.test.tsx",
+        "name": "a press on Add adds nothing > in another account's session"
+      }
+    },
+    {
+      "id": "add-press-on-another-link",
+      "file": "session/add-press.ts",
+      "find": "    trip.add.rid !== rid ||\n",
+      "put": "",
+      "test": {
+        "file": "App.add.test.tsx",
+        "name": "a press on Add adds nothing > for another link opened in this tab meanwhile"
+      }
+    },
+    {
+      "id": "add-press-after-its-link",
+      "file": "session/add-press.ts",
+      "find": "age < 0 ||\n    age >= LINK_MS",
+      "put": "age < 0",
+      "test": {
+        "file": "App.add.test.tsx",
+        "name": "a press on Add adds nothing > after the link it was for is over"
+      }
+    },
+    {
+      "id": "add-press-not-back-from-the-sign-in",
+      "file": "session/add-press.ts",
+      "find": "back && session.step_up_fresh",
+      "put": "session.step_up_fresh",
+      "test": {
+        "file": "App.add.test.tsx",
+        "name": "a press on Add adds nothing > by /add, which is not where the sign-in goes back to"
+      }
+    },
+    {
+      "id": "add-press-without-the-sign-in",
+      "file": "session/add-press.ts",
+      "find": "back && session.step_up_fresh",
+      "put": "back",
+      "test": {
+        "file": "App.add.test.tsx",
+        "name": "one press on Add > given up at the provider, back by the page the provider sent them to: says so, and adds nothing"
+      }
+    },
+    {
+      "id": "add-press-kept-past-its-use",
+      "file": "session/step-up.ts",
+      "find": "const kept = take(tab, 'trip');",
+      "put": "const kept = read(tab, 'trip');",
+      "test": {
+        "file": "App.add.test.tsx",
+        "name": "a press on Add adds nothing > a second time"
+      }
+    },
+    {
+      "id": "add-press-kept-past-the-sign-out",
+      "file": "App.tsx",
+      "find": "      forget(tabStorage(), 'trip');\n      pressedFor.current = null;",
+      "put": "      pressedFor.current = null;",
+      "test": {
+        "file": "App.add.test.tsx",
+        "name": "a press on Add adds nothing > once the person signed out"
+      }
+    },
+    {
+      "id": "add-press-round-and-round",
+      "file": "components/AddPage.tsx",
+      "find": "if (signedIn.current) {",
+      "put": "if (signedIn.current && now !== 'reauth') {",
+      "test": {
+        "file": "App.add.test.tsx",
+        "name": "one press on Add > refused again after the sign-in: goes round no second time"
+      }
+    },
+    {
+      "id": "add-press-dropped",
+      "file": "components/AddPage.tsx",
+      "find": "now === 'confirm' && going === 'pressed'",
+      "put": "now === 'confirm' && going === null && signedIn.current",
+      "test": {
+        "file": "App.add.test.tsx",
+        "name": "one press on Add > adds the machine across a sign-in, with no second press"
+      }
     }
   ]
 }

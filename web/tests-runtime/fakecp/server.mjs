@@ -419,7 +419,7 @@ async function api(req, res, url) {
         sessions.set(cookie, { cookie, user: who, sid: id16(), revoked: false, hooks: new Set(),
             auth_time: stale ? now() - 3600_000 : now(), sockets: new Set() });
         // As the CP: a step-up keeps the session and how long it lasts, under a new cookie.
-        if (p === '/auth/step-up' && was?.ends_at !== undefined) {
+        if (p === '/auth/step-up' && was !== null) {
             sessions.delete(was.cookie);
             sessions.set(cookie, Object.assign(was, { cookie, auth_time: now(), stepped_up: true }));
         } else if (short > 0) shorten(sessions.get(cookie), short);
