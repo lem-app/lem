@@ -265,6 +265,20 @@ func TestMachineNoticesUseTheIndex(t *testing.T) {
 	}
 }
 
+// Runs on every read of the machine list: one account's removals, not every account's.
+func TestRemovedByThemselvesUsesTheIndex(t *testing.T) {
+	db := open(t, filepath.Join(t.TempDir(), "cp.db"))
+	var id, parent, notused int
+	var detail string
+	if err := db.SQL().QueryRow(`EXPLAIN QUERY PLAN `+store.RemovedByThemselvesSQL, "t_1", "machine.revoked", store.RemovedByMachine).
+		Scan(&id, &parent, &notused, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if want := "audit_events_tenant_type_at (tenant_id=? AND type=?)"; !strings.Contains(detail, want) {
+		t.Fatalf("the plan is %q, want %s", detail, want)
+	}
+}
+
 func TestOpenRefusesNewerDatabase(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cp.db")
 	db := open(t, path)

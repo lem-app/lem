@@ -185,7 +185,7 @@ func (in *Installer) finish(purge bool, account string) error {
 }
 
 func stillInAccount(is, cp string) string {
-	return "This machine " + is + " in your Lem account. Remove it at " + cp + "/machines"
+	return "This machine " + is + " in your Lem account. To remove it, and any copy of it: " + cp + "/machines"
 }
 
 // The control plane that lists this machine, "" when none does, and what uninstalling leaves to
@@ -196,7 +196,7 @@ func (in *Installer) account() (cp, note string) {
 	case in.revokedOnDisk():
 		return "", ""
 	case err != nil:
-		return "", fmt.Sprintf("This machine may still be in your Lem account: its enrollment cannot be read (%v). Remove it under Machines in the dashboard.", err)
+		return "", fmt.Sprintf("This machine may still be in your Lem account: its enrollment cannot be read (%v). To remove it, and any copy of it: Machines in the dashboard.", err)
 	case cp == "":
 		return "", ""
 	}

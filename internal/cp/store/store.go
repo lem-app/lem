@@ -893,10 +893,12 @@ func (d *DB) RevokeMachine(ctx context.Context, id string, now time.Time, ev aud
 // The audit reason of a removal the machine itself asked for.
 const RemovedByMachine = "machine"
 
+const removedByThemselvesSQL = `SELECT machine_id FROM audit_events
+	WHERE tenant_id = ? AND type = ? AND reason = ?`
+
 // The account's machines that removed themselves.
 func (d *DB) MachinesRemovedByThemselves(ctx context.Context, tenantID string) (map[string]bool, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT machine_id FROM audit_events
-		WHERE tenant_id = ? AND type = ? AND reason = ?`, tenantID, string(audit.MachineRevoked), RemovedByMachine)
+	rows, err := d.db.QueryContext(ctx, removedByThemselvesSQL, tenantID, string(audit.MachineRevoked), RemovedByMachine)
 	if err != nil {
 		return nil, err
 	}

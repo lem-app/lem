@@ -242,7 +242,7 @@ func TestUninstallWithACorruptRecordDeletesNothingListed(t *testing.T) {
 
 // The last line says what the account lists: uninstalling does not change it.
 func TestUninstallSaysWhatTheAccountStillLists(t *testing.T) {
-	still := "This machine is still in your Lem account. Remove it at " + cp + "/machines"
+	still := "This machine is still in your Lem account. To remove it, and any copy of it: " + cp + "/machines"
 	for name, c := range map[string]struct {
 		opt   install.UninstallOptions
 		state func(m *installtest.Machine)
@@ -284,7 +284,7 @@ func TestUninstallSaysWhatTheAccountStillLists(t *testing.T) {
 // leaves the account only at the flag's word.
 func TestUninstallLeavesTheAccount(t *testing.T) {
 	const gone = "Removed from your Lem account."
-	still := "This machine is still in your Lem account. Remove it at " + cp + "/machines"
+	still := "This machine is still in your Lem account. To remove it, and any copy of it: " + cp + "/machines"
 	for name, c := range map[string]struct {
 		opt     install.UninstallOptions
 		noLib   bool
@@ -306,7 +306,7 @@ func TestUninstallLeavesTheAccount(t *testing.T) {
 		"not installed any more": {opt: install.UninstallOptions{Yes: true, RemoveFromAccount: true}, noLib: true, leaves: 1, says: gone},
 		"refused":                {opt: install.UninstallOptions{Yes: true, RemoveFromAccount: true}, err: errors.New("refused"), leaves: 1, says: still},
 		"unanswered": {opt: install.UninstallOptions{Yes: true, RemoveFromAccount: true}, err: install.ErrLeaveUnanswered, leaves: 1,
-			says: "This machine may still be in your Lem account. Remove it at " + cp + "/machines"},
+			says: "This machine may still be in your Lem account. To remove it, and any copy of it: " + cp + "/machines"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := installed(t, "0.1.0")
@@ -368,7 +368,7 @@ func TestUninstallInsideLemCarriesTheAnswer(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := []string{m.L.CurrentBin(), "uninstall", "--yes"}
-		says := "This machine is still in your Lem account. Remove it at " + cp + "/machines\n"
+		says := "This machine is still in your Lem account. To remove it, and any copy of it: " + cp + "/machines\n"
 		if yes {
 			says = "If this machine is still at " + cp + "/machines once Lem is uninstalled, remove it there.\n"
 			want = append(want, "--remove-from-account")

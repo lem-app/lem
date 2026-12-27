@@ -883,7 +883,7 @@ check "uninstall: the canaries survive" bash -c \
   "test \"\$(cat $H/.lem/keep)\" = keep && grep -q canary $H/.ssh/authorized_keys && grep -q canary $H/.tmux.conf && test -f $UNITS/foreign.service"
 check "uninstall: the state directory is kept" test -f "$H/.local/state/lem/enrollment.json"
 check "uninstall: the last line says the account still lists this machine, and where to remove it" bash -c \
-  "tail -n 1 $OUT | grep -qxE 'This machine is still in your Lem account\. Remove it at https://[^ ]+/machines'"
+  "tail -n 1 $OUT | grep -qxE 'This machine is still in your Lem account\. To remove it, and any copy of it: https://[^ ]+/machines'"
 check "uninstall: linger disabled, as Lem had enabled it" test ! -e "/var/lib/systemd/linger/$U"
 check "uninstall: says it takes the plugin out of Claude Code's settings, and does" bash -c \
   "grep -qF \"It also takes Lem's plugin out of Claude Code's settings, $CLAUDE_SETTINGS.\" $OUT &&
@@ -1273,7 +1273,7 @@ check "rc: the holder's terminal outlived the update" bash -c "su -l $U -c 'lem-
 check "rc: the enrollment and the device key are unchanged" test "$(cd "$sd" && sha256sum enrollment.json identity.key 2>&1)" = "$keys0"
 if as_user "$LIB/0.1.0/lem" uninstall --yes --remove-from-account; then ok "rc: lem uninstall --yes --remove-from-account"; else bad "rc: lem uninstall"; dump 30; fi
 check "rc: with no control plane to be reached, it says that the account still lists this machine" bash -c \
-  "grep -qF 'Asking Lem to remove this machine failed: ' $OUT && tail -n 1 $OUT | grep -qF 'This machine is still in your Lem account. Remove it at https://' && test ! -e $sd/revoked"
+  "grep -qF 'Asking Lem to remove this machine failed: ' $OUT && tail -n 1 $OUT | grep -qF 'This machine is still in your Lem account. To remove it, and any copy of it: https://' && test ! -e $sd/revoked"
 local left
 left="$(comm -13 <(echo "$home0") <(home_list) | grep -v '^\.local/state/lem/' || true)"
 check "rc: nothing of Lem is left in HOME (only the engine's state)" test -z "$left"
