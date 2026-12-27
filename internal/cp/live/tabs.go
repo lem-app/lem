@@ -1407,7 +1407,15 @@ func (h *Hub) tabTeardown(match func(tabID, jkt string) bool, code int, reason s
 		}
 	}
 	h.mu.Unlock()
-	h.revokeConns(context.Background(), cs, "revoked")
+	if code == wire.SignalingReconnect {
+		// Nobody's access ended: the close has the window connect again, and "revoked" would stop it.
+		for _, c := range cs {
+			h.forget(c.cid)
+		}
+		h.revokeAtMachines(cs)
+	} else {
+		h.revokeConns(context.Background(), cs, "revoked")
+	}
 	for _, b := range socks {
 		b.p.close(code, reason)
 	}

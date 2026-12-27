@@ -604,13 +604,19 @@ func (h *Hub) take(n *int, limit int) bool {
 
 // Nothing here blocks on a socket.
 func (h *Hub) revokeConns(_ context.Context, cs []*conn, reason string) {
-	byMachine := map[string][]string{}
 	for _, c := range cs {
 		h.forget(c.cid)
-		byMachine[c.machineID] = append(byMachine[c.machineID], c.jti)
 		if b := c.holder(); b != nil {
 			b.p.send(&wire.ConnectionClosed{Envelope: env(), CID: c.cid, Reason: reason})
 		}
+	}
+	h.revokeAtMachines(cs)
+}
+
+func (h *Hub) revokeAtMachines(cs []*conn) {
+	byMachine := map[string][]string{}
+	for _, c := range cs {
+		byMachine[c.machineID] = append(byMachine[c.machineID], c.jti)
 	}
 	for m, ids := range byMachine {
 		h.revokePermits(m, ids)

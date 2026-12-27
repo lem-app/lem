@@ -1245,6 +1245,25 @@ func TestTabRekey(t *testing.T) {
 	}
 }
 
+// The shell connects again on the socket's close, and stops for good on a connection.closed "revoked".
+func TestTabRekeyDoesNotSayRevoked(t *testing.T) {
+	parallel(t)
+	w := tabWorld(t)
+	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
+	for range 12 {
+		s := c.socket()
+		_, jti := tabConnect(t, w, c, s)
+		c = land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
+		if code := s.CloseCode(wait); code != wire.SignalingReconnect {
+			t.Fatalf("the old key's socket close %d", code)
+		}
+		if m := s.Recv(0); m != nil {
+			t.Fatalf("before the close it was sent %T %+v", m, m)
+		}
+		revokedPermit(t, w.ctl, jti)
+	}
+}
+
 // A closed browser forgets its cookie, and the sign-in it named lives on. A tab that takes its key's
 // "live" for "still the same sign-in" hands the next person what the last one was let in to.
 func TestTabExchangeTellsTheNextSignInFromTheLast(t *testing.T) {
