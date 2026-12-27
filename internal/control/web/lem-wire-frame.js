@@ -27,7 +27,8 @@ export const FRAME_CONTRACT = Object.freeze({
                 "none",
                 "agent",
                 "terminal",
-                "both"
+                "both",
+                "asking"
               ],
               "type": "string"
             },
@@ -43,7 +44,7 @@ export const FRAME_CONTRACT = Object.freeze({
               "type": "string"
             }
           },
-          "when": "a terminal's: what the bar over the frame is to show of its coding agent. state: none when the session has said none; layout: none when there is no conversation, and both only where the frame has the width for the conversation beside the terminal. Sent when it changes. D takes it only from a terminal frame, at most 4 a second per frame, and shows its own fixed word for the state; nothing of the session's text is carried. It grants nothing"
+          "when": "a terminal's: what the bar over the frame is to show of its coding agent. state: none when the session has said none; layout: none when there is no conversation, both only where the frame has the width for the conversation beside the terminal, and asking where the terminal is shown in the conversation's place while the agent asks in it. Sent when it changes. D takes it only from a terminal frame, at most 4 a second per frame, and shows its own fixed word for the state; nothing of the session's text is carried. It grants nothing"
         },
         "agent_ask": {
           "dir": "D→frame",

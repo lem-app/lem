@@ -5818,10 +5818,15 @@ function terminal(frame, trip, early) {
     let resizeWait = 0;
     let layNow = false;
     const pane = new ResizeObserver(() => {
+        const layout = agentView?.layout ?? 'terminal';
+        // Under a question the first step is laid out at once, and only those after it wait: a phone
+        // turned has its size, and a dashboard from before `asking` holds no such pane.
+        const first = layout === 'asking' && resizeWait === 0;
         clearTimeout(resizeWait);
-        if (!layNow && (agentView?.layout ?? 'terminal') !== 'terminal') {
+        resizeWait = 0;
+        if (!layNow && layout !== 'terminal') {
             resizeWait = setTimeout(layPane, RESIZE_SETTLE_MS);
-            return;
+            if (!first) return;
         }
         layNow = false;
         // Before this paint: in the next animation frame, a grown frame would first show its bare

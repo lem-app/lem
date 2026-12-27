@@ -91,11 +91,12 @@ test('the switch is there with a session only, one press each way, and the termi
   await expect.poll(async () => layout(page.frames().find((x) => x.url().endsWith('/__bb/term')) as Frame)).toBe('both');
 });
 
-/** The conversation in a pane beside an app, and the divider between them. From hold() to let() the
- *  terminal's page does not see that its steps stopped, however slow the machine. */
-async function besideApp(page: Page) {
-  type Held = Window & { rtSteps?: { hold(): void; let(): void } };
-  await page.addInitScript(() => {
+type Held = Window & { rtSteps?: { hold(): void; let(): void } };
+/** From hold() to letGo() a page or a frame does not see that a divider's steps stopped, however slow the machine. */
+const hold = (f: Page | Frame) => f.evaluate(() => (window as Held).rtSteps!.hold());
+const letGo = (f: Page | Frame) => f.evaluate(() => (window as Held).rtSteps!.let());
+const holdable = (page: Page) =>
+  page.addInitScript(() => {
     const w = window as Held;
     const [set, clear] = [w.setTimeout.bind(w), w.clearTimeout.bind(w)];
     const held = new Map<number, () => void>();
@@ -116,7 +117,11 @@ async function besideApp(page: Page) {
       },
     };
   });
-  await page.setViewportSize({ width: 1440, height: 900 });
+
+/** The conversation in a pane beside an app, and the divider between them. */
+async function besideApp(page: Page, width = 1440) {
+  await holdable(page);
+  await page.setViewportSize({ width, height: 900 });
   const f = await terminal(page);
   await agent.session();
   await agent.say(...STORY);
@@ -131,9 +136,9 @@ async function besideApp(page: Page) {
   await sized(f);
   return {
     f,
-    let: () => f.evaluate(() => (window as Held).rtSteps!.let()),
-    drag: async (steps: number) => {
-      await f.evaluate(() => (window as Held).rtSteps!.hold());
+    drag: async (steps: number, half?: () => Promise<void>) => {
+      await hold(page);
+      await hold(f);
       const d = await workspace(page).getByTestId('divider').boundingBox();
       if (d === null) throw new Error('no divider');
       await page.mouse.move(d.x + d.width / 2, d.y + d.height / 2);
@@ -142,8 +147,10 @@ async function besideApp(page: Page) {
       for (let i = 1; i <= steps; i++) {
         await page.mouse.move(d.x + d.width / 2 + i * 10, d.y + d.height / 2);
         await page.waitForTimeout(20); // wait-ok: the pace of a hand, never at rest
+        if (i === steps / 2) await half?.();
       }
       return async () => {
+        await letGo(page);
         await page.mouse.up();
         await still();
       };
@@ -153,40 +160,126 @@ async function besideApp(page: Page) {
 /** The width beside the grid that it does not fill. */
 const bare = (f: Frame) => f.evaluate(() => document.getElementById('terminal')!.clientWidth - document.querySelector('.xterm-screen')!.clientWidth);
 
-test('a divider dragged: the conversation follows each step, on its own colour, and the terminal behind it is resized once', async ({ page }) => {
-  const { f, drag, let: stopped } = await besideApp(page);
-  await f.evaluate(() => {
-    const widths: number[] = [];
-    Object.defineProperty(window, '__widths', { value: widths });
-    new ResizeObserver(([e]) => widths.push(e!.contentRect.width)).observe(document.querySelector('.lem-agent')!);
+const behind = (page: Page) => page.getByTestId(`slot-${RES.termA.id}`).evaluate((e) => [e, e.querySelector('iframe')!].map((x) => getComputedStyle(x).backgroundColor));
+
+for (const how of ['alone', 'beside the terminal'] as const)
+  test(`a divider dragged, the conversation ${how}: it follows each step, and the terminal is resized once`, async ({ page }) => {
+    const both = how !== 'alone';
+    const { f, drag } = await besideApp(page, both ? 2000 : 1440);
+    if (both) {
+      await showBoth(f);
+      await expect.poll(() => layout(f)).toBe('both');
+      await expect.poll(() => bare(f)).toBeLessThan(40);
+      await sized(f);
+    }
+    const width = () => f.evaluate(() => document.querySelector('.lem-agent')!.clientWidth);
+    const wider = async (than: number) => {
+      await expect.poll(width, { message: 'the conversation waited for the pointer to rest' }).toBeGreaterThan(than);
+      return width();
+    };
+    const t0 = Date.now();
+    let half = await width();
+    const release = await drag(24, async () => { half = await wider(half); });
+    await wider(half);
+    const colours = await behind(page);
+    const own = await (both ? f.locator('body') : view(f)).evaluate((e) => getComputedStyle(e).backgroundColor);
+    await release();
+    expect.soft(colours, 'another colour behind the frame').toEqual([own, own]);
+    expect(await resizes(t0), 'the terminal was resized before the steps stopped').toEqual([]);
+    await letGo(f);
+    await expect.poll(() => bare(f), { message: 'the terminal was not laid out once they stopped' }).toBeLessThan(40);
+    await sized(f);
+    expect(await resizes(t0)).toHaveLength(1);
   });
-  const t0 = Date.now();
-  const release = await drag(24);
-  const widths = await f.evaluate(() => (window as unknown as { __widths: number[] }).__widths.slice());
-  const behind = await page.getByTestId(`slot-${RES.termA.id}`).evaluate((e) => [e, e.querySelector('iframe')!].map((x) => getComputedStyle(x).backgroundColor));
-  const own = await view(f).evaluate((e) => getComputedStyle(e).backgroundColor);
-  await release();
-  // WebKit hands on several moves as one.
-  expect.soft(new Set(widths).size, 'the conversation waited for the pointer to rest').toBeGreaterThan(4);
-  expect.soft(behind, 'another colour behind the conversation').toEqual([own, own]);
-  expect(await resizes(t0), 'the terminal was resized before the steps stopped').toEqual([]);
-  await stopped();
-  await expect.poll(() => bare(f), { message: 'the terminal was not laid out once they stopped' }).toBeLessThan(40);
-  await sized(f);
-  expect(await resizes(t0)).toHaveLength(1);
-});
 
 test('a pane hidden as its divider is let go: the terminal has its new size once it is shown again', async ({ page }) => {
-  const { f, drag, let: stopped } = await besideApp(page);
+  const { f, drag } = await besideApp(page);
   await (await drag(24))();
   expect(await bare(f)).toBeGreaterThan(100);
   await page.getByRole('link', { name: 'Home', exact: true }).first().click();
   await expect(page.getByTestId(`slot-${RES.termA.id}`)).toBeHidden();
-  await stopped();
+  await letGo(f);
   await go(page, '/workspaces');
   await expect(view(f)).toBeVisible();
   await expect.poll(() => bare(f), { message: 'the terminal kept the size it had before the drag' }).toBeLessThan(40);
   await sized(f);
+});
+
+test('the terminal behind the conversation has the size its pane was dragged to as soon as it is shown', async ({ page }) => {
+  const { f, drag } = await besideApp(page);
+  await (await drag(24))();
+  expect(await bare(f)).toBeGreaterThan(100);
+  await activateFrame(page, f);
+  await layoutButton(f, 'Terminal').click();
+  await expect.poll(() => bare(f), { message: 'the terminal was shown at the size it had before the drag' }).toBeLessThan(40);
+  await letGo(f);
+  await sized(f);
+});
+
+const ASKS = state('waiting', { waiting_for: 'permission' });
+
+test('a page turned while the agent asks: the terminal is laid out at once, and any steps after it once they stop', async ({ page }) => {
+  await holdable(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const f = await terminal(page);
+  await agent.session();
+  await agent.say(...STORY);
+  await activateFrame(page, f);
+  await layoutButton(f, 'Agent').click();
+  await agent.say(ASKS);
+  await expect.poll(() => layout(f)).toBe('asking');
+  await sized(f);
+  await hold(f);
+  const t0 = Date.now();
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect.poll(() => bare(f), { message: 'the terminal waited to be laid out' }).toBeLessThan(40);
+  await expect.poll(async () => (await resizes(t0)).length).toBe(1);
+  const beside = 844 - (await f.evaluate(() => innerWidth));
+  for (let width = 860; width <= 1000; width += 20) await page.setViewportSize({ width, height: 390 });
+  // WebKit hands on a page's new size late.
+  await expect.poll(async () => [await page.evaluate(() => innerWidth), await f.evaluate(() => innerWidth)]).toEqual([1000, 1000 - beside]);
+  expect(await resizes(t0), 'the terminal was resized at every step').toHaveLength(1);
+  await letGo(f);
+  await expect.poll(() => bare(f)).toBeLessThan(40);
+  await sized(f);
+  expect(await resizes(t0)).toHaveLength(2);
+});
+
+test('a divider dragged while the agent asks: the terminal is resized once, when the divider is let go', async ({ page }) => {
+  const { f, drag } = await besideApp(page);
+  await agent.say(ASKS);
+  await expect.poll(() => layout(f)).toBe('asking');
+  await sized(f);
+  const own = await f.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  await expect.poll(() => behind(page), { message: 'another colour behind the terminal' }).toEqual([own, own]);
+  const t0 = Date.now();
+  const release = await drag(24);
+  expect(await resizes(t0), 'the terminal was resized while the divider moved').toEqual([]);
+  await release();
+  await letGo(f);
+  await expect.poll(() => bare(f)).toBeLessThan(40);
+  await sized(f);
+  expect(await resizes(t0)).toHaveLength(1);
+});
+
+test('the agent asks while a divider is dragged: its pane is held from then on, and the terminal is not resized at each step', async ({ page }) => {
+  const { f, drag } = await besideApp(page);
+  const width = () => page.getByTestId(`slot-${RES.termA.id}`).locator('iframe').evaluate((e) => e.clientWidth);
+  const was = await width();
+  const t0 = Date.now();
+  const release = await drag(40, async () => {
+    expect(await width(), 'the conversation was held').toBeGreaterThan(was + 50);
+    await agent.say(ASKS);
+    await expect.poll(() => layout(f)).toBe('asking');
+  });
+  expect(await width(), 'the pane was not held once the agent asked').toBe(was);
+  // The question's own layout, and one for the hold.
+  expect((await resizes(t0)).length, 'the terminal was resized at each step').toBeLessThanOrEqual(2);
+  await release();
+  await letGo(f);
+  await expect.poll(() => bare(f)).toBeLessThan(40);
+  await sized(f);
+  expect((await resizes(t0)).length).toBeLessThanOrEqual(4);
 });
 
 test('a subagent is a line of its own, with its steps under it', async ({ page }) => {

@@ -8,6 +8,7 @@ import {
   CUSTOM,
   DEFAULT_PREFS,
   LOOK_KEY,
+  backdropOf,
   cleanPrefs,
   loadPrefs,
   lookOf,
@@ -42,6 +43,13 @@ describe('term look', () => {
     const p = { ...DEFAULT_PREFS, agent: { theme: 'terminal' as const, size: 18, mono: true } };
     expect(lookOf(p, true).agent).toEqual({ scheme: 'terminal', size: 18, mono: true });
     expect(lookOf(p, false).agent).toEqual({ scheme: 'terminal', size: 18, mono: true });
+  });
+
+  it("behind the frame is the page's colour under the conversation, and the terminal's wherever the terminal shows", () => {
+    const look = lookOf(DEFAULT_PREFS, true);
+    expect(backdropOf(look, 'agent')).toBe('var(--color-background)');
+    for (const layout of ['asking', 'terminal', 'both', undefined] as const)
+      expect(backdropOf(look, layout), layout).toBe(look.bg);
   });
 
   it('an earlier Automatic, Light or Dark reads as the app', () => {

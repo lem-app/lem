@@ -53,7 +53,6 @@ import {
   type OpenTiles,
   type WorkspaceView,
 } from '@/runtime/workspace';
-import { inView } from './agent-bar';
 import { useCardPane } from './conn';
 import { FrameSlot, PaneState, giveTab, type BesideAction } from './Panes';
 import { useViewKey } from './tiling/view-key';
@@ -377,8 +376,6 @@ export function Tiling({
       l.shownTiles.flatMap((t) => {
         const tab = l.slots.find((x) => x.id === t.key);
         if (tab?.ref.kind !== 'terminal') return [];
-        const layout = tab.host?.agent()?.layout;
-        if (layout !== undefined && inView(layout, 'agent')) return [];
         const f = l.frameRect(t);
         return [[t.key, { w: f.w, h: f.h }] as const];
       }),
@@ -724,7 +721,9 @@ export function Tiling({
             );
           const b = bodyRect(t);
           const f = frameRect(t);
-          const h = held?.get(tab.id) ?? null;
+          const layout = tab.host?.agent()?.layout;
+          const live = layout === 'agent' || layout === 'both';
+          const h = live ? null : (held?.get(tab.id) ?? null);
           return (
             <FrameSlot
               key={tab.id}

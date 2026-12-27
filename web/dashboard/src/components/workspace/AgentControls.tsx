@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import type { AgentLayout } from '@/api/types';
+import type { AgentBar } from '@/api/types';
 import { menusSettled } from '@/components/ui/menu';
 import { cn } from '@/lib/utils';
 import {
@@ -45,7 +45,7 @@ export function ViewSwitch({
   onKeys,
 }: {
   host: AgentHost;
-  layout: AgentLayout;
+  layout: AgentBar['layout'];
   phone: boolean;
   compact: boolean;
   onKeys: () => void;
