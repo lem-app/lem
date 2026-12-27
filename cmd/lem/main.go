@@ -36,7 +36,7 @@ const usage = `usage:
   lem install --from DIR --no-enroll [--enable-linger] [--no-plugin]
   (without --cp: the hosted service, https://app.lem.gg; a self-hosted control plane needs --cp)
   lem update [--from DIR | --version vX.Y.Z] [--check] [--accept-format-change] | lem update --rollback
-  lem uninstall [--yes] [--purge-state] [--disable-linger]
+  lem uninstall [--yes] [--purge-state] [--disable-linger] [--remove-from-account | --keep-in-account]
   lem plugin | lem plugin add AGENT | lem plugin remove [AGENT] [--yes]   (AGENT: claude-code, opencode)
   lem open ADDRESS   (in a terminal of Lem's: asks you in your browser)
   lem version [--keys | --formats]

@@ -804,6 +804,106 @@
       },
       "ok": false,
       "note": "F32 needs 32 bytes"
+    },
+    {
+      "id": "m-leave",
+      "layout": "M_leave",
+      "roles": [
+        "engine",
+        "cp"
+      ],
+      "fields": {
+        "challenge": "ad697cd2d7d0258d064db362030f84cb51c9db6020ed583e6d51e3510bf5fded",
+        "cp_origin": "https://app.lem.example",
+        "key_version": 1,
+        "machine_id": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC"
+      },
+      "ok": true,
+      "hex": "6c656d2d6d616368696e652d6c656176652d763100001768747470733a2f2f6170702e6c656d2e6578616d706c65001c6d5f30314a44583551305a384b334d344e3550365237533854394d4300000001ad697cd2d7d0258d064db362030f84cb51c9db6020ed583e6d51e3510bf5fded",
+      "signer": "device",
+      "signature_hex": "269cc05ffcb53b4a97e4f2bcc7a0553ea7e31e520e866e63be649e73f3667c680ff93cac8d3bf391ef1a7af869d1029414f5b96c58f8a968bf85a11e4b02d00c"
+    },
+    {
+      "id": "m-leave-max-key-version",
+      "layout": "M_leave",
+      "roles": [
+        "engine",
+        "cp"
+      ],
+      "fields": {
+        "challenge": "ad697cd2d7d0258d064db362030f84cb51c9db6020ed583e6d51e3510bf5fded",
+        "cp_origin": "https://app.lem.example",
+        "key_version": 4294967295,
+        "machine_id": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC"
+      },
+      "ok": true,
+      "hex": "6c656d2d6d616368696e652d6c656176652d763100001768747470733a2f2f6170702e6c656d2e6578616d706c65001c6d5f30314a44583551305a384b334d344e3550365237533854394d43ffffffffad697cd2d7d0258d064db362030f84cb51c9db6020ed583e6d51e3510bf5fded",
+      "signer": "device",
+      "signature_hex": "51703caaaae3c281f6c69e93a14f3126baeb1ced93974aad80aa9979e2798652ff588796aa9a6165236827fcb390602558c5e1aea835ee92b53d188cbe24450c"
+    },
+    {
+      "id": "m-leave-origin-http",
+      "layout": "M_leave",
+      "roles": [
+        "engine",
+        "cp"
+      ],
+      "fields": {
+        "challenge": "ad697cd2d7d0258d064db362030f84cb51c9db6020ed583e6d51e3510bf5fded",
+        "cp_origin": "http://app.lem.example",
+        "key_version": 1,
+        "machine_id": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC"
+      },
+      "ok": false,
+      "note": "https only"
+    },
+    {
+      "id": "m-leave-machine-empty",
+      "layout": "M_leave",
+      "roles": [
+        "engine",
+        "cp"
+      ],
+      "fields": {
+        "challenge": "ad697cd2d7d0258d064db362030f84cb51c9db6020ed583e6d51e3510bf5fded",
+        "cp_origin": "https://app.lem.example",
+        "key_version": 1,
+        "machine_id": ""
+      },
+      "ok": false,
+      "note": "str16 length 0"
+    },
+    {
+      "id": "m-leave-key-version-0",
+      "layout": "M_leave",
+      "roles": [
+        "engine",
+        "cp"
+      ],
+      "fields": {
+        "challenge": "ad697cd2d7d0258d064db362030f84cb51c9db6020ed583e6d51e3510bf5fded",
+        "cp_origin": "https://app.lem.example",
+        "key_version": 0,
+        "machine_id": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC"
+      },
+      "ok": false,
+      "note": "key_version starts at 1"
+    },
+    {
+      "id": "m-leave-short-challenge",
+      "layout": "M_leave",
+      "roles": [
+        "engine",
+        "cp"
+      ],
+      "fields": {
+        "challenge": "ad697cd2d7d0258d064db362030f84cb",
+        "cp_origin": "https://app.lem.example",
+        "key_version": 1,
+        "machine_id": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC"
+      },
+      "ok": false,
+      "note": "F32 needs 32 bytes"
     }
   ],
   "ed25519": {

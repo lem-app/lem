@@ -1118,6 +1118,17 @@ type ResourceListResponse struct {
 
 type MachineRevokeRequest struct{}
 
+type MachineLeaveChallengeRequest struct{}
+
+type MachineLeaveChallengeResponse struct {
+	Challenge string `json:"challenge"`
+}
+
+type MachineLeaveRequest struct {
+	Challenge string `json:"challenge"`
+	Sig       string `json:"sig"`
+}
+
 type MachineRenameRequest struct {
 	Alias string `json:"alias"`
 }

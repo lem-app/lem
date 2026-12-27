@@ -283,7 +283,7 @@ func serve(args []string) error {
 					f.Flush()
 				}
 			}
-		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/enrollments"):
+		case r.Method == http.MethodPost && (strings.HasPrefix(r.URL.Path, "/v1/enrollments") || strings.HasPrefix(r.URL.Path, "/v1/machines/")):
 			enrollCP(w, r, l)
 		case strings.HasPrefix(r.URL.Path, "/v1/"):
 			// An enrolled engine gets "unavailable" and retries, as while the control
@@ -474,6 +474,24 @@ func enrollCP(w http.ResponseWriter, r *http.Request, l *log.Logger) {
 			ContinuityToken: protocol.EncodeBase64URL(make([]byte, 32)),
 			PermitAnchors:   []wire.Anchor{{Kid: "k1", Pub: protocol.EncodeBase64URL(anchor)}},
 		})
+	case "/v1/machines/m-installer-test-enrolled/leave/challenge":
+		reply(http.StatusOK, wire.MachineLeaveChallengeResponse{Challenge: protocol.EncodeBase64URL(make([]byte, 32))})
+	case "/v1/machines/m-installer-test-enrolled/leave":
+		v, err := wire.Decode(wire.ChanHTTP, "machine.leave.request", body)
+		if err != nil || started == nil {
+			problem("bad_request")
+			return
+		}
+		pub, _ := protocol.DecodeBase64URL(started.DevicePub)
+		sig, _ := protocol.DecodeBase64URL(v.(*wire.MachineLeaveRequest).Sig)
+		msg, err := protocol.MachineLeave{CPOrigin: harnessCP, MachineID: "m-installer-test-enrolled", KeyVersion: 1}.Encode()
+		if err != nil || !protocol.VerifyEd25519(pub, msg, sig) {
+			l.Printf("leave refused")
+			problem("access_denied")
+			return
+		}
+		l.Printf("leave accepted")
+		w.WriteHeader(http.StatusNoContent)
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}

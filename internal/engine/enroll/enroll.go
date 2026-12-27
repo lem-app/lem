@@ -329,9 +329,12 @@ type problemError struct{ code string }
 func (p *problemError) Error() string { return "enroll: control plane: " + p.code }
 
 func (c *Config) post(ctx context.Context, path string, body any, want int, name string, out any) error {
-	b, err := wire.Encode(wire.ChanHTTP, body)
-	if err != nil {
-		return fmt.Errorf("enroll: %w", err)
+	var b []byte
+	if body != nil {
+		var err error
+		if b, err = wire.Encode(wire.ChanHTTP, body); err != nil {
+			return fmt.Errorf("enroll: %w", err)
+		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.CPOrigin+path, bytes.NewReader(b))
 	if err != nil {
@@ -356,6 +359,9 @@ func (c *Config) post(ctx context.Context, path string, body any, want int, name
 		}
 		return fmt.Errorf("enroll: %s: unexpected status %d", path, resp.StatusCode)
 	}
+	if out == nil {
+		return nil
+	}
 	v, err := wire.Decode(wire.ChanHTTP, name, raw)
 	if err != nil {
 		return fmt.Errorf("enroll: %s: %w", path, err)
@@ -367,6 +373,8 @@ func (c *Config) post(ctx context.Context, path string, body any, want int, name
 		*o = *v.(*wire.LinkReplyResponse)
 	case *wire.EnrollmentConfirmResponse:
 		*o = *v.(*wire.EnrollmentConfirmResponse)
+	case *wire.MachineLeaveChallengeResponse:
+		*o = *v.(*wire.MachineLeaveChallengeResponse)
 	default:
 		return fmt.Errorf("enroll: no decoder for %T", out)
 	}

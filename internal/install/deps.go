@@ -76,6 +76,9 @@ type Enroller interface {
 // Without a token the machine shows a link, which needs a terminal.
 var ErrEnrollmentNeedsTerminal = errors.New("enrollment shows a link, and there is no terminal to show it on")
 
+// The control plane was asked to remove the machine and did not say whether it did.
+var ErrLeaveUnanswered = errors.New("it did not answer")
+
 type RealClock struct{}
 
 func (RealClock) Now() time.Time { return time.Now() }

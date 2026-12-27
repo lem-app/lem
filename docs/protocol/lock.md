@@ -713,7 +713,9 @@ secret, which opens none of the operations sealed before.
 this machine alone, drops the chain and makes a new secret. Its lock ID does not start there again, unless the
 machine is added again with that lock.
 `lem uninstall` leaves the files with the rest of the state, and `--purge-state` sets all of it
-aside. Once `lock.json` exists the installer goes back to no engine that cannot read it.
+aside. A machine it removes from the account is removed as from the dashboard: the control plane drops
+its wraps, no other machine's lock changes, and its own files stay as they were. Once `lock.json` exists
+the installer goes back to no engine that cannot read it.
 
 ## What Lock does not do
 

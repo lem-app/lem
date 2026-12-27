@@ -280,6 +280,95 @@ func TestUninstallSaysWhatTheAccountStillLists(t *testing.T) {
 	}
 }
 
+// Asked at a terminal, with yes for an empty answer. Without one nothing is asked, and the machine
+// leaves the account only at the flag's word.
+func TestUninstallLeavesTheAccount(t *testing.T) {
+	const gone = "Removed from your Lem account."
+	still := "This machine is still in your Lem account. Remove it at " + cp + "/machines"
+	for name, c := range map[string]struct {
+		opt     install.UninstallOptions
+		tty     bool
+		answers []bool
+		err     error
+		asked   bool
+		leaves  int
+		says    string
+	}{
+		"Enter at the question":  {tty: true, answers: []bool{true}, asked: true, leaves: 1, says: gone},
+		"no":                     {tty: true, answers: []bool{true, false}, asked: true, says: still},
+		"no terminal":            {opt: install.UninstallOptions{Yes: true}, says: still},
+		"--yes at a terminal":    {opt: install.UninstallOptions{Yes: true}, tty: true, says: still},
+		"told to, no terminal":   {opt: install.UninstallOptions{Yes: true, RemoveFromAccount: true}, leaves: 1, says: gone},
+		"told to, at a terminal": {opt: install.UninstallOptions{RemoveFromAccount: true}, tty: true, answers: []bool{true}, leaves: 1, says: gone},
+		"told not to":            {opt: install.UninstallOptions{KeepInAccount: true}, tty: true, answers: []bool{true}, says: still},
+		"with its state renamed": {opt: install.UninstallOptions{Yes: true, RemoveFromAccount: true, PurgeState: true}, leaves: 1, says: gone},
+		"refused":                {opt: install.UninstallOptions{Yes: true, RemoveFromAccount: true}, err: errors.New("refused"), leaves: 1, says: still},
+		"unanswered": {opt: install.UninstallOptions{Yes: true, RemoveFromAccount: true}, err: install.ErrLeaveUnanswered, leaves: 1,
+			says: "This machine may still be in your Lem account. Remove it at " + cp + "/machines"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := installed(t, "0.1.0")
+			m.Out.Reset()
+			m.Prompt.Asked = nil
+			m.Prompt.Tty, m.Prompt.Answers, m.LeaveErr = c.tty, c.answers, c.err
+			if err := m.Installer().Uninstall(ctx, c.opt); err != nil {
+				t.Fatalf("%v\n%s", err, m.Lines())
+			}
+			if _, err := os.Lstat(m.L.Lib()); !os.IsNotExist(err) {
+				t.Fatalf("Lem is not uninstalled: %v", err)
+			}
+			if got := slices.Contains(m.Prompt.Asked, install.LeaveQuestion); got != c.asked {
+				t.Errorf("asked %q", m.Prompt.Asked)
+			}
+			if len(m.Leaves) != c.leaves {
+				t.Errorf("the machine left the account %d times, want %d", len(m.Leaves), c.leaves)
+			}
+			for _, before := range m.Leaves {
+				if !slices.Contains(before, "disable --now lem-engine.service") {
+					t.Error("the machine left the account with its engine still running")
+				}
+			}
+			if !strings.Contains(m.Lines(), c.says+"\n") || c.says != still && strings.Contains(m.Lines(), still) || c.says != gone && strings.Contains(m.Lines(), gone) {
+				t.Errorf("want %q in:\n%s", c.says, m.Lines())
+			}
+		})
+	}
+}
+
+// The person who did not mean to uninstall has not left the account either.
+func TestAnUninstallThatIsRefusedLeavesNoAccount(t *testing.T) {
+	m := installed(t, "0.1.0")
+	if err := m.Installer().Uninstall(ctx, install.UninstallOptions{RemoveFromAccount: true}); !errors.Is(err, install.ErrNotConfirmed) {
+		t.Fatalf("without a terminal or --yes: %v", err)
+	}
+	m.Prompt.Tty, m.Prompt.Answers = true, []bool{false}
+	if err := m.Installer().Uninstall(ctx, install.UninstallOptions{RemoveFromAccount: true}); !errors.Is(err, install.ErrNotConfirmed) {
+		t.Fatalf("after a no: %v", err)
+	}
+	if len(m.Leaves) != 0 {
+		t.Fatal("the machine left the account")
+	}
+}
+
+// The run outside Lem's terminal is told the answer given in it: it has no terminal to ask on.
+func TestUninstallInsideLemCarriesTheAnswer(t *testing.T) {
+	for _, yes := range []bool{true, false} {
+		m := installed(t, "0.1.0")
+		m.Host.Cgroup = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/lem-pty-holder.service\n"
+		m.Prompt.Tty, m.Prompt.Answers = true, []bool{true, yes}
+		if err := m.Installer().Uninstall(ctx, install.UninstallOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{m.L.CurrentBin(), "uninstall", "--yes"}
+		if yes {
+			want = append(want, "--remove-from-account")
+		}
+		if len(m.Sys.Transient) != 1 || !slices.Equal(m.Sys.Transient[0], want) || len(m.Leaves) != 0 {
+			t.Fatalf("answered %v: ran %q, left the account %d times", yes, m.Sys.Transient, len(m.Leaves))
+		}
+	}
+}
+
 func TestPurgeStateRenames(t *testing.T) {
 	m := installed(t, "0.1.0")
 	plant(t, filepath.Join(m.L.StateDir(), "identity.key"), "key")

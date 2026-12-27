@@ -22,7 +22,9 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 - A machine whose terminals still run an older version of Lem says so on its page, with what a
   restart brings, such as the Agent view. **Restart terminals** closes them and starts the new version.
-- `lem uninstall` ends by saying that your account still lists the machine, and where to remove it.
+- `lem uninstall` asks whether to remove the machine from your account too. In a script,
+  `--remove-from-account` does it and `--yes` alone leaves it. A machine that stays in the account is
+  named at the end, with where to remove it. Self-hosters: needs the control plane of this release.
 - The Machines page lists offline machines apart, and each machine has a menu to open, rename or remove
   it. A machine you no longer have, or that Lem was uninstalled from, can be removed there.
 

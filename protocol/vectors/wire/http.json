@@ -1033,6 +1033,70 @@
       "ok": true
     },
     {
+      "id": "machine.leave.challenge.request-ok",
+      "name": "machine.leave.challenge.request",
+      "json": "",
+      "ok": true
+    },
+    {
+      "id": "machine.leave.challenge.response-ok",
+      "name": "machine.leave.challenge.response",
+      "json": "{\"challenge\":\"9sB8ltFcjW8p43Nz_Hh2kkk93VWUrhyu74AMlQuxlTY\"}",
+      "ok": true
+    },
+    {
+      "id": "machine.leave.challenge.response-unknown-member",
+      "name": "machine.leave.challenge.response",
+      "json": "{\"challenge\":\"9sB8ltFcjW8p43Nz_Hh2kkk93VWUrhyu74AMlQuxlTY\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "machine.leave.challenge.response-missing-challenge",
+      "name": "machine.leave.challenge.response",
+      "json": "{}",
+      "ok": false
+    },
+    {
+      "id": "machine.leave.challenge.response-case-folded-duplicate",
+      "name": "machine.leave.challenge.response",
+      "json": "{\"challenge\":\"9sB8ltFcjW8p43Nz_Hh2kkk93VWUrhyu74AMlQuxlTY\",\"Challenge\":\"9sB8ltFcjW8p43Nz_Hh2kkk93VWUrhyu74AMlQuxlTY\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "machine.leave.request-ok",
+      "name": "machine.leave.request",
+      "json": "{\"challenge\":\"9sB8ltFcjW8p43Nz_Hh2kkk93VWUrhyu74AMlQuxlTY\",\"sig\":\"9sB8ltFcjW8p43Nz_Hh2kkk93VWUrhyu74AMlQuxlTbZ30Df4u8UPusIEIZlgK07BnV-jPHC5hFI_kB3EibLug\"}",
+      "ok": true
+    },
+    {
+      "id": "machine.leave.request-unknown-member",
+      "name": "machine.leave.request",
+      "json": "{\"challenge\":\"9sB8ltFcjW8p43Nz_Hh2kkk93VWUrhyu74AMlQuxlTY\",\"sig\":\"9sB8ltFcjW8p43Nz_Hh2kkk93VWUrhyu74AMlQuxlTbZ30Df4u8UPusIEIZlgK07BnV-jPHC5hFI_kB3EibLug\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "machine.leave.request-missing-challenge",
+      "name": "machine.leave.request",
+      "json": "{\"sig\":\"9sB8ltFcjW8p43Nz_Hh2kkk93VWUrhyu74AMlQuxlTbZ30Df4u8UPusIEIZlgK07BnV-jPHC5hFI_kB3EibLug\"}",
+      "ok": false
+    },
+    {
+      "id": "machine.leave.request-missing-sig",
+      "name": "machine.leave.request",
+      "json": "{\"challenge\":\"9sB8ltFcjW8p43Nz_Hh2kkk93VWUrhyu74AMlQuxlTY\"}",
+      "ok": false
+    },
+    {
+      "id": "machine.leave.request-case-folded-duplicate",
+      "name": "machine.leave.request",
+      "json": "{\"challenge\":\"9sB8ltFcjW8p43Nz_Hh2kkk93VWUrhyu74AMlQuxlTY\",\"sig\":\"9sB8ltFcjW8p43Nz_Hh2kkk93VWUrhyu74AMlQuxlTbZ30Df4u8UPusIEIZlgK07BnV-jPHC5hFI_kB3EibLug\",\"Sig\":\"9sB8ltFcjW8p43Nz_Hh2kkk93VWUrhyu74AMlQuxlTbZ30Df4u8UPusIEIZlgK07BnV-jPHC5hFI_kB3EibLug\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
       "id": "machine.rename.request-ok",
       "name": "machine.rename.request",
       "json": "{\"alias\":\"workstation\"}",
@@ -2964,6 +3028,13 @@
       "json": "{\"machine_id\":\"m\"}",
       "ok": false,
       "note": "the machine is in the path; the body is empty"
+    },
+    {
+      "id": "leave-other",
+      "name": "machine.leave.request",
+      "json": "{\"machine_id\":\"m\",\"challenge\":\"9sB8ltFcjW8p43Nz_Hh2kkk93VWUrhyu74AMlQuxlTY\",\"sig\":\"9sB8ltFcjW8p43Nz_Hh2kkk93VWUrhyu74AMlQuxlTbZ30Df4u8UPusIEIZlgK07BnV-jPHC5hFI_kB3EibLug\"}",
+      "ok": false,
+      "note": "the machine is in the path and under the signature"
     },
     {
       "id": "rename-empty",

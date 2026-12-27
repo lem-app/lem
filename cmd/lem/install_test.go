@@ -56,7 +56,7 @@ func fakeDeps(m *installtest.Machine) depsFunc {
 		return &installDeps{
 			env: m.Env, euid: os.Geteuid(), self: m.L.CurrentBin(), keys: releasetest.KeySet(m.Key),
 			systemd: m.Sys, runner: m.Runner, host: m.Host, clock: m.Clock, prompt: m.Prompt,
-			enroller: m.Enroll,
+			enroller: m.Enroll, leave: m.Leave,
 		}, nil
 	}
 }
@@ -134,6 +134,21 @@ func TestInstallControlPlaneFlags(t *testing.T) {
 	o := install.InstallOptions{CP: "https://cp.example", CAFile: "ca.pem"}
 	if err := checkInstallFlags(&o); err != nil {
 		t.Fatalf("--ca-file with --cp: %v", err)
+	}
+}
+
+func TestUninstallAccountFlags(t *testing.T) {
+	m := installtest.NewMachine(t)
+	d := fakeDeps(m)
+	rel := m.Release(releasetest.Spec{Version: "0.1.0", Arch: runtime.GOARCH})
+	if code, out, stderr := lemWith(d, "install", "--release-dir", rel, "--cp", "https://cp.example"); code != 0 {
+		t.Fatalf("install: %d\n%s\n%s", code, out, stderr)
+	}
+	if code, _, stderr := lemWith(d, "uninstall", "--yes", "--remove-from-account", "--keep-in-account"); code != 2 || m.Sys.Running() == "" {
+		t.Fatalf("both answers at once: exit %d, %q", code, stderr)
+	}
+	if code, out, stderr := lemWith(d, "uninstall", "--yes", "--remove-from-account"); code != 0 || len(m.Leaves) != 1 {
+		t.Fatalf("exit %d, left the account %d times\n%s\n%s", code, len(m.Leaves), out, stderr)
 	}
 }
 

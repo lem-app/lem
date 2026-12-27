@@ -341,6 +341,8 @@ func encodeMessage(c messageCase) ([]byte, error) {
 			CPOrigin: S("cp_origin"), MachineID: S("machine_id"), KeyVersion: U("key_version"),
 			Challenge: F("challenge"), ContinuityToken: tok,
 		}
+	case "M_leave":
+		msg = MachineLeave{CPOrigin: S("cp_origin"), MachineID: S("machine_id"), KeyVersion: U("key_version"), Challenge: F("challenge")}
 	case "M_host":
 		msg = HostProof{
 			CPOrigin: S("cp_origin"), CID: S("cid"), MachineID: S("machine_id"), KeyVersion: U("key_version"),

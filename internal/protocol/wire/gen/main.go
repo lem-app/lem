@@ -1765,6 +1765,10 @@ func examples() map[string][]example {
 		"http/machine.rename.request":     {ex("ok", wire.MachineRenameRequest{Alias: "workstation"}), ex("unicode", wire.MachineRenameRequest{Alias: "Ada’s laptop"})},
 		"http/problem":                    {ex("not-found", mustProblem("not_found")), ex("pending", mustProblem("authorization_pending")), ex("internal", mustProblem("internal")), ex("not-reported", mustProblem("not_reported")), ex("relay-exhausted", mustProblem("relay_exhausted")), ex("alias-taken", mustProblem("alias_taken")), ex("invitation-mismatch", mustProblem("invitation_mismatch")), ex("limit-reached", mustProblem("limit_reached")), ex("limit-named", limitProblem("invitations_pending")), ex("engine-outdated", mustProblem("engine_outdated")), ex("rate-limited-network", networkProblem()), ex("unknown-key", mustProblem("unknown_key"))},
 
+		"http/machine.leave.challenge.request":  {ex("ok", wire.MachineLeaveChallengeRequest{})},
+		"http/machine.leave.challenge.response": {ex("ok", wire.MachineLeaveChallengeResponse{Challenge: b32("leave")})},
+		"http/machine.leave.request":            {ex("ok", wire.MachineLeaveRequest{Challenge: b32("leave"), Sig: b64sig("leave")})},
+
 		"frame/init": {
 			ex("terminal", wire.FrameInit{FrameEnvelope: fenv(), Kind: "terminal", UserID: userID, MachineID: machineID, ResourceID: termID}),
 			ex("terminal-scroll", wire.FrameInit{FrameEnvelope: fenv(), Kind: "terminal", UserID: userID, MachineID: machineID, ResourceID: termID, Scroll: ptr(false)}),
@@ -2076,6 +2080,7 @@ func handRejects(channel string) []Case {
 			rj("notice-ack-empty", "notice.ack.request", `{}`, "an acknowledgement names the newest notice shown"),
 			rj("notice-ack-machine", "notice.ack.request", `{"seq":1,"machine_id":"m"}`, "notices are acknowledged by seq, all of them up to it"),
 			rj("revoke-with-body", "machine.revoke.request", `{"machine_id":"m"}`, "the machine is in the path; the body is empty"),
+			rj("leave-other", "machine.leave.request", `{"machine_id":"m","challenge":"`+b32("leave")+`","sig":"`+b64sig("leave")+`"}`, "the machine is in the path and under the signature"),
 			rj("rename-empty", "machine.rename.request", `{}`, "a rename names the new alias"),
 			rj("rename-alias-empty", "machine.rename.request", `{"alias":""}`, "a label is 1 to 64 bytes"),
 			rj("rename-alias-65", "machine.rename.request", `{"alias":"`+strings.Repeat("a", 65)+`"}`, "a label is 1 to 64 bytes"),
