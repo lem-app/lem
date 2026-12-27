@@ -254,7 +254,7 @@ turn_back() {
 
 # The probe asks for actions in <logs>/ctl/<id>.req; only those listed here run.
 serve_requests() {
-  local req id action res how out
+  local req id action res how note out
   while [ "$(docker inspect --format '{{.State.Running}}' "$RUNNER" 2>/dev/null)" = "true" ]; do
     for req in $("${COMPOSE[@]}" exec -T dns sh -c 'cd /logs/ctl 2>/dev/null && ls *.req 2>/dev/null' || true); do
       id="${req%.req}"
@@ -315,12 +315,14 @@ serve_requests() {
           say "asked: $action"
           if "${COMPOSE[@]}" exec -T b-engine sh -c 'mv "$XDG_STATE_HOME/lem" "$XDG_STATE_HOME/lem.removed"' &&
             "${COMPOSE[@]}" restart b-engine >/dev/null 2>&1; then res=ok; else res="failed"; fi ;;
-        "agent-view u_"*)
-          # On for this account, as an operator switches it on. A machine hears it
-          # as its engine connects.
+        "agent-view off u_"* | "agent-view default u_"*)
+          # Off for this account, or as for every other again, as an operator
+          # does it. A machine hears it as its engine connects.
           say "asked: $action"
-          if [[ "$action" =~ ^agent-view\ u_[0-9A-Z]{26}$ ]] &&
-            "${COMPOSE[@]}" exec -T control lem-control admin entitle "${action#* }" agent_view=on --note "the suites' account" >/dev/null 2>&1; then res=ok; else res="failed"; fi ;;
+          how="${action#agent-view }" note=()
+          [ "${how% *}" = default ] || note=(--note "a spec of the suites")
+          if [[ "$how" =~ ^(off|default)\ u_[0-9A-Z]{26}$ ]] &&
+            "${COMPOSE[@]}" exec -T control lem-control admin entitle "${how#* }" "agent_view=${how% *}" "${note[@]}" >/dev/null 2>&1; then res=ok; else res="failed"; fi ;;
         "lock-status "[abc] | "lock-off "[abc] | "damage-lock "[abc] | "make-old-lock "[abc] | "old-lock "[abc])
           # The lock lane only: a machine under Lock, or with a damaged one,
           # refuses the browsers of every other spec.

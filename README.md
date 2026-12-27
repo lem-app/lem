@@ -49,8 +49,8 @@ bytes where it does not. The data plane is a fork of
 - **Workspaces** of panes: split, resize and move terminals and apps side by side. The layout is
   kept with your account, so another browser opens the same one.
 - **Agent view**: a Claude Code or OpenCode session as a conversation, where you write to the agent,
-  answer its questions and approve what it runs. Home lists the sessions of every machine. It is off
-  until whoever runs the control plane turns it on for an account.
+  answer its questions and approve what it runs. Home lists the sessions of every machine.
+  Whoever runs the control plane can turn it off for an account.
 - **Your web apps**, each on its own browser origin, isolated from the dashboard and from each
   other. Cookies, WebSocket, SSE, uploads and large downloads work, direct or relayed.
 - **Signed, short-lived permits** for every connection, checked by the engine, and per-connection

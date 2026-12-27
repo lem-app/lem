@@ -401,12 +401,6 @@ export async function signIn(page: Page, who: Person | 'alice-gh' = 'alice', ret
   // Trust takes a sign-in of its own.
   if (answer === 'Trust') await page.locator(`button[data-sub="${who}"]`).click();
   await signedIn();
-  const { user, agent_view } = await me(page);
-  if (agent_view !== true) {
-    await ask(`agent-view ${user.id}`);
-    await page.reload();
-    await signedIn();
-  }
   if (!first) return;
   emptied.set(who, attempt);
   const had = await emptyWorkspace(page);
@@ -468,17 +462,22 @@ export async function startAgent(page: Page, t: Res, title: string): Promise<voi
   await typeIn(page, await resourceFrame(page, t), `agent.sh ${title}\r`, `linked: ${title}`);
 }
 
+/** Restarts machine b's engine, m, and waits until it is online as what its log calls `line`. */
+export async function restartEngineB(page: Page, m: string, line = "lem (this checkout's engine)"): Promise<void> {
+  const at = log('b-engine.log').length;
+  await ask('restart b-engine');
+  await expect.poll(() => log('b-engine.log').slice(at), { timeout: 60_000, message: `machine b on ${line}` }).toContain(line);
+  await expect
+    .poll(async () => (await machines(page)).some((x) => x.machine_id === m && x.online), { timeout: 120_000, message: 'machine b online again' })
+    .toBe(true);
+}
+
 /** Puts machine b on another engine for the duration of `body`, then back on this checkout's. */
 export async function onEngineB(page: Page, m: string, name: string, line: string, body: () => Promise<void>): Promise<void> {
   const flag = `${LOGS}/b-engine-${name}`;
-  const at = log('b-engine.log').length;
   writeFileSync(flag, '');
-  await ask('restart b-engine');
   try {
-    await expect.poll(() => log('b-engine.log').slice(at), { timeout: 60_000, message: `machine b on ${line}` }).toContain(line);
-    await expect
-      .poll(async () => (await machines(page)).some((x) => x.machine_id === m && x.online), { timeout: 120_000, message: 'machine b online again' })
-      .toBe(true);
+    await restartEngineB(page, m, line);
     await body();
   } finally {
     rmSync(flag, { force: true });

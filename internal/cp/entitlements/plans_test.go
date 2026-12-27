@@ -38,7 +38,7 @@ func TestNoPlansIsUnlimited(t *testing.T) {
 	}
 	if e.InvitationsPerDay != entitlements.Unlimited || e.ActiveShares != entitlements.Unlimited ||
 		e.Publications != entitlements.Unlimited || e.PublicationMaxLifetime != entitlements.MaxGrantDays*24*time.Hour ||
-		!e.WarningPage || e.APIAccess || e.RelayBytes != 50_000_000 {
+		!e.WarningPage || e.APIAccess || !e.AgentView || e.RelayBytes != 50_000_000 {
 		t.Fatalf("no plans: %+v", e)
 	}
 	if _, err := db.SetUserPlan(ctx, "u_A", "enterprise", now,
