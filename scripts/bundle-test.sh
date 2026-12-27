@@ -504,7 +504,7 @@ if part 1; then
   cat >"$STAGE/as-main/docker" <<EOF
 #!/usr/bin/env bash
 [ "\${!#}" != "$dev" ] || set -- "\${@:1:\$#-1}" "$SOURCE_IMAGE"
-exec "$(command -v docker)" "\$@"
+exec "$(type -P docker)" "\$@"
 EOF
   chmod 0755 "$STAGE/as-main/docker"
   [ "$(engine_file "$dev" off)" = /etc/lem-control/engine-release ] || out+=" main-build-no-file"
