@@ -181,12 +181,17 @@ test('a list the control plane refuses is not asked for again before its time, a
   await expect.poll(() => of(lists, a).length, { timeout: LIST_MS }).toBeGreaterThan(0);
   const body = of(lists, a)[0]?.request.postDataJSON() as object;
   const useUp = () => expect.poll(() => askPermit(page, body), { intervals: [100], message: 'the lists of this minute are used up' }).toBe(429);
-  await useUp();
-  await page.goto('about:blank');
-  const before = lists.length;
-  await page.goto(D);
+  let before = 0;
   const asked = () => of(lists.slice(before), a);
-  await expect.poll(() => asked()[0]?.status, { timeout: 30_000 }).toBe(429);
+  // One that an earlier test was given a minute ago may come free again before the page asks.
+  await expect(async () => {
+    await useUp();
+    await page.goto('about:blank');
+    before = lists.length;
+    await page.goto(D);
+    await expect.poll(() => asked()[0]?.status, { timeout: 30_000 }).toBeDefined();
+    expect(asked()[0]?.status).toBe(429);
+  }).toPass({ timeout: 90_000 });
   await expect.poll(() => asked().at(-1)?.status, { timeout: LIST_MS, message: 'asked again, and given' }).toBe(201);
   for (const [i, { notBefore }] of asked().entries()) {
     if (asked()[i]?.status !== 429) continue;
