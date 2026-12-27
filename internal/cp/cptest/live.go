@@ -23,12 +23,13 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
+// A connection nobody opens is kept, and counts, until a test ages it (Hub.AgeConns), however slow the run is.
 var FastTiming = live.Timing{
-	Challenge: 2 * time.Second, AckDeadline: 400 * time.Millisecond, Handshake: 2 * time.Second,
+	Challenge: 2 * time.Second, AckDeadline: 400 * time.Millisecond, Handshake: 3 * time.Hour,
 	Idle: 10 * time.Second, SessionMax: time.Hour, DuplicatePing: 400 * time.Millisecond,
 	LeaseExtend: 150 * time.Millisecond, Lease: time.Second, Hello: 400 * time.Millisecond,
 	AuthTotal: 3 * time.Second, ShareGrant: 1500 * time.Millisecond, ShareSweep: 100 * time.Millisecond,
-	GuestOpenGrace: 300 * time.Millisecond, ConfirmHold: 600 * time.Millisecond,
+	GuestOpenGrace: time.Hour, ConfirmHold: 600 * time.Millisecond,
 	RestartProbe: 400 * time.Millisecond,
 }
 

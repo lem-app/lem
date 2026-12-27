@@ -60,8 +60,7 @@ func (w *sworld) kept(cid, jti string) {
 	}
 }
 
-// A replace revokes before the request is answered (and the connection it
-// created is opened before FastTiming's handshake prunes it).
+// A replace revokes before the request is answered.
 func (w *sworld) revokedFirst(jti string) {
 	w.t.Helper()
 	if pr := cptest.Expect[wire.PolicyRevoke](w.t, w.ctl, wait); !slices.Contains(pr.PermitIDs, jti) {
