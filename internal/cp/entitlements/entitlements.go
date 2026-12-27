@@ -22,6 +22,8 @@ const Free = "free"
 
 const MaxGrantDays = 90
 
+const agentViewDefault = true
+
 // The wire's u53.
 const maxBytes = int64(1) << 53
 
@@ -50,7 +52,7 @@ type Entitlements struct {
 	// Its own pool, so that a shared app cannot spend what the user's own machines need.
 	SharedRelayBytes int64
 
-	// Never a plan's: only an override turns it on, for one account.
+	// Never a plan's: only an override turns it off, for one account.
 	AgentView bool
 }
 
@@ -114,7 +116,7 @@ var Keys = []Key{
 	key("relay", Bytes, "relay to their own machines per UTC month (to cut a user, set relay_shared too)", func(e *Entitlements) *int64 { return &e.RelayBytes }),
 	key("relay_shared", Bytes, "relay for what is shared with them per UTC month",
 		func(e *Entitlements) *int64 { return &e.SharedRelayBytes }),
-	{Name: agentViewKey, Kind: Switch, Doc: "agent view (set per user, never by a plan)",
+	{Name: agentViewKey, Kind: Switch, Doc: "agent view, on unless turned off for the user (never set by a plan)",
 		get: func(e *Entitlements) int64 { return boolInt(e.AgentView) },
 		set: func(e *Entitlements, v int64) { e.AgentView = v == 1 }},
 }
@@ -153,6 +155,15 @@ func (k Key) Valid(v int64) bool {
 		return v == 0 || v == 1
 	}
 	return false
+}
+
+// Stored is what an override's stored value sets the key to, and false when it sets nothing. One
+// the key does not take turns the agent view off, and sets no other key.
+func (k Key) Stored(v int64) (int64, bool) {
+	if k.Valid(v) {
+		return v, true
+	}
+	return 0, k.IsAgentView()
 }
 
 func (k Key) Parse(s string) (int64, error) {
@@ -237,6 +248,8 @@ func FreePlan(relay int64) Entitlements {
 
 		RelayBytes:       relay,
 		SharedRelayBytes: relay,
+
+		AgentView: agentViewDefault,
 	}
 }
 
@@ -262,6 +275,8 @@ func Unconfigured(relay int64) Entitlements {
 
 		RelayBytes:       relay,
 		SharedRelayBytes: relay,
+
+		AgentView: agentViewDefault,
 	}
 }
 
@@ -388,7 +403,8 @@ func (l *Lookup) For(ctx context.Context, userID string) (Entitlements, error) {
 }
 
 // The one answer to whether the agent view is on for an account. Off when it cannot be read: a
-// failed read must neither turn it on nor fail the sign-in or connection that asked.
+// failed read must neither turn it back on where it was turned off nor fail the sign-in or
+// connection that asked.
 func (l *Lookup) AgentView(ctx context.Context, userID string) bool {
 	if l == nil {
 		return false
@@ -416,7 +432,7 @@ func (l *Lookup) ForUsers(ctx context.Context, ids []string) (map[string]Entitle
 }
 
 // An override of a key this release does not know is a later release's and ignored; one with
-// a value its key does not take is ignored with a warning, and the plan's value stands.
+// a value its key does not take is warned of, and Stored says what it does.
 func (l *Lookup) resolve(rows store.EntitlementRows) Entitlements {
 	e := l.Plan(rows.Plan)
 	for _, o := range rows.Overrides {
@@ -424,12 +440,13 @@ func (l *Lookup) resolve(rows store.EntitlementRows) Entitlements {
 		if !ok {
 			continue
 		}
-		if !k.Valid(o.Value) {
-			slog.Warn("entitlements: an override's value is not one its key takes; the plan's applies",
-				"user_id", o.UserID, "key", o.Key)
-			continue
+		if v, ok := k.Stored(o.Value); ok {
+			k.set(&e, v)
 		}
-		k.set(&e, o.Value)
+		if !k.Valid(o.Value) {
+			slog.Warn("entitlements: an override's value is not one its key takes",
+				"user_id", o.UserID, "key", o.Key, "applies", k.Format(k.Get(e)))
+		}
 	}
 	return e
 }
@@ -450,7 +467,7 @@ func (l *Lookup) Explain(ctx context.Context, userID string) (Entitlements, []So
 	for _, k := range Keys {
 		s := Source{Key: k, Value: k.Get(e)}
 		for i, o := range rows.Overrides {
-			if o.Key == k.Name && k.Valid(o.Value) {
+			if _, ok := k.Stored(o.Value); ok && o.Key == k.Name {
 				s.Override = &rows.Overrides[i]
 			}
 		}

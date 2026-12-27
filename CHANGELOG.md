@@ -24,6 +24,9 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ### Changed
 
+- The Agent view, and with it Sessions and New session, is on for every account. Whoever runs the
+  control plane can turn it off for one with `lem-admin entitle USER agent_view=off --note WHY`, and
+  undo that with `lem-admin entitle USER agent_view=default`.
 - On the hosted service, the dashboard's **Update** offers a new stable release by itself, soon after
   it is published and checked, and nothing reconnects for it. Self-hosters: a control plane built from a signed release still offers
   the release it is, and asks GitHub nothing.

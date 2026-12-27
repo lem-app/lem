@@ -11,6 +11,7 @@ import {
   createTerminal,
   go,
   machineId,
+  me,
   openActivity,
   listRequests,
   permitRequests,
@@ -168,6 +169,7 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
   expect(await viewSize(grantee)).toMatch(/^\d+x\d+$/);
 
   const { user_id, fp_b } = (await asked).postDataJSON() as { user_id: string; fp_b: string };
+  expect((await me(grantee)).agent_view, "the guest's own Agent view").toBe(true);
   expect(lists, "the guest's page asked for a list").toEqual([]);
   const forged = await askPermit(grantee, { user_id, machine_id: a, sessions: true, fp_b, transport: 'auto' });
   expect(forged, "a guest asks for the list of the owner's machine").toBe(404);

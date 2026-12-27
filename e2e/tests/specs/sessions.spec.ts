@@ -8,6 +8,7 @@ import type { Browser, Page } from '@playwright/test';
 import { test, expect } from '../lib/fixtures.ts';
 import {
   D,
+  MACHINES,
   admissions,
   ask,
   askPermit,
@@ -15,12 +16,14 @@ import {
   go,
   listRequests,
   machineId,
+  me,
   onEngineB,
   onSuffix,
   open,
   permitRequests,
   relayHandle,
   resourceFrame,
+  restartEngineB,
   signIn,
   signOut,
   startAgent,
@@ -133,6 +136,41 @@ test('an engine from before the list is asked nothing, and one the control plane
   });
 });
 
+test('an account with the Agent view turned off asks for no list, and a page that asks all the same is given none', async ({ browser, page }) => {
+  test.setTimeout(400_000);
+  const { title } = await agentOn(browser, 'b');
+  await signIn(page);
+  const { user } = await me(page);
+  const b = await machineId(page, 'b');
+  await expect(onHome(page, title)).toBeVisible({ timeout: LIST_MS });
+  await ask(`agent-view off ${user.id}`);
+  try {
+    await restartEngineB(page, b);
+    await page.goto('about:blank');
+    const lists = listRequests(page);
+    await page.goto(D);
+    await expect(page.getByRole('main').getByText(MACHINES.b).first()).toBeVisible({ timeout: 20_000 });
+    // wait-ok: that nothing is asked for has no event to wait for.
+    await page.waitForTimeout(10_000);
+    expect(lists).toEqual([]);
+    expect(page.frames().filter((f) => onSuffix(f.url()))).toEqual([]);
+    await expect(page.getByRole('heading', { name: 'Sessions' })).toHaveCount(0);
+
+    await page.route(`${D}/v1/me`, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...((await response.json()) as object), agent_view: true } });
+    });
+    await page.reload();
+    await expect(page.getByRole('main').getByText(`${MACHINES.b} does not list sessions.`)).toBeVisible({ timeout: LIST_MS });
+    expect(of(lists, b).map((l) => l.status), 'the machine itself was asked').toContain(201);
+    await expect(page.getByText(title)).toHaveCount(0);
+  } finally {
+    await page.unroute(`${D}/v1/me`);
+    await ask(`agent-view default ${user.id}`);
+    await restartEngineB(page, b);
+  }
+});
+
 test('a list the control plane refuses is not asked for again before its time, and a pane opens and works meanwhile', async ({ browser, page }) => {
   test.setTimeout(240_000);
   const { t } = await agentOn(browser, 'a');
@@ -143,12 +181,17 @@ test('a list the control plane refuses is not asked for again before its time, a
   await expect.poll(() => of(lists, a).length, { timeout: LIST_MS }).toBeGreaterThan(0);
   const body = of(lists, a)[0]?.request.postDataJSON() as object;
   const useUp = () => expect.poll(() => askPermit(page, body), { intervals: [100], message: 'the lists of this minute are used up' }).toBe(429);
-  await useUp();
-  await page.goto('about:blank');
-  const before = lists.length;
-  await page.goto(D);
+  let before = 0;
   const asked = () => of(lists.slice(before), a);
-  await expect.poll(() => asked()[0]?.status, { timeout: 30_000 }).toBe(429);
+  // One that an earlier test was given a minute ago may come free again before the page asks.
+  await expect(async () => {
+    await useUp();
+    await page.goto('about:blank');
+    before = lists.length;
+    await page.goto(D);
+    await expect.poll(() => asked()[0]?.status, { timeout: 30_000 }).toBeDefined();
+    expect(asked()[0]?.status).toBe(429);
+  }).toPass({ timeout: 90_000 });
   await expect.poll(() => asked().at(-1)?.status, { timeout: LIST_MS, message: 'asked again, and given' }).toBe(201);
   for (const [i, { notBefore }] of asked().entries()) {
     if (asked()[i]?.status !== 429) continue;

@@ -1186,16 +1186,17 @@ func (h *Handler) limits(overrides []adminview.Override) ([]Limit, int64, int64)
 	for _, k := range entitlements.Keys {
 		l := Limit{Key: k.Name, Doc: k.Doc, Value: k.Format(k.Get(e))}
 		for _, o := range overrides {
-			if o.Key != k.Name || !k.Valid(o.Value) {
+			v, ok := k.Stored(o.Value)
+			if o.Key != k.Name || !ok {
 				continue
 			}
 			t := adminview.Ms(o.SetAt * 1000)
-			l.Overridden, l.Note, l.SetMs, l.Value = true, o.Note, &t, k.Format(o.Value)
+			l.Overridden, l.Note, l.SetMs, l.Value = true, o.Note, &t, k.Format(v)
 			switch k.Name {
 			case "relay":
-				relay = o.Value
+				relay = v
 			case "relay_shared":
-				shared = o.Value
+				shared = v
 			}
 		}
 		out = append(out, l)
