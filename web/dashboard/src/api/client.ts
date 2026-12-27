@@ -287,7 +287,7 @@ export class HttpApi implements Api {
 
   async machines(opts: { signal?: AbortSignal } = {}): Promise<MachineListResponse> {
     const r = must(
-      await this.call('GET', '/v1/machines', 'machine.list.response', 200, undefined, {
+      await this.call('GET', '/v1/machines?removed_by=1', 'machine.list.response', 200, undefined, {
         signal: opts.signal,
       }),
     );

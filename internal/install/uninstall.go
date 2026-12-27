@@ -22,7 +22,11 @@ type UninstallOptions struct {
 	Yes           bool
 	PurgeState    bool
 	DisableLinger bool
+	// Neither: asked at a terminal; with Yes or without a terminal the machine stays.
+	RemoveFromAccount, KeepInAccount bool
 }
+
+const LeaveQuestion = "Remove this machine, and any copy of it, from your Lem account too?"
 
 // Never deletes recursively; the state directory is kept, or renamed with --purge-state, never deleted.
 func (in *Installer) Uninstall(ctx context.Context, opt UninstallOptions) error {
@@ -66,9 +70,17 @@ func (in *Installer) Uninstall(ctx context.Context, opt UninstallOptions) error 
 			return refuse(ErrNotConfirmed, "not uninstalled", "")
 		}
 	}
+	cp, account := in.account()
+	leave := cp != "" && opt.RemoveFromAccount
+	if cp != "" && !opt.Yes && !opt.RemoveFromAccount && !opt.KeepInAccount {
+		var err error
+		if leave, err = in.Prompt.ConfirmDefaultYes(LeaveQuestion); err != nil {
+			return err
+		}
+	}
 	purge := false
 	if opt.PurgeState {
-		in.say("--purge-state renames the engine's state directory %s aside. Remove this machine in the dashboard first. Nothing is deleted: the device private key stays on disk in the renamed directory until you delete it.", in.Layout.StateDir())
+		in.say("--purge-state renames the engine's state directory %s aside. Nothing is deleted: the device private key stays on disk in the renamed directory until you delete it.", in.Layout.StateDir())
 		if opt.Yes && !in.Prompt.Interactive() {
 			purge = true
 		} else {
@@ -87,10 +99,15 @@ func (in *Installer) Uninstall(ctx context.Context, opt UninstallOptions) error 
 		if opt.DisableLinger {
 			args = append(args, "--disable-linger")
 		}
+		// How it ends is told where the re-run writes, not on this terminal, which ends with it.
+		if leave {
+			args = append(args, "--remove-from-account")
+			in.say("If this machine is still at %s/machines once Lem is uninstalled, remove it there.", cp)
+		} else if account != "" {
+			in.say("%s", account)
+		}
 		return in.reRun(ctx, "", args)
 	}
-	account := in.accountNote()
-
 	if fi, err := os.Lstat(in.Layout.Lib()); err == nil && fi.Mode()&os.ModeSymlink != 0 {
 		return refuse(ErrNotOurs, in.Layout.Lib()+" is a symlink, not the installer's directory; nothing was removed",
 			"look at where it points; the installer never follows a symlink it did not make")
@@ -98,6 +115,9 @@ func (in *Installer) Uninstall(ctx context.Context, opt UninstallOptions) error 
 	s, err := in.open(ctx, false, true)
 	if errors.Is(err, ErrNotInstalled) {
 		in.say("lem is not installed here (%s does not exist); nothing to remove", in.Layout.Lib())
+		if leave {
+			account = in.leaveAccount(ctx, cp)
+		}
 		return in.finish(purge, account)
 	}
 	if err != nil {
@@ -121,6 +141,11 @@ func (in *Installer) Uninstall(ctx context.Context, opt UninstallOptions) error 
 	in.stopHolder(ctx)
 	if err := in.step("stopped"); err != nil {
 		return err
+	}
+	// With the engine stopped, which would take its removal for the owner's, and with the state
+	// directory and a private CA still in place.
+	if leave {
+		account = in.leaveAccount(ctx, cp)
 	}
 	in.removeAgentPlugins()
 	kept, err := s.removeAll()
@@ -159,18 +184,36 @@ func (in *Installer) finish(purge bool, account string) error {
 	return err
 }
 
-// Read before the state directory is renamed. "" for a machine that no account lists.
-func (in *Installer) accountNote() string {
+func stillInAccount(is, cp string) string {
+	return "This machine " + is + " in your Lem account. To remove it, and any copy of it: " + cp + "/machines"
+}
+
+// The control plane that lists this machine, "" when none does, and what uninstalling leaves to
+// say of that. Read before the state directory is renamed.
+func (in *Installer) account() (cp, note string) {
 	cp, err := in.enrolledTo()
 	switch {
 	case in.revokedOnDisk():
-		return ""
+		return "", ""
 	case err != nil:
-		return fmt.Sprintf("This machine may still be in your Lem account: its enrollment cannot be read (%v). Remove it under Machines in the dashboard.", err)
+		return "", fmt.Sprintf("This machine may still be in your Lem account: its enrollment cannot be read (%v). To remove it, and any copy of it: Machines in the dashboard.", err)
 	case cp == "":
+		return "", ""
+	}
+	return cp, stillInAccount("is still", cp)
+}
+
+func (in *Installer) leaveAccount(ctx context.Context, cp string) (note string) {
+	err := in.Leave(ctx)
+	if err == nil {
+		in.say("Removed from your Lem account.")
 		return ""
 	}
-	return "This machine is still in your Lem account. Remove it at " + cp + "/machines"
+	in.say("Asking Lem to remove this machine failed: %v", err)
+	if errors.Is(err, ErrLeaveUnanswered) {
+		return stillInAccount("may still be", cp)
+	}
+	return stillInAccount("is still", cp)
 }
 
 func (s *session) removeAll() (kept int, err error) {

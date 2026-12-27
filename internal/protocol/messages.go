@@ -11,6 +11,7 @@ const (
 	DomainEnrollConfirm = "lem-enroll-confirm-v1"
 	DomainEngineAuth    = "lem-engine-auth-v1"
 	DomainConnectHost   = "lem-connect-host-v1"
+	DomainMachineLeave  = "lem-machine-leave-v1"
 )
 
 const (
@@ -85,6 +86,33 @@ func (m EngineAuth) Encode() ([]byte, error) {
 	b = append(b, m.Challenge[:]...)
 	h := sha256.Sum256(m.ContinuityToken)
 	return append(b, h[:]...), nil
+}
+
+// The machine's word that it leaves its account.
+type MachineLeave struct {
+	CPOrigin   string
+	MachineID  string
+	KeyVersion uint32
+	Challenge  [32]byte
+}
+
+func (m MachineLeave) Encode() ([]byte, error) {
+	if err := ValidateOrigin(m.CPOrigin); err != nil {
+		return nil, err
+	}
+	if m.KeyVersion == 0 {
+		return nil, fieldErr("key_version", "must be at least 1")
+	}
+	b := appendDomain(make([]byte, 0, 192), DomainMachineLeave)
+	var err error
+	if b, err = appendStr16(b, "cp_origin", m.CPOrigin); err != nil {
+		return nil, err
+	}
+	if b, err = appendStr16(b, "machine_id", m.MachineID); err != nil {
+		return nil, err
+	}
+	b = appendU32(b, m.KeyVersion)
+	return append(b, m.Challenge[:]...), nil
 }
 
 type HostProof struct {

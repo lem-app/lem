@@ -463,6 +463,12 @@ func messageVectors(f *identityFile) error {
 		return caseMessage{ID: id, Layout: "M_auth", Roles: engineCP, Fields: fields, OK: true,
 			Hex: hx(m), Signer: "device", Signature: sign(m)}
 	}
+	leave := func(id string, kv uint32) caseMessage {
+		fields := map[string]any{"cp_origin": cpOrigin, "machine_id": machineID, "key_version": kv, "challenge": hx(authChallenge[:])}
+		m := cat(dTag("lem-machine-leave-v1"), str16(cpOrigin), str16(machineID), u32(kv), authChallenge[:])
+		return caseMessage{ID: id, Layout: "M_leave", Roles: engineCP, Fields: fields, OK: true,
+			Hex: hx(m), Signer: "device", Signature: sign(m)}
+	}
 	host := func(id, origin, c string, kv uint32, fp [32]byte) caseMessage {
 		fields := map[string]any{
 			"cp_origin": origin, "cid": c, "machine_id": machineID, "key_version": kv,
@@ -484,6 +490,7 @@ func messageVectors(f *identityFile) error {
 
 	c := confirm("m-confirm-accept", "accept", tenantID, userID)
 	a := auth("m-auth", 1, continuity)
+	l := leave("m-leave", 1)
 	h := host("m-host", cpOrigin, cid, 1, fpH)
 	f.Messages = []caseMessage{
 		c,
@@ -510,6 +517,12 @@ func messageVectors(f *identityFile) error {
 		rejectCase(h, "m-host-key-version-2^32", "key_version", uint64(1)<<32, "u32 overflow"),
 		rejectCase(h, "m-host-short-fp", "host_fingerprint", hx(fpH[:31]), "fp needs 32 bytes"),
 		rejectCase(h, "m-host-short-permit-hash", "permit_hash", hx(permitHash[:31]), "F32 needs 32 bytes"),
+		l,
+		leave("m-leave-max-key-version", 0xffffffff),
+		rejectCase(l, "m-leave-origin-http", "cp_origin", "http://app.lem.example", "https only"),
+		rejectCase(l, "m-leave-machine-empty", "machine_id", "", "str16 length 0"),
+		rejectCase(l, "m-leave-key-version-0", "key_version", 0, "key_version starts at 1"),
+		rejectCase(l, "m-leave-short-challenge", "challenge", hx(authChallenge[:16]), "F32 needs 32 bytes"),
 	}
 	return nil
 }

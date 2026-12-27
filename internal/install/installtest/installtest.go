@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -577,6 +578,10 @@ type Machine struct {
 	Tmux   string
 	// The machine's own state has Lock on.
 	Locked bool
+	// What the control plane answers a machine that leaves its account, and what had been asked of
+	// the service manager each time it was.
+	LeaveErr error
+	Leaves   [][]string
 }
 
 func NewMachine(t testing.TB) *Machine {
@@ -646,7 +651,16 @@ func (m *Machine) Installer() *install.Installer {
 		Keys:    releasetest.KeySet(m.Key),
 		Systemd: m.Sys, Runner: m.Runner, Host: m.Host, Prompt: m.Prompt, Clock: m.Clock, Enroll: m.Enroll, Out: m.Out,
 		Locked: func() bool { return m.Locked },
+		Leave:  m.Leave,
 	}
+}
+
+func (m *Machine) Leave(context.Context) error {
+	m.Leaves = append(m.Leaves, slices.Clone(m.Sys.Calls))
+	if _, err := os.Stat(filepath.Join(m.L.StateDir(), "enrollment.json")); err != nil {
+		return err
+	}
+	return m.LeaveErr
 }
 
 func (m *Machine) Release(spec releasetest.Spec) string {

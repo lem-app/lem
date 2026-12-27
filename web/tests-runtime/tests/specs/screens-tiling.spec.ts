@@ -235,7 +235,7 @@ test('offline panes beside the active one, and the sidebar on Home', async ({ pa
   await page.waitForTimeout(1500);
   type M = { machine_id: string; online: boolean };
   const offline = (m: M) => (m.machine_id === RES.termB.machine ? { ...m, online: false, last_seen: Date.now() - 5 * 60_000 } : m);
-  await page.route(`${D}/v1/machines`, async (r) => {
+  await page.route(`${D}/v1/machines?*`, async (r) => {
     const res = await r.fetch();
     const body = (await res.json()) as { machines: M[] };
     await r.fulfill({ response: res, json: { ...body, machines: body.machines.map(offline) } });
@@ -251,7 +251,7 @@ test('offline panes beside the active one, and the sidebar on Home', async ({ pa
   await go(page, '/');
   await page.waitForTimeout(500);
   await shot(page, 'sidebar-home');
-  await page.unroute(`${D}/v1/machines`);
+  await page.unroute(`${D}/v1/machines?*`);
 });
 
 test('pane mode', async ({ page }) => {

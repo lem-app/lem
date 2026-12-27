@@ -132,6 +132,7 @@ export interface MachineSummary {
   last_seen?: number;
   // Printable ASCII, display text.
   engine_version?: string;
+  removed_by?: 'machine';
 }
 
 export interface MachineListResponse {

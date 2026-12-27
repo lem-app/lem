@@ -865,6 +865,7 @@ type MachineSummary struct {
 	KeyVersion    uint32 `json:"key_version"`
 	LastSeen      *int64 `json:"last_seen,omitempty"`
 	EngineVersion string `json:"engine_version,omitempty"`
+	RemovedBy     string `json:"removed_by,omitempty"`
 }
 
 type MeUser struct {
@@ -1119,6 +1120,17 @@ type ResourceListResponse struct {
 }
 
 type MachineRevokeRequest struct{}
+
+type MachineLeaveChallengeRequest struct{}
+
+type MachineLeaveChallengeResponse struct {
+	Challenge string `json:"challenge"`
+}
+
+type MachineLeaveRequest struct {
+	Challenge string `json:"challenge"`
+	Sig       string `json:"sig"`
+}
 
 type MachineRenameRequest struct {
 	Alias string `json:"alias"`

@@ -883,7 +883,7 @@ check "uninstall: the canaries survive" bash -c \
   "test \"\$(cat $H/.lem/keep)\" = keep && grep -q canary $H/.ssh/authorized_keys && grep -q canary $H/.tmux.conf && test -f $UNITS/foreign.service"
 check "uninstall: the state directory is kept" test -f "$H/.local/state/lem/enrollment.json"
 check "uninstall: the last line says the account still lists this machine, and where to remove it" bash -c \
-  "tail -n 1 $OUT | grep -qxE 'This machine is still in your Lem account\. Remove it at https://[^ ]+/machines'"
+  "tail -n 1 $OUT | grep -qxE 'This machine is still in your Lem account\. To remove it, and any copy of it: https://[^ ]+/machines'"
 check "uninstall: linger disabled, as Lem had enabled it" test ! -e "/var/lib/systemd/linger/$U"
 check "uninstall: says it takes the plugin out of Claude Code's settings, and does" bash -c \
   "grep -qF \"It also takes Lem's plugin out of Claude Code's settings, $CLAUDE_SETTINGS.\" $OUT &&
@@ -1040,9 +1040,19 @@ case_onecommand() {
     "grep -qF '$LINGER' $OUT && grep -qF 'Linger left off' $OUT && test ! -e /var/lib/systemd/linger/$U"
   check "one command: ... the staging directory is gone" bash -c "! ls -d $LIB/.staging-* >/dev/null 2>&1"
 
+  # (2b) Uninstalled at a terminal, Enter at the question of the account: the
+  # machine removes itself there with its own key, and its state says so.
+  if on_tty "$LIB/0.1.0/lem uninstall" "Uninstall Lem?" y "Remove this machine, and any copy of it, from your Lem account too? [Y/n]" ""; then
+    ok "one command: lem uninstall at a terminal"
+  else
+    bad "one command: lem uninstall at a terminal"
+    dump 20
+  fi
+  check "one command: ... the machine is removed from the account, by its own key" bash -c \
+    "grep -qF 'Removed from your Lem account.' $OUT && ! grep -qF 'in your Lem account' $OUT && test \"\$(grep -c 'leave accepted' $LOG)\" = 1 && test -f $H/.local/state/lem/revoked"
+
   # (3) A line from Add machine, with no terminal at all: enrolled in one
   # run, no question; the token nowhere it could stay.
-  as_user "$LIB/0.1.0/lem" uninstall --yes || { bad "one command: uninstall between the cases"; dump 20; }
   mv "$H/.local/state/lem" "$H/.local/state/lem.shown"
   tok="$(lem-installer-fixture line)"
   line="cat $REL/install.sh | env LEM_DOWNLOAD_URL=$URL/v0.1.0 sh -s -- --cp $cpo $tok"
@@ -1261,7 +1271,9 @@ check "rc: lem-tmux.service retired after the health check: not loaded, no unit 
    test ! -e $UNITS/lem-tmux.service && test ! -e $H/.config/lem/tmux.conf"
 check "rc: the holder's terminal outlived the update" bash -c "su -l $U -c 'lem-installer-fixture holder-term status $rterm' </dev/null | grep -qx running"
 check "rc: the enrollment and the device key are unchanged" test "$(cd "$sd" && sha256sum enrollment.json identity.key 2>&1)" = "$keys0"
-if as_user "$LIB/0.1.0/lem" uninstall --yes; then ok "rc: lem uninstall --yes"; else bad "rc: lem uninstall"; dump 30; fi
+if as_user "$LIB/0.1.0/lem" uninstall --yes --remove-from-account; then ok "rc: lem uninstall --yes --remove-from-account"; else bad "rc: lem uninstall"; dump 30; fi
+check "rc: with no control plane to be reached, it says that the account still lists this machine" bash -c \
+  "grep -qF 'Asking Lem to remove this machine failed: ' $OUT && tail -n 1 $OUT | grep -qF 'This machine is still in your Lem account. To remove it, and any copy of it: https://' && test ! -e $sd/revoked"
 local left
 left="$(comm -13 <(echo "$home0") <(home_list) | grep -v '^\.local/state/lem/' || true)"
 check "rc: nothing of Lem is left in HOME (only the engine's state)" test -z "$left"

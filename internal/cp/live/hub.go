@@ -171,6 +171,7 @@ type Hub struct {
 	authsNet         *ratelimit.Window
 	authsWide        *ratelimit.Window
 	handshakes       atomic.Int32
+	leaveKey         [32]byte
 	acks             atomic.Uint64
 
 	mu       sync.Mutex
@@ -323,6 +324,7 @@ func New(o Options) *Hub {
 		engineRelease:    o.EngineRelease,
 		authsNet:         ratelimit.New(AuthsPerNetPerMin, time.Minute),
 		authsWide:        ratelimit.New(AuthsPerWidePerMin, time.Minute),
+		leaveKey:         token.Random32(),
 		engines:          map[string]*engineSession{},
 		browsers:         map[*browserSession]bool{},
 		conns:            map[string]*conn{},
@@ -335,6 +337,8 @@ func New(o Options) *Hub {
 
 func (h *Hub) Mount(r Router) {
 	r.HandleEngine("GET /v1/engine/control", h.engineControl)
+	r.HandleEngine("POST /v1/machines/{machine_id}/leave/challenge", h.startLeave)
+	r.HandleEngine("POST /v1/machines/{machine_id}/leave", h.leaveMachine)
 	r.HandleCookie("GET /v1/signaling", h.signaling(r.OriginAllowed))
 	r.HandleCookie("POST /v1/connections", h.createConnection)
 	r.HandleCookie("POST /v1/operations", h.createOperation)

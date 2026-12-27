@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/lem-app/lem/internal/engine/devstate"
+	"github.com/lem-app/lem/internal/engine/display"
 	"github.com/lem-app/lem/internal/engine/enroll"
 	"github.com/lem-app/lem/internal/engine/gate"
 	"github.com/lem-app/lem/internal/engine/resources/state"
@@ -42,6 +43,7 @@ type installDeps struct {
 	clock    install.Clock
 	prompt   install.Prompter
 	enroller install.Enroller
+	leave    func(context.Context) error
 	http     *http.Client
 	download string
 	con      *console
@@ -95,6 +97,7 @@ func productionDeps(stdin io.Reader, stdout io.Writer, cmd string) (*installDeps
 		clock:    install.RealClock{},
 		prompt:   &termPrompter{in: bufio.NewReader(con.in), out: con.out, interactive: con.interactive, flush: con.flush},
 		enroller: &cliEnroller{con: con, out: stdout},
+		leave:    leaveAccount,
 		http:     releaseClient(),
 		download: os.Getenv("LEM_DOWNLOAD_URL"),
 		con:      con,
@@ -219,6 +222,21 @@ func (e *cliEnroller) Enroll(ctx context.Context, cp, token string) error {
 	return nil
 }
 
+func leaveAccount(ctx context.Context) error {
+	dir, err := openState()
+	if err != nil {
+		return err
+	}
+	err = enroll.Leave(ctx, enroll.Config{Dir: dir})
+	switch {
+	case errors.Is(err, enroll.ErrUnanswered):
+		return fmt.Errorf("%w: %s", install.ErrLeaveUnanswered, display.Error(err))
+	case err != nil:
+		return errors.New(display.Error(err))
+	}
+	return nil
+}
+
 func (d *installDeps) installer(stdout io.Writer) *install.Installer {
 	l := install.LayoutFrom(d.env)
 	l.OS = d.goos
@@ -231,6 +249,7 @@ func (d *installDeps) installer(stdout io.Writer) *install.Installer {
 		HTTP:      d.http, Download: d.download,
 		Agents: agentsHere(d.env),
 		Locked: lockedHere,
+		Leave:  d.leave,
 	}
 }
 
@@ -275,12 +294,18 @@ func runInstall(newDeps depsFunc, cmd string, args []string, stdin io.Reader, st
 		fs.BoolVar(&xopt.Yes, "yes", false, "confirm without a prompt")
 		fs.BoolVar(&xopt.PurgeState, "purge-state", false, "also rename the engine's state directory aside (nothing is deleted)")
 		fs.BoolVar(&xopt.DisableLinger, "disable-linger", false, "disable linger, if this installer enabled it")
+		fs.BoolVar(&xopt.RemoveFromAccount, "remove-from-account", false, "remove this machine from your Lem account too, without asking")
+		fs.BoolVar(&xopt.KeepInAccount, "keep-in-account", false, "leave this machine in your Lem account, without asking")
 	}
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if fs.NArg() != 0 {
 		fmt.Fprint(stderr, usage)
+		return 2
+	}
+	if xopt.RemoveFromAccount && xopt.KeepInAccount {
+		sayTo(stderr, "lem uninstall: --remove-from-account and --keep-in-account are opposites; pass one\n")
 		return 2
 	}
 	d, err := newDeps(stdin, stdout, cmd)

@@ -49,6 +49,9 @@ type Installer struct {
 	// Whether this machine's state has Lock on, or a lock that cannot be read. Nil: it has none.
 	Locked func() bool
 
+	// Removes this machine from its account, by its own key.
+	Leave func(ctx context.Context) error
+
 	hook func(step string) error
 }
 

@@ -10,6 +10,13 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ## [Unreleased]
 
+### Added
+
+- `lem uninstall` asks whether to remove the machine from your account too. In a script,
+  `--remove-from-account` does it and `--yes` alone leaves it. A copy of the machine, such as a cloned
+  disk image, shares its key and is removed with it. The dashboard says which machines removed
+  themselves. Self-hosters: needs the control plane of this release.
+
 ### Changed
 
 - On the hosted service, the dashboard's **Update** offers a new stable release by itself, soon after

@@ -155,6 +155,8 @@ func init() {
 		{"machine.list.response", MachineListResponse{}}, {"resource.list.response", ResourceListResponse{}},
 		{"me.response", MeResponse{}},
 		{"auth.logout.request", LogoutRequest{}}, {"machine.revoke.request", MachineRevokeRequest{}}, {"problem", Problem{}},
+		{"machine.leave.challenge.request", MachineLeaveChallengeRequest{}},
+		{"machine.leave.challenge.response", MachineLeaveChallengeResponse{}}, {"machine.leave.request", MachineLeaveRequest{}},
 		{"machine.rename.request", MachineRenameRequest{}},
 		{"auth.logout_all.request", LogoutAllRequest{}}, {"auth.logout_others.request", LogoutOthersRequest{}},
 		{"session.trust.request", SessionTrustRequest{}}, {"session.untrust.request", SessionUntrustRequest{}},
@@ -357,6 +359,10 @@ var ErrUseDecode = errors.New("wire: message types are decoded with wire.Decode,
 
 func (*Envelope) UnmarshalJSON([]byte) error      { return ErrUseDecode }
 func (*FrameEnvelope) UnmarshalJSON([]byte) error { return ErrUseDecode }
+
+func (*MachineLeaveChallengeRequest) UnmarshalJSON([]byte) error  { return ErrUseDecode }
+func (*MachineLeaveChallengeResponse) UnmarshalJSON([]byte) error { return ErrUseDecode }
+func (*MachineLeaveRequest) UnmarshalJSON([]byte) error           { return ErrUseDecode }
 
 func (*EnrollmentStartRequest) UnmarshalJSON([]byte) error     { return ErrUseDecode }
 func (*EnrollmentStartResponse) UnmarshalJSON([]byte) error    { return ErrUseDecode }

@@ -6,8 +6,16 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"io"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,10 +23,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lem-app/lem/internal/engine/devstate"
+	"github.com/lem-app/lem/internal/engine/tlstrust"
 	"github.com/lem-app/lem/internal/install"
 	"github.com/lem-app/lem/internal/install/installtest"
+	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
 	"github.com/lem-app/lem/internal/release"
 	"github.com/lem-app/lem/internal/release/releasetest"
 )
@@ -56,7 +68,7 @@ func fakeDeps(m *installtest.Machine) depsFunc {
 		return &installDeps{
 			env: m.Env, euid: os.Geteuid(), self: m.L.CurrentBin(), keys: releasetest.KeySet(m.Key),
 			systemd: m.Sys, runner: m.Runner, host: m.Host, clock: m.Clock, prompt: m.Prompt,
-			enroller: m.Enroll,
+			enroller: m.Enroll, leave: m.Leave,
 		}, nil
 	}
 }
@@ -135,6 +147,86 @@ func TestInstallControlPlaneFlags(t *testing.T) {
 	if err := checkInstallFlags(&o); err != nil {
 		t.Fatalf("--ca-file with --cp: %v", err)
 	}
+}
+
+func TestUninstallAccountFlags(t *testing.T) {
+	m := installtest.NewMachine(t)
+	d := fakeDeps(m)
+	rel := m.Release(releasetest.Spec{Version: "0.1.0", Arch: runtime.GOARCH})
+	if code, out, stderr := lemWith(d, "install", "--release-dir", rel, "--cp", "https://cp.example"); code != 0 {
+		t.Fatalf("install: %d\n%s\n%s", code, out, stderr)
+	}
+	if code, _, stderr := lemWith(d, "uninstall", "--yes", "--remove-from-account", "--keep-in-account"); code != 2 || m.Sys.Running() == "" {
+		t.Fatalf("both answers at once: exit %d, %q", code, stderr)
+	}
+	if code, out, stderr := lemWith(d, "uninstall", "--yes", "--remove-from-account"); code != 0 || len(m.Leaves) != 1 {
+		t.Fatalf("exit %d, left the account %d times\n%s\n%s", code, len(m.Leaves), out, stderr)
+	}
+}
+
+// What the control plane's side of a leave does to what the person is told.
+func TestLeaveAccountTellsWhatFailed(t *testing.T) {
+	challenge, err := wire.Encode(wire.ChanHTTP, wire.MachineLeaveChallengeResponse{Challenge: protocol.EncodeBase64URL(make([]byte, 32))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	enrolled := func(t *testing.T, srv *httptest.Server, origin string) {
+		t.Helper()
+		t.Setenv("XDG_STATE_HOME", t.TempDir())
+		ca := filepath.Join(t.TempDir(), "ca.pem")
+		if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(tlstrust.CAFileEnv, ca)
+		d, err := openState()
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, err := devstate.GenerateKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pub := key.Public()
+		if err := errors.Join(d.SaveKey(key), d.SaveEnrollment(&devstate.Enrollment{CPOrigin: origin, MachineID: "m_new", KeyVersion: 1,
+			Owner: devstate.Owner{Iss: origin, Sub: "u_alice", Ten: "t_alice"}, ContinuityToken: protocol.EncodeBase64URL(make([]byte, 32)),
+			PermitAnchors: []devstate.Anchor{{Kid: "k", Pub: protocol.EncodeBase64URL(pub[:])}}})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("no answer", func(t *testing.T) {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !strings.HasSuffix(r.URL.Path, "/challenge") {
+				panic(http.ErrAbortHandler)
+			}
+			_, _ = w.Write(challenge)
+		}))
+		defer srv.Close()
+		enrolled(t, srv, srv.URL)
+		if err := leaveAccount(t.Context()); !errors.Is(err, install.ErrLeaveUnanswered) {
+			t.Fatalf("leaveAccount: %v", err)
+		}
+	})
+	// The names in a certificate are in the error before anything vouches for it.
+	t.Run("a certificate that writes to the terminal", func(t *testing.T) {
+		pub, priv, err := ed25519.GenerateKey(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: big.NewInt(1), NotAfter: time.Now().Add(time.Hour),
+			DNSNames: []string{"\x1b[2Jremoved"}}, &x509.Certificate{}, pub, priv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := httptest.NewUnstartedServer(http.NotFoundHandler())
+		srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: priv}}}
+		srv.StartTLS()
+		defer srv.Close()
+		enrolled(t, srv, strings.Replace(srv.URL, "127.0.0.1", "localhost", 1))
+		err = leaveAccount(t.Context())
+		if err == nil || !strings.Contains(err.Error(), "valid for removed") || strings.ContainsRune(err.Error(), 0x1b) {
+			t.Fatalf("leaveAccount: %q", err)
+		}
+	})
 }
 
 func TestInstallPendingEnrollment(t *testing.T) {

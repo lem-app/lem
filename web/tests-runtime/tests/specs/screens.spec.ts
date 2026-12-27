@@ -43,6 +43,7 @@ const MIXED = {
     { machine_id: 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MA', alias: 'alpha', status: 'active', online: true, key_version: 1 },
     { machine_id: 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MB', alias: 'beta', status: 'active', online: false, key_version: 1, last_seen: Date.now() - 190 * min },
     { machine_id: 'm_oldbox', alias: 'old-laptop', status: 'revoked', online: false, key_version: 2, last_seen: Date.now() - 9 * day },
+    { machine_id: 'm_oldvm', alias: 'build-vm', status: 'revoked', online: false, key_version: 1, last_seen: Date.now() - 2 * day, removed_by: 'machine' },
   ],
 };
 const NOTICES = [
@@ -102,11 +103,11 @@ test('screens: pages', async ({ page }) => {
   await page.waitForTimeout(500);
   await shot(page, '02-home');
 
-  await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 200, { machines: [] }));
+  await page.route(`${D}/v1/machines?*`, (r) => jsonBody(r, 200, { machines: [] }));
   await page.reload();
   await expect(page.getByText('Add your first machine')).toBeVisible();
   await shot(page, '03-home-empty');
-  await page.unroute(`${D}/v1/machines`);
+  await page.unroute(`${D}/v1/machines?*`);
 
   await withNotices(page);
   await page.reload();
@@ -126,23 +127,24 @@ test('screens: pages', async ({ page }) => {
   await expect(page.getByRole('list', { name: 'Machines' })).toBeVisible();
   await shot(page, '07-machines');
 
-  await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 200, MIXED));
+  await page.route(`${D}/v1/machines?*`, (r) => jsonBody(r, 200, MIXED));
   await page.reload();
   const removed = page.getByRole('button', { name: /^Removed/ });
   await expect(removed).toHaveAttribute('aria-expanded', 'false');
   await shot(page, '08-machines-mixed');
   await removed.click();
   await expect(page.getByText('old-laptop')).toBeVisible();
+  await expect(page.getByRole('listitem').filter({ hasText: 'build-vm' })).toContainText('by itself · last seen');
   await shot(page, '08c-machines-removed-open');
   // Closed again: this browser keeps it, and the pages below start closed.
   await removed.click();
-  await page.unroute(`${D}/v1/machines`);
+  await page.unroute(`${D}/v1/machines?*`);
 
-  await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 503, unavailable));
+  await page.route(`${D}/v1/machines?*`, (r) => jsonBody(r, 503, unavailable));
   await page.reload();
   await expect(page.getByText('unavailable').first()).toBeVisible();
   await shot(page, '08b-machines-error', { sizes: ['desktop'] });
-  await page.unroute(`${D}/v1/machines`);
+  await page.unroute(`${D}/v1/machines?*`);
 
   await page.reload();
   // Two of its terminals stopped, which the fake host does not make.
@@ -170,12 +172,12 @@ test('screens: pages', async ({ page }) => {
   await stopped.click();
   await page.unroute(`${D}/v1/machines/m_01JDX5Q0Z8K3M4N5P6R7S8T9MA/resources?names=1&terminals=1`);
 
-  await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 200, MIXED));
+  await page.route(`${D}/v1/machines?*`, (r) => jsonBody(r, 200, MIXED));
   await go(page, '/machines/m_01JDX5Q0Z8K3M4N5P6R7S8T9MB');
   await page.reload();
   await expect(page.getByRole('list', { name: 'Terminals' })).toBeVisible();
   await shot(page, '09b-machine-offline', { sizes: ['desktop'] });
-  await page.unroute(`${D}/v1/machines`);
+  await page.unroute(`${D}/v1/machines?*`);
 
   await go(page, '/machines');
   await page.getByRole('button', { name: 'Add machine' }).first().click();
@@ -268,7 +270,7 @@ test('screens: dialogs', async ({ page }) => {
 
 test('screens: offline machine', async ({ page }) => {
   await securityAnswers(page);
-  await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 200, MIXED));
+  await page.route(`${D}/v1/machines?*`, (r) => jsonBody(r, 200, MIXED));
   await signIn(page);
   await expect(page.getByRole('list', { name: 'Apps' }).getByText('Machine offline').first()).toBeVisible();
   await shot(page, '50-offline-home');
@@ -306,9 +308,9 @@ test('screens: offline machine', async ({ page }) => {
   await page.waitForTimeout(1000);
   await shot(page, '57-offline-workspace', { full: false });
 
-  await page.unroute(`${D}/v1/machines`);
+  await page.unroute(`${D}/v1/machines?*`);
   const allDown = { machines: MIXED.machines.map((m) => (m.machine_id === 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MA' ? { ...m, online: false, last_seen: Date.now() - 2 * min } : m)) };
-  await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 200, allDown));
+  await page.route(`${D}/v1/machines?*`, (r) => jsonBody(r, 200, allDown));
   // The inventory is read again on focus, at most every 15 s.
   await page.waitForTimeout(15_500);
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
