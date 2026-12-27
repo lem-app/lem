@@ -94,7 +94,7 @@ function hold(path: string) {
   let go = () => {};
   const gone = new Promise<void>((r) => (go = r));
   vi.stubGlobal('fetch', async (i: RequestInfo | URL, init?: RequestInit) => {
-    if (String(i).endsWith(path)) await gone;
+    if (new URL(String(i), CFG.cpOrigin).pathname === path) await gone;
     return all(i, init);
   });
   return () => go();
