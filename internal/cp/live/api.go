@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -607,6 +608,16 @@ func (h *Hub) listResources(w http.ResponseWriter, r *http.Request, p auth.Princ
 	httpx.Reply(w, r, http.StatusOK, "resource.list.response", res)
 }
 
+// A query that is not exactly last_seen is refused: what was sent as a condition never counts as none.
+func unseenSince(query string) (time.Time, bool) {
+	q, err := url.ParseQuery(query)
+	if err != nil || len(q) != 1 || len(q["last_seen"]) != 1 {
+		return time.Time{}, false
+	}
+	ms, err := strconv.ParseUint(q.Get("last_seen"), 10, 63)
+	return time.UnixMilli(int64(ms)), err == nil
+}
+
 func (h *Hub) revokeMachine(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	if !httpx.EmptyBody(w, r, "machine.revoke.request") {
 		return
@@ -630,20 +641,15 @@ func (h *Hub) revokeMachine(w http.ResponseWriter, r *http.Request, p auth.Princ
 	ev := audit.Event{Type: audit.MachineRevoked, ActorID: p.User.ID, TenantID: t.Tenant.ID,
 		SessionSID: p.Session.SID, ClientIP: ip}
 	var changed bool
-	if q := r.URL.Query(); q.Has("last_seen") {
-		ms, perr := strconv.ParseInt(q.Get("last_seen"), 10, 64)
-		if perr != nil {
+	if r.URL.RawQuery == "" {
+		changed, err = h.db.RevokeMachine(ctx, id, h.now(), ev)
+	} else {
+		lastSeen, ok := unseenSince(r.URL.RawQuery)
+		if !ok {
 			httpx.Problem(w, "bad_request")
 			return
 		}
-		// Asked before the database: whoever comes online after this has its last_seen written there.
-		if h.Online(id) {
-			httpx.Problem(w, "conflict")
-			return
-		}
-		changed, err = h.db.RevokeUnseenMachine(ctx, id, time.UnixMilli(ms), h.now(), ev)
-	} else {
-		changed, err = h.db.RevokeMachine(ctx, id, h.now(), ev)
+		changed, err = h.db.RevokeUnseenMachine(ctx, id, lastSeen, func() bool { return h.Online(id) }, h.now(), ev)
 	}
 	if errors.Is(err, store.ErrMachineSeen) {
 		httpx.Problem(w, "conflict")

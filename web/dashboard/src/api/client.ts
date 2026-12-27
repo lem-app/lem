@@ -70,7 +70,7 @@ export interface Api {
   createSecret(req: SecretCreateRequest): Promise<SecretCreateResponse>;
   // Reads what a machine holds of Lock, or hands it Changes. No connection to the machine.
   createLock(req: LockCreateRequest): Promise<LockCreateResponse>;
-  /** lastSeen: only if the machine was not seen since, else 409 conflict. */
+  /** lastSeen: only if the machine was not seen since (0: never), else 409 conflict. */
   revokeMachine(machineId: string, lastSeen?: number): Promise<void>;
   renameMachine(machineId: string, alias: string): Promise<void>;
   sessions(): Promise<SessionListResponse>;

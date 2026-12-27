@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError, type Api } from '@/api/client';
 import type { MachineSummary, ResourceListResponse } from '@/api/types';
+import { ARM_MS } from '@/lib/arming';
 import { leavePage } from '@/lib/sharing';
 import { backFrom, list, machine, renderSignedIn } from '@/test-utils';
 import { MachineList, MachinesSection } from './MachineList';
@@ -29,7 +30,8 @@ function account(...machines: MachineSummary[]) {
     resources: async (id: string): Promise<ResourceListResponse> => list(id, []),
     revokeMachine: vi.fn(async (id: string, lastSeen?: number) => {
       const m = all.find((x) => x.machine_id === id);
-      if (lastSeen !== undefined && (m?.online || m?.last_seen !== lastSeen)) throw refusal(409, 'conflict');
+      if (lastSeen !== undefined && (m?.online || (m?.last_seen ?? 0) !== lastSeen))
+        throw refusal(409, 'conflict');
       change(id, { status: 'revoked', online: false });
     }),
     comesOnline: (id: string) => change(id, { online: true, last_seen: Date.now() }),
@@ -85,7 +87,7 @@ describe('removing a machine from its row', () => {
     await choose('old-box', 'Remove');
     const ask = screen.getByRole('alertdialog', { name: 'Remove old-box?' });
     expect(ask.textContent).toContain(
-      'It leaves your account now and cannot be undone. If it comes back online, Lem stops on it.',
+      'It leaves your account now. This cannot be undone. If it comes back online, Lem stops on it.',
     );
     expect(api.revokeMachine).not.toHaveBeenCalled();
     fireEvent.click(within(ask).getByRole('button', { name: 'Remove' }));
@@ -99,7 +101,7 @@ describe('removing a machine from its row', () => {
     renderSignedIn(<MachinesSection />, { api: account(ALPHA) });
     await choose('alpha', 'Remove');
     expect(screen.getByRole('alertdialog', { name: 'Remove alpha?' }).textContent).toContain(
-      'It leaves your account now and cannot be undone. Lem disconnects from it and stops there. Programs in its terminals may keep running.',
+      'It leaves your account now. This cannot be undone. Lem disconnects from it and stops there. Programs in its terminals may keep running.',
     );
   });
 
@@ -141,6 +143,29 @@ describe('removing a machine from its row', () => {
     );
   });
 
+  it('words that change under a press take none until they were there to be read', async () => {
+    const api = account(DEAD);
+    renderSignedIn(<MachinesSection />, { api });
+    await screen.findByRole('button', { name: 'More: old-box' });
+    api.comesOnline('m_2');
+    await choose('old-box', 'Remove');
+    await waitFor(() => expect(screen.getByRole('alertdialog').textContent).toContain('Lem disconnects'));
+    const remove = screen.getByRole('button', { name: 'Remove' });
+    expect(disabled(remove)).toBe(true);
+    await waitFor(() => expect(disabled(remove)).toBe(false), { timeout: 2 * ARM_MS });
+    fireEvent.click(remove);
+    await waitFor(() => expect(api.revokeMachine.mock.calls).toEqual([['m_2']]));
+  });
+
+  it('one that was never seen is removed only while it is so', async () => {
+    const api = account(machine('m_2', 'old-box', { online: false }));
+    renderSignedIn(<MachinesSection />, { api });
+    await choose('old-box', 'Remove');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(api.revokeMachine.mock.calls).toEqual([['m_2', 0]]);
+  });
+
   it('one that comes online while it is asked about is not removed, and the question says so', async () => {
     const api = account(DEAD);
     renderSignedIn(<MachinesSection />, { api });
@@ -172,6 +197,7 @@ describe('removing a machine from its row', () => {
     expect(document.activeElement).toBe(within(ask).getByRole('button', { name: 'Cancel' }));
     fireEvent.click(within(ask).getByRole('button', { name: 'Remove' }));
     expect(disabled(within(ask).getByRole('button', { name: 'Removing…' }))).toBe(true);
+    expect(disabled(within(ask).getByRole('button', { name: 'Cancel' }))).toBe(true);
     fireEvent(ask, new Event('cancel', { cancelable: true }));
     searchKey();
     expect(screen.getByRole('alertdialog', { name: 'Remove old-box?' })).toBe(ask);
@@ -328,6 +354,7 @@ describe('machines not seen for 30 days', () => {
     await waitFor(() => expect(api.revokeMachine).toHaveBeenCalledTimes(1));
     api.comesOnline('m_3');
     await act(() => store.reload());
+    expect(rows('Not seen for 30 days')).toHaveLength(2);
     await g.open();
     await waitFor(() => expect(rows('Not seen for 30 days')).toEqual([SKIPPED]));
     expect(api.revokeMachine.mock.calls).toEqual([['m_4', CELLAR.last_seen]]);
@@ -374,6 +401,7 @@ describe('machines not seen for 30 days', () => {
     tickAll();
     fireEvent.click(within(d).getByRole('button', { name: 'Remove 2 machines' }));
     expect(disabled(within(d).getByRole('button', { name: 'Removing…' }))).toBe(true);
+    expect(disabled(within(d).getByRole('button', { name: 'Cancel' }))).toBe(true);
     expect(boxes().map((b) => b.disabled)).toEqual([true, true]);
     fireEvent(d, new Event('cancel', { cancelable: true }));
     searchKey();

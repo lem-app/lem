@@ -15,6 +15,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { ARM_MS } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import { machinePath, navigate } from '@/lib/router';
 import { leavePage, problemCode } from '@/lib/sharing';
@@ -36,6 +37,14 @@ export function RemoveMachineDialog({ request, close }: DialogProps<'remove-mach
   // A list that could not be read again takes neither the question nor the answer away.
   const [asked] = useState(() => inv.machine(machineId));
   const machine = inv.machine(machineId) ?? asked;
+  const online = machine?.online;
+  // Words that change under the person take no press meant for the ones before.
+  const [read, setRead] = useState(online);
+  if (read === undefined && online !== undefined) setRead(online);
+  useEffect(() => {
+    const t = setTimeout(() => setRead(online), ARM_MS);
+    return () => clearTimeout(t);
+  }, [online]);
   if (machine === undefined || machine.status === 'revoked') return null;
 
   async function remove(asked: MachineSummary): Promise<void> {
@@ -64,8 +73,8 @@ export function RemoveMachineDialog({ request, close }: DialogProps<'remove-mach
       <DialogBody>
         <DialogDescription className="text-foreground">
           {machine.online
-            ? 'It leaves your account now and cannot be undone. Lem disconnects from it and stops there. Programs in its terminals may keep running.'
-            : 'It leaves your account now and cannot be undone. If it comes back online, Lem stops on it.'}
+            ? 'It leaves your account now. This cannot be undone. Lem disconnects from it and stops there. Programs in its terminals may keep running.'
+            : 'It leaves your account now. This cannot be undone. If it comes back online, Lem stops on it.'}
         </DialogDescription>
         {error !== null && <Alert variant="destructive">{error}</Alert>}
       </DialogBody>
@@ -73,7 +82,7 @@ export function RemoveMachineDialog({ request, close }: DialogProps<'remove-mach
         <Button variant="outline" disabled={busy} data-autofocus onClick={close}>
           Cancel
         </Button>
-        <Button variant="destructive" disabled={busy} onClick={() => void remove(machine)}>
+        <Button variant="destructive" disabled={busy || read !== online} onClick={() => void remove(machine)}>
           {busy ? (
             <CircleNotchIcon className="animate-spin" aria-hidden="true" />
           ) : (

@@ -866,25 +866,33 @@ func (d *DB) MachinesByTenant(ctx context.Context, tenantID string) ([]Machine, 
 	return out, rows.Err()
 }
 
-// Its keys stay recorded, so they are refused at authentication and at any later
-// enrollment start.
 var ErrMachineSeen = errors.New("store: machine seen since")
 
+// Its keys stay recorded, so they are refused at authentication and at any later
+// enrollment start.
 func (d *DB) RevokeMachine(ctx context.Context, id string, now time.Time, ev audit.Event) (changed bool, err error) {
 	return d.revokeMachine(ctx, id, nil, now, ev)
 }
 
-// RevokeUnseenMachine is refused with ErrMachineSeen once an active machine was seen after lastSeen.
-func (d *DB) RevokeUnseenMachine(ctx context.Context, id string, lastSeen, now time.Time, ev audit.Event) (changed bool, err error) {
-	return d.revokeMachine(ctx, id, &lastSeen, now, ev)
+// RevokeUnseenMachine is refused with ErrMachineSeen while an active machine is online or once it was
+// seen after lastSeen. online is asked with the write lock held: a machine is online before its hello
+// is recorded, and that write may be waiting for the same lock.
+func (d *DB) RevokeUnseenMachine(ctx context.Context, id string, lastSeen time.Time, online func() bool, now time.Time, ev audit.Event) (changed bool, err error) {
+	return d.revokeMachine(ctx, id, func(tx *sql.Tx) (seen bool, err error) {
+		if online() {
+			return true, nil
+		}
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM machines
+			WHERE id = ? AND status = 'active' AND last_seen_at > ?)`, id, unix(lastSeen)).Scan(&seen)
+		return seen, err
+	}, now, ev)
 }
 
-func (d *DB) revokeMachine(ctx context.Context, id string, lastSeen *time.Time, now time.Time, ev audit.Event) (changed bool, err error) {
+func (d *DB) revokeMachine(ctx context.Context, id string, seenSince func(*sql.Tx) (bool, error), now time.Time, ev audit.Event) (changed bool, err error) {
 	err = d.tx(ctx, func(tx *sql.Tx) error {
-		if lastSeen != nil {
-			var seen bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM machines
-				WHERE id = ? AND status = 'active' AND last_seen_at > ?)`, id, unix(*lastSeen)).Scan(&seen); err != nil {
+		if seenSince != nil {
+			seen, err := seenSince(tx)
+			if err != nil {
 				return err
 			}
 			if seen {

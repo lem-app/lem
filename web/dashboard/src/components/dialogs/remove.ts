@@ -5,11 +5,11 @@ import type { MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
 import { problemCode } from '@/lib/sharing';
 
-/** An offline machine is removed only while it is still as `machine` says: last seen then. */
+/** An offline machine is removed only while it is still as `machine` says: last seen then, or never. */
 export function useRemoveMachine(): (machine: MachineSummary) => Promise<void> {
   const { api, lock } = useLem();
   return async ({ machine_id: id, online, last_seen }) => {
-    await (online || last_seen === undefined ? api.revokeMachine(id) : api.revokeMachine(id, last_seen));
+    await (online ? api.revokeMachine(id) : api.revokeMachine(id, last_seen ?? 0));
     // It is gone either way: what this browser knows of it only lists it still.
     lock.forget(id).catch(() => {});
   };
