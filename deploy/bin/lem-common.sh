@@ -16,6 +16,14 @@ LEM_STATE_DIR="${LEM_STATE_DIR:-/var/lib/lem/selfcheck}"
 LEM_PINS="$LEM_BUNDLE/deploy/pins.env"
 # The builds of main (publish-main.yml): what staging and lem-promote run.
 LEM_DEV_IMAGE=ghcr.io/lem-app/lem-control
+# The highest release lem-offer-release ever offered: it offers none below.
+LEM_OFFER_HIGHEST="${LEM_OFFER_STATE:-/var/lib/lem/offer}/highest"
+# lem_offer_seed: before its first run, the release lem.env offers.
+lem_offer_seed() {
+  [ -n "$LEM_ENGINE_RELEASE" ] && [ ! -e "$LEM_OFFER_HIGHEST" ] || return 0
+  install -d -m 0700 "$(dirname "$LEM_OFFER_HIGHEST")"
+  echo "$LEM_ENGINE_RELEASE" >"$LEM_OFFER_HIGHEST"
+}
 
 lem_say() {
   echo "lem: $*" >&2

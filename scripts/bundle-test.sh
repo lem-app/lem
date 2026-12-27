@@ -498,7 +498,7 @@ engine_file() { # IMAGE STAGING
     docker run --rm -i --network none "$(image_of tools)" jq -r '.engine_release_file // "none"'
 }
 dev="ghcr.io/lem-app/lem-control@sha256:$(printf '%064d' 1)"
-[ "$(engine_file "$dev" off)" = none ] || out+=" unknown-image-file"
+[ -z "$(engine_file "$dev" off)" ] || out+=" unknown-image-rendered"
 if part 1; then
   mkdir "$STAGE/as-main"
   cat >"$STAGE/as-main/docker" <<EOF

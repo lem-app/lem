@@ -265,6 +265,7 @@ if [ "$role" = cp ]; then
     install_file "$BUNDLE/deploy/host/systemd/$u" "/etc/systemd/system/$u" 0644 && reload=1
   done
   [ "$reload" = 0 ] || systemctl daemon-reload
+  lem_offer_seed
   systemctl enable --now lem-offer-release.timer >/dev/null
 fi
 

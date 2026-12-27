@@ -73,7 +73,9 @@ case "$1" in
       inspect)
         d="${!#}"
         case "$*" in
-          *engine-release-file*) cat "$FX/takes.${d##*@}" 2>/dev/null ;;
+          *engine-release-file*)
+            [ ! -e "$FX/inspect-fails" ] && grep -qxF "${d##*@}" "$FX/local" || exit 1
+            cat "$FX/takes.${d##*@}" 2>/dev/null || echo ;;
           *'.Id'*) grep -qxF "${d##*@}" "$FX/local" && echo "id-${d##*@}" || exit 1 ;;
           *) cat "$FX/rev.${d##*@}" 2>/dev/null ;;
         esac ;;
@@ -1221,6 +1223,13 @@ check "... after the image was set: the image that takes it is given it" \
   test "$(version) $(env_image) $(offer_file)" = "c2 $IMG@${D[2]} /etc/lem-control/engine-release"
 sed -i "s|^LEM_CONTROL_IMAGE=.*|LEM_CONTROL_IMAGE=$IMG@${D[1]}|" "$T/etc/lem.env"
 check "... the older image set back by hand: not given it" test "$(version) $(offer_file)" = "c2 none"
+on 2
+sed -i "/${D[2]}/d" "$FX/local"
+check "render: an image not here yet is pulled, then asked" test "$(offer_file)" = /etc/lem-control/engine-release
+touch "$FX/inspect-fails"
+check "render: docker does not say whether the image takes it: refused, and says so" bash -c \
+  '! LEM_BUNDLE="$1" "$2" control-json >"$3" 2>&1 && grep -q "whether it takes engine_release_file is not known" "$3" && ! grep -q "{" "$3"' \
+  _ "$REPO" "$T/opt/lem/deploy/bin/lem-render" "$T/out"
 
 # Staging has moved on: its record keeps the runs before.
 mworld() { # production on commit 1; commits 2 to 4 green and signed; staging on commit 4 for 10 minutes
@@ -1533,6 +1542,10 @@ oworld 3 ""
 latest 0.3.1 2
 offer
 check "offer: none offered before, production on a later commit: offered" offers v0.3.1
+mv "$SRC" "$SRC.away"
+offer
+mv "$SRC.away" "$SRC"
+check "... and main's history is not asked for again" bash -c '[ "$1" = 0 ] && [ ! -s "$2" ]' _ "$RC" "$T/out"
 oworld 2
 rm "$SERVED"
 latest 0.3.1 2
@@ -1618,17 +1631,55 @@ check "offer: a manifest over 16 KB is not taken" kept 1 "served no lem-release.
 oworld 2
 latest 0.2.9 2
 offer
-check "offer: never an older release" kept 0 "v0.3.0 was offered, newer than the latest release v0.2.9"
+check "offer: never an older release" kept 1 "the latest release v0.2.9 is older than v0.3.0, offered before"
 oworld 2 ""
 latest 0.3.1 2
 offer
 printf '%s' "$OLD" >"$SERVED"
 latest 0.2.9 2
 offer
-check "offer: ... nor than one offered before and withdrawn since" kept 0 "v0.3.1 was offered, newer than the latest release v0.2.9"
+check "offer: ... nor than one offered before and withdrawn since" kept 1 "the latest release v0.2.9 is older than v0.3.1, offered before"
 latest 0.3.1 2
 offer
 check "... which itself is offered again" offers v0.3.1
+echo v99.0.0 >"$LEM_OFFER_STATE/highest"
+OLD="$(cat "$SERVED")"
+offer
+check "offer: a highest release above every one there is: a failure that names its file" kept 1 "offered before ($SERVED, $LEM_OFFER_STATE/highest)"
+oworld 2
+latest 0.3.1 2
+echo v99.0.0 >"$LEM_OFFER_STATE/highest"
+offer
+check "... with a release waiting too" kept 1 "the latest release v0.3.1 is older than v99.0.0"
+for bad in "zzz garbage" v0.3 ""; do
+  oworld 2
+  latest 0.3.1 2
+  echo "$bad" >"$LEM_OFFER_STATE/highest"
+  offer
+  check "offer: a highest release that is none ('$bad') is ignored" offers v0.3.1
+  check "... and says so" said "$LEM_OFFER_STATE/highest names no release vX.Y.Z: ignored"
+  check "... and is written anew" test "$(cat "$LEM_OFFER_STATE/highest")" = v0.3.1
+done
+oworld 2
+latest 0.3.1 2
+mkdir "$LEM_OFFER_STATE/highest"
+offer
+check "offer: a directory where the highest release goes: refused" kept 1 "$LEM_OFFER_STATE/highest is not a regular file"
+seed() { LEM_ENV="$T/etc/lem.env" bash -c '. "$1/deploy/bin/lem-common.sh"; lem_load; lem_offer_seed' _ "$T/opt/lem"; } # as provision.sh does
+oworld 2 ""
+rm -rf "$LEM_OFFER_STATE"
+seed
+check "offer: provisioned with no release set: no highest one" test ! -e "$LEM_OFFER_STATE/highest"
+echo LEM_ENGINE_RELEASE=v0.3.0 >>"$T/etc/lem.env"
+seed
+sed -i '/^LEM_ENGINE_RELEASE=/d' "$T/etc/lem.env"
+latest 0.2.9 2
+offer
+check "offer: the very first run offers nothing older than lem.env did at provisioning" kept 1 "the latest release v0.2.9 is older than v0.3.0"
+echo v0.3.1 >"$LEM_OFFER_STATE/highest"
+echo LEM_ENGINE_RELEASE=v0.3.0 >>"$T/etc/lem.env"
+seed
+check "... and provisioning again does not lower it" test "$(cat "$LEM_OFFER_STATE/highest")" = v0.3.1
 oworld 2
 latest 0.3.1 2
 mv "$SRC" "$SRC.away"
@@ -1687,6 +1738,27 @@ for line in v0.3.1 "v0.3.1 garbage ${C[2]}" "v0.3.1 $(printf '%040d' 7) ${C[1]}"
   offer
   check "... until a release is verified" test "$(cat "$SERVED")" = "v0.3.1 ${C[2]} ${C[2]}"
 done
+git -C "$SRC" tag -a -m v0.3.1 v0.3.1 "${C[2]}"
+for line in v0.3.1 $'v0.3.1\n' "v0.3.1 garbage" "v0.3.1 $(printf '%040d' 7) ${C[2]}"; do
+  oworld 1
+  printf '%s' "$line" >"$SERVED"
+  latest 0.3.1 2
+  offer
+  check "offer: '$line' written by hand, production without its commit: withdrawn" \
+    bash -c '[ "$1" = 0 ] && [ ! -s "$2" ] && grep -q "v0.3.1 is no longer offered" "$3"' _ "$RC" "$SERVED" "$T/out"
+done
+oworld 2
+OLD=v0.3.1
+printf '%s' "$OLD" >"$SERVED"
+latest 0.3.1 2 forged
+offer
+check "offer: ... production with its commit: it stays, and is not taken for verified" kept 1 "does not verify"
+git -C "$SRC" tag -d v0.3.1 >/dev/null
+oworld 2
+rm "$FX/rev.${D[2]}"
+latest 0.3.1 2
+offer
+check "offer: the image that runs names no commit: nothing changes" kept 1 "offer-release: $IMG@${D[2]} names no commit"
 oworld 2
 latest 0.3.1 2
 checked 0.3.1 2 completed success failure
@@ -1717,8 +1789,6 @@ chmod 0755 "$T/etc/control"
 check "offer: the file cannot be written: nothing changes" kept 1 "could not write"
 oworld 2
 latest 0.3.1 2
-mkdir "$LEM_OFFER_STATE/highest"
-chmod 0555 "$LEM_OFFER_STATE/highest"
 mkdir "$LEM_OFFER_STATE/highest.new"
 offer
 check "offer: the highest release offered cannot be recorded: nothing changes" kept 1 "could not write $LEM_OFFER_STATE/highest"

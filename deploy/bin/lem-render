@@ -92,9 +92,12 @@ $one"; fi
     # lem-offer-release's file, where it runs: builds of main, not on staging.
     # Only for an image that says it takes the key: an older one, put back by
     # hand or left by a promotion cut short, refuses to start on it.
-    if [ "$LEM_STAGING" != on ] && [[ "${LEM_CONTROL_IMAGE:-}" == "$LEM_DEV_IMAGE@"* ]] &&
-      [ "$(docker image inspect --format '{{index .Config.Labels "org.lem.control.engine-release-file"}}' "$LEM_CONTROL_IMAGE" 2>/dev/null)" = yes ]; then
-      engine_release+='
+    if [ "$LEM_STAGING" != on ] && [[ "${LEM_CONTROL_IMAGE:-}" == "$LEM_DEV_IMAGE@"* ]]; then
+      takes() { docker image inspect --format '{{index .Config.Labels "org.lem.control.engine-release-file"}}' "$LEM_CONTROL_IMAGE" 2>/dev/null; }
+      # Not here yet: compose would pull it next.
+      label="$(takes)" || { docker pull --quiet "$LEM_CONTROL_IMAGE" >/dev/null 2>&1 && label="$(takes)"; } ||
+        lem_die "docker shows no $LEM_CONTROL_IMAGE and cannot pull it: whether it takes engine_release_file is not known"
+      [ "$label" != yes ] || engine_release+='
   "engine_release_file": "/etc/lem-control/engine-release",'
     fi
     staging=""
