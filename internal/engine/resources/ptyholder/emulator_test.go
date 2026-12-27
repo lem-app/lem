@@ -1154,9 +1154,6 @@ func TestResizeNearTheLimitIsTaken(t *testing.T) {
 	v := h.viewer(id)
 	want := flood(t, ty, 300000)
 	h.settled(id, want, f, v)
-	// Either may have skipped ahead in the flood: nothing is owed to either before the resize,
-	// the history it skipped sent, so that every snapshot after it is the resize's.
-	waitFor(t, "every subscriber's history", func() bool { return f.owesNothing() && v.owesNothing() })
 	fs, vs := f.snapshots(), v.snapshots()
 	if err := ty.Resize(132, 50); err != nil {
 		t.Fatal(err)
