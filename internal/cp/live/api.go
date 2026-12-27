@@ -72,8 +72,7 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request, p auth.Principal, 
 		httpx.Problem(w, "unavailable")
 		return
 	}
-	if !h.connectsUser.Allow(p.User.ID, now) || !h.connectsMachine.Allow(req.MachineID, now) ||
-		!h.connectsResource.Allow(p.User.ID+"/"+req.Resource, now) {
+	if !h.allowConnect(p.User.ID, req, turn.Own, now) {
 		httpx.Problem(w, "rate_limited")
 		return
 	}
@@ -153,6 +152,21 @@ func (h *Hub) replace(p auth.Principal, req *wire.ConnectionCreateRequest, tab *
 	if ok {
 		h.revokePermits(c.machineID, []string{c.jti})
 	}
+}
+
+// A machine's guests share one allowance, apart from its owner's. A request any limit refuses is
+// counted in none: the longer window of another would outlast the refusal.
+func (h *Hub) allowConnect(userID string, req *wire.ConnectionCreateRequest, pool turn.Pool, now time.Time) bool {
+	resource, machine := userID+"/"+req.Resource, req.MachineID+"/"+string(pool)
+	h.connectSpend.Lock()
+	defer h.connectSpend.Unlock()
+	if h.connectsUser.Exceeded(userID, now) || h.connectsResource.Exceeded(resource, now) || h.connectsMachine.Exceeded(machine, now) {
+		return false
+	}
+	h.connectsUser.Add(userID, now)
+	h.connectsResource.Add(resource, now)
+	h.connectsMachine.Add(machine, now)
+	return true
 }
 
 // The pool is the caller's, from the authorisation; nothing in the request chooses it.

@@ -212,6 +212,47 @@ func TestMintLimitPerPool(t *testing.T) {
 	}
 }
 
+// Every guest asks for a new credential as soon as the last one is no longer handed out again.
+func TestGuestsMintsNeverSpendTheOwners(t *testing.T) {
+	start := time.Unix(1_800_000_000, 0)
+	now := start
+	m := turn.New(turn.Config{URLs: []string{"turn:t:3478"}, Secret: secret, TTL: time.Minute},
+		func() time.Time { return now })
+	minted := 0
+	for ; now.Sub(start) < turn.MintWindow; now = now.Add(31 * time.Second) {
+		for g := range 7 {
+			if _, err := m.ICEServers("u_guest_"+strconv.Itoa(g), "m_shared", turn.Shared); err == nil {
+				minted++
+			} else if err != turn.ErrLimited {
+				t.Fatal(err)
+			}
+		}
+	}
+	now = start.Add(turn.MintWindow - time.Second)
+	if minted != turn.MintsPerMachine {
+		t.Errorf("seven guests minted %d in one window, want the machine's %d", minted, turn.MintsPerMachine)
+	}
+	if _, err := m.ICEServers(alice, "m_shared", turn.Own); err != nil {
+		t.Errorf("the owner's mint: %v", err)
+	}
+}
+
+func TestAMintTheMachineRefusesIsNotTheUsers(t *testing.T) {
+	m := turn.New(turn.Config{URLs: []string{"turn:t:3478"}, Secret: secret, TTL: time.Minute}, nil)
+	for i := range turn.MintsPerMachine {
+		relayEntry(t, m, "u_other_"+strconv.Itoa(i), "m_full", turn.Shared)
+	}
+	for range turn.MintsPerUser {
+		if _, err := m.ICEServers(bob, "m_full", turn.Shared); err != turn.ErrLimited {
+			t.Fatalf("at the machine's limit: %v", err)
+		}
+	}
+	if n := m.Minted(bob, turn.Shared); n != 0 {
+		t.Errorf("%d refused mints counted as the user's", n)
+	}
+	relayEntry(t, m, bob, "m_other", turn.Shared)
+}
+
 func relayEntry(t *testing.T, m *turn.Minter, user, machine string, pool turn.Pool) (username, credential string) {
 	t.Helper()
 	ice, err := m.ICEServers(user, machine, pool)
@@ -327,7 +368,7 @@ func TestLimitedForTellsOnlyTheCallersOwnWindow(t *testing.T) {
 		func() time.Time { return now })
 	for i := 0; i < turn.MintsPerMachine; i++ {
 		now = start.Add(time.Duration(i) * time.Second)
-		relayEntry(t, m, "u_other_"+strconv.Itoa(i), "m_shared", turn.Own)
+		relayEntry(t, m, "u_other_"+strconv.Itoa(i), "m_shared", turn.Shared)
 	}
 	now = start.Add(3 * time.Minute)
 	if _, err := m.ICEServers(alice, "m_shared", turn.Shared); err != turn.ErrLimited {

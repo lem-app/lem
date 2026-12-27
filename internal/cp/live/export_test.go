@@ -344,3 +344,7 @@ func (h *Hub) SpendMints(t interface{ Fatal(...any) }, userID string, pool turn.
 		}
 	}
 }
+
+func (h *Hub) AllowConnect(userID, machineID, resource string, pool turn.Pool, now time.Time) bool {
+	return h.allowConnect(userID, &wire.ConnectionCreateRequest{MachineID: machineID, Resource: resource}, pool, now)
+}

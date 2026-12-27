@@ -950,8 +950,7 @@ func (h *Hub) createGuestConnection(w http.ResponseWriter, r *http.Request, p au
 		httpx.NotFound(w)
 		return
 	}
-	if !h.connectsUser.Allow(p.User.ID, wall) || !h.connectsMachine.Allow(req.MachineID, wall) ||
-		!h.connectsResource.Allow(p.User.ID+"/"+req.Resource, wall) {
+	if !h.allowConnect(p.User.ID, req, turn.Shared, wall) {
 		httpx.Problem(w, "rate_limited")
 		return
 	}
