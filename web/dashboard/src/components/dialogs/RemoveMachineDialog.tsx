@@ -4,7 +4,6 @@
 import { CircleNotchIcon, TrashIcon } from '@phosphor-icons/react';
 import { useState } from 'react';
 import { stepUpUrl } from '@/api/client';
-import { useLem } from '@/app-context';
 import { Button } from '@/components/ui/button';
 import { Alert } from '@/components/ui/card';
 import {
@@ -19,12 +18,13 @@ import { useInventory } from '@/lib/inventory';
 import { machinePath, navigate } from '@/lib/router';
 import { leavePage, problemCode } from '@/lib/sharing';
 import type { DialogProps } from './controller';
+import { useRemoveMachine } from './remove';
 
 // Back from a step-up the dialog asked for: the machine's page opens it again, for one more click.
 export const REMOVE_MACHINE_RESUME = 'remove=machine';
 
 export function RemoveMachineDialog({ request, close }: DialogProps<'remove-machine'>) {
-  const { api, lock } = useLem();
+  const removeMachine = useRemoveMachine();
   const inv = useInventory();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -36,9 +36,7 @@ export function RemoveMachineDialog({ request, close }: DialogProps<'remove-mach
     setBusy(true);
     setError(null);
     try {
-      await api.revokeMachine(machineId);
-      // It is gone either way: what this browser knows of it only lists it still.
-      lock.forget(machineId).catch(() => {});
+      await removeMachine(machineId);
       close();
       void inv.reload();
       if (location.pathname === machinePath(machineId)) navigate('/machines');

@@ -15,6 +15,7 @@ export type DialogRequest =
   | { kind: 'rename'; machineId: string; ref: ResourceRef }
   | { kind: 'rename-machine'; machineId: string }
   | { kind: 'remove-machine'; machineId: string }
+  | { kind: 'review-machines' }
   // Adding a machine not enrolled yet, with an install line this browser makes.
   | { kind: 'add-machine' }
   // keys: its frame had the keys by D's give when the press opened it; they go back to it as the

@@ -11,6 +11,7 @@ import { CreateDialog } from './CreateDialog';
 import { RemoveMachineDialog } from './RemoveMachineDialog';
 import { RenameDialog, RenameMachineDialog } from './RenameDialog';
 import { ResourceDialog } from './ResourceDialog';
+import { ReviewMachinesDialog } from './ReviewMachinesDialog';
 import { SearchDialog } from './SearchDialog';
 import { SessionDialog } from './SessionDialog';
 import { TerminalDetailsDialog } from './TerminalDetails';
@@ -39,6 +40,8 @@ function DialogHost({ request, close }: { request: DialogRequest; close: () => v
       return <RenameMachineDialog request={request} close={close} />;
     case 'remove-machine':
       return <RemoveMachineDialog request={request} close={close} />;
+    case 'review-machines':
+      return <ReviewMachinesDialog request={request} close={close} />;
     case 'add-machine':
       return <AddMachineDialog request={request} close={close} />;
     case 'connection':

@@ -7,7 +7,7 @@ import { ProblemError, type Api } from '@/api/client';
 import type { MachineSummary } from '@/api/types';
 import { leavePage } from '@/lib/sharing';
 import { backFrom, list, machine, renderSignedIn } from '@/test-utils';
-import { MachinesSection } from './MachineList';
+import { MachineList, MachinesSection } from './MachineList';
 import { MachineView } from './MachineView';
 
 const DAY = 86_400_000;
@@ -118,5 +118,95 @@ describe('removing a machine from its row', () => {
     renderSignedIn(<MachinesSection />, { api: account(ALPHA, { ...DEAD, status: 'revoked' }) });
     await screen.findByRole('button', { name: 'More: alpha' });
     expect(screen.queryByRole('button', { name: 'More: old-box', hidden: true })).toBeNull();
+  });
+});
+
+describe('machines not seen for 30 days', () => {
+  const lost = (id: string, alias: string, days: number) =>
+    machine(id, alias, { online: false, last_seen: Date.now() - days * DAY });
+  const OLD = [lost('m_3', 'attic', 31), lost('m_4', 'cellar', 94)];
+  const boxes = () => screen.getAllByRole('checkbox') as HTMLInputElement[];
+
+  async function review() {
+    fireEvent.click(await screen.findByRole('button', { name: 'Review' }));
+    return screen.getByRole('dialog', { name: 'Not seen for 30 days' });
+  }
+
+  it('says nothing of one that was seen since', async () => {
+    renderSignedIn(<MachinesSection />, { api: account(ALPHA, DEAD) });
+    await screen.findByRole('list', { name: 'Offline machines' });
+    expect(screen.queryByRole('button', { name: 'Review' })).toBeNull();
+  });
+
+  it('are listed unticked, and only those ticked are removed, once Remove is pressed', async () => {
+    const api = account(ALPHA, DEAD, ...OLD);
+    renderSignedIn(<MachinesSection />, { api });
+    expect(await screen.findByText('2 machines not seen for 30 days')).toBeTruthy();
+    const d = await review();
+    expect(rows('Not seen for 30 days')).toEqual(['atticLast seen 31 d ago', 'cellarLast seen 94 d ago']);
+    expect(boxes().map((b) => b.checked)).toEqual([false, false]);
+    expect((within(d).getByRole('button', { name: 'Remove' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(d).getByRole('checkbox', { name: /cellar/ }));
+    expect(api.revokeMachine).not.toHaveBeenCalled();
+    fireEvent.click(within(d).getByRole('button', { name: 'Remove 1 machine' }));
+    expect(await screen.findByText('1 machine not seen for 30 days')).toBeTruthy();
+    expect(api.revokeMachine.mock.calls).toEqual([['m_4']]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('one that cannot be removed is said to be, and the others are removed', async () => {
+    const api = account(...OLD);
+    const removes = api.revokeMachine.getMockImplementation();
+    api.revokeMachine.mockImplementation(async (id) => {
+      if (id === 'm_3') throw new Error('No answer.');
+      await removes?.(id);
+    });
+    renderSignedIn(<MachinesSection />, { api });
+    const d = await review();
+    for (const b of boxes()) fireEvent.click(b);
+    fireEvent.click(within(d).getByRole('button', { name: 'Remove 2 machines' }));
+    expect((await within(d).findByRole('alert')).textContent).toBe('No answer.');
+    await waitFor(() => expect(rows('Not seen for 30 days')).toEqual([expect.stringContaining('attic')]));
+  });
+
+  it('one that is back online is not removed, though it was ticked', async () => {
+    const api = account(...OLD);
+    const { store } = renderSignedIn(<MachinesSection />, { api });
+    const d = await review();
+    for (const b of boxes()) fireEvent.click(b);
+    api.machines = async () => ({
+      machines: OLD.map((m) => (m.alias === 'attic' ? { ...m, online: true } : m)),
+    });
+    await store.reload();
+    fireEvent.click(await within(d).findByRole('button', { name: 'Remove 1 machine' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(api.revokeMachine.mock.calls).toEqual([['m_4']]);
+  });
+
+  it('without a recent sign-in: the step-up, back to the list with nothing ticked or removed', async () => {
+    const to = vi.spyOn(leavePage, 'to').mockImplementation(() => {});
+    const api = account(...OLD);
+    api.revokeMachine.mockImplementation(async () => {
+      throw new ProblemError({
+        type: 'about:blank',
+        title: 'Recent sign-in required',
+        status: 401,
+        code: 'reauth_required',
+      });
+    });
+    renderSignedIn(<MachinesSection />, { api });
+    const d = await review();
+    for (const b of boxes()) fireEvent.click(b);
+    fireEvent.click(within(d).getByRole('button', { name: 'Remove 2 machines' }));
+    await waitFor(() => expect(to).toHaveBeenCalledTimes(1));
+    expect(api.revokeMachine).toHaveBeenCalledTimes(1);
+    cleanup();
+
+    expect(backFrom(to.mock.calls[0]?.[0] ?? '')).toBe('/machines?review=machines');
+    api.revokeMachine.mockClear();
+    renderSignedIn(<MachineList />, { api });
+    await screen.findByRole('dialog', { name: 'Not seen for 30 days' });
+    await waitFor(() => expect(boxes().map((b) => b.checked)).toEqual([false, false]));
+    expect(api.revokeMachine).not.toHaveBeenCalled();
   });
 });
