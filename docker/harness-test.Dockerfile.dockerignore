@@ -1,6 +1,8 @@
 *
 !scripts/
 !deploy/bin/
+!deploy/control/control.json.template
+!deploy/control/issuers/
 !.claude/settings.json
 !.github/workflows/
 !web/tests-runtime/compose.yaml

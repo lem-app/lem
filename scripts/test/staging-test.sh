@@ -73,6 +73,7 @@ case "$1" in
       inspect)
         d="${!#}"
         case "$*" in
+          *engine-release-file*) cat "$FX/takes.${d##*@}" 2>/dev/null ;;
           *'.Id'*) grep -qxF "${d##*@}" "$FX/local" && echo "id-${d##*@}" || exit 1 ;;
           *) cat "$FX/rev.${d##*@}" 2>/dev/null ;;
         esac ;;
@@ -114,7 +115,7 @@ EOF
 # .etag, .headers beside it); a matching If-None-Match gets 304.
 cat >"$SBIN/curl" <<'EOF'
 #!/usr/bin/env bash
-out="" hdr="" w="" head=0 url="" inm="" fail=0 max=""
+out="" hdr="" w="" head=0 url="" inm="" fail=0 max="" limit=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) out="$2"; shift ;;
@@ -123,13 +124,15 @@ while [ $# -gt 0 ]; do
     -I) head=1 ;;
     --max-filesize) max="$2"; shift ;;
     -H) case "$2" in If-None-Match:*) inm="${2#If-None-Match: }" ;; esac; shift ;;
-    -A | --max-time | --resolve | --retry) shift ;;
+    --max-time) limit="$2"; shift ;;
+    -A | --resolve | --retry) shift ;;
     -*) [[ "$1" =~ ^-[a-zA-Z]*f ]] && fail=1 ;;
     *) url="$1" ;;
   esac
   shift
 done
 echo "$url${inm:+ [If-None-Match]}" >>"$FX/curl.log"
+[ -n "$limit" ] || echo "$url" >>"$FX/unlimited"
 LC_ALL=C
 f="$FX/http/${url//[^A-Za-z0-9]/_}"
 code=404
@@ -1203,6 +1206,22 @@ check "promote cut short after a migration: NOT swapped back" never_back
 check "promote cut short: says so, and its state is cleared only after the copies" \
   bash -c 'grep -q "LEFT ON its image, DOWN" "$1" && [ ! -e "$2" ]' _ "$T/out" "$T/promote/pre-current"
 
+# An image from before engine_release_file refuses to start on a control.json
+# that has it: whatever lem.env names decides, at each point of a promotion.
+offer_file() { LEM_BUNDLE="$REPO" "$T/opt/lem/deploy/bin/lem-render" control-json 2>/dev/null | jq -r '.engine_release_file // "none"'; }
+pworld
+echo yes >"$FX/takes.${D[2]}"
+LEM_TEST_CRASH=bundle promote "${C[2]}"
+check "promote cut short between the bundle and the image: the older image is given no engine_release_file" \
+  test "$(version) $(env_image) $(offer_file)" = "c2 $IMG@${D[1]} none"
+pworld
+echo yes >"$FX/takes.${D[2]}"
+LEM_TEST_CRASH=env promote "${C[2]}"
+check "... after the image was set: the image that takes it is given it" \
+  test "$(version) $(env_image) $(offer_file)" = "c2 $IMG@${D[2]} /etc/lem-control/engine-release"
+sed -i "s|^LEM_CONTROL_IMAGE=.*|LEM_CONTROL_IMAGE=$IMG@${D[1]}|" "$T/etc/lem.env"
+check "... the older image set back by hand: not given it" test "$(version) $(offer_file)" = "c2 none"
+
 # Staging has moved on: its record keeps the runs before.
 mworld() { # production on commit 1; commits 2 to 4 green and signed; staging on commit 4 for 10 minutes
   world off
@@ -1472,8 +1491,9 @@ check "rollback: ... its e2e.yml run cancelled (a newer push's, as main cancelle
 export LEM_OFFER_STATE="$T/offer"
 LATEST=https://github.com/lem-app/lem/releases/latest/download
 SERVED="$T/etc/control/engine-release"
-checked() { # VERSION N STATUS CONCLUSION: release-verify.yml's run on the release
-  jq -n --arg c "${C[$2]}" --arg s "$3" --arg r "$4" '{workflow_runs: [{head_sha: $c, status: $s, conclusion: (if $r == "" then null else $r end)}]}' \
+checked() { # VERSION N STATUS CONCLUSION [OLDER]: release-verify.yml's run on the release, and the conclusion of one before it
+  jq -n --arg c "${C[$2]}" --arg s "$3" --arg r "$4" --arg o "${5:-}" '{workflow_runs: ([{head_sha: $c, status: $s, conclusion: (if $r == "" then null else $r end)}]
+    + if $o == "" then [] else [{head_sha: $c, status: "completed", conclusion: $o}] end)}' \
     >"$(fxurl "https://api.test/repos/lem-app/lem/actions/workflows/release-verify.yml/runs?event=release&branch=v$1&per_page=10")"
 }
 latest() { # VERSION N [SIGNATURE]: GitHub's latest release, of commit N, checked as shipped
@@ -1490,7 +1510,7 @@ oworld() { # N [OFFERED]: production on commit N, offering OFFERED (v0.3.0), of 
   [ "$OLD" != " ${C[1]} ${C[$1]}" ] || OLD=""
   printf '%s' "$OLD" >"$SERVED"
 }
-offer() { (umask 077 && "$T/opt/lem/deploy/bin/lem-offer-release" >"$T/out" 2>&1); RC=$?; }
+offer() { (umask 077 && timeout 60 "$T/opt/lem/deploy/bin/lem-offer-release" >"$T/out" 2>&1); RC=$?; }
 offers() { # VERSION: lem-control offers it, nothing restarted, lem.env as it was
   [ "$(cut -d' ' -f1 "$SERVED")" = "$1" ] && [ "$(stat -c %a "$SERVED")" = 644 ] && [ ! -s "$FX/calls" ] &&
     ! grep -q '^LEM_ENGINE_RELEASE' "$T/etc/lem.env"
@@ -1503,6 +1523,7 @@ offer
 check "offer: a stable release of the running commit is offered, nothing restarted" offers v0.3.1
 check "... verified by the image that runs, in a bare container" grep -qE \
   "^docker run --rm --name lem-bare-[0-9-]+ --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 10001:10001 --volume [^ ]+:/release:ro --entrypoint lem-control $IMG@${D[2]} verify-release /release$" "$FX/docker.log"
+check "... each answer waited for so long and no longer" test ! -e "$FX/unlimited"
 check "... within a minute" grep -q "^parent timeout 60 docker run " "$FX/docker.log"
 check "... which is removed by its name" bash -c 'n="$(sed -n "s/.*--name \(lem-bare-[0-9-]*\).*/\1/p" "$1")" && [ -n "$n" ] && grep -qx "docker rm -f $n" "$1"' _ "$FX/docker.log"
 : >"$FX/curl.log"
@@ -1545,6 +1566,12 @@ printf '%s' "${OLD/${C[2]}/${C[1]}}" >"$SERVED"
 OLD="$(cat "$SERVED")"
 offer
 check "offer: a promotion half done: the commit that runs counts, not lem.env's" kept 0 "production's ${C[1]} does not have its commit ${C[2]}"
+oworld 2
+latest 0.3.1 2
+sed -i "s|^LEM_CONTROL_IMAGE=.*|LEM_CONTROL_IMAGE=$IMG@${D[3]}|" "$T/etc/lem.env"
+offer
+check "... and the image that runs verifies" bash -c '[ "$1" = 0 ] && grep -q "$2 verify-release" "$3" && ! grep -q "$4 verify-release" "$3"' \
+  _ "$RC" "${D[2]}" "$FX/docker.log" "${D[3]}"
 
 oworld 1
 printf 'v0.3.1 %s %s' "${C[2]}" "${C[3]}" >"$SERVED"
@@ -1553,6 +1580,13 @@ offer
 check "offer: production rolled back below the offered release: withdrawn" \
   bash -c '[ "$1" = 0 ] && [ -f "$2" ] && [ ! -s "$2" ]' _ "$RC" "$SERVED"
 check "... and says so" said "v0.3.1 is no longer offered"
+check "... and why the latest, the same one, is not offered again" said "v0.3.1 is published, and production's ${C[1]} does not have"
+printf 'v0.3.1 %s %s' "${C[2]}" "${C[3]}" >"$SERVED"
+rm "$(fxurl "$LATEST/lem-release.txt")"
+offer
+check "offer: ... with GitHub down: withdrawn, and not said to have changed nothing" \
+  bash -c '[ "$1" = 1 ] && [ ! -s "$2" ] && grep -q "served no lem-release.txt of the latest release; no new release is offered" "$3" && ! grep -q "nothing changed" "$3"' \
+  _ "$RC" "$SERVED" "$T/out"
 oworld 3
 printf 'v0.3.1 %s %s' "${C[2]}" "${C[2]}" >"$SERVED"
 latest 0.3.1 2
@@ -1584,7 +1618,17 @@ check "offer: a manifest over 16 KB is not taken" kept 1 "served no lem-release.
 oworld 2
 latest 0.2.9 2
 offer
-check "offer: never an older release" kept 0 "v0.3.0 is offered, newer than the latest release v0.2.9"
+check "offer: never an older release" kept 0 "v0.3.0 was offered, newer than the latest release v0.2.9"
+oworld 2 ""
+latest 0.3.1 2
+offer
+printf '%s' "$OLD" >"$SERVED"
+latest 0.2.9 2
+offer
+check "offer: ... nor than one offered before and withdrawn since" kept 0 "v0.3.1 was offered, newer than the latest release v0.2.9"
+latest 0.3.1 2
+offer
+check "... which itself is offered again" offers v0.3.1
 oworld 2
 latest 0.3.1 2
 mv "$SRC" "$SRC.away"
@@ -1604,6 +1648,9 @@ check "offer: ... has not started: waits" kept 0 "has not finished on v0.3.1"
 checked 0.3.1 2 completed failure
 offer
 check "offer: ... failed: refused" kept 1 "did not pass on v0.3.1"
+checked 0.3.1 2 completed failure success
+offer
+check "offer: ... failed after it had passed: refused" kept 1 "did not pass on v0.3.1"
 checked 0.3.1 3 completed success
 offer
 check "offer: ... passed on another commit: waits" kept 0 "has not finished on v0.3.1"
@@ -1630,6 +1677,31 @@ check "offer: another release written while a run verifies: it stays" kept 0 "wa
 rm "$FX/during"
 offer
 check "... and with no pause the next run goes back to the latest" offers v0.3.1
+for line in v0.3.1 "v0.3.1 garbage ${C[2]}" "v0.3.1 $(printf '%040d' 7) ${C[1]}" v0.9.0; do
+  oworld 2
+  OLD="$line"
+  printf '%s' "$OLD" >"$SERVED"
+  offer
+  check "offer: '$line' written by hand, GitHub down: it stays" kept 1 "served no lem-release.txt of the latest release; no new release is offered"
+  latest 0.3.1 2
+  offer
+  check "... until a release is verified" test "$(cat "$SERVED")" = "v0.3.1 ${C[2]} ${C[2]}"
+done
+oworld 2
+latest 0.3.1 2
+checked 0.3.1 2 completed success failure
+offer
+check "offer: release-verify.yml passed after it had failed: offered" offers v0.3.1
+for kind in directory FIFO; do
+  oworld 2
+  latest 0.3.1 2
+  rm "$SERVED"
+  if [ "$kind" = FIFO ]; then mkfifo "$SERVED"; else mkdir "$SERVED"; fi
+  offer
+  check "offer: a $kind where the file goes: refused, and says so" \
+    bash -c '[ "$1" = 1 ] && grep -q "engine-release is not a regular file" "$2" && ! grep -q "now offers" "$2"' _ "$RC" "$T/out"
+  rm -rf "$SERVED"
+done
 oworld 2
 latest 0.3.1 2
 exec {held}>"$LEM_OFFER_STATE/lock"
@@ -1643,6 +1715,13 @@ chmod 0555 "$T/etc/control"
 offer
 chmod 0755 "$T/etc/control"
 check "offer: the file cannot be written: nothing changes" kept 1 "could not write"
+oworld 2
+latest 0.3.1 2
+mkdir "$LEM_OFFER_STATE/highest"
+chmod 0555 "$LEM_OFFER_STATE/highest"
+mkdir "$LEM_OFFER_STATE/highest.new"
+offer
+check "offer: the highest release offered cannot be recorded: nothing changes" kept 1 "could not write $LEM_OFFER_STATE/highest"
 oworld 2
 latest 0.3.1 2
 touch "$FX/stopped"

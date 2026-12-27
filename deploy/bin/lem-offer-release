@@ -13,15 +13,18 @@
 # release to $LEM_ETC/control/engine-release, which lem-control reads each time
 # it is asked: nothing restarts. Only when:
 #   - the running lem-control verifies the signature with the key it pins;
-#   - it is a stable release, newer than the one offered now;
+#   - it is a stable release, newer than the one offered now and no older than
+#     any this script ever offered ($LEM_DEPLOY_DIR/highest): GitHub's "latest"
+#     is a mark that anyone who may publish there can move back;
 #   - the commit production runs has the release's commit in its history: a
 #     page older than the engine may not read what the engine sends;
 #   - release-verify.yml passed on it: the release as shipped, installed.
-# Until then it changes nothing and the next run asks again. After a rollback
-# to a commit that lacks the offered release's, that release is withdrawn.
+# Until then the next run asks again. After a rollback to a commit that lacks
+# the offered release's, that release is withdrawn.
 #
 # LEM_ENGINE_RELEASE in lem.env, when set, wins over the file. While
-# $LEM_DEPLOY_DIR/paused is there the file is a person's.
+# $LEM_DEPLOY_DIR/paused is there the file is a person's; without it, what a
+# person wrote there stays until a release passes all of the above.
 set -euo pipefail
 # shellcheck source=lem-common.sh
 . "$(dirname "$(readlink -f "$0")")/lem-common.sh"
@@ -37,7 +40,7 @@ lem_deploy_tools
 install -d -m 0700 "$LEM_DEPLOY_DIR"
 
 say() { lem_say "offer-release: $*"; }
-fail() { say "$*; nothing changed"; exit 1; }
+fail() { say "$*; no new release is offered"; exit 1; }
 wait_for() { say "$*; the next run looks again"; exit 0; }
 
 exec 9>"$LEM_DEPLOY_DIR/lock"
@@ -53,8 +56,11 @@ running="$(lem_image_commit "$image")" || fail "$running"
 # The file: the release, its commit, and the commit of production it was
 # checked against.
 served="$LEM_ETC/control/engine-release"
+[ ! -e "$served" ] || [ -f "$served" ] || fail "$served is not a regular file: remove it"
 was="$(cat "$served" 2>/dev/null || true)"
-read -r now commit checked <<<"$was" || true
+now="" commit="" checked=""
+# Any other line is a person's, and counts as none offered.
+[[ ! "$was" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\ [0-9a-f]{40}){2}$ ]] || read -r now commit checked <<<"$was"
 put() { # LINE: it becomes the file, unless a person paused or wrote it meanwhile
   [ ! -e "$paused" ] || wait_for "paused meanwhile ($paused)"
   [ "$(cat "$served" 2>/dev/null || true)" = "$was" ] || wait_for "$served was changed meanwhile"
@@ -62,21 +68,23 @@ put() { # LINE: it becomes the file, unless a person paused or wrote it meanwhil
     { rm -f "$served.new"; fail "could not write $served"; }
   was="$1"
 }
-has() { # COMMIT: production's commit is it, or has it in its history
-  local rc=0
-  [ "$1" = "$running" ] || lem_descends "$1" "$running" || rc=$?
-  [ "$rc" != 2 ] || fail "could not tell from main's history ($LEM_GIT_URL) whether $running has $1"
-  return "$rc"
+has() { # COMMIT: production's commit is it, or has it in its history; 2: cannot tell
+  [ "$1" = "$running" ] || lem_descends "$1" "$running"
 }
 
 if [ -n "$now" ] && [ "$checked" != "$running" ]; then
-  if [ -n "$commit" ] && has "$commit"; then
-    put "$now $commit $running"
-  else
-    put ""
-    say "$now is no longer offered: it is not known to be in the history of $running, which production runs"
-    now=""
-  fi
+  rc=0
+  has "$commit" || rc=$?
+  case "$rc" in
+    0) put "$now $commit $running" ;;
+    1)
+      put ""
+      say "$now is no longer offered: its commit is not in the history of $running, which production runs"
+      now=""
+      ;;
+    # The file stays; only a release that passes everything below replaces it.
+    *) now="" ;;
+  esac
 fi
 
 work="$(mktemp -d)"
@@ -98,11 +106,19 @@ signed="$(lem_bare_control "$image" "$work:/release:ro" verify-release /release 
 read -r version commit <<<"$signed"
 new="v$version"
 [[ "$new" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "$new is not a stable release"
-if [ "$(printf '%s\n' "$now" "$new" | sort -V | tail -1)" != "$new" ]; then
-  say "$now is offered, newer than the latest release $new; nothing changed"
+highest="$LEM_DEPLOY_DIR/highest"
+top="$(printf '%s\n' "$now" "$(cat "$highest" 2>/dev/null || true)" "$new" | sort -V | tail -1)"
+if [ "$top" != "$new" ]; then
+  say "$top was offered, newer than the latest release $new: that one is not offered"
   exit 0
 fi
-has "$commit" || wait_for "$new is published, and production's $running does not have its commit $commit: promote it or a later one"
+rc=0
+has "$commit" || rc=$?
+case "$rc" in
+  0) ;;
+  1) wait_for "$new is published, and production's $running does not have its commit $commit: promote it or a later one" ;;
+  *) fail "could not tell from main's history ($LEM_GIT_URL) whether $running has $commit" ;;
+esac
 
 # Without a token GitHub allows 60 requests an hour: this one is made only
 # while a release waits. It can only hold a signed release back.
@@ -115,5 +131,6 @@ case "$checks" in
   *) wait_for "release-verify.yml has not finished on $new" ;;
 esac
 
+{ echo "$new" >"$highest.new" && mv -f "$highest.new" "$highest"; } 2>/dev/null || fail "could not write $highest"
 put "$new $commit $running"
 say "the dashboard now offers $new (before: ${now:-none})"

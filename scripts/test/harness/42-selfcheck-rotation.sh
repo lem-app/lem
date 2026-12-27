@@ -49,12 +49,12 @@ check "self-check: a missing log at rotation alerts only if still missing at the
 check "self-check: an existing meter warning still alerts on the rotation run" rotation_check "warn no acknowledged report"
 
 # A notice is logged and in status; it raises no warning.
-offer_notice() ( # UNIT-STATE PAUSED: what `lem-selfcheck status` gives as its notice on the CP
+offer_notice() ( # UNIT-STATE PAUSED [ROLE]: what `lem-selfcheck status` gives as its notice
   dir="$(mktemp -d /tmp/ht/selfcheck-offer.XXXXXX)"
   cp deploy/bin/lem-selfcheck "$dir/"
   [ "$2" = no ] || : >"$dir/paused"
   cat >"$dir/lem-common.sh" <<EOF
-LEM_ROLE=cp LEM_STATE_DIR=$dir LEM_OFFER_STATE=$dir
+LEM_ROLE=${3:-cp} LEM_STATE_DIR=$dir LEM_OFFER_STATE=$dir
 lem_load() { :; }
 lem_turn_addresses() { :; }
 lem_turn_firewall_state() { echo ok; }
@@ -68,3 +68,4 @@ EOF
 check "self-check: a lem-offer-release that failed is a notice" grep -q "lem-offer-release failed" <(offer_notice failed no)
 check "self-check: one paused by hand is another" grep -q "^the dashboard offers no new release: paused by hand" <(offer_notice inactive yes)
 check "self-check: neither: no notice" test -z "$(offer_notice inactive no)"
+check "self-check: on the TURN instance, which offers nothing: no notice" test -z "$(offer_notice failed yes turn)"

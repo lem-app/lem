@@ -33,13 +33,13 @@ func EngineRelease(cfg *config.Config, version string) func() string {
 	var mu sync.Mutex
 	offered, problem := own, ""
 	return func() string {
-		mu.Lock()
-		defer mu.Unlock()
 		b, err := readCapped(cfg.EngineReleaseFile, maxReleaseFile)
 		m := releaseFile.FindSubmatch(b)
 		if err == nil && m == nil {
 			err = fmt.Errorf("%s names no stable release vX.Y.Z", cfg.EngineReleaseFile)
 		}
+		mu.Lock()
+		defer mu.Unlock()
 		if err != nil {
 			if err.Error() != problem {
 				problem = err.Error()

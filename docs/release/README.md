@@ -269,7 +269,8 @@ one, `release-build.sh` refuses the stable tag and names the promotion instead.
    `/etc/lem/control/engine-release`, which `lem-control` reads at each request: nothing restarts,
    and a page shows it when it is next loaded. A release is offered only when:
 
-   - the running `lem-control` verifies its signature, and it is newer than the one offered;
+   - the running `lem-control` verifies its signature, and it is newer than the one offered and no
+     older than any offered before;
    - production's commit has the release's commit in its history: published before its commit is
      promoted, it is offered after the promotion;
    - `release-verify.yml` (step 5) passed on it. If that failed for a cause outside the release, run
@@ -284,7 +285,8 @@ one, `release-build.sh` refuses the stable tag and names the promotion instead.
    sudo /opt/lem/deploy/bin/lem-selfcheck status          # a notice while it fails or is paused
    ```
 
-   To withdraw a release, or to offer another, pause it first:
+   To withdraw a release, or to offer another, pause it first: without the pause, the next run puts
+   the latest release back.
 
    ```sh
    sudo touch /var/lib/lem/offer/paused                   # removed, it goes back to the latest release
