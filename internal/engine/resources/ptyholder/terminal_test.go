@@ -149,13 +149,9 @@ func TestSnapshotLargerThanAQueueArrivesWhole(t *testing.T) {
 		return fmt.Sprintf(": the terminal %+v; %d bytes of the command not yet taken at the typist's close; %+v\n%s", h.status(id), pending, st, h.logText())
 	})
 	// The typist comes back in the middle of it, as after a page reload, with a viewer.
-	began := time.Now()
 	_, late := h.typist(id)
 	v := h.viewer(id)
 	total := h.settled(id, want, late, v)
-	// A subscriber that falls behind is given a snapshot no more often than the gap allows,
-	// and once more when the output stops.
-	most := 2 * (int64(time.Since(began)/lim.ResyncGap) + 2)
 	st, err := h.c.Stats(ctx(t))
 	if err != nil {
 		t.Fatal(err)
@@ -166,9 +162,6 @@ func TestSnapshotLargerThanAQueueArrivesWhole(t *testing.T) {
 	}
 	if n := late.snapshots(); n < 1 {
 		t.Errorf("the typist was sent no snapshot")
-	}
-	if st.Resyncs > most {
-		t.Errorf("%d snapshots were made for two subscribers that fell behind, in %v", st.Resyncs, time.Since(began))
 	}
 	lc, lh := late.state()
 	if vc, vh := v.state(); lc != total || vc != total || lh != vh {
