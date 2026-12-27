@@ -584,6 +584,7 @@ function ownerOf(id, frames) {
     return named.length === 1 ? named[0] : null;
 }
 
+const STATE_WAIT_MS = 300;
 const CONNECTED_WAIT_MS = 10000;
 
 // A tab's requests go over its own connection: over another tab's they would end when that one
@@ -600,16 +601,19 @@ async function pickConnection(clientId) {
     if (frames.length === 0) return null;
     if (frames.length === 1) return frames[0];
     await claimed(clientId);
-    const asked = frames.map(askState);
-    const states = await Promise.all(asked.map((word) => within(word, 300, {})));
+    const states = frames.map(() => ({}));
+    const ask = () => within(Promise.all(frames.map(async (c, i) => { states[i] = await askState(c); })), STATE_WAIT_MS);
+    const connected = () => states.some((s) => s.connected);
+    await ask();
     const own = ownerOf(clientId, frames);
-    // Silence is a busy page, not a lost connection: only its own word sends a request elsewhere.
-    if (own && states[frames.indexOf(own)].connected !== false) return own;
-    // A silent frame may be one still starting, which does not listen yet: a request sent to it is lost.
-    if (!states.some((s) => s.connected)) {
-        const connected = asked.map((word, i) => word.then((s) => (s.connected ? frames[i] : Promise.reject())));
-        const first = await within(Promise.any(connected).catch(() => null), CONNECTED_WAIT_MS, null);
-        if (first) return first;
+    // Silence is a busy page, not a lost connection: only its own word sends a request elsewhere,
+    // and only to a tab that is connected. Its own holds the request until it is.
+    if (own && (states[frames.indexOf(own)].connected !== false || !connected())) return own;
+    // A silent frame may be one still starting, which does not listen yet: a request sent to it is
+    // lost, and so was the question.
+    for (let waited = STATE_WAIT_MS; waited < CONNECTED_WAIT_MS; waited += STATE_WAIT_MS) {
+        if (connected() || states.every((s) => s.connected === false)) break;
+        await ask();
     }
     const rank = (c, connected) => (connected ? 4 : 0) + (c.focused ? 2 : 0)
         + (c.visibilityState === 'visible' ? 1 : 0);
@@ -621,16 +625,11 @@ async function pickConnection(clientId) {
     return best;
 }
 
-function within(promise, ms, otherwise) {
-    return new Promise((resolve) => {
-        const timer = setTimeout(() => resolve(otherwise), ms);
-        promise.then((v) => {
-            clearTimeout(timer);
-            resolve(v);
-        });
-    });
+function within(promise, ms) {
+    return Promise.race([promise, new Promise((resolve) => { setTimeout(resolve, ms); })]);
 }
 
+// Never settles for a frame that gives no answer.
 function askState(client) {
     return new Promise((resolve) => {
         const ch = new MessageChannel();
@@ -638,7 +637,11 @@ function askState(client) {
             noteDocuments(client.id, e.data);
             resolve({ connected: !!e.data?.connected });
         };
-        client.postMessage({ type: 'connection_state' }, [ch.port2]);
+        try {
+            client.postMessage({ type: 'connection_state' }, [ch.port2]);
+        } catch {
+            resolve({});
+        }
     });
 }
 
