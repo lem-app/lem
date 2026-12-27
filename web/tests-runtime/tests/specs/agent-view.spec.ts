@@ -123,7 +123,8 @@ test('a divider dragged: the conversation follows each step, on its own colour, 
   const behind = await page.getByTestId(`slot-${RES.termA.id}`).evaluate((e) => [e, e.querySelector('iframe')!].map((x) => getComputedStyle(x).backgroundColor));
   const own = await view(f).evaluate((e) => getComputedStyle(e).backgroundColor);
   await page.mouse.up();
-  await sized(f);
+  const bare = () => f.evaluate(() => document.getElementById('terminal')!.clientWidth - document.querySelector('.xterm-screen')!.clientWidth);
+  await expect.poll(bare, { message: 'the terminal was not laid out once the steps stopped' }).toBeLessThan(40);
   // WebKit hands on several moves as one.
   expect.soft(new Set(widths).size, 'the conversation waited for the pointer to rest').toBeGreaterThan(4);
   expect.soft(behind, 'another colour behind the conversation').toEqual([own, own]);
