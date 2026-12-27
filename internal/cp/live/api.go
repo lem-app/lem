@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/lem-app/lem/internal/cp/audit"
@@ -671,7 +670,7 @@ func (h *Hub) renameMachine(w http.ResponseWriter, r *http.Request, p auth.Princ
 		return
 	}
 	alias := v.(*wire.MachineRenameRequest).Alias
-	if strings.TrimSpace(alias) == "" {
+	if !protocol.PlainLabel(alias) {
 		httpx.Problem(w, "bad_request")
 		return
 	}

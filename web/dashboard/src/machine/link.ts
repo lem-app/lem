@@ -6,7 +6,7 @@
 // terminal, and both messages are authenticated and sealed with keys made from it, so a relay that
 // is not the control plane can drop a message and nothing else.
 
-import { parseStrictJSON, sanitizeText } from '@lem/runtime/lem-wire.js';
+import { parseStrictJSON } from '@lem/runtime/lem-wire.js';
 import {
   decodeBase64Url,
   encodeBase64Url,
@@ -15,6 +15,7 @@ import {
 } from '@lem/runtime/lem-protocol.js';
 import { ProblemError } from '@/api/client';
 import type { LinkClaim, LinkHello, MachineSummary } from '@/api/types';
+import { LABEL_MAX_BYTES, plainName } from '@/lib/names';
 import { LockStop, type Lock } from '@/lock/keeper';
 import { ascii, concat, isNameText, sha256 } from './codec';
 
@@ -274,9 +275,9 @@ export const ENROL_TEXT = {
 // The control plane's machine id (token.NewID): prefix, then an upper-case Crockford ULID.
 const MACHINE_ID_RE = /^m_[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
 
-// What the control plane may call the machine: the name it gave itself, as a label allows.
+// What the control plane may call the machine: the name it gave itself, as far as it is plain.
 export function aliasOf(hostname: string): string {
-  return sanitizeText(hostname.replaceAll('#', ''), 64).trim() || 'machine';
+  return plainName(hostname, LABEL_MAX_BYTES).trim() || 'machine';
 }
 
 // The install line with the token: given to the installer as its own argument.

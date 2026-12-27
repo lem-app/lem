@@ -171,6 +171,75 @@ afterEach(() => {
   history.replaceState(null, '', '/');
 });
 
+describe('a card that came up under a click or a keyboard in use', () => {
+  const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  const card = async () => {
+    const s = server({ fresh: true });
+    load(LINK);
+    await screen.findByLabelText('Name');
+    return s;
+  };
+  // As a browser: Enter in the field clicks the form's button.
+  const enter = (repeat = false) => {
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Enter', repeat });
+    if (document.activeElement === nameField())
+      fireEvent.click(screen.getByRole('button', { name: /^(Add|Not ready yet)$/ }), { detail: 0 });
+  };
+  const type = async (forMs: number) => {
+    for (let t = 0; t < forMs; t += 100) {
+      fireEvent.keyDown(nameField(), { key: 'x' });
+      fireEvent.change(nameField(), { target: { value: 'x'.repeat(1 + t / 100) } });
+      await wait(100);
+    }
+  };
+
+  it('a click that fell in the name, typing with no pause, Enter: adds nothing', async () => {
+    const s = await card();
+    fireEvent.pointerDown(nameField());
+    nameField().focus();
+    await type(2 * ARM_MS);
+    enter();
+    await wait(300);
+    expect(s.claims).toBe(0);
+  });
+
+  it('taps on the name with no pause, then one on Add: adds nothing', async () => {
+    const s = await card();
+    for (let t = 0; t < 2 * ARM_MS; t += 200) {
+      fireEvent.pointerDown(nameField());
+      await wait(200);
+    }
+    const add = screen.getByRole('button', { name: 'Add' });
+    fireEvent.pointerDown(add);
+    fireEvent.click(add, { detail: 1 });
+    await wait(300);
+    expect(s.claims).toBe(0);
+  });
+
+  it('Enter with the focus nowhere, within the wait, or held down: adds nothing', async () => {
+    const s = await card();
+    enter();
+    nameField().focus();
+    await wait(ARM_MS - 500);
+    enter();
+    await wait(2 * ARM_MS);
+    enter(true);
+    await wait(300);
+    expect(s.claims).toBe(0);
+  });
+
+  it('read, then typed, then Enter at once: adds it', async () => {
+    const s = await card();
+    await wait(ARM_MS);
+    fireEvent.pointerDown(nameField());
+    nameField().focus();
+    await type(600);
+    enter();
+    await screen.findByRole('heading', { name: 'Added xxxxxx' });
+    expect(s.claims).toBe(1);
+  });
+});
+
 describe('one press on Add', () => {
   it('adds the machine across a sign-in, with no second press', async () => {
     const s = await press();
@@ -190,7 +259,7 @@ describe('one press on Add', () => {
       await pressButton('Sign in and add');
     };
     load(LINK);
-    await nameIt('Studio');
+    await nameIt(' Studio ');
     expect(left.join()).not.toContain('Studio');
     load(gaveUpTo());
     await screen.findByText(NOT_SIGNED_IN);

@@ -920,11 +920,51 @@
     {
       "id": "add-name-not-plain",
       "file": "lib/names.ts",
-      "find": "if (!name.includes('#') && sanitizeText(name, Infinity) === name) return null;",
+      "find": "if (plainName(name, Infinity) === name) return null;",
       "put": "return null;",
       "test": {
         "file": "components/AddPage.test.tsx",
         "name": "AddPage > takes no a name with a direction override"
+      }
+    },
+    {
+      "id": "add-name-shows-nothing",
+      "file": "lib/names.ts",
+      "find": "\\p{Default_Ignorable_Code_Point}\\u2800",
+      "put": "",
+      "test": {
+        "file": "components/AddPage.test.tsx",
+        "name": "AddPage > takes no a name with a Hangul filler"
+      }
+    },
+    {
+      "id": "add-name-braille-blank",
+      "file": "lib/names.ts",
+      "find": "\\u2800]",
+      "put": "]",
+      "test": {
+        "file": "components/AddPage.test.tsx",
+        "name": "AddPage > takes no a name with a Braille blank"
+      }
+    },
+    {
+      "id": "rename-name-not-plain",
+      "file": "components/dialogs/RenameDialog.tsx",
+      "find": "nameNotPlain(name) ?? machineNameTaken(",
+      "put": "machineNameTaken(",
+      "test": {
+        "file": "components/dialogs/RenameDialog.test.tsx",
+        "name": "renaming a machine > a name that would read as another is refused here"
+      }
+    },
+    {
+      "id": "add-name-untrimmed-on-the-way",
+      "file": "components/AddPage.tsx",
+      "find": "rid, name.trim())",
+      "put": "rid, name)",
+      "test": {
+        "file": "App.add.test.tsx",
+        "name": "one press on Add > keeps the name the person gave it, whether they signed in or gave up"
       }
     },
     {
@@ -1020,8 +1060,8 @@
     {
       "id": "add-armed-before-the-card",
       "file": "components/AddPage.tsx",
-      "find": "useArming(String(ready))",
-      "put": "useArming()",
+      "find": "useArming(String(ready), false,",
+      "put": "useArming('', false,",
       "test": {
         "file": "App.add.test.tsx",
         "name": "one press on Add > back with a name another machine took meanwhile: stops at the card, and says so"
@@ -1030,7 +1070,7 @@
     {
       "id": "add-not-ready-after-typing",
       "file": "lib/arming.ts",
-      "find": "if (e.key !== 'Enter' && isField(e.target)) return;",
+      "find": "if (e.key !== 'Enter' && fillsIn(e)) return;",
       "put": "",
       "test": {
         "file": "components/AddPage.test.tsx",
@@ -1040,11 +1080,81 @@
     {
       "id": "add-not-ready-after-a-tap-in-the-name",
       "file": "lib/arming.ts",
-      "find": "if (!isField(e.target)) wait();",
+      "find": "if (!fillsIn(e)) wait();",
       "put": "wait();",
       "test": {
         "file": "components/AddPage.test.tsx",
         "name": "AddPage > Add takes the press of someone who just typed a name"
+      }
+    },
+    {
+      "id": "field-before-the-quiet",
+      "file": "lib/arming.ts",
+      "find": "armedNow.current && field !== null",
+      "put": "field !== null",
+      "test": {
+        "file": "App.add.test.tsx",
+        "name": "a card that came up under a click or a keyboard in use > a click that fell in the name, typing with no pause, Enter: adds nothing"
+      }
+    },
+    {
+      "id": "field-of-another-button",
+      "file": "lib/arming.ts",
+      "find": " && armOf(e.target) === field;",
+      "put": " && armOf(e.target) !== null;",
+      "test": {
+        "file": "lib/arming.test.tsx",
+        "name": "the one field a person fills in and then presses > no other field has it: another"
+      }
+    },
+    {
+      "id": "field-any-input",
+      "file": "lib/arming.ts",
+      "find": " && armOf(e.target) === field;",
+      "put": ";",
+      "test": {
+        "file": "lib/arming.test.tsx",
+        "name": "the one field a person fills in and then presses > no other field has it: none"
+      }
+    },
+    {
+      "id": "field-any-element",
+      "file": "lib/arming.ts",
+      "find": "e.target instanceof HTMLInputElement && armOf(e.target) === field",
+      "put": "armOf(e.target as Element) === field",
+      "test": {
+        "file": "lib/arming.test.tsx",
+        "name": "the one field a person fills in and then presses > no other field has it: not an input"
+      }
+    },
+    {
+      "id": "field-unasked",
+      "file": "lib/arming.ts",
+      "find": "field !== null && ",
+      "put": "",
+      "test": {
+        "file": "lib/arming.test.tsx",
+        "name": "the one field a person fills in and then presses > nor has it where none was asked for"
+      }
+    },
+    {
+      "id": "field-enter-exempt",
+      "file": "lib/arming.ts",
+      "find": "if (e.key !== 'Enter' && fillsIn(e)) return;",
+      "put": "if (fillsIn(e)) return;",
+      "test": {
+        "file": "lib/arming.test.tsx",
+        "name": "the one field a person fills in and then presses > Enter in it is a press: once, not held down, and the wait starts again"
+      }
+    },
+    {
+      "id": "field-enter-held",
+      "file": "lib/arming.ts",
+      "find": "activates && !e.repeat",
+      "put": "activates",
+      "test": {
+        "file": "lib/arming.test.tsx",
+        "name": "the one field a person fills in and then presses > Enter in it is a press: once, not held down, and the wait starts again"
       }
     },
     {

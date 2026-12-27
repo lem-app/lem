@@ -294,6 +294,42 @@ describe('AddPage', () => {
     expect(await screen.findByRole('heading', { name: 'Added x' })).toBeTruthy();
   });
 
+  it('a name pasted, or filled in with no key at all: the next press adds it by that name', async () => {
+    for (const keys of [[{ key: 'v', ctrlKey: true }], []]) {
+      const p = page();
+      const input = await field();
+      await act(() => vi.advanceTimersByTimeAsync(ARM_MS));
+      for (const k of keys) fireEvent.keyDown(input, k);
+      fireEvent.input(input, { target: { value: 'atlas' } });
+      press(screen.getByRole('button', { name: 'Add' }));
+      expect(await screen.findByRole('heading', { name: 'Added atlas' })).toBeTruthy();
+      expect(p.claimLink).toHaveBeenCalledWith(expect.any(String), 't_1', 'atlas');
+      cleanup();
+    }
+  });
+
+  it('the Enter that ends a composition adds nothing, and nor does the next one at once', async () => {
+    const p = page();
+    const input = await field();
+    await act(() => vi.advanceTimersByTimeAsync(ARM_MS));
+    input.focus();
+    fireEvent.compositionStart(input);
+    fireEvent.keyDown(input, { key: 'Process', isComposing: true });
+    fireEvent.change(input, { target: { value: '書斎' } });
+    // A browser clicks no button for it.
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    fireEvent.compositionEnd(input);
+    const enter = () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+      fireEvent.click(screen.getByRole('button', { name: /^(Add|Not ready yet)$/ }), { detail: 0 });
+    };
+    enter();
+    expect(p.claimLink).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(ARM_MS));
+    enter();
+    expect(await screen.findByRole('heading', { name: 'Added 書斎' })).toBeTruthy();
+  });
+
   it('names the machine as it was saved, where another took the name first', async () => {
     page({ saved: 'build-box 2' });
     await pressAdd();
@@ -305,6 +341,10 @@ describe('AddPage', () => {
     ['too long a name', '€'.repeat(22), /^This name is too long/],
     ['a name with a direction override', 'evil\u202excod', /invisible characters/],
     ['a name with a zero-width space', 'at\u200blas', /invisible characters/],
+    ['a name with a Hangul filler', 'alpha\u3164', /invisible characters/],
+    ['a name with a Braille blank', 'alpha\u2800', /invisible characters/],
+    ['a name with a grapheme joiner', 'alpha\u034f', /invisible characters/],
+    ['a name with a variation selector', 'alpha\ufe0f', /invisible characters/],
     ['a name the control plane has no room for', 'box#1', /cannot have #/],
   ])('takes no %s', async (_, value, said) => {
     const p = page();

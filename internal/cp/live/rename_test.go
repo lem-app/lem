@@ -269,6 +269,8 @@ func TestMachineRenameChecks(t *testing.T) {
 	}
 	for _, body := range []any{nil, map[string]string{}, map[string]string{"alias": ""}, map[string]string{"alias": "   "},
 		map[string]string{"alias": "a#b"}, map[string]string{"alias": strings.Repeat("a", 65)},
+		map[string]string{"alias": "alpha\u3164"}, map[string]string{"alias": "alpha\u2800"},
+		map[string]string{"alias": "alpha\u034f"}, map[string]string{"alias": "alpha\ufe0f"},
 		map[string]string{"alias": "x", "machine_id": w.m.ID}} {
 		if r := w.b.Do(http.MethodPost, renamePath(w.m.ID), body); r.Status != http.StatusBadRequest || r.Error() != "bad_request" {
 			t.Fatalf("body %v: %d %s", body, r.Status, r.Body)

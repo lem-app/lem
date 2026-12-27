@@ -23,6 +23,7 @@ import {
   LABEL_MAX_BYTES,
   machineNameTaken,
   machineNames,
+  nameNotPlain,
   nameTaken,
   nameTooLong,
   namesOn,
@@ -239,7 +240,7 @@ export function RenameMachineDialog({ request, close }: DialogProps<'rename-mach
       description="The name you see it by. Its engine and connections are not affected."
       current={held ?? machine?.alias ?? null}
       blocked={removed ? 'This machine was removed.' : null}
-      clash={(name) => machineNameTaken(name, machineNames(machines, machineId))}
+      clash={(name) => nameNotPlain(name) ?? machineNameTaken(name, machineNames(machines, machineId))}
       save={save}
       close={close}
     />

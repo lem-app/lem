@@ -262,7 +262,7 @@ function AddForm({
 }) {
   const id = useId();
   const canAdd = ready && wrong === null && name.trim() !== '';
-  const { armed, guard, say } = useArming(String(ready));
+  const { armed, guard, say } = useArming(String(ready), false, 'add');
   return (
     <form className="flex flex-col gap-5" onSubmit={(e) => e.preventDefault()}>
       <div className="flex flex-col gap-1.5">

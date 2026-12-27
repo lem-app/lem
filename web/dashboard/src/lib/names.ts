@@ -41,9 +41,14 @@ export function freeName(name: string, taken: readonly string[]): string {
   return isTaken(name, taken) ? nextName(name, taken) : name;
 }
 
-// What the wire's `label` refuses, which could make a name read as another.
+// Without what a new machine's name may not have, as Go's PlainLabel: what the wire's `label` refuses,
+// and what shows nothing, which could make it read as another. U+2800 is a blank with no such property.
+export function plainName(name: string, maxBytes: number): string {
+  return sanitizeText(name.replace(/[#\p{Default_Ignorable_Code_Point}\u2800]/gu, ''), maxBytes);
+}
+
 export function nameNotPlain(name: string): string | null {
-  if (!name.includes('#') && sanitizeText(name, Infinity) === name) return null;
+  if (plainName(name, Infinity) === name) return null;
   return 'A name cannot have # or invisible characters.';
 }
 

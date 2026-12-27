@@ -134,4 +134,16 @@ describe('renaming a machine', () => {
     fireEvent.click(save(d));
     await waitFor(() => expect(renameMachine).toHaveBeenCalledWith('m_1', 'cold'));
   });
+
+  it('a name that would read as another is refused here', async () => {
+    const renameMachine = vi.fn(async () => {});
+    view({ renameMachine });
+    fireEvent.click(await screen.findByRole('button', { name: 'Rename' }));
+    const d = screen.getByRole('dialog', { name: 'Rename machine' });
+    await waitFor(() => expect(field(d).value).toBe('alpha'));
+    fireEvent.change(field(d), { target: { value: 'beta\u3164' } });
+    expect(screen.getByText(/invisible characters/)).toBeTruthy();
+    expect(save(d).disabled).toBe(true);
+    expect(renameMachine).not.toHaveBeenCalled();
+  });
 });

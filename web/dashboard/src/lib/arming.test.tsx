@@ -201,6 +201,106 @@ describe('one rule, one timer: the arm and the label move together, at 1.5 s', (
   });
 });
 
+describe('the one field a person fills in and then presses', () => {
+  function Form({ run, field = 'go' }: { run: () => void; field?: string | null }) {
+    const { armed, guard, say } = useArming('', false, field);
+    return (
+      <>
+        <input aria-label="name" data-arm="go" />
+        <input aria-label="another" data-arm="other" />
+        <input aria-label="none" />
+        <textarea aria-label="not an input" data-arm="go" />
+        <button type="button" aria-disabled={!armed} data-arm="go" onClick={guard('go', run)}>
+          {say('go', 'Go')}
+        </button>
+      </>
+    );
+  }
+  const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+  const armed = () => screen.getByRole('button').getAttribute('aria-disabled') === 'false';
+  const use = (el: HTMLElement) => {
+    fireEvent.pointerDown(el);
+    fireEvent.keyDown(el, { key: 'x' });
+  };
+  // As a browser: Enter in a field clicks the form's button.
+  const enter = (el: HTMLElement, repeat = false) => {
+    el.focus();
+    fireEvent.keyDown(el, { key: 'Enter', repeat });
+    fireEvent.click(screen.getByRole('button'), { detail: 0 });
+  };
+
+  it('once armed, filling it in leaves the button armed', () => {
+    render(<Form run={vi.fn()} />);
+    wait(ARM_MS);
+    use(screen.getByLabelText('name'));
+    expect(armed()).toBe(true);
+  });
+
+  it('before the page had its quiet it is as any other: taps and typing with no pause arm nothing', () => {
+    const run = vi.fn();
+    render(<Form run={run} />);
+    const name = screen.getByLabelText('name');
+    for (const again of [() => fireEvent.pointerDown(name), () => fireEvent.keyDown(name, { key: 'x' })]) {
+      for (let t = 0; t < 2 * ARM_MS; t += 100) {
+        again();
+        wait(100);
+      }
+      expect(armed()).toBe(false);
+    }
+    enter(name);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('Enter in it is a press: once, not held down, and the wait starts again', () => {
+    const run = vi.fn();
+    render(<Form run={run} />);
+    const name = screen.getByLabelText('name');
+    wait(ARM_MS);
+    enter(name, true);
+    expect(run, 'a key held down was taken').not.toHaveBeenCalled();
+    wait(ARM_MS);
+    enter(name);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(armed()).toBe(false);
+    enter(name);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['another', 'none', 'not an input'])('no other field has it: %s', (label) => {
+    render(<Form run={vi.fn()} />);
+    wait(ARM_MS);
+    use(screen.getByLabelText(label));
+    expect(armed()).toBe(false);
+    wait(ARM_MS);
+    fireEvent.pointerDown(screen.getByLabelText(label));
+    expect(armed()).toBe(false);
+  });
+
+  it('nor has it where none was asked for', () => {
+    render(<Form run={vi.fn()} field={null} />);
+    for (const label of ['name', 'none']) {
+      wait(ARM_MS);
+      use(screen.getByLabelText(label));
+      expect(armed()).toBe(false);
+    }
+  });
+
+  it('only the name on the Add card asks for it', () => {
+    const files = import.meta.glob<string>(['/src/**/*.tsx', '!/src/**/*.test.tsx'], {
+      query: '?raw',
+      import: 'default',
+      eager: true,
+    });
+    const at = (re: RegExp) => Object.entries(files).flatMap(([f, s]) => Array.from(s.matchAll(re), () => f));
+    expect(at(/<(?:Input|input|Textarea|textarea)\b(?:(?!\/>).)*?data-arm=/gs)).toEqual([
+      '/src/components/AddPage.tsx',
+    ]);
+    expect(at(/useArming\((?:[^()]|\([^()]*\))*,(?:[^(),]|\([^()]*\))*,\s*[^\s)]/g)).toEqual([
+      '/src/components/AddPage.tsx',
+    ]);
+  });
+});
+
 // The other label is kept in the DOM, invisible, for the button's width.
 function shownLabel(b: HTMLElement): string | null {
   const said = b.querySelector('[data-said]')?.getAttribute('data-said');
