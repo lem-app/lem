@@ -2,7 +2,7 @@
   <a href="https://lem.gg">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/lem-white.svg">
-      <img src="./docs/assets/lem-black.svg" alt="Lem" width="200">
+      <img src="./docs/assets/lem-black.svg" alt="Lem" width="204">
     </picture>
   </a>
 </p>
