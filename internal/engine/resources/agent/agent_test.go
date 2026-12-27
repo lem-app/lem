@@ -1012,19 +1012,43 @@ func TestHungEngineNeverHoldsThePlugin(t *testing.T) {
 	t.Cleanup(func() { _ = ln.Close(); <-hung })
 	in, out, _ := runLink(t, sock, 1<<20)
 	out.want(t, `{"t":"linked","n":1}`)
-	wrote := make(chan struct{})
+	// The same lines, by turns, to a reader that does nothing else: how slow this machine is now.
+	from, to := io.Pipe()
+	defer to.Close()
 	go func() {
-		defer close(wrote)
-		_, _ = io.WriteString(in, beginN(1)+"\n")
-		line := msg("a", strings.Repeat("a", 60<<10), true) + "\n"
-		for i := 0; i < 200; i++ {
-			_, _ = io.WriteString(in, line)
+		r := bufio.NewReaderSize(from, 64<<10)
+		for {
+			if _, err := readLine(r); err != nil {
+				return
+			}
 		}
 	}()
-	select {
-	case <-wrote:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the plugin waits for the engine")
+	type turn struct{ helper, reader time.Duration }
+	took := make(chan turn)
+	go func() {
+		defer close(took)
+		_, _ = io.WriteString(in, beginN(1)+"\n")
+		line := msg("a", strings.Repeat("a", 60<<10), true) + "\n"
+		for range 200 {
+			start := time.Now()
+			_, _ = io.WriteString(in, line)
+			mid := time.Now()
+			_, _ = io.WriteString(to, line)
+			took <- turn{mid.Sub(start), time.Since(mid)}
+		}
+	}()
+	var helper, reader time.Duration
+	for more := true; more; {
+		var one turn
+		select {
+		case one, more = <-took:
+			helper, reader = helper+one.helper, reader+one.reader
+		case <-time.After(10 * time.Second):
+			t.Fatal("the plugin waits for the engine")
+		}
+	}
+	if helper > 50*reader {
+		t.Errorf("the helper took the plugin's lines in %v, a reader that does nothing else in %v", helper, reader)
 	}
 	out.want(t, `{"t":"unlinked"}`)
 	out.want(t, `{"t":"linked","n":2}`)
