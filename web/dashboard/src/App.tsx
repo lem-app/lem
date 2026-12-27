@@ -357,7 +357,6 @@ export function App({
       forget(tabStorage(), 'no');
       forget(tabStorage(), 'trip');
       pressedFor.current = null;
-      addTrip.current = null;
     };
     const pastEnd = (): Left | undefined => {
       const at = end.current?.at ?? null;

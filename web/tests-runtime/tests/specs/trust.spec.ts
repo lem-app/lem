@@ -47,7 +47,8 @@ test('the question comes before a deep link, by keyboard, and Trust signs in aga
 
 for (const [how, back] of [
   ['by Back', (page: Page) => page.goBack()],
-  ['by the way home its page gives', (page: Page) => page.goto(D)],
+  // The control plane's page for a step-up that failed leaves the query out.
+  ['by the way back its page gives', (page: Page) => page.goto(D + (new URL(page.url()).searchParams.get('return_to') ?? '').split('?')[0])],
 ] as const) {
   test(`the sign-in for Trust given up ${how}: nothing is trusted, whatever the person signs in for next`, async ({ page, context }) => {
     await shortFor(context);

@@ -57,6 +57,13 @@ describe('a step-up', () => {
     expect(back(url)).toBeNull();
   });
 
+  it('that did not succeed is back where it was, and is no trip', () => {
+    const url = left('/machines?add=machine');
+    expect(back(url.split('?')[0] ?? '')).toBeNull();
+    expect(location.pathname + location.search).toBe('/machines?add=machine');
+    expect(back(url)).toBeNull();
+  });
+
   it('is the last one alone', () => {
     const first = left();
     const last = left();

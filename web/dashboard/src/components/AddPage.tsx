@@ -23,6 +23,7 @@ import { Button } from '@/components/ui/button';
 import { Alert, Card } from '@/components/ui/card';
 import { ENROL_TEXT, type EnrolFlow, type EnrolState } from '@/machine/link';
 import { ADD_PATH, addLink, forgetAddLink } from '@/lib/add-link';
+import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import { machinePath, navigate } from '@/lib/router';
 import { leavePage, tabStorage } from '@/lib/sharing';
@@ -68,6 +69,7 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
   const signedIn = useRef(came === 'goes-on');
   const machine = useRef<{ hostname: string; fingerprint: string } | null>(null);
   if (state.s === 'confirm' || state.s === 'adding') machine.current = state;
+  const { armed, guard, say } = useArming(s);
   const sameName = useSameName(machine.current?.hostname ?? null);
 
   const leave = () => {
@@ -82,10 +84,7 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
     setRound((n) => n + 1);
   };
   const follow = useEffectEvent((now: EnrolState['s']) => {
-    if (now === 'confirm' && going === 'pressed') {
-      setGoing(null);
-      void flow?.add();
-    }
+    if (now === 'confirm' && going === 'pressed') void flow?.add();
     if (now !== 'reauth') return;
     // A press signs in once: refused after it, the page would come and go by itself.
     if (signedIn.current) {
@@ -157,13 +156,20 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
             </p>
           )}
           {notice !== null && <Alert>{notice}</Alert>}
-          <Button size="lg" className="w-full" disabled={!ready} onClick={add}>
+          <Button
+            size="lg"
+            className="w-full"
+            disabled={!ready}
+            data-arm="add"
+            aria-disabled={!armed}
+            onClick={guard('add', add)}
+          >
             {ready ? (
               <PlusIcon aria-hidden="true" />
             ) : (
               <CircleNotchIcon className="animate-spin" aria-hidden="true" />
             )}
-            {!ready ? 'Adding…' : session.step_up_fresh ? 'Add' : 'Sign in and add'}
+            {ready ? say('add', session.step_up_fresh ? 'Add' : 'Sign in and add') : 'Adding…'}
           </Button>
         </Frame>
       );

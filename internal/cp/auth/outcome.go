@@ -188,10 +188,12 @@ var (
 
 func backTo(path string) Action { return Action{"Back to Lem", path} }
 
-// A step-up that failed leads back to where it was asked for, which says what became of it.
+// A step-up that failed leads back to where it was asked for, but without the query: the dashboard keeps a
+// secret of its own there, and takes the address that has it as proof that this step-up succeeded.
 func (p Page) steppingUp(f flow, returnTo string) Page {
 	if f == flowStepUp {
-		p.Primary = backTo(returnTo)
+		path, _, _ := strings.Cut(returnTo, "?")
+		p.Primary = backTo(path)
 	}
 	return p
 }

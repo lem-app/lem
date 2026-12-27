@@ -6,10 +6,14 @@ import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { captureAddLink } from './lib/add-link';
+import { ARM_MS, NOT_READY } from './lib/arming';
 import type { DashboardConfig } from './lib/config';
+import { navigate } from './lib/router';
 import { leavePage } from './lib/sharing';
 import { ENROL_TEXT } from './machine/link';
+import { pressAdd } from './session/add-press';
 import { SESSION_CHANNEL } from './session/signout';
+import type { Trip } from './session/step-up';
 import { FakeIdb } from './test-idb';
 import { fromHex, must, sealedVectors } from './test-machine';
 
@@ -78,6 +82,8 @@ function server({ fresh = false } = {}) {
 let left: string[] = [];
 // Where the control plane goes back to from the trip the page last left for.
 const returnTo = () => new URL(must(left.at(-1)), CFG.cpOrigin).searchParams.get('return_to') ?? '';
+// Where the page of a step-up that did not succeed leads: the control plane leaves the query out of it.
+const gaveUpTo = () => returnTo().split('?')[0] ?? '';
 
 // As main.tsx: what the address holds is moved into the tab before anything runs.
 function keepLink(address = LINK) {
@@ -92,10 +98,17 @@ function load(address: string) {
 const button = (name: string) => screen.findByRole('button', { name });
 const added = () => screen.findByRole('heading', { name: 'Added build-box' });
 
+async function pressButton(name: string) {
+  const b = await button(name);
+  await act(() => vi.advanceTimersByTimeAsync(ARM_MS));
+  fireEvent.pointerDown(b);
+  fireEvent.click(b, { detail: 1 });
+}
+
 // The one press, in a sign-in too old for it: the page has left for the provider.
 async function press(s = server()) {
   load(LINK);
-  fireEvent.click(await button('Sign in and add'));
+  await pressButton('Sign in and add');
   expect(left).toHaveLength(1);
   return s;
 }
@@ -106,6 +119,8 @@ async function nothingAdded(s: { claims: number }, name = 'Add') {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true);
   sessionStorage.clear();
   localStorage.clear();
   left = [];
@@ -121,6 +136,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   history.replaceState(null, '', '/');
@@ -141,9 +157,9 @@ describe('one press on Add', () => {
   it('adds it where the sign-in grew too old while the page was open', async () => {
     const s = server({ fresh: true });
     load(LINK);
-    const add = await button('Add');
+    await button('Add');
     s.fresh = false;
-    fireEvent.click(add);
+    await pressButton('Add');
     await waitFor(() => expect(left).toHaveLength(1));
     expect((await button('Adding…')).hasAttribute('disabled')).toBe(true);
     s.fresh = true;
@@ -153,16 +169,63 @@ describe('one press on Add', () => {
   });
 
   it.each([
-    ['by the page the provider sent them to', () => returnTo()],
+    ['by the page the provider sent them to', () => gaveUpTo()],
     ['by Back', () => '/add'],
   ])('given up at the provider, back %s: says so, and adds nothing', async (_, address) => {
     const s = await press();
     load(address());
     expect((await screen.findByText(NOT_SIGNED_IN)).closest('[role=status]')).not.toBeNull();
     await nothingAdded(s, 'Sign in and add');
-    fireEvent.click(await button('Sign in and add'));
+    expect(location.pathname).toBe('/add');
+    await pressButton('Sign in and add');
     expect(screen.queryByText(NOT_SIGNED_IN)).toBeNull();
     expect(left).toHaveLength(2);
+  });
+
+  it('given up at the provider, though another tab signed in again meanwhile: adds nothing', async () => {
+    const s = await press();
+    s.fresh = true;
+    load(gaveUpTo());
+    await screen.findByText(NOT_SIGNED_IN);
+    await nothingAdded(s);
+  });
+
+  it('back from a sign-in that is too old all the same: says so, and adds nothing', async () => {
+    const s = await press();
+    load(returnTo());
+    await screen.findByText(NOT_SIGNED_IN);
+    await nothingAdded(s, 'Sign in and add');
+  });
+
+  it('is not taken from a press begun as the card came up', async () => {
+    const s = server();
+    load(LINK);
+    const add = await button('Sign in and add');
+    fireEvent.pointerDown(add);
+    fireEvent.click(add, { detail: 1 });
+    expect(screen.getByRole('button', { name: NOT_READY })).toBe(add);
+    expect(left).toHaveLength(0);
+    await act(() => vi.advanceTimersByTimeAsync(ARM_MS));
+    await pressButton('Sign in and add');
+    expect(left).toHaveLength(1);
+    expect(s.claims).toBe(0);
+  });
+
+  it('goes on signing in while the page is only shown for the first time', async () => {
+    await press();
+    act(() => void window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: false })));
+    await button('Adding…');
+    expect(screen.queryByText(NOT_SIGNED_IN)).toBeNull();
+  });
+
+  it('a card brought back as it was, with no press on it, says nothing', async () => {
+    server();
+    load(LINK);
+    await button('Sign in and add');
+    act(() => void window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+    await act(() => new Promise((r) => setTimeout(r, 50))); // wait-ok: proves an absence: the card is not read again
+    await button('Sign in and add');
+    expect(screen.queryByText(NOT_SIGNED_IN)).toBeNull();
   });
 
   it('given up at the provider, the page brought back as it was: says so, and can be pressed again', async () => {
@@ -189,6 +252,8 @@ describe('one press on Add', () => {
     await screen.findByText(ENROL_TEXT.failed);
     expect(left).toHaveLength(1);
     expect(s.claims).toBe(0);
+    await pressButton('Add');
+    await waitFor(() => expect(left, 'a new press signs in again').toHaveLength(2));
   });
 });
 
@@ -205,6 +270,50 @@ describe('a press on Add adds nothing', () => {
     expect(location.pathname, 'the trip was taken').toBe('/settings/security');
     load('/add');
     await nothingAdded(s);
+  });
+
+  it('a second time, where the page is left before it was done and opened again', async () => {
+    const s = await press();
+    s.fresh = true;
+    const all = globalThis.fetch;
+    let answer = () => {};
+    vi.stubGlobal('fetch', async (i: RequestInfo | URL, init?: RequestInit) => {
+      if (String(i).endsWith(`/v1/links/${RID}`)) await new Promise<void>((r) => (answer = r));
+      return all(i, init);
+    });
+    load(returnTo());
+    await screen.findByText('Adding…');
+    act(() => navigate('/machines'));
+    await waitFor(() => expect(screen.queryByText('Adding…')).toBeNull());
+    answer();
+    vi.stubGlobal('fetch', all);
+    act(() => navigate('/add'));
+    await nothingAdded(s);
+  });
+
+  it('that was a press for something else', async () => {
+    const s = await press();
+    const kept = JSON.parse(must(sessionStorage.getItem('lem.step-up.v1'))) as Trip;
+    sessionStorage.setItem('lem.step-up.v1', JSON.stringify({ ...kept, add: undefined, trust: s.session }));
+    s.fresh = true;
+    load(returnTo());
+    await nothingAdded(s);
+    expect(screen.queryByText(NOT_SIGNED_IN)).toBeNull();
+  });
+
+  it('made in the future', async () => {
+    const s = await press();
+    s.fresh = true;
+    const now = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(now - MINUTE);
+    load(returnTo());
+    await nothingAdded(s);
+  });
+
+  it('of a session the control plane gives no id', () => {
+    expect(pressAdd(sessionStorage, {}, RID)).toBe(false);
+    expect(sessionStorage.getItem('lem.step-up.v1')).toBeNull();
+    expect(left).toHaveLength(0);
   });
 
   it('for another link opened in this tab meanwhile', async () => {
@@ -244,6 +353,7 @@ describe('a press on Add adds nothing', () => {
       await button('Add');
       load(address);
       await nothingAdded(s);
+      expect(screen.queryByText(NOT_SIGNED_IN)).toBeNull();
     },
   );
 

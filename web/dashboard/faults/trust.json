@@ -470,8 +470,8 @@
     {
       "id": "trip-of-any-address",
       "file": "session/step-up.ts",
-      "find": "trip === null || trip.nonce !== nonce",
-      "put": "trip === null",
+      "find": "return trip.nonce === nonce ? trip : null;",
+      "put": "return nonce !== null ? trip : null;",
       "test": {
         "file": "session/step-up.test.ts",
         "name": "a step-up > is the last one alone"
@@ -714,7 +714,7 @@
       "put": "back",
       "test": {
         "file": "App.add.test.tsx",
-        "name": "one press on Add > given up at the provider, back by the page the provider sent them to: says so, and adds nothing"
+        "name": "one press on Add > back from a sign-in that is too old all the same: says so, and adds nothing"
       }
     },
     {
@@ -755,6 +755,126 @@
       "test": {
         "file": "App.add.test.tsx",
         "name": "one press on Add > adds the machine across a sign-in, with no second press"
+      }
+    },
+    {
+      "id": "add-press-given-up-elsewhere-signed-in",
+      "file": "App.tsx",
+      "find": "back: trip !== null",
+      "put": "back: true",
+      "test": {
+        "file": "App.add.test.tsx",
+        "name": "one press on Add > given up at the provider, though another tab signed in again meanwhile: adds nothing"
+      }
+    },
+    {
+      "id": "trip-of-a-failed-step-up",
+      "file": "session/step-up.ts",
+      "find": "return trip.nonce === nonce ? trip : null;",
+      "put": "return trip;",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "Trust this browser? > a press in Settings given up at the provider trusts nothing, though the person confirmed something else before"
+      }
+    },
+    {
+      "id": "trip-lost-where-it-failed",
+      "file": "session/step-up.ts",
+      "find": "location.pathname === BACK",
+      "put": "trip.nonce === nonce",
+      "test": {
+        "file": "session/step-up.test.ts",
+        "name": "a step-up > that did not succeed is back where it was, and is no trip"
+      }
+    },
+    {
+      "id": "add-press-of-something-else",
+      "file": "session/add-press.ts",
+      "find": "    trip.add === undefined ||\n    trip.add.session !== session.session_id ||\n    trip.add.rid !== rid ||",
+      "put": "    (trip.add && (trip.add.session !== session.session_id || trip.add.rid !== rid)) ||",
+      "test": {
+        "file": "App.add.test.tsx",
+        "name": "a press on Add adds nothing > that was a press for something else"
+      }
+    },
+    {
+      "id": "add-press-from-the-future",
+      "file": "session/add-press.ts",
+      "find": "    age < 0 ||\n",
+      "put": "",
+      "test": {
+        "file": "App.add.test.tsx",
+        "name": "a press on Add adds nothing > made in the future"
+      }
+    },
+    {
+      "id": "add-press-of-no-session",
+      "file": "session/add-press.ts",
+      "find": "if (session.session_id === undefined) return false;",
+      "put": "",
+      "test": {
+        "file": "App.add.test.tsx",
+        "name": "a press on Add adds nothing > of a session the control plane gives no id"
+      }
+    },
+    {
+      "id": "add-press-none-was-given-up",
+      "file": "session/add-press.ts",
+      "find": "if (ended === null) return null;",
+      "put": "if (ended === null) return 'gave-up';",
+      "test": {
+        "file": "App.add.test.tsx",
+        "name": "a press on Add adds nothing > that nobody made: /add?back=1"
+      }
+    },
+    {
+      "id": "add-press-taken-twice",
+      "file": "App.tsx",
+      "find": "          addTrip.current = null;\n          return ended;",
+      "put": "          return ended;",
+      "test": {
+        "file": "App.add.test.tsx",
+        "name": "a press on Add adds nothing > a second time, where the page is left before it was done and opened again"
+      }
+    },
+    {
+      "id": "add-press-refused-for-good",
+      "file": "components/AddPage.tsx",
+      "find": "      signedIn.current = false;\n",
+      "put": "",
+      "test": {
+        "file": "App.add.test.tsx",
+        "name": "one press on Add > refused again after the sign-in: goes round no second time"
+      }
+    },
+    {
+      "id": "add-press-over-as-the-page-is-shown",
+      "file": "components/AddPage.tsx",
+      "find": "e.persisted && going === 'leaving'",
+      "put": "going === 'leaving'",
+      "test": {
+        "file": "App.add.test.tsx",
+        "name": "one press on Add > goes on signing in while the page is only shown for the first time"
+      }
+    },
+    {
+      "id": "add-given-up-with-no-press",
+      "file": "components/AddPage.tsx",
+      "find": "e.persisted && going === 'leaving'",
+      "put": "e.persisted",
+      "test": {
+        "file": "App.add.test.tsx",
+        "name": "one press on Add > a card brought back as it was, with no press on it, says nothing"
+      }
+    },
+    {
+      "id": "add-takes-a-stray-press",
+      "file": "components/AddPage.tsx",
+      "find": "onClick={guard('add', add)}",
+      "put": "onClick={add}",
+      "test": {
+        "file": "App.add.test.tsx",
+        "name": "one press on Add > is not taken from a press begun as the card came up"
       }
     }
   ]

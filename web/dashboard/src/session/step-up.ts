@@ -25,8 +25,8 @@ export interface Trip {
   add?: { session: string; rid: string };
 }
 
-// Leaves for a step-up. It comes back to an address only this trip knows, and one that was given up never
-// does. False: the tab keeps nothing, and the page stays.
+// Leaves for a step-up. The nonce is this tab's secret, and the control plane goes back to the address with it
+// only from a step-up that succeeded: one that failed or was given up comes back without. False: the tab keeps nothing, and the page stays.
 export function stepUpFrom(
   tab: Storage | null,
   path: string,
@@ -51,7 +51,8 @@ export function waitingTrip(tab: Storage | null): Trip | null {
   }
 }
 
-// Back where the person was. Every load uses the trip up, whatever comes of it.
+// Back where the person was, and the trip if its step-up succeeded. Every load uses the trip up, whatever
+// comes of it.
 export function takeTrip(tab: Storage | null): Trip | null {
   const query = new URLSearchParams(location.search);
   const nonce = query.get(PARAM);
@@ -63,9 +64,9 @@ export function takeTrip(tab: Storage | null): Trip | null {
   const kept = take(tab, 'trip');
   try {
     const trip = JSON.parse(kept ?? 'null') as Trip | null;
-    if (trip === null || trip.nonce !== nonce) return null;
-    history.replaceState(history.state, '', trip.path);
-    return trip;
+    if (trip === null) return null;
+    if (location.pathname === BACK) history.replaceState(history.state, '', trip.path);
+    return trip.nonce === nonce ? trip : null;
   } catch {
     return null;
   }

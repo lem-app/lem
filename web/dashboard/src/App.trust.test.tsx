@@ -410,6 +410,20 @@ describe('Trust this browser?', () => {
     expect(s.short).toBe(true);
   });
 
+  it('a press in Settings given up at the provider trusts nothing, though the person confirmed something else before', async () => {
+    const s = server();
+    s.short = true;
+    s.steppedUp = true;
+    load('/settings/security');
+    fireEvent.click(await onItsRow('Trust this browser'));
+    const to = new URL(left.at(-1) ?? '', CFG.cpOrigin).searchParams.get('return_to') ?? '';
+    cleanup();
+    load(to.split('?')[0] ?? '');
+    await onItsRow('Trust this browser');
+    expect(s.seen).not.toContain('/v1/session/trust');
+    expect(s.short).toBe(true);
+  });
+
   it('a press counts once', async () => {
     const s = await asking();
     const to = pressTrust();
