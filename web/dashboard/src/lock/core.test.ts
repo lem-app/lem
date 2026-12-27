@@ -31,6 +31,7 @@ import {
   stopText,
   type KeeperDeps,
   type LockView,
+  type MachineView,
   type Standing,
   type Stop,
 } from './keeper';
@@ -2769,6 +2770,30 @@ describe('a pane', () => {
       expect(n).toBe(1);
     },
   );
+
+  it('hears each time that the unlock is over, for a machine of the owner’s own that is locked', () => {
+    const machine = { stands: 'locked', off: false, on: true } as MachineView;
+    const on = new Map([['mch_1', machine]]);
+    const off = new Map([['mch_1', { ...machine, on: false, off: true }]]);
+    const heard = (machines: LockView['machines'], guest = false) => {
+      const { lock, at } = pane({ state: 'open', machines }, guest);
+      const fn = vi.fn();
+      const end = at.shut?.(fn);
+      lock.show({ pending: 'add' });
+      expect(fn).not.toHaveBeenCalled();
+      lock.show({ state: 'locked' });
+      lock.show({ pending: null });
+      lock.show({ state: 'open' });
+      lock.show({ state: 'locked' });
+      end?.();
+      lock.show({ state: 'open' });
+      lock.show({ state: 'locked' });
+      return fn.mock.calls.length;
+    };
+    expect(heard(on)).toBe(2);
+    expect(heard(off)).toBe(0);
+    expect(heard(on, true)).toBe(0);
+  });
 
   it('identity: comes back once the key that changed is verified, and not while only another is named', () => {
     const { lock, at } = pane({ state: 'open' });

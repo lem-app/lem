@@ -3,7 +3,7 @@
 
 import { CircleNotchIcon, SignOutIcon } from '@phosphor-icons/react';
 import { useState } from 'react';
-import { useLem, useSignInEnd } from '@/app-context';
+import { useLem, useLock, useSignInEnd } from '@/app-context';
 import { NOT_TRUSTED } from '@/components/TrustQuestion';
 import { Button } from '@/components/ui/button';
 import { Alert } from '@/components/ui/card';
@@ -16,6 +16,7 @@ import { pressTrust } from '@/session/trust-press';
 export function ThisBrowser() {
   const { session, signOut, stopTrusting } = useLem();
   const endsAt = useSignInEnd();
+  const { trusted } = useLock();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -33,9 +34,11 @@ export function ThisBrowser() {
   return (
     <div className="flex flex-col gap-3 text-sm">
       <p className="text-secondary-foreground">
-        {endsAt === null
-          ? 'You trust this browser.'
-          : `You're signed in here until ${clock(endsAt)}, or until you close this browser.`}
+        {endsAt !== null
+          ? `You're signed in here until ${clock(endsAt)}, or until you close this browser.`
+          : trusted
+            ? 'You trust this browser.'
+            : 'You stopped trusting this browser. Waiting for that to be confirmed.'}
       </p>
       <div className="flex flex-wrap gap-2">
         {endsAt === null ? (

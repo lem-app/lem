@@ -398,6 +398,21 @@ export class LockKeeper implements Lock {
     this.me = may ? kept : null;
   }
 
+  // The person has just said that they do not trust this browser. One made since they last said so is short
+  // already, and goes too.
+  endPass(): void {
+    const { store, accountId } = this.d;
+    if (!knewLock(accountId)) return;
+    this.me = null;
+    this.secretsToGo = true;
+    this.draw();
+    void this.turn(async () => {
+      const kept = await store.me(accountId);
+      if (kept?.outs === this.outs) await store.dropMe(accountId, kept);
+    }).catch(() => {});
+    this.reload();
+  }
+
   private phase(): Phase {
     return phaseOf(this.d.accountId, this.chain, this.machines);
   }

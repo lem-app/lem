@@ -451,6 +451,31 @@ describe('an unlock of 30 days in a page that no one told', () => {
     expect(untrusted).toHaveBeenCalledTimes(1);
   });
 
+  it('a short one is over too when they say so again, in each tab and with the secrets, and never open between', async () => {
+    const untrusted = vi.fn(async () => true);
+    const { lock, trust } = await unlocked(trusted('sd_1'), { untrusted });
+    trust.say(short('sd_1'));
+    await quiet();
+    await lock.unlock(phone);
+    const other = await visit(short('sd_1'));
+    expect(await shows(other.lock)).toBe(true);
+    untrusted.mockClear();
+    const states: string[] = [];
+    lock.subscribe(() => states.push(lock.view.state));
+    lock.endPass();
+    trust.say(short('sd_1', START + SHORT_LIFE + 1));
+    expect(await shows(lock)).toBe(false);
+    await quiet();
+    expect(new Set(states)).toEqual(new Set(['locked']));
+    expect(await store.me('u_1')).toBeNull();
+    expect(untrusted.mock.calls).toEqual([['mch_1']]);
+    store.wrote();
+    await quiet();
+    expect(other.lock.view.state).toBe('locked');
+    expect(await lock.unlock(phone)).toBe('done');
+    expect(await shows(lock)).toBe(true);
+  });
+
   it('nor does a short one, once the browser has another sign-in', async () => {
     const { lock, trust } = await unlocked(short('sd_1'));
     trust.say(trusted('sd_2'));

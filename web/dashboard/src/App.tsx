@@ -558,6 +558,7 @@ export function App({
       p.sync.start();
       pressedStop.current = () => {
         const at = Date.now();
+        p.lock.endPass();
         const short_session = { ends_at: at + SHORT_LIFE * 1000 };
         const now = sessionId.current === null ? {} : { session_id: sessionId.current };
         follow(p, { ...session, ...now, short_session }, at, false);
