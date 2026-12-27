@@ -882,6 +882,8 @@ check "uninstall: the terminal holder is stopped: no unit, no process, no shell 
 check "uninstall: the canaries survive" bash -c \
   "test \"\$(cat $H/.lem/keep)\" = keep && grep -q canary $H/.ssh/authorized_keys && grep -q canary $H/.tmux.conf && test -f $UNITS/foreign.service"
 check "uninstall: the state directory is kept" test -f "$H/.local/state/lem/enrollment.json"
+check "uninstall: the last line says the account still lists this machine, and where to remove it" bash -c \
+  "tail -n 1 $OUT | grep -qxE 'This machine is still in your Lem account\. Remove it at https://[^ ]+/machines'"
 check "uninstall: linger disabled, as Lem had enabled it" test ! -e "/var/lib/systemd/linger/$U"
 check "uninstall: says it takes the plugin out of Claude Code's settings, and does" bash -c \
   "grep -qF \"It also takes Lem's plugin out of Claude Code's settings, $CLAUDE_SETTINGS.\" $OUT &&
