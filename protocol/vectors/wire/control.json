@@ -277,7 +277,7 @@
     {
       "id": "hello-degraded",
       "name": "hello",
-      "json": "{\"v\":1,\"type\":\"hello\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"engine_version\":\"0.1.0\",\"proto\":[1],\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"state_id\":\"-pP7IdqF84kubTWeSp-OpQ\",\"inventory_seq\":0,\"degraded\":\"state_lost\",\"capabilities\":[{\"provider\":\"tmux\",\"available\":false,\"reason\":\"tmux \\u003e= 3.2 not found\",\"has\":[]}]}",
+      "json": "{\"v\":1,\"type\":\"hello\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"engine_version\":\"0.1.0\",\"proto\":[1],\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"state_id\":\"-pP7IdqF84kubTWeSp-OpQ\",\"inventory_seq\":0,\"degraded\":\"state_lost\",\"capabilities\":[{\"provider\":\"tmux\",\"available\":false,\"reason\":\"tmux >= 3.2 not found\",\"has\":[]}]}",
       "ok": true
     },
     {

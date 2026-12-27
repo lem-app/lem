@@ -373,6 +373,38 @@ func (h *Hub) SpendMints(t interface{ Fatal(...any) }, userID string, pool turn.
 	}
 }
 
+type Forwards struct {
+	r     forwards
+	conns map[string]*conn
+	Ended map[string]bool
+}
+
+func NewForwards() *Forwards {
+	q := &Forwards{conns: map[string]*conn{}, Ended: map[string]bool{}}
+	q.r.wake = make(chan struct{}, 1)
+	q.r.current = func(c *conn, _ time.Time) bool { return !q.Ended[c.cid] }
+	return q
+}
+
+func (q *Forwards) Add(cid string, pool turn.Pool, msg string) {
+	if q.conns[cid] == nil {
+		q.conns[cid] = &conn{cid: cid}
+	}
+	q.r.add(q.conns[cid], time.Time{}, pool, []byte(msg))
+}
+
+func (q *Forwards) Next() string { return string(q.r.next()) }
+
+// TellEngine sends the machine n messages of the control plane's own.
+func (h *Hub) TellEngine(machineID string, n int) {
+	a := h.engine(machineID)
+	for range n {
+		a.p.send(&wire.InventoryAck{Envelope: env(), Seq: 1})
+	}
+}
+
+func IsCandidate(s string) bool { return isCandidate(s) }
+
 func (h *Hub) AllowConnect(userID, machineID, resource string, pool turn.Pool, now time.Time) bool {
 	return h.allowConnect(userID, &wire.ConnectionCreateRequest{MachineID: machineID, Resource: resource}, pool, now)
 }

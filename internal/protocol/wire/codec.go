@@ -6,6 +6,7 @@
 package wire
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -480,10 +481,15 @@ func EncodeV(channel string, version int, msg any) ([]byte, error) {
 			return []byte{}, nil
 		}
 	}
-	b, err := json.Marshal(cp.Interface())
-	if err != nil {
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	// Escaped, a character takes six bytes and a message passed on outgrows what its sender sent. Only an
+	// HTTP body can be opened as a page.
+	enc.SetEscapeHTML(channel == ChanHTTP)
+	if err := enc.Encode(cp.Interface()); err != nil {
 		return nil, err
 	}
+	b := bytes.TrimSuffix(out.Bytes(), []byte("\n"))
 	vname := ""
 	if channel == ChanHTTP {
 		vname = name

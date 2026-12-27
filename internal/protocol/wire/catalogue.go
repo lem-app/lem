@@ -384,7 +384,9 @@ func Catalogue() []byte {
 	w("\n## ICE candidates\n\n")
 	w("Every candidate belongs to the offer's single data m-line (BUNDLE): a receiver adds it with\n")
 	w("`sdpMid: %q` and `sdpMLineIndex: %d`. `candidate` is the attribute value without `a=`; an empty one\n", ICEMid, ICEMLineIndex)
-	w("ends the candidates. Receivers accept at most 100 per `cid`.\n")
+	w("ends the candidates. Receivers accept at most 100 per `cid`. The CP passes on a browser's only as\n")
+	w("RFC 8839 writes one and of at most 512 bytes; what it cannot pass on in time it drops, and the\n")
+	w("engine's session stays.\n")
 
 	w("\n## Data-plane frames (not seen by the control plane)\n\n")
 	w("These travel inside the DTLS data channel between the host and the resource frame.\n\n")

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"slices"
 	"sync"
@@ -159,7 +160,14 @@ func (h *Hub) engineControl(w http.ResponseWriter, r *http.Request) {
 		h.handshakes.Add(-1)
 		return
 	}
-	p := newPeer(ws, wire.ChanControl, maxControlBytes, false)
+	// Left to itself the kernel lets megabytes gather for an engine on a slow link, and says that there
+	// is room again only once a third of them are gone, which can take longer than writeTimeout.
+	if c, ok := ws.NetConn().(*net.TCPConn); ok {
+		_ = c.SetWriteBuffer(engineWriteBuffer)
+	}
+	p := pendingPeer(wire.ChanControl, maxControlBytes, false)
+	p.forwards.current = h.inRound
+	p.attach(ws)
 	if !h.enter(p) {
 		h.handshakes.Add(-1)
 		p.close(wire.CloseReauth, "control plane restarting")

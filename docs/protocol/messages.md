@@ -625,7 +625,9 @@ refuses `;` and must start with `/`.
 
 Every candidate belongs to the offer's single data m-line (BUNDLE): a receiver adds it with
 `sdpMid: "0"` and `sdpMLineIndex: 0`. `candidate` is the attribute value without `a=`; an empty one
-ends the candidates. Receivers accept at most 100 per `cid`.
+ends the candidates. Receivers accept at most 100 per `cid`. The CP passes on a browser's only as
+RFC 8839 writes one and of at most 512 bytes; what it cannot pass on in time it drops, and the
+engine's session stays.
 
 ## Data-plane frames (not seen by the control plane)
 
