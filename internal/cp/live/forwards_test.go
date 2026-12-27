@@ -15,6 +15,7 @@ import (
 
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/cp/live"
+	"github.com/lem-app/lem/internal/cp/relay"
 	"github.com/lem-app/lem/internal/cp/turn"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
@@ -280,6 +281,47 @@ func TestARestartGoesBeforeWhatWaits(t *testing.T) {
 	}
 }
 
+func TestARefusedRestartKeepsWhatWaits(t *testing.T) {
+	parallel(t)
+	w := restartSetup(t, withAllowance, noLeaseRounds)
+	stop := w.slowLink(100 * megabit)
+	w.snap()
+	sig := w.alice.Signal()
+	(&alive{t: t, h: w.h}).tick(0)
+	cr, _ := w.opened(sig, w.alice.Connections(w.m.ID, trm, "relay"), true)
+	var others []string
+	for range 9 {
+		o, _ := w.own(sig, "auto")
+		others = append(others, o)
+	}
+	stop.Store(true)
+	for _, cid := range others {
+		for range live.MaxICEPerCID {
+			sig.Send(&wire.ConnectionICE{Envelope: cptest.Env(), CID: cid, Candidate: flushCandidate + strings.Repeat(" x x", 100)})
+		}
+	}
+	sig.Send(&wire.ConnectionICE{Envelope: cptest.Env(), CID: cr.CID, Candidate: flushCandidate})
+	allRead(t, sig, cr.CID)
+	w.h.Clock.Advance(relay.StaleAfter + time.Second)
+	askRestart(sig, cr.CID)
+	if e := cptest.Expect[wire.BrowserConnectionError](t, sig, wait); e.CID != cr.CID {
+		t.Fatalf("connection.error %+v", e)
+	}
+	stop.Store(false)
+	for {
+		switch m := w.ctl.Recv(5 * time.Second).(type) {
+		case nil:
+			t.Fatal("what waited was thrown away by a restart that was refused")
+		case *wire.ConnectionRestart:
+			t.Fatal("the restart was not refused")
+		case *wire.ConnectionICE:
+			if m.CID == cr.CID {
+				return
+			}
+		}
+	}
+}
+
 // Two guests fill sixty connections within their limits, restart each and leave half of them.
 func TestGuestsDoNotHoldUpTheOwner(t *testing.T) {
 	parallel(t)
@@ -525,6 +567,12 @@ func TestCandidatesAreWhatICEWrites(t *testing.T) {
 	}
 	for _, s := range []string{
 		"candidate:" + strings.Repeat("a", 300),
+		"candidate:a_b 1 udp 1 192.0.2.1 5000 typ host",
+		"candidate:1 1 u<p 1 192.0.2.1 5000 typ host",
+		"candidate:1 1 udp 1 192.0.2.1 5000 typ h<st",
+		"candidate:1 1 udp 1 192.0.2.1 5000 typ host x<y 1",
+		"candidate:1 1 udp 1 .... 5000 typ host",
+		"candidate:1 1 udp 00000000001 192.0.2.1 5000 typ host",
 		"candidate:1 1 udp 1 <b> 5000 typ host",
 		"candidate:1 1 udp 1 ....:::: 5 typ host",
 		"candidate:1 1 udp 1 fe80::1%en0 5000 typ host",

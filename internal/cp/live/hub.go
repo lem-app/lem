@@ -239,6 +239,7 @@ type conn struct {
 	// never longer than RestartInFlight + RestartEvery.
 	restarting   bool
 	restartAt    time.Time
+	round        int // how many of its restarts were admitted
 	replaceUntil time.Time
 	disconnected time.Time
 }

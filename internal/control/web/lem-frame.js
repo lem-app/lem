@@ -694,7 +694,7 @@ export class ResourceFrame {
         // Relay-only: nothing but relay candidates leaves this frame, whatever
         // the browser gathers (iceTransportPolicy already restricts it).
         if (c && this.relay && !/ typ relay( |$)/.test(c)) return;
-        if (c && (!c.startsWith('candidate:') || c.length > 2048 || /[^\x20-\x7e]/.test(c))) return;
+        if (c && (!c.startsWith('candidate:') || c.length > 512 || /[^\x20-\x7e]/.test(c))) return;
         if (!c && this.endSent) return;
         if (!c) this.endSent = true;
         if (++this.iceOut > MAX_ICE_PER_CID) return;
