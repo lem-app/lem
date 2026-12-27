@@ -181,13 +181,13 @@ func (h *Hub) browserMessage(ctx context.Context, b *browserSession, v any) bool
 					c.readsLock = true
 					h.mu.Unlock()
 				}
-				a.p.send(&wire.ConnectionAnswer{Envelope: env(), CID: m.CID, SDP: m.SDP, Lock: a.lock(m.Lock)})
+				h.forward(a, c, &wire.ConnectionAnswer{Envelope: env(), CID: m.CID, SDP: m.SDP, Lock: a.lock(m.Lock)})
 			}
 		}
 	case *wire.ConnectionICE:
-		if c := h.mine(b, m.CID); c != nil && h.take(&c.browserICE, MaxICEPerCID) {
+		if c := h.mine(b, m.CID); c != nil && h.take(&c.browserICE, MaxICEPerCID) && isCandidate(m.Candidate) {
 			if a := h.engine(c.machineID); a != nil {
-				a.p.send(&wire.ConnectionICE{Envelope: env(), CID: m.CID, Candidate: m.Candidate})
+				h.forward(a, c, &wire.ConnectionICE{Envelope: env(), CID: m.CID, Candidate: m.Candidate})
 			}
 		}
 	case *wire.ConnectionClientError:
@@ -249,7 +249,7 @@ func (h *Hub) guestRoutable(c *conn) bool {
 		return true
 	}
 	a := h.engines[c.machineID]
-	return a != nil && a == c.engine && a.routable() && a.sharing() && a.isReconciled() &&
+	return a != nil && a.seq == c.engineSeq && a.routable() && a.sharing() && a.isReconciled() &&
 		(!appID(c.resource) || a.appSharing())
 }
 

@@ -322,6 +322,15 @@ func TestProblemNotFoundIsFixed(t *testing.T) {
 	}
 }
 
+func TestEncodeKeepsTheSize(t *testing.T) {
+	const cid = "AAAAAAAAAAAAAAAAAAAAAA"
+	b, err := Encode(ChanSignaling, &ConnectionICE{Envelope: Envelope{ID: "01J8Z0V6X0000000000000000A"}, CID: cid,
+		Candidate: "candidate:" + strings.Repeat("<&>", 600)})
+	if err != nil || len(b) > 2000 {
+		t.Errorf("1,810 bytes of candidate are %d of message, %v", len(b), err)
+	}
+}
+
 func TestEncodeRefusesInvalid(t *testing.T) {
 	if _, err := Encode(ChanControl, LeaseExtend{CID: "short"}); err == nil {
 		t.Fatal("encoded an invalid cid")

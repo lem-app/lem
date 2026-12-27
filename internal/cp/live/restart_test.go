@@ -595,6 +595,8 @@ func TestOrphanEndsWithItsAuthority(t *testing.T) {
 	})
 }
 
+const flushCandidate = "candidate:flush 1 udp 1 192.0.2.1 9 typ host"
+
 // The hub relays the marker behind everything queued before, so what reaches
 // ctl ahead of it was queued earlier. It may run off the test's goroutine.
 func flushed(w *sworld, sig *cptest.Socket, cid, mark string) bool {
@@ -619,7 +621,7 @@ func TestOrphanLapses(t *testing.T) {
 	armed.Store(true)
 	w.h.Core.Hub.LeaseChecked(func() {
 		if armed.CompareAndSwap(true, false) {
-			held <- flushed(w, sig, cid, "candidate:flush")
+			held <- flushed(w, sig, cid, flushCandidate)
 			<-release
 		}
 	})
@@ -701,7 +703,7 @@ func TestLeaseRoundDecidesAgainUnderTheLock(t *testing.T) {
 				}
 				// What reaches the engine ahead of the marker was queued
 				// before the change.
-				ok := flushed(w, sig, cid, "candidate:flush")
+				ok := flushed(w, sig, cid, flushCandidate)
 				extended := w.h.Core.Hub.Extended(cid)
 				changed <- result{ok && tc.change(w, sig, cid), extended}
 			})

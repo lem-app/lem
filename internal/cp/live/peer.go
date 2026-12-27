@@ -20,6 +20,7 @@ const (
 	maxControlBytes   = 256 << 10
 	maxSignalingBytes = 96 << 10
 	outQueue          = 256
+	engineWriteBuffer = 128 << 10
 	writeTimeout      = 10 * time.Second
 )
 
@@ -30,15 +31,16 @@ var (
 
 // A peer whose queue is full is closed, so a slow socket cannot stall the hub.
 type peer struct {
-	ws      *websocket.Conn
-	channel string
-	max     int
-	out     chan []byte
-	done    chan struct{}
-	once    sync.Once
-	wmu     sync.Mutex
-	pong    chan struct{}
-	nonce   atomic.Pointer[string]
+	ws       *websocket.Conn
+	channel  string
+	max      int
+	out      chan []byte
+	forwards forwards // an engine's alone
+	done     chan struct{}
+	once     sync.Once
+	wmu      sync.Mutex
+	pong     chan struct{}
+	nonce    atomic.Pointer[string]
 	// Off for the engine until hello_ack: pings must not hold an
 	// unauthenticated socket open. Only the reading goroutine touches it.
 	keepalive   bool
@@ -58,7 +60,7 @@ func newPeer(ws *websocket.Conn, channel string, max int, keepalive bool) *peer 
 // Sends queue before the upgrade answers, so a socket the other end already
 // sees open hears whatever the hub routed to it.
 func pendingPeer(channel string, max int, keepalive bool) *peer {
-	return &peer{channel: channel, max: max, out: make(chan []byte, outQueue),
+	return &peer{channel: channel, max: max, out: make(chan []byte, outQueue), forwards: forwards{wake: make(chan struct{}, 1)},
 		done: make(chan struct{}), pong: make(chan struct{}, 1), keepalive: keepalive}
 }
 
@@ -84,18 +86,40 @@ func (p *peer) attach(ws *websocket.Conn) {
 
 func (p *peer) writeLoop() {
 	for {
+		b := p.next()
+		if b == nil {
+			return
+		}
+		p.wmu.Lock()
+		_ = p.ws.SetWriteDeadline(time.Now().Add(writeTimeout))
+		err := p.ws.WriteMessage(websocket.TextMessage, b)
+		p.wmu.Unlock()
+		if err != nil {
+			p.close(wire.CloseReauth, "write failed")
+			return
+		}
+	}
+}
+
+// next waits for a message to write; nil once the peer is closed.
+func (p *peer) next() []byte {
+	for {
 		select {
 		case <-p.done:
-			return
+			return nil
 		case b := <-p.out:
-			p.wmu.Lock()
-			_ = p.ws.SetWriteDeadline(time.Now().Add(writeTimeout))
-			err := p.ws.WriteMessage(websocket.TextMessage, b)
-			p.wmu.Unlock()
-			if err != nil {
-				p.close(wire.CloseReauth, "write failed")
-				return
-			}
+			return b
+		default:
+		}
+		if b := p.forwards.next(); b != nil {
+			return b
+		}
+		select {
+		case <-p.done:
+			return nil
+		case b := <-p.out:
+			return b
+		case <-p.forwards.wake:
 		}
 	}
 }
@@ -108,13 +132,17 @@ func (p *peer) send(msg any) bool {
 	return ok
 }
 
-// Never writes to the socket, so a caller may hold h.mu.
-func (p *peer) enqueue(msg any) (ok, slow bool) {
+func (p *peer) encode(msg any) ([]byte, error) {
 	v := wire.Version
 	if n := int(p.proto.Load()); n > 0 && p.channel == wire.ChanControl {
 		v = n
 	}
-	b, err := wire.EncodeV(p.channel, v, msg)
+	return wire.EncodeV(p.channel, v, msg)
+}
+
+// Never writes to the socket, so a caller may hold h.mu.
+func (p *peer) enqueue(msg any) (ok, slow bool) {
+	b, err := p.encode(msg)
 	if err != nil {
 		return false, false
 	}
@@ -134,6 +162,7 @@ func (p *peer) enqueue(msg any) (ok, slow bool) {
 func (p *peer) close(code int, reason string) {
 	p.once.Do(func() {
 		close(p.done)
+		p.forwards.close()
 		p.wmu.Lock()
 		defer p.wmu.Unlock()
 		if p.ws == nil {
