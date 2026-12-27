@@ -154,7 +154,9 @@ self.addEventListener('message', async (event) => {
     if (type === 'started') {
         // Only after the connection frame accepted an init, never on the navigation to /__bb/start.
         const id = event.source?.id;
-        if (typeof id === 'string') keepAlive(event, sweepSessionCookies(id));
+        if (typeof id !== 'string') return;
+        swept = swept.then(() => sweepSessionCookies(id)).catch(() => {});
+        keepAlive(event, swept.then(noteAlive));
         return;
     }
     if (type === 'documents') {
@@ -168,14 +170,14 @@ self.addEventListener('message', async (event) => {
     if (type === 'get_cookies') {
         const port = event.ports?.[0];
         if (!port) return;
-        await cookieJarReady;
+        await jarSettled();
         const path = String(event.data.path || '/').split('?')[0];
         port.postMessage({ cookies: config.noCookieJar ? '' : (getCookieHeader(path) || '') });
         return;
     }
     if (type === 'cookie_write') {
         if (typeof event.data.value !== 'string') return;
-        await cookieJarReady;
+        await jarSettled();
         keepAlive(event, storeCookies(event.data.value));
     }
 });
@@ -186,7 +188,6 @@ self.addEventListener('message', async (event) => {
 const CONSUMED_REPORT_BYTES = 64 * 1024;
 const BUFFERED_BODY_PIECE = 256 * 1024;
 
-// cookieJarReady is awaited before a request is sent, so the first one carries its cookies.
 // HttpOnly keeps a cookie out of the mirror, not out of app script's reach; what reaches a page
 // goes through jsonForScript.
 const {
@@ -195,6 +196,14 @@ const {
     revive: reviveCookies,
     forSave: unexpiredCookies,
 });
+
+// Awaited before a request is sent: the first one carries the cookies that are kept, none that the
+// sweep is about to drop, and the sweep drops none that an answer sets.
+let swept = Promise.resolve();
+async function jarSettled() {
+    await cookieJarReady;
+    await swept;
+}
 
 // A session cookie never expires, so without a bound the jar only grows. The oldest go first.
 const MAX_JAR_COOKIES = 500;
@@ -518,7 +527,6 @@ async function sweepSessionCookies(clientId) {
         await cookieJarReady;
         if (dropSessionCookies()) await saveCookieJar();
     }
-    await noteAlive();
 }
 
 // The documents in each connection frame, by client ID, as the frame last said: each takes its ID
@@ -901,7 +909,7 @@ async function deviceRequestHeaders(request, devicePath, attributed) {
     if (Object.keys(headers).some((k) => k.toLowerCase() === 'range')) headers['accept-encoding'] = 'identity';
     else if (typeof DecompressionStream === 'function') headers['accept-encoding'] = DECODED_ENCODINGS.join(', ');
     if (!config.noCookieJar && attributed) {
-        await cookieJarReady;
+        await jarSettled();
         const cookies = getCookieHeader(devicePath);
         if (cookies) headers['cookie'] = cookies;
     }

@@ -665,6 +665,31 @@ test("an app's answer that sets a cookie after the wipe writes nothing", async (
     assert.deepEqual([got.get('set-cookie'), got.get('x-bb-set-cookie')], [null, null], 'the page was given the cookie');
 });
 
+test('an app opened as the sweep of session cookies still runs sends none of the old ones, and keeps those it is given', async () => {
+    const jar = JSON.stringify({ device: [{ name: 'old', value: '1', path: '/', expires: null, httpOnly: true }] });
+    const w = load({ store: new Map([['bitbang-cookies', new Map([['/__bitbang__/cookie-jar', new Response(jar)]])]]) });
+    const conn = tabFrame(w, 'conn');
+    conn.headers['set-cookie'] = 'sid=new; Path=/; HttpOnly';
+    const sent = [];
+    const { postMessage } = conn;
+    conn.postMessage = (msg, ports) => {
+        if (msg.type === 'proxy_request') sent.push(msg.headers.cookie);
+        postMessage(msg, ports);
+    };
+    const caches = w.get('caches');
+    const { match } = caches;
+    let release;
+    const slow = new Promise((resolve) => { release = resolve; });
+    caches.match = async (...a) => { await slow; return match(...a); };
+    w.listeners.message({ data: { type: 'started' }, source: { id: 'conn' }, waitUntil() {} });
+    const first = ask(w, navigation('/', 'doc'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    release();
+    await first;
+    await ask(w, { path: '/me', clientId: 'doc' });
+    assert.deepEqual(sent, [undefined, 'sid=new']);
+});
+
 test('activation at any scope but / unregisters; claim claims', async () => {
     const odd = load({ scope: `${ORIGIN}/x/` });
     let p;
