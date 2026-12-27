@@ -7,7 +7,7 @@
 
 import { CheckIcon, CircleNotchIcon, HardDrivesIcon, PlusIcon } from '@phosphor-icons/react';
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from 'react';
 import { stepUpUrl } from '@/api/client';
 import { useLem } from '@/app-context';
 import {
@@ -20,11 +20,19 @@ import {
 import { UNTOLD } from '@/components/lock/standing';
 import { UnlockCard } from '@/components/lock/UnlockCard';
 import { Button } from '@/components/ui/button';
-import { Alert, Card } from '@/components/ui/card';
-import { ENROL_TEXT, type EnrolFlow, type EnrolState } from '@/machine/link';
+import { Alert, Card, FieldError, Input, Label } from '@/components/ui/card';
+import { aliasOf, ENROL_TEXT, type EnrolFlow, type EnrolState } from '@/machine/link';
 import { ADD_PATH, addLink, forgetAddLink } from '@/lib/add-link';
 import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
+import {
+  freeName,
+  LABEL_MAX_BYTES,
+  machineNameTaken,
+  machineNames,
+  nameNotPlain,
+  nameTooLong,
+} from '@/lib/names';
 import { machinePath, navigate } from '@/lib/router';
 import { leavePage, tabStorage } from '@/lib/sharing';
 import { afterAdd, pressAdd } from '@/session/add-press';
@@ -63,18 +71,26 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
   const s = state.s;
   const rid = encodeBase64Url(link.rid);
   const [came] = useState(() => afterAdd(takeAddTrip(), session, rid));
-  // pressed: before this load, and goes on once the link is read. leaving: to sign in for it.
-  const [going, setGoing] = useState<'pressed' | 'leaving' | null>(came === 'goes-on' ? 'pressed' : null);
-  const [notice, setNotice] = useState<string | null>(came === 'gave-up' ? ADD_TEXT.gaveUp : null);
-  const signedIn = useRef(came === 'goes-on');
+  // pressed: here or before this load, and goes on once the link and the machines are read. leaving: to
+  // sign in for it.
+  const [going, setGoing] = useState<'pressed' | 'leaving' | null>(
+    came?.press === 'goes-on' ? 'pressed' : null,
+  );
+  const [notice, setNotice] = useState<string | null>(came?.press === 'gave-up' ? ADD_TEXT.gaveUp : null);
+  const signedIn = useRef(came?.press === 'goes-on');
   const machine = useRef<{ hostname: string; fingerprint: string } | null>(null);
   if (state.s === 'confirm' || state.s === 'adding') machine.current = state;
-  const { armed, guard, say } = useArming(s);
-  const sameName = useSameName(machine.current?.hostname ?? null);
+  const hostname = machine.current?.hostname ?? null;
+  const sameName = useSameName(hostname);
+  const taken = inv.machines.state === 'ok' ? machineNames(inv.machines.value) : [];
+  const [typed, setTyped] = useState(came?.name ?? null);
+  const name = typed ?? (hostname === null ? '' : freeName(aliasOf(hostname), taken));
+
+  const wrong = nameTooLong(name) ?? nameNotPlain(name) ?? machineNameTaken(name, taken);
 
   const leave = () => {
     setGoing('leaving');
-    if (!pressAdd(tabStorage(), session, rid)) leavePage.to(stepUpUrl(ADD_PATH));
+    if (!pressAdd(tabStorage(), session, rid, name.trim())) leavePage.to(stepUpUrl(ADD_PATH));
   };
   // The link is read again: the flow may be over.
   const backToCard = (why: string) => {
@@ -84,13 +100,19 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
     setRound((n) => n + 1);
   };
   const follow = useEffectEvent((now: EnrolState['s']) => {
-    if (now === 'confirm' && going === 'pressed') void flow?.add();
     if (now !== 'reauth') return;
     // A press signs in once: refused after it, the page would come and go by itself.
     if (signedIn.current) {
       signedIn.current = false;
       backToCard(ENROL_TEXT.failed);
     } else leave();
+  });
+  const listed = inv.machines.state;
+  // By that name or not at all: one that is taken, or cannot be looked up, is the person's to settle.
+  const goOn = useEffectEvent(() => {
+    setGoing(null);
+    if (listed === 'error') setNotice(ENROL_TEXT.failed);
+    else if (wrong === null) void flow?.add(name.trim());
   });
   // Safari's Back shows the page as it was left.
   const onShown = useEffectEvent((e: PageTransitionEvent) => {
@@ -103,6 +125,9 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
     follow(s);
   }, [s]);
   useEffect(() => {
+    if (going === 'pressed' && s === 'confirm' && listed !== 'loading') goOn();
+  }, [going, s, listed]);
+  useEffect(() => {
     const shown = (e: PageTransitionEvent) => onShown(e);
     window.addEventListener('pageshow', shown);
     return () => window.removeEventListener('pageshow', shown);
@@ -110,17 +135,47 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
 
   const add = () => {
     setNotice(null);
-    if (session.step_up_fresh) void flow?.add();
+    setTyped(name);
+    if (listed === 'error') void inv.reload();
+    if (session.step_up_fresh) setGoing('pressed');
     else leave();
   };
 
+  const ready = s === 'confirm' && going === null;
+  const card = (
+    <Frame>
+      <MachineMark />
+      <h1 className="text-xl font-semibold tracking-tight">Add this machine?</h1>
+      <AddForm
+        name={name}
+        onName={setTyped}
+        wrong={ready ? wrong : null}
+        ready={ready}
+        action={session.step_up_fresh ? 'Add' : 'Sign in and add'}
+        onAdd={add}
+      >
+        {sameName && (
+          <p className="font-mono text-sm text-muted-foreground" data-testid="add-fingerprint">
+            {machine.current?.fingerprint}
+          </p>
+        )}
+        <div className="flex flex-col gap-1.5 text-sm">
+          <span className="text-[13px] font-medium leading-none text-secondary-foreground">Account</span>
+          <bdi className="break-words">{account}</bdi>
+        </div>
+        {notice !== null && <Alert>{notice}</Alert>}
+      </AddForm>
+    </Frame>
+  );
+
   switch (state.s) {
     case 'opening':
+      if (going !== null) return card;
       return (
         <Frame>
           <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
             <CircleNotchIcon className="size-4 animate-spin" aria-hidden="true" />
-            {going === null ? 'Reading the link…' : 'Adding…'}
+            Reading the link…
           </p>
         </Frame>
       );
@@ -142,44 +197,14 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
       );
     case 'confirm':
     case 'adding':
-    case 'reauth': {
-      const ready = state.s === 'confirm' && going === null;
-      return (
-        <Frame>
-          <MachineMark />
-          <h1 className="text-xl font-semibold tracking-tight text-balance break-words">
-            Add <bdi className="font-mono">{machine.current?.hostname}</bdi> to <bdi>{account}</bdi>?
-          </h1>
-          {sameName && (
-            <p className="-mt-2 font-mono text-sm text-muted-foreground" data-testid="add-fingerprint">
-              {machine.current?.fingerprint}
-            </p>
-          )}
-          {notice !== null && <Alert>{notice}</Alert>}
-          <Button
-            size="lg"
-            className="w-full"
-            disabled={!ready}
-            data-arm="add"
-            aria-disabled={!armed}
-            onClick={guard('add', add)}
-          >
-            {ready ? (
-              <PlusIcon aria-hidden="true" />
-            ) : (
-              <CircleNotchIcon className="animate-spin" aria-hidden="true" />
-            )}
-            {ready ? say('add', session.step_up_fresh ? 'Add' : 'Sign in and add') : 'Adding…'}
-          </Button>
-        </Frame>
-      );
-    }
+    case 'reauth':
+      return card;
     case 'added':
       return (
         <Frame>
           <MachineMark done />
           <h1 className="text-xl font-semibold tracking-tight break-words">
-            Added <bdi className="font-mono">{state.hostname}</bdi>
+            Added <bdi className="font-mono">{state.name}</bdi>
           </h1>
           <NewLocked machineId={state.machineId} />
           <Button size="lg" className="w-full" onClick={() => navigate(machinePath(state.machineId))}>
@@ -216,6 +241,74 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
     case 'waiting':
       return null;
   }
+}
+
+function AddForm({
+  name,
+  onName,
+  wrong,
+  ready,
+  action,
+  onAdd,
+  children,
+}: {
+  name: string;
+  onName: (name: string) => void;
+  wrong: string | null;
+  ready: boolean;
+  action: string;
+  onAdd: () => void;
+  children: ReactNode;
+}) {
+  const id = useId();
+  const canAdd = ready && wrong === null && name.trim() !== '';
+  const { armed, guard, say } = useArming(String(ready));
+  return (
+    <form className="flex flex-col gap-5" onSubmit={(e) => e.preventDefault()}>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor={`${id}-name`}>Name</Label>
+        <Input
+          id={`${id}-name`}
+          value={name}
+          maxLength={LABEL_MAX_BYTES}
+          disabled={!ready}
+          data-arm="add"
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          aria-invalid={wrong !== null}
+          aria-describedby={wrong === null ? undefined : `${id}-wrong`}
+          onChange={(e) => onName(e.target.value)}
+        />
+        {wrong !== null && <FieldError id={`${id}-wrong`}>{wrong}</FieldError>}
+      </div>
+      {children}
+      <Button
+        type="submit"
+        size="lg"
+        className="w-full sm:w-auto sm:self-end"
+        disabled={!canAdd}
+        data-arm="add"
+        aria-disabled={!armed}
+        onClick={guard('add', onAdd)}
+      >
+        {ready ? (
+          say(
+            'add',
+            <span className="flex items-center justify-center gap-2">
+              <PlusIcon aria-hidden="true" />
+              {action}
+            </span>,
+          )
+        ) : (
+          <>
+            <CircleNotchIcon className="animate-spin" aria-hidden="true" />
+            Adding…
+          </>
+        )}
+      </Button>
+    </form>
+  );
 }
 
 function MachineMark({ done = false }: { done?: boolean }) {

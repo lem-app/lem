@@ -161,7 +161,7 @@ test('after Trust a machine is added with no second sign-in', async ({ page, con
   await shortFor(context);
   await signInByHand(page, await machineLink());
   await answer(page, 'Trust').click();
-  await expect(page.getByRole('heading', { name: /^Add build-box to / })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Add this machine?' })).toBeVisible();
   await page.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Added build-box' })).toBeVisible();
 });

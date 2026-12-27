@@ -2,7 +2,8 @@
 // Copyright (c) 2025 Lem
 
 // A button takes nothing until ARM_MS after the page is visible, focused and quiet, and only a
-// press begun on it while armed counts:
+// press begun on it while armed counts, or Enter in a field that carries its name, where neither
+// typing nor a pointer starts the wait again:
 // a site that opens the page under repeated clicks or keys lands nothing. A click with no press
 // (assistive technology) is taken
 // once armed: the dashboard is never framed. Arm and label change in one update from one timer,
@@ -23,6 +24,9 @@ export const ARM_MS = 1500;
 export const NOT_READY = 'Not ready yet';
 
 const ready = (): boolean => document.visibilityState === 'visible' && document.hasFocus();
+
+// A field that carries the button's name: it is for the person who fills it in and then presses.
+const isField = (el: EventTarget | null): boolean => el instanceof HTMLInputElement && armOf(el) !== null;
 
 const armOf = (el: Element | null): string | null =>
   el?.closest('[data-arm]')?.getAttribute('data-arm') ?? null;
@@ -65,9 +69,10 @@ export function useArming(
     const onPointer = (e: PointerEvent) => {
       pressed.current = armedNow.current ? armOf(e.target instanceof Element ? e.target : null) : null;
       keyed.current = null;
-      wait();
+      if (!isField(e.target)) wait();
     };
     const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' && isField(e.target)) return;
       const activates = e.key === 'Enter' || e.key === ' ';
       keyed.current = armedNow.current && activates && !e.repeat ? armOf(document.activeElement) : null;
       pressed.current = null;

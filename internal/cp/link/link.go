@@ -10,6 +10,7 @@ package link
 import (
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -282,6 +283,10 @@ func (h *Handlers) Claim(w http.ResponseWriter, r *http.Request, p auth.Principa
 		return
 	}
 	req := v.(*wire.LinkClaimRequest)
+	if strings.TrimSpace(req.Alias) == "" {
+		httpx.Problem(w, "bad_request")
+		return
+	}
 	rid := r.PathValue("rid")
 	h.mu.Lock()
 	m := h.live(rid, h.now())

@@ -257,7 +257,8 @@ export type EnrolState =
   // No machine said whether there is a lock: retry() asks again, withoutLock() goes on.
   | { s: 'unsure'; hostname: string; fingerprint: string }
   | { s: 'adding'; hostname: string; fingerprint: string }
-  | { s: 'added'; hostname: string; fingerprint: string; machineId: string }
+  // name: the one the control plane saved, with a number where another machine had it first.
+  | { s: 'added'; hostname: string; name: string; fingerprint: string; machineId: string }
   // Another account added it first.
   | { s: 'claimed'; hostname: string }
   | { s: 'expired' }
@@ -295,6 +296,7 @@ interface Pending {
   ridText: string;
   hello: CheckedHello;
   fingerprint: string;
+  alias: string;
 }
 
 export class EnrolFlow {
@@ -418,15 +420,16 @@ export class EnrolFlow {
       this.clearTimers();
       const fingerprint = await humanFingerprint(ok.machine.pub);
       if (this.stopped) return;
-      this.pending = { k, rid, ridText, hello: ok, fingerprint };
+      this.pending = { k, rid, ridText, hello: ok, fingerprint, alias: aliasOf(ok.hostname) };
       then(ok.hostname, fingerprint);
     };
     void poll();
   }
 
-  // The person said add.
-  async add(): Promise<void> {
-    if (this.state.s !== 'confirm') return;
+  // The person said add, by this name.
+  async add(name?: string): Promise<void> {
+    if (this.state.s !== 'confirm' || this.pending === null) return;
+    if (name !== undefined) this.pending.alias = name;
     await this.enrol();
   }
 
@@ -504,7 +507,7 @@ export class EnrolFlow {
     if (this.stopped) return;
     let claim: LinkClaim;
     try {
-      claim = await this.api.claimLink(p.ridText, this.owner.tenant, aliasOf(hostname));
+      claim = await this.api.claimLink(p.ridText, this.owner.tenant, p.alias);
     } catch (e) {
       const code = e instanceof ProblemError ? e.problem.code : null;
       this.end(
@@ -556,6 +559,6 @@ export class EnrolFlow {
       this.end({ s: 'failed', text: ENROL_TEXT.replyFailed });
       return;
     }
-    this.end({ s: 'added', hostname, fingerprint, machineId: claim.machine_id });
+    this.end({ s: 'added', hostname, name: claim.alias, fingerprint, machineId: claim.machine_id });
   }
 }

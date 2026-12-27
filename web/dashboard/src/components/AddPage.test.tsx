@@ -2,11 +2,12 @@
 // Copyright (c) 2025 Lem
 
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import { encodeBase64Url, humanFingerprint } from '@lem/runtime/lem-protocol.js';
+import { encodeBase64Url, encodeStr16, humanFingerprint } from '@lem/runtime/lem-protocol.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError, type Api } from '@/api/client';
 import type { LinkHello } from '@/api/types';
-import { ENROL_TEXT } from '@/machine/link';
+import { ascii, concat, sha256 } from '@/machine/codec';
+import { ENROL_TEXT, linkKeys, seal } from '@/machine/link';
 import { LockStop } from '@/lock/keeper';
 import { fakeLock, type FakeLock } from '@/test-lock';
 import { at, known } from '@/test-lock-screens';
@@ -38,8 +39,21 @@ const press = (el: HTMLElement) => {
   fireEvent.pointerDown(el);
   fireEvent.click(el, { detail: 1 });
 };
-// The names sit in <bdi>, which jsdom spaces apart as it would a block.
-const ASKED = /^Add ?build-box ?to ?ada@lem\.test ?\?$/;
+const ASKED = 'Add this machine?';
+const field = () => screen.findByLabelText<HTMLInputElement>('Name');
+async function helloFrom(hostname: string): Promise<LinkHello> {
+  const [rid, secret, keys] = [fromHex(L.rid_hex), fromHex(L.secret_hex), fromHex(L.keys_hex)];
+  const k = await linkKeys(rid, secret, true);
+  const sealed = await seal(k, 'responder', rid, new TextEncoder().encode(JSON.stringify({ hostname })));
+  const said = [ascii('lem-link-v1 responder'), rid, encodeStr16('machine'), keys, await sha256(sealed)];
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', k.mac, concat(said)));
+  return {
+    kind: 'machine',
+    keys: encodeBase64Url(keys),
+    mac: encodeBase64Url(mac),
+    sealed: encodeBase64Url(sealed),
+  };
+}
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
@@ -60,17 +74,19 @@ function page(
     machines?: ReturnType<typeof machine>[];
     stored?: boolean;
     lock?: FakeLock;
+    hello?: LinkHello;
+    saved?: string;
   } = {},
 ) {
   if (opts.stored !== false) sessionStorage.setItem('lem.add', VALUE);
   const claimLink = vi.fn(async (_rid: string, _tenant: string, alias: string) => {
     if (opts.claim !== undefined) throw opts.claim;
-    return { machine_id: NEW, key_version: 1, ...opts.claimed, alias };
+    return { machine_id: NEW, key_version: 1, ...opts.claimed, alias: opts.saved ?? alias };
   });
   const replyLink = vi.fn(async () => {
     if (opts.reply !== undefined) throw opts.reply;
   });
-  const linkHello = vi.fn(async () => HELLO);
+  const linkHello = vi.fn(async () => opts.hello ?? HELLO);
   const api: Partial<Api> = {
     machines: vi.fn(async () => ({ machines: opts.machines ?? [] })),
     linkHello,
@@ -98,8 +114,9 @@ const problem = (status: number, code: 'conflict' | 'not_found') =>
 describe('AddPage', () => {
   it('names the machine and the account, and adds nothing until Add is pressed', async () => {
     const p = page();
-    const heading = await screen.findByRole('heading', { name: ASKED });
-    expect(heading).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: ASKED })).toBeTruthy();
+    expect((await field()).value).toBe('build-box');
+    expect(screen.getByText('ada@lem.test').tagName).toBe('BDI');
     // However long it is left open.
     await new Promise((r) => setTimeout(r, 50)); // wait-ok: proves an absence: nothing claims on its own
     expect(p.claimLink).not.toHaveBeenCalled();
@@ -220,12 +237,107 @@ describe('AddPage', () => {
     });
   }
 
-  it('a machine named as one the account has is shown with its key fingerprint', async () => {
-    page({ machines: [machine('m_01JY0000000000000000000000', 'BUILD-BOX')] });
-    await screen.findByRole('heading', { name: ASKED });
+  it('a machine named as one the account has: the next free name, and its key fingerprint', async () => {
+    const p = page({ machines: [machine('m_01JY0000000000000000000000', 'BUILD-BOX')] });
     const fp = await screen.findByTestId('add-fingerprint');
     expect(fp.textContent).toBe(await humanFingerprint(fromHex(L.keys_hex).slice(0, 32)));
-    expect(screen.getByText('build-box').tagName).toBe('BDI');
+    expect((await field()).value).toBe('build-box 2');
+    await pressAdd();
+    expect(await screen.findByRole('heading', { name: 'Added build-box 2' })).toBeTruthy();
+    expect(p.claimLink).toHaveBeenCalledWith(expect.any(String), 't_1', 'build-box 2');
+  });
+
+  it('a machine that was removed holds its name no longer', async () => {
+    const gone = machine('m_01JY0000000000000000000000', 'build-box', { status: 'revoked', online: false });
+    page({ machines: [gone, machine('m_01JY0000000000000000000001', 'atlas')] });
+    fireEvent.change(await field(), { target: { value: 'atlas' } });
+    expect(await screen.findByText('You already have a machine named atlas.')).toBeTruthy();
+    fireEvent.change(await field(), { target: { value: 'build-box' } });
+    expect(screen.queryByText(/You already have/)).toBeNull();
+    expect(screen.queryByTestId('add-fingerprint')).toBeNull();
+  });
+
+  it('adds it by the name the person gave it', async () => {
+    const p = page();
+    fireEvent.change(await field(), { target: { value: ' Studio ☕ ' } });
+    await pressAdd();
+    expect(await screen.findByRole('heading', { name: 'Added Studio ☕' })).toBeTruthy();
+    expect(p.claimLink).toHaveBeenCalledWith(expect.any(String), 't_1', 'Studio ☕');
+  });
+
+  it('Enter in the name adds it, and using it does not start the wait again', async () => {
+    const p = page();
+    const input = await field();
+    const enter = () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+      fireEvent.click(screen.getByRole('button', { name: 'Add' }), { detail: 0 });
+    };
+    input.focus();
+    enter();
+    expect(p.claimLink).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(ARM_MS));
+    fireEvent.pointerDown(input);
+    fireEvent.keyDown(input, { key: 'x' });
+    fireEvent.change(input, { target: { value: 'x' } });
+    enter();
+    expect(await screen.findByRole('heading', { name: 'Added x' })).toBeTruthy();
+  });
+
+  it('Add takes the press of someone who just typed a name', async () => {
+    page();
+    const input = await field();
+    await act(() => vi.advanceTimersByTimeAsync(ARM_MS));
+    fireEvent.pointerDown(input);
+    fireEvent.keyDown(input, { key: 'x' });
+    fireEvent.change(input, { target: { value: 'x' } });
+    press(screen.getByRole('button', { name: 'Add' }));
+    expect(await screen.findByRole('heading', { name: 'Added x' })).toBeTruthy();
+  });
+
+  it('names the machine as it was saved, where another took the name first', async () => {
+    page({ saved: 'build-box 2' });
+    await pressAdd();
+    expect(await screen.findByRole('heading', { name: 'Added build-box 2' })).toBeTruthy();
+  });
+
+  it.each([
+    ['nothing', '  ', null],
+    ['too long a name', '€'.repeat(22), /^This name is too long/],
+    ['a name with a direction override', 'evil\u202excod', /invisible characters/],
+    ['a name with a zero-width space', 'at\u200blas', /invisible characters/],
+    ['a name the control plane has no room for', 'box#1', /cannot have #/],
+  ])('takes no %s', async (_, value, said) => {
+    const p = page();
+    const input = await field();
+    fireEvent.change(input, { target: { value } });
+    if (said !== null) expect(screen.getByText(said)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Add' }).hasAttribute('disabled')).toBe(true);
+    await act(() => vi.advanceTimersByTimeAsync(ARM_MS));
+    press(screen.getByRole('button', { name: 'Add' }));
+    await act(() => new Promise((r) => setTimeout(r, 50))); // wait-ok: proves an absence: nothing is claimed
+    expect(p.claimLink).not.toHaveBeenCalled();
+  });
+
+  it.each(['<img src=x onerror=alert(1)>', `</bdi><h1>${'x'.repeat(49)}</h1>`])(
+    'what a machine calls itself is text: %s',
+    async (hostname) => {
+      page({ hello: await helloFrom(hostname) });
+      expect((await field()).value).toBe(hostname);
+      await pressAdd();
+      const heading = await screen.findByRole('heading', { name: `Added ${hostname}` });
+      expect(heading.querySelector('bdi')?.textContent).toBe(hostname);
+      expect(document.querySelectorAll('img, h1')).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    ['a direction override', 'evil\u202excod.exe'],
+    ['a control character', 'box\u0007'],
+    ['65 bytes', 'x'.repeat(65)],
+  ])('a machine that calls itself something with %s is not shown', async (_, hostname) => {
+    page({ hello: await helloFrom(hostname) });
+    expect(await screen.findByText(ADD_TEXT.bad)).toBeTruthy();
+    expect(screen.queryByLabelText('Name')).toBeNull();
   });
 
   it('no secret in this tab: the link is asked for again, and nothing is fetched', async () => {

@@ -4,6 +4,7 @@
 // The engine is the authority (name_taken): these checks only save a round trip, from a possibly
 // stale inventory.
 
+import { sanitizeText } from '@lem/runtime/lem-wire.js';
 import type { InventorySnapshot } from '@/lib/inventory';
 
 // The wire's `label`: 1 to 64 UTF-8 bytes.
@@ -36,6 +37,16 @@ export function nextName(base: string, taken: Iterable<string>): string {
   }
 }
 
+export function freeName(name: string, taken: readonly string[]): string {
+  return isTaken(name, taken) ? nextName(name, taken) : name;
+}
+
+// What the wire's `label` refuses, which could make a name read as another.
+export function nameNotPlain(name: string): string | null {
+  if (!name.includes('#') && sanitizeText(name, Infinity) === name) return null;
+  return 'A name cannot have # or invisible characters.';
+}
+
 // The field's maxLength counts UTF-16 units, so a name can pass it and still be too long for the
 // wire.
 export function nameTooLong(name: string): string | null {
@@ -63,7 +74,7 @@ export function namesOn(
 
 export function machineNames(
   machines: readonly { machine_id: string; alias: string; status: string }[],
-  exceptId: string,
+  exceptId?: string,
 ): string[] {
   return machines.filter((m) => m.machine_id !== exceptId && m.status !== 'revoked').map((m) => m.alias);
 }

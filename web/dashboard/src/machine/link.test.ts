@@ -259,6 +259,7 @@ describe('EnrolFlow', () => {
     expect(h.flow.snapshot).toEqual({
       s: 'added',
       hostname: L.hostname,
+      name: L.hostname,
       fingerprint: await humanFingerprint(keys.slice(0, 32)),
       machineId: NEW,
     });
