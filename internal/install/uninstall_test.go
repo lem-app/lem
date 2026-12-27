@@ -240,6 +240,46 @@ func TestUninstallWithACorruptRecordDeletesNothingListed(t *testing.T) {
 	}
 }
 
+// The last line says what the account lists: uninstalling does not change it.
+func TestUninstallSaysWhatTheAccountStillLists(t *testing.T) {
+	still := "This machine is still in your Lem account. Remove it at " + cp + "/machines"
+	for name, c := range map[string]struct {
+		opt   install.UninstallOptions
+		state func(m *installtest.Machine)
+		last  string
+	}{
+		"enrolled":               {last: still},
+		"its state renamed":      {opt: install.UninstallOptions{PurgeState: true}, last: still},
+		"not installed any more": {state: func(m *installtest.Machine) { _ = os.RemoveAll(m.L.Lib()) }, last: still},
+		"removed by its owner": {state: func(m *installtest.Machine) {
+			plant(t, filepath.Join(m.L.StateDir(), "revoked"), "revoked by the control plane (4010)\n")
+		}},
+		"never enrolled": {state: func(m *installtest.Machine) { _ = os.Remove(filepath.Join(m.L.StateDir(), "enrollment.json")) }},
+		"an enrollment nobody can read": {state: func(m *installtest.Machine) {
+			plant(t, filepath.Join(m.L.StateDir(), "enrollment.json"), "{")
+		}, last: "This machine may still be in your Lem account"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := installed(t, "0.1.0")
+			if c.state != nil {
+				c.state(m)
+			}
+			m.Out.Reset()
+			c.opt.Yes = true
+			if err := m.Installer().Uninstall(ctx, c.opt); err != nil {
+				t.Fatal(err)
+			}
+			lines := strings.Split(strings.TrimSpace(m.Lines()), "\n")
+			if last := lines[len(lines)-1]; c.last != "" && !strings.HasPrefix(last, c.last) {
+				t.Fatalf("the last line is %q, want %q", last, c.last)
+			}
+			if c.last == "" && strings.Contains(m.Lines(), "in your Lem account") {
+				t.Fatalf("an account that does not list the machine is named:\n%s", m.Lines())
+			}
+		})
+	}
+}
+
 func TestPurgeStateRenames(t *testing.T) {
 	m := installed(t, "0.1.0")
 	plant(t, filepath.Join(m.L.StateDir(), "identity.key"), "key")

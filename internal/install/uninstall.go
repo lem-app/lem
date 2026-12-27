@@ -89,6 +89,7 @@ func (in *Installer) Uninstall(ctx context.Context, opt UninstallOptions) error 
 		}
 		return in.reRun(ctx, "", args)
 	}
+	account := in.accountNote()
 
 	if fi, err := os.Lstat(in.Layout.Lib()); err == nil && fi.Mode()&os.ModeSymlink != 0 {
 		return refuse(ErrNotOurs, in.Layout.Lib()+" is a symlink, not the installer's directory; nothing was removed",
@@ -97,7 +98,7 @@ func (in *Installer) Uninstall(ctx context.Context, opt UninstallOptions) error 
 	s, err := in.open(ctx, false, true)
 	if errors.Is(err, ErrNotInstalled) {
 		in.say("lem is not installed here (%s does not exist); nothing to remove", in.Layout.Lib())
-		return in.purge(purge)
+		return in.finish(purge, account)
 	}
 	if err != nil {
 		return err
@@ -147,7 +148,29 @@ func (in *Installer) Uninstall(ctx context.Context, opt UninstallOptions) error 
 	} else {
 		in.say("Lem is uninstalled.")
 	}
-	return in.purge(purge)
+	return in.finish(purge, account)
+}
+
+func (in *Installer) finish(purge bool, account string) error {
+	err := in.purge(purge)
+	if account != "" {
+		in.say("%s", account)
+	}
+	return err
+}
+
+// Read before the state directory is renamed. "" for a machine that no account lists.
+func (in *Installer) accountNote() string {
+	cp, err := in.enrolledTo()
+	switch {
+	case in.revokedOnDisk():
+		return ""
+	case err != nil:
+		return fmt.Sprintf("This machine may still be in your Lem account: its enrollment cannot be read (%v). Remove it under Machines in the dashboard.", err)
+	case cp == "":
+		return ""
+	}
+	return "This machine is still in your Lem account. Remove it at " + cp + "/machines"
 }
 
 func (s *session) removeAll() (kept int, err error) {

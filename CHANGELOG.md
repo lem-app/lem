@@ -14,6 +14,7 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 - A machine whose terminals still run an older version of Lem says so on its page, with what a
   restart brings, such as the Agent view. **Restart terminals** closes them and starts the new version.
+- `lem uninstall` ends by saying that your account still lists the machine, and where to remove it.
 
 ## [0.3.0] - 2026-12-25
 
