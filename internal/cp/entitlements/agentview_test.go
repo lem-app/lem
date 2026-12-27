@@ -28,11 +28,14 @@ func TestAgentViewOnUnlessTurnedOff(t *testing.T) {
 		if l.AgentView(ctx, "u_A") || !l.AgentView(ctx, "u_B") {
 			t.Errorf("%s: not off for that account alone", name)
 		}
-		// On, and values the key does not take.
-		for _, v := range []int64{1, 2, entitlements.Unlimited} {
+		override(t, db, "u_A", "agent_view", 1)
+		if !l.AgentView(ctx, "u_A") {
+			t.Errorf("%s: off for the account it is stored on for", name)
+		}
+		for _, v := range []int64{2, entitlements.Unlimited} {
 			override(t, db, "u_A", "agent_view", v)
-			if !l.AgentView(ctx, "u_A") {
-				t.Errorf("%s: off for the stored value %d", name, v)
+			if l.AgentView(ctx, "u_A") {
+				t.Errorf("%s: on for the stored value %d", name, v)
 			}
 		}
 	}

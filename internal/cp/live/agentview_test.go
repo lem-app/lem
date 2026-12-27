@@ -60,7 +60,6 @@ func TestAgentViewPerAccount(t *testing.T) {
 	if !w.meAgentView(w.alice) || !w.engineTold(w.m) {
 		t.Fatal("still off after the override was removed")
 	}
-	// Bob, a guest who may type on Alice's terminal, gets nothing of hers where his own is off.
 	w.h.MustAdmin("entitle", w.bobID, "agent_view=off", "--note", "test")
 	w.guest(w.bob.Signal(), w.share(trm, "terminal.typist"))
 	if w.meAgentView(w.bob) || w.engineTold(bobs) {
