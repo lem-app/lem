@@ -381,6 +381,9 @@ func TestRestartBudgetPerConnection(t *testing.T) {
 	}
 	askRestart(sig, cid)
 	w.refusedRestart(sig, cid, "a restart past the connection's budget")
+	if n := w.h.Core.Hub.SpendRestarts(w.m.ID, turn.Own); n != live.RestartsPerMachine-live.RestartsPerConn {
+		t.Errorf("the machine had %d restarts left: the refused one was counted", n)
+	}
 	r := connReq(w.alice, w.aliceID, w.m.ID, trm, "", cid)
 	w.revokedFirst(jti)
 	w.opened(sig, r, true)

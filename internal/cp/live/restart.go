@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/lem-app/lem/internal/cp/turn"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
@@ -61,8 +60,8 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 		refuse("not_allowed")
 		return
 	}
-	// A restart passes none of a new connection's limits, hence its own budget.
-	if !h.restartsConn.Allow(cid, now) {
+	// A restart passes none of a new connection's limits, hence its own budgets.
+	if !h.allowRestart(c, now) {
 		h.restartRefused(c)
 		refuse("budget")
 		return
@@ -93,6 +92,7 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 	_, bSlow := b.p.enqueue(&wire.ConnectionRestarting{Envelope: env(), CID: cid, ICEServers: ice})
 	_, aSlow := a.p.enqueue(&wire.LeaseExtend{Envelope: env(), CID: cid})
 	if !aSlow {
+		a.rounds.begin(cid, time.Now())
 		_, aSlow = a.p.enqueue(&wire.ConnectionRestart{Envelope: env(), CID: cid, ICEServers: hostICE(ice, transport)})
 	}
 	h.mu.Unlock()
@@ -103,6 +103,15 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 	if aSlow {
 		a.p.close(wire.CloseReauth, "too slow")
 	}
+}
+
+// No other restart of c runs: it is marked as restarting.
+func (h *Hub) allowRestart(c *conn, now time.Time) bool {
+	if h.restartsConn.Exceeded(c.cid, now) || !h.restartsMachine.Allow(c.machineID+"/"+string(c.pool()), now) {
+		return false
+	}
+	h.restartsConn.Add(c.cid, now)
+	return true
 }
 
 // A refusal is Debug: a socket can ask as fast as its message limit allows. The mint limit's is
@@ -241,10 +250,7 @@ func (h *Hub) restartICE(ctx context.Context, c *conn) ([]wire.ICEServer, string
 	if c.lists() && c.transport != string(protocol.TransportRelay) {
 		return h.turn.STUN(), ""
 	}
-	pool := turn.Own
-	if c.shareID != "" {
-		pool = turn.Shared
-	}
+	pool := c.pool()
 	state, problem, err := h.relayDecision(ctx, c.userID, pool, c.transport)
 	if err != nil || problem != "" {
 		return nil, "relay"

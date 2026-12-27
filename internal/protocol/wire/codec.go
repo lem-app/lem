@@ -445,6 +445,9 @@ const (
 	// for a connection, and again from each restart. The control plane passes on no more, so a
 	// sender decides what is left out.
 	MaxICEPerCID = 100
+	// SignalBytes is the most one message of a connection's handshake from the engine may weigh for
+	// the control plane not to count it towards the engine's message limit.
+	SignalBytes = 1 << 10
 )
 
 // A sender cannot emit what a receiver would refuse.

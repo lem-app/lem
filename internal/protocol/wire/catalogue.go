@@ -1068,7 +1068,7 @@ type CloseCode struct {
 var ControlCloses = []CloseCode{
 	{Code: CloseReauth, Meaning: "Reconnect and authenticate again: the session's age limit, a changed anchor set, the CP restarting, or a socket that fell behind"},
 	{Code: CloseAuthFailed, Meaning: "Any authentication failure, unknown machine included"},
-	{Code: CloseProtocol, Meaning: "Protocol: oversize, malformed, unknown type or member, other `v`"},
+	{Code: CloseProtocol, Meaning: "Protocol: oversize, malformed, unknown type or member, other `v`, or over 1,200 messages a minute besides those that the `connection.request`s and `connection.restart`s sent to the engine call for, of at most 1,024 bytes each"},
 	{Code: CloseVersion, Meaning: "No common version. The engine retries on its normal backoff, which a 4003 session never resets"},
 	{Code: CloseSuperseded, Meaning: "Superseded by a newer session of the same machine"},
 	{Code: CloseRevoked, Meaning: "Machine revoked: the engine stops retrying"},

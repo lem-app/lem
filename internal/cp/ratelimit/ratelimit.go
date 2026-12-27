@@ -41,6 +41,13 @@ func (w *Window) sweep(now time.Time) {
 	}
 }
 
+// Sweep drops the keys whose events have all expired.
+func (w *Window) Sweep(now time.Time) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.sweep(now)
+}
+
 func (w *Window) live(key string, now time.Time) []time.Time {
 	ev := w.events[key]
 	cut := 0

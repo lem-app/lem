@@ -170,6 +170,25 @@ func TestManyAddressesLeaveRoomForTheRelay(t *testing.T) {
 	if kinds["relay"] == 0 || kinds["host"] == 0 || sent > wire.MaxICEPerCID {
 		t.Fatalf("%d messages, %v: want host and relay candidates and at most %d", sent, kinds, wire.MaxICEPerCID)
 	}
+	b = h.establish(browserOpts{res: trmA})
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	// Not a restart's offer: it names the candidates gathered by then, and may weigh more.
+	signals := append(slices.Clone(h.log), any(&wire.ConnectionICE{Envelope: env(), CID: b.cid,
+		Candidate: "candidate:3835024012 1 tcp 1694441215 2001:db8:1111:2222:3333:4444:5555:6666 48832 typ srflx " +
+			"raddr 2001:db8:1111:2222:3333:4444:5555:7777 rport 48832 tcptype passive ufrag jQeoswLiwtMWxYgG generation 0"}))
+	for _, v := range signals {
+		switch v.(type) {
+		case *wire.ConnectionOffer, *wire.ConnectionICE, *wire.ConnectionEstablished, *wire.EngineConnectionError:
+			msg, err := wire.EncodeV(wire.ChanControl, engineVersion, v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(msg) > wire.SignalBytes {
+				t.Errorf("%d bytes, want at most %d: %s", len(msg), wire.SignalBytes, msg)
+			}
+		}
+	}
 }
 
 func TestAddressListKeepsTheLastGoodOne(t *testing.T) {

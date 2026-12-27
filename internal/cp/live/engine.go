@@ -46,6 +46,7 @@ type engineSession struct {
 	tenantID   string
 	keyVersion uint32
 	msgs       *ratelimit.Window
+	rounds     rounds
 	// Taken as hello_ack is queued; set before attach publishes the session, never changed.
 	seq uint64
 
@@ -411,7 +412,7 @@ func (h *Hub) serveEngine(ctx context.Context, a *engineSession) {
 			}
 			return
 		}
-		if !a.msgs.Allow("", time.Now()) {
+		if now := time.Now(); !a.rounds.take(v, a.p.size, now) && !a.msgs.Allow("", now) {
 			a.p.close(wire.CloseProtocol, "message rate")
 			return
 		}
