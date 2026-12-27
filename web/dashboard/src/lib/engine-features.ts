@@ -13,6 +13,8 @@ export const ENGINE_FEATURES = {
   selfUpdate: 'v0.2.2',
   // The stream of a machine's live agent sessions.
   sessions: 'v0.3.0',
+  // The permit for that stream alone, with which no terminal of the machine is open.
+  sessionsPermit: 'v0.3.2',
 } as const;
 
 export type EngineFeature = keyof typeof ENGINE_FEATURES;

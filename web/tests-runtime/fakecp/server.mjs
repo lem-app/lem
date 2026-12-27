@@ -623,19 +623,23 @@ function createConnection(res, s, text, via = 'dashboard') {
         return problem(res, 403, 'user_mismatch', 'Not this user');
     }
     const m = ownMachine(s, body.machine_id);
+    // The machine's list of agent sessions, as the CP gives it: on the machine itself, and with no
+    // relay until it is asked for.
+    const list = body.sessions === true;
     const r = m?.resources.find((x) => x.ref.id === body.resource);
-    if (!m || !r) return problem(res, 404, 'not_found', 'Not found');
+    if (!m || (!r && !list)) return problem(res, 404, 'not_found', 'Not found');
     const cid = id16();
     const jti = id16();
     const t = Math.floor(now() / 1000);
     const claims = { iss: CP, aud: `lem:machine:${body.machine_id}`, sub: user.user_id, ten: user.tenant_id, sid: s.sid, jti, cid,
-        iat: t, nbf: t, exp: t + 60, pev: 0, mkv: 1, trn: body.transport, res: body.resource,
-        act: r.ref.kind === 'app' ? 'app.open' : 'terminal.attach', cnf: { 'x5t#S256': body.fp_b }, pv: 1 };
+        iat: t, nbf: t, exp: t + 60, pev: 0, mkv: 1, trn: body.transport, res: list ? body.machine_id : body.resource,
+        act: list ? 'sessions.list' : r.ref.kind === 'app' ? 'app.open' : 'terminal.attach', cnf: { 'x5t#S256': body.fp_b }, pv: 1 };
     const enc = (o) => encodeBase64Url(new TextEncoder().encode(JSON.stringify(o)));
     const permit = `${enc({ alg: 'EdDSA', typ: 'lem-conn+jwt', kid: 'rt' })}.${enc(claims)}.${encodeBase64Url(new Uint8Array(64))}`;
-    const ice_servers = [{ urls: [TURN], username: 'rt', credential: 'rt-secret' }];
-    conns.set(cid, { cid, session: s, machine: body.machine_id, resource: body.resource, jti, permit, transport: body.transport, ice_servers, socket: null });
-    log.connections.push({ at: now(), cid, user: s.user, machine: body.machine_id, resource: body.resource, fp_b: body.fp_b, transport: body.transport, via, replaces: body.replaces ?? null });
+    const ice_servers = list && body.transport === 'auto' ? [{ urls: [TURN.replace(/^turn:([^?]+).*$/, 'stun:$1')] }]
+        : [{ urls: [TURN], username: 'rt', credential: 'rt-secret' }];
+    conns.set(cid, { cid, session: s, machine: body.machine_id, resource: claims.res, jti, permit, transport: body.transport, ice_servers, socket: null });
+    log.connections.push({ at: now(), cid, user: s.user, machine: body.machine_id, resource: claims.res, fp_b: body.fp_b, transport: body.transport, via, replaces: body.replaces ?? null });
     return json(res, 201, 'connection.create.response', { cid, permit, host_key: { pub: hostKeys[body.machine_id], key_version: 1 }, ice_servers });
 }
 

@@ -32,6 +32,7 @@ import type {
   LockCode,
   MachineListResponse,
   MachineSummary,
+  ProblemCode,
   Transport,
 } from '@/api/types';
 import type { FrameHostLike } from './frame-host';
@@ -124,6 +125,8 @@ export interface ConnSnapshot {
   wait?: number;
   // Lock kept it from connecting: which card or line to show in its place.
   lock?: Stop;
+  // The control plane gave no permit for a list. retryAfter: the seconds it said to wait, if it did.
+  refused?: { code: ProblemCode; retryAfter: number | null };
 }
 
 // A guest permit that does not say its mode is not used (null). The owner always controls; an app
@@ -170,6 +173,10 @@ export interface ConnectionDeps {
   // First connections, and the reconnects a person asks for, take their turn in it; without one
   // they start at once.
   queue?: StartQueue;
+  // The machine's list of agent sessions is what is connected to, and resource only lends the frame
+  // its origin. It takes no turn in the queue, for its permits are counted apart from a pane's; its
+  // frame waits here to load.
+  list?: { load: () => Turn };
   // Which key the machine is held to, and what it is shown. Without it the page knows nothing of Lock.
   lock?: ConnectionLock;
   shown?: () => boolean;
@@ -289,6 +296,8 @@ function relayNote(a: Attempt, guest: boolean): string {
 
 export class ResourceConnection {
   private readonly d: ConnectionDeps;
+  // What the permit is for.
+  private readonly id: string;
   private snap: ConnSnapshot;
   private readonly listeners = new Set<() => void>();
   private ready = false;
@@ -344,7 +353,8 @@ export class ResourceConnection {
 
   constructor(d: ConnectionDeps) {
     this.d = d;
-    this.key = resourceKey(d.machineId, d.resource.ref.id);
+    this.id = d.list === undefined ? d.resource.ref.id : d.machineId;
+    this.key = resourceKey(d.machineId, this.id);
     this.path = d.path;
     this.hash = d.path === undefined ? undefined : d.hash;
     this.snap = {
@@ -589,7 +599,7 @@ export class ResourceConnection {
 
   // The build of the frame once it is ready; null when it is not to load: closed, or signed out.
   private async load(begin: () => void): Promise<string | null> {
-    const place = this.d.queue?.load(this.d.shown ?? (() => true));
+    const place = this.d.list?.load() ?? this.d.queue?.load(this.d.shown ?? (() => true));
     if (place !== undefined) {
       this.place = place;
       const ok = await place.granted;
@@ -678,7 +688,6 @@ export class ResourceConnection {
     this.dropLockWait();
     const charged = this.charged;
     this.charged = false;
-    const id = this.d.resource.ref.id;
     if (isReconnect && !retry && !this.d.limiter.take(this.key)) {
       this.set({ status: 'limited', detail: 'Too many reconnects; try again in a few minutes.' });
       return;
@@ -703,6 +712,7 @@ export class ResourceConnection {
       revoked: undefined,
       reconnecting: undefined,
       lock: undefined,
+      refused: undefined,
     });
     // Set while the connection create is in flight: only its refusal can make the pane wait.
     let asked = false;
@@ -723,7 +733,7 @@ export class ResourceConnection {
       const resp = await this.d.api.createConnection({
         user_id: this.d.userId,
         machine_id: this.d.machineId,
-        resource: id,
+        ...(this.d.list === undefined ? { resource: this.id } : { sessions: true as const }),
         fp_b: fp,
         transport,
         ...(this.d.guest === undefined ? {} : { share_id: this.d.guest.shareId }),
@@ -802,6 +812,18 @@ export class ResourceConnection {
       if (e instanceof ProblemError && e.problem.code === 'user_mismatch') {
         // The API has already ended the page's sign-in: nothing is tried again.
         this.endForeign();
+        return;
+      }
+      // Whoever asked for the list says when it is asked for again.
+      if (this.d.list !== undefined && asked && e instanceof ProblemError) {
+        const { problem, retryAfter } = e;
+        this.stopWaiting();
+        this.set({
+          status: 'failed',
+          path: null,
+          detail: e.message,
+          refused: { code: problem.code, retryAfter },
+        });
         return;
       }
       // Charged for a request that issued no permit: given back.
@@ -1421,21 +1443,25 @@ export class ResourceConnection {
     // Counted from here, where the path checks start, not from the permit: a frame slow to
     // answer (a page restoring many panes) has not yet tried a direct path, and the relay
     // would wait on the same answer.
-    if (a.transport === 'auto' && offersRelay(a.resp)) {
+    if (a.transport === 'auto' && this.mayRelay(a.resp)) {
       a.fallback = setTimeout(() => this.fallBack(a), AUTO_FALLBACK_MS);
     }
   }
 
+  // A list is given no relay until it asks for one, only the word that there is none.
+  private mayRelay(resp: ConnectionCreateResponse): boolean {
+    return this.d.list === undefined ? offersRelay(resp) : resp.relay === undefined;
+  }
+
   private async answerWithLock(a: Attempt, lock: ConnectionLock, sdp: string): Promise<void> {
-    const { id } = this.d.resource.ref;
     let shown: string | undefined;
     try {
-      const action = actionFor(id);
+      const action = this.d.list === undefined ? actionFor(this.id) : 'sessions.list';
       if (a.fpH === null || action === null) throw new LockStop('refused');
       shown = await lock.answer({
         cid: a.cid,
         permit: a.resp.permit,
-        resource: id,
+        resource: this.id,
         action,
         hostFingerprint: a.fpH,
         browserFingerprint: a.fpB,

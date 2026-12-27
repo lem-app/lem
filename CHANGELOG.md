@@ -15,6 +15,10 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 - On the hosted service, the dashboard's **Update** offers a new stable release by itself, soon after
   it is published and checked, and nothing reconnects for it. Self-hosters: a control plane built from a signed release still offers
   the release it is, and asks GitHub nothing.
+- With the Agent view on, Home and the sidebar list the agent sessions of a machine over a connection
+  that can list them and do nothing else, and that takes nothing from what your terminals and apps may
+  connect with. Needs Lem Engine 0.3.2; the sessions of an older one are listed while a terminal of that
+  machine is open.
 
 ## [0.3.1] - 2026-12-26
 

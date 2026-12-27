@@ -148,15 +148,13 @@ export interface ResourceListResponse {
   terminals_lack?: string[];
 }
 
-export interface ConnectionCreateRequest {
+export type ConnectionCreateRequest = {
   user_id: string;
   machine_id: string;
-  resource: string;
   fp_b: string;
   transport: Transport;
-  share_id?: string;
   replaces?: string;
-}
+} & ({ resource: string; share_id?: string } | { sessions: true });
 
 export interface TabCreateRequest {
   user_id: string;

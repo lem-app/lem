@@ -23,7 +23,7 @@ class Watched {
 }
 
 export class FakeLink extends Watched {
-  snapshot: { status: ConnStatus } & Pick<ConnSnapshot, 'needsRelay' | 'lock' | 'revoked'>;
+  snapshot: { status: ConnStatus } & Pick<ConnSnapshot, 'needsRelay' | 'lock' | 'revoked' | 'refused'>;
   // What Lock stopped it for, and what is called once that is put right.
   stopped: { was: Stop; righted: () => void } | null = null;
   lock = {
@@ -53,7 +53,10 @@ export class FakeLink extends Watched {
     this.snapshot = { status };
   }
 
-  set(status: ConnStatus, more: Pick<ConnSnapshot, 'needsRelay' | 'lock' | 'revoked'> = {}): void {
+  set(
+    status: ConnStatus,
+    more: Pick<ConnSnapshot, 'needsRelay' | 'lock' | 'revoked' | 'refused'> = {},
+  ): void {
     this.snapshot = { status, ...more };
     this.tell();
   }

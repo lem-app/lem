@@ -48,7 +48,7 @@ test('the page opens one kind of stream, only when asked, and never a terminal',
     await send({ v: 1, t: 'agent_push', endpoint: 'https://web.push.apple.com/a', p256dh: 'a', auth: 'b', key: 'c' });
     assert.deepEqual(sent, []);
     await send({ v: 1, t: 'sessions_ask', on: true });
-    assert.deepEqual(sent, [{ type: 'sessions', resource: ID.resource_id, v: 1 }]);
+    assert.deepEqual(sent, [{ type: 'sessions', resource: ID.machine_id, v: 1 }]);
     const b = new TextEncoder().encode(`{"sessions":[{"terminal":"${T1}","title":"a","folder":"/a","state":"idle","since":1}],"more":false}\n`);
     frame.hooks.onStreamFrame({ streamId: 1, flags: FLAG_SYN, payload: new ArrayBuffer(0) });
     frame.hooks.onStreamFrame({ streamId: 1, flags: FLAG_DAT, payload: b.buffer });

@@ -3413,6 +3413,21 @@ describe('a tab of its own', () => {
     expect(await stop(tabLock(h, null).check(liar.hostKey))).toBe('identity');
   });
 
+  // Planted: a tab handed the machine's list of agent sessions in place of its one terminal or app.
+  it('is handed no list of the machine, and takes none', async () => {
+    const { b } = await locked();
+    const { key, pub } = await newTabKey();
+    expect(await stop(b.lock.delegate({ machineId: 'mch_1', resource: 'mch_1' }, pub))).toBe('refused');
+    const d = await b.lock.delegate(at, pub);
+    if (d === null || d === 'off') throw new Error('no handover');
+    const h = readHandover(d.handover);
+    if (h === null) throw new Error('no handover');
+    const action = 'sessions.list' as never;
+    expect(readHandover(writeHandover({ ...h, resource: 'mch_1', action }))).toBeNull();
+    const list: ConnectionAsk = { ...ask('mch_1'), action: 'sessions.list' };
+    expect(await stop(tabLock(h, key).answer(list))).toBe('refused');
+  });
+
   it('reads nothing but the exact bytes, made for the key inside', async () => {
     const { b } = await locked();
     const [one, two] = [await newTabKey(), await newTabKey()];

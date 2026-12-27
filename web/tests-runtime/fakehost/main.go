@@ -564,7 +564,9 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 	switch st.kind {
 	case "http", "websocket":
 		ok = ok && strings.HasPrefix(res, "app_") && s.claims.Act == "app.open"
-	case "terminal", "file", "folder", "read", "list", "agent", "agent-setup", "sessions", "open":
+	case "sessions":
+		ok = ok && (s.claims.Act == "terminal.attach" || (s.claims.Act == "sessions.list" && res == s.c.m.id))
+	case "terminal", "file", "folder", "read", "list", "agent", "agent-setup", "open":
 		ok = ok && strings.HasPrefix(res, "trm_") && s.claims.Act == "terminal.attach"
 	default:
 		ok = false

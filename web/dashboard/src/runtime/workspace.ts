@@ -346,9 +346,7 @@ export class Workspaces {
   private readonly activating = new Set<string>();
   private readonly listeners = new Set<() => void>();
   private readonly limiter = new ReconnectLimiter();
-  // Their own count: a pane's few reconnects are never spent by a connection nobody sees. Its
-  // starts are another matter: both wait in the one queue, where the starts of a terminal count
-  // against it whichever of the two made them.
+  // Their own count: a pane's few reconnects are never spent by a connection nobody sees.
   private readonly machineLimiter = new ReconnectLimiter();
   private releaseLock: (() => void) | null = null;
   private locked: Promise<void> | null = null;
@@ -1337,9 +1335,10 @@ export class Workspaces {
   }
 
   // A connection to a machine of the user's own in which none of its terminals is open, for what
-  // the machine itself is asked (runtime/machine-channel.ts). It is made on the permit of
-  // terminal, as the user's own pane of it is, and attaches to nothing. It keeps nothing in the
-  // browser, so sign-out has nothing of it to clear and it takes no part in the frames' lock.
+  // the machine itself is asked (runtime/machine-channel.ts). Its permit lists the machine's agent
+  // sessions and opens nothing: terminal, any of its own, only lends the frame its origin. It keeps
+  // nothing in the browser, so sign-out has nothing of it to clear and it takes no part in the
+  // frames' lock.
   async machineConnection(
     machineId: string,
     terminal: TerminalItem,
@@ -1367,9 +1366,8 @@ export class Workspaces {
       host,
       limiter: this.machineLimiter,
       transport: 'auto',
-      queue: this.queue,
+      list: { load: () => this.queue.loadUnseen() },
       ...lock,
-      shown: () => false,
       revive,
     });
     return { conn, host, ...lock };

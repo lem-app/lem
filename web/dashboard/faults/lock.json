@@ -4050,6 +4050,16 @@
         "file": "lock/press.test.ts",
         "name": "a page that closes on its way to the dialog looks for a lock at the third turn, and opens nothing"
       }
+    },
+    {
+      "id": "tab-handed-the-list",
+      "file": "lock/tab.ts",
+      "find": "resource.startsWith('app_') ? 'app.open' : null;",
+      "put": "resource.startsWith('app_') ? 'app.open' : 'sessions.list';",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a tab of its own > is handed no list of the machine, and takes none"
+      }
     }
   ]
 }

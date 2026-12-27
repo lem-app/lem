@@ -55,7 +55,7 @@ test('with it on, each machine is asked once, over a pane where one is open and 
   const t0 = await home(page, true);
   await expect.poll(async () => (await hostSessionsOpen()).sort(), { timeout: 30_000 }).toEqual(both);
   await settled(page);
-  expect(await made(t0)).toEqual([RES.termA.id, RES.termB.id].sort());
+  expect(await made(t0)).toEqual(both);
   expect(hidden(page)).toBe(2);
   // No terminal is attached to, and nothing else is opened.
   expect([...new Set((await hostLog('syn')).filter((l) => l.at >= t0).map((l) => l['type']))]).toEqual(['sessions']);
@@ -64,16 +64,68 @@ test('with it on, each machine is asked once, over a pane where one is open and 
   await expect.poll(() => hidden(page)).toBe(1);
   await expect.poll(async () => (await hostSessionsOpen()).sort()).toEqual(both);
   await settled(page);
-  expect(await made(t0)).toEqual([RES.termA.id, RES.termA.id, RES.termB.id].sort());
+  expect(await made(t0)).toEqual([RES.termA.id, ...both].sort());
   // A page that restores the pane lets it go first, and makes none of its own to that machine.
   const t1 = Date.now();
   await page.reload();
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
   await expect.poll(async () => (await hostSessionsOpen()).sort(), { timeout: 30_000 }).toEqual(both);
   await settled(page);
-  expect(await made(t1)).toEqual([RES.termA.id, RES.termB.id].sort());
+  expect(await made(t1)).toEqual([RES.termA.id, RES.termB.machine].sort());
   expect(hidden(page)).toBe(1);
 });
+
+test('a machine with an older engine is listed once a pane of it is open, and is asked for nothing before', async ({ page }) => {
+  for (const r of [RES.termA, RES.termB]) await hostSessions(r, [row({ terminal: r.id, title: `On ${r.machine}` })]);
+  await signIn(page);
+  await setHooks(page, ['agent-view', `engine:${RES.termA.machine}:lem-0.3.1`]);
+  const t0 = Date.now();
+  await page.goto(D);
+  const sidebar = page.getByRole('complementary');
+  await expect(sidebar.getByText(`On ${RES.termB.machine}`)).toBeVisible({ timeout: 30_000 });
+  await settled(page);
+  expect(await made(t0)).toEqual([RES.termB.machine]);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await open(page, RES.termA);
+  await expect(sidebar.getByText(`On ${RES.termA.machine}`)).toBeVisible();
+});
+
+// Planted: no list is ever given, as past the control plane's limits, by an older engine, for a machine
+// that is gone, and by a control plane that does not answer.
+for (const [status, code, wait] of [
+  [429, 'rate_limited', '60'],
+  [429, 'rate_limited', undefined],
+  [409, 'engine_outdated', undefined],
+  [404, 'not_found', undefined],
+  [0, 'no answer', undefined],
+] as const)
+  test(`lists refused (${code}${wait === undefined ? '' : `, for ${wait} s`}) hold up no pane, are not asked for again, and alert nobody`, async ({ page }) => {
+    const lists: string[] = [];
+    const panes: { at: number; resource: string }[] = [];
+    await page.route(`${D}/v1/connections`, (route) => {
+      const body = route.request().postDataJSON() as { machine_id: string; resource?: string; sessions?: true };
+      if (body.resource !== undefined) {
+        panes.push({ at: Date.now(), resource: body.resource });
+        return route.fallback();
+      }
+      lists.push(body.machine_id);
+      if (status === 0) return;
+      const headers: Record<string, string> = wait === undefined ? {} : { 'Retry-After': wait };
+      return route.fulfill({ status, headers, contentType: 'application/problem+json', body: JSON.stringify({ type: 'about:blank', title: code, status, code }) });
+    });
+    await home(page, true);
+    await expect.poll(() => [...lists].sort(), { timeout: 30_000 }).toEqual(both);
+    expect(panes, 'a list was asked for as a terminal').toEqual([]);
+    const pressed = Date.now();
+    await open(page, RES.termA);
+    await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
+    expect(panes.map((p) => p.resource)).toEqual([RES.termA.id]);
+    // Less than the queue's wait after a refusal, which a pane's own refusal still earns.
+    expect((panes[0]?.at ?? Infinity) - pressed).toBeLessThan(5_000);
+    await settled(page);
+    expect(lists).toHaveLength(2);
+    await expect(page.getByRole('alert')).toHaveCount(0);
+  });
 
 /** What the browser told the control plane from t1 on, but for the heartbeat its signaling sends every
  * 25 s from its start, which is after t0: one that comes sooner than that is not the clock's. */
