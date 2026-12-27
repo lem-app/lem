@@ -14,7 +14,7 @@ import { pressTrust } from '@/session/trust-press';
 
 /** What can be done about the sign-in of this browser: on its own row, and without one while there is none. */
 export function ThisBrowser() {
-  const { api, session, sessionChanged, signOut } = useLem();
+  const { session, signOut, stopTrusting } = useLem();
   const endsAt = useSignInEnd();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -22,9 +22,7 @@ export function ThisBrowser() {
   const stop = () => {
     setBusy(true);
     setError(null);
-    api
-      .untrustBrowser()
-      .then(sessionChanged)
+    stopTrusting()
       .catch((e: unknown) => setError(e instanceof Error ? e.message : 'Failed.'))
       .finally(() => setBusy(false));
   };

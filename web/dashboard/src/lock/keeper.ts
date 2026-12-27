@@ -376,6 +376,10 @@ export const mayAsk = (v: LockView, machineId: string): boolean =>
   v.kept !== 'unreadable' &&
   (v.state !== 'locked' || letsIn(v.machines.get(machineId)));
 
+// Whether what this machine told while the lock was open here may be shown no more.
+export const isShut = (v: LockView, machineId: string): boolean =>
+  v.state === 'locked' && v.machines.get(machineId)?.on === true;
+
 function righted(v: LockView, machineId: string, was: Stop): boolean {
   const m = v.machines.get(machineId);
   if (letsIn(m) && AT_MACHINE.includes(was)) return true;

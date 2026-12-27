@@ -80,8 +80,7 @@ function renderWith({
   agentView = false,
   lock = fakeLock(),
   endsAt = null,
-  untrustBrowser = async () => {},
-  sessionChanged = async () => {},
+  stopTrusting = async () => {},
 }: {
   page?: SettingsPageId;
   address?: string;
@@ -98,11 +97,10 @@ function renderWith({
   agentView?: boolean;
   lock?: FakeLock;
   endsAt?: number | null;
-  untrustBrowser?: () => Promise<void>;
-  sessionChanged?: () => Promise<void>;
+  stopTrusting?: () => Promise<void>;
 } = {}) {
   const lem = {
-    api: { sessions, relayUsage, disconnectIdentity, untrustBrowser } as unknown as Api,
+    api: { sessions, relayUsage, disconnectIdentity } as unknown as Api,
     cfg: {
       staging,
       providers: [
@@ -125,7 +123,7 @@ function renderWith({
     },
     signOut,
     signOutEverywhere,
-    sessionChanged,
+    stopTrusting,
     lock,
   } as unknown as Lem;
   const sharing =
@@ -548,15 +546,11 @@ describe('Settings: whether this browser is trusted', () => {
   const at = new Date(TONIGHT).toLocaleTimeString(undefined, { timeStyle: 'short' });
 
   it('trusted: says so, and Stop trusting works at once', async () => {
-    const calls: string[] = [];
-    renderWith({
-      page: 'security',
-      untrustBrowser: async () => void calls.push('untrust'),
-      sessionChanged: async () => void calls.push('read again'),
-    });
+    const stopTrusting = vi.fn(async () => {});
+    renderWith({ page: 'security', stopTrusting });
     expect(screen.getByText('You trust this browser.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Stop trusting' }));
-    await waitFor(() => expect(calls).toEqual(['untrust', 'read again']));
+    expect(stopTrusting).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('link', { name: 'Trust this browser' })).toBeNull();
   });
 

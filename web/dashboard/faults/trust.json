@@ -58,6 +58,86 @@
       }
     },
     {
+      "id": "sessions-stay-listed-once-locked",
+      "file": "runtime/machine-channel.ts",
+      "find": "    if (this.isShut(line)) {\n      this.drop(line);\n      startAnew(line.tries);\n      this.is(line, 'locked');\n      return 'change';\n    }\n",
+      "put": "",
+      "test": {
+        "file": "runtime/machine-channel.test.ts",
+        "name": "MachineChannels > once this browser has to unlock again > takes nothing more from a pane that is still open"
+      }
+    },
+    {
+      "id": "sessions-stay-listed-in-a-page-asleep",
+      "file": "runtime/machine-channel.ts",
+      "find": "    if (this.isShut(line)) {\n      this.drop(line);\n      startAnew(line.tries);\n      this.is(line, 'locked');\n      return 'change';\n    }\n    if (this.asleep) {\n      this.drop(line);\n      this.is(line, 'waiting');\n      return 'change';\n    }\n",
+      "put": "    if (this.asleep) {\n      this.drop(line);\n      this.is(line, 'waiting');\n      return 'change';\n    }\n    if (this.isShut(line)) {\n      this.drop(line);\n      startAnew(line.tries);\n      this.is(line, 'locked');\n      return 'change';\n    }\n",
+      "test": {
+        "file": "runtime/sessions.test.tsx",
+        "name": "SessionsStore > forgets what a machine said as soon as this browser has to unlock again, in a page asleep too"
+      }
+    },
+    {
+      "id": "sessions-not-told-that-the-lock-changed",
+      "file": "runtime/machine-channel.ts",
+      "find": "    if (d.workspace.lock !== undefined) this.offs.push(d.workspace.lock.subscribe(settle));\n",
+      "put": "",
+      "test": {
+        "file": "runtime/machine-channel.test.ts",
+        "name": "MachineChannels > once this browser has to unlock again > closes the list of a locked machine at once, and asks for it again after the unlock alone"
+      }
+    },
+    {
+      "id": "sessions-asked-for-by-a-connection-on-its-way",
+      "file": "runtime/machine-channel.ts",
+      "find": "          this.isShut(line) ||\n",
+      "put": "",
+      "test": {
+        "file": "runtime/machine-channel.test.ts",
+        "name": "MachineChannels > once this browser has to unlock again > starts none that was still being made"
+      }
+    },
+    {
+      "id": "sessions-late-after-the-unlock",
+      "file": "runtime/machine-channel.ts",
+      "find": "      this.drop(line);\n      startAnew(line.tries);\n",
+      "put": "      this.drop(line);\n",
+      "test": {
+        "file": "runtime/machine-channel.test.ts",
+        "name": "MachineChannels > once this browser has to unlock again > asks at once after the unlock, though the machine had failed before"
+      }
+    },
+    {
+      "id": "sessions-of-an-unlocked-machine-gone-too",
+      "file": "lock/keeper.ts",
+      "find": "v.state === 'locked' && v.machines.get(machineId)?.on === true",
+      "put": "v.state === 'locked'",
+      "test": {
+        "file": "runtime/machine-channel.test.ts",
+        "name": "MachineChannels > once this browser has to unlock again > goes on with a machine that is not locked"
+      }
+    },
+    {
+      "id": "stop-trusting-waits-for-the-answer",
+      "file": "App.tsx",
+      "find": "          pressedStop.current();\n",
+      "put": "",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "a browser that is not trusted > Stop trusting counts from the press, though the control plane never answers"
+      }
+    },
+    {
+      "id": "stop-trusting-refused-and-not-looked-at",
+      "file": "App.tsx",
+      "find": "untrustBrowser().finally(() => lookAgain.current(true))",
+      "put": "untrustBrowser().then(() => lookAgain.current(true))",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "a browser that is not trusted > Stop trusting that was refused says so, and the page goes by the answer"
+      }
+    },
+    {
       "id": "clock-never-started",
       "file": "App.tsx",
       "find": "return end.current?.start();",

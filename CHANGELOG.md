@@ -39,6 +39,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   machine, or another open tab, could go on showing them after a reload. No terminal or app could be
   opened. A browser where you stopped trusting before this release drops what it kept the next time
   it opens Lem.
+- With Lock on, **Stop trusting** takes the agent sessions of locked machines off the screen at once, in
+  every tab of that browser. Before, their titles and folders stayed until each tab was loaded again.
 
 ## [0.3.1] - 2026-12-26
 

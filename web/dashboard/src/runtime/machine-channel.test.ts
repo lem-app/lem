@@ -4,6 +4,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MachineSummary } from '@/api/types';
 import { channels, FakeLink, setVisible } from '@/test-channel';
+import { fakeLock } from '@/test-lock';
+import { at, known } from '@/test-lock-screens';
 import {
   HIDDEN_MS,
   MOST,
@@ -382,6 +384,91 @@ describe('MachineChannels', () => {
     x.made[0]?.set('failed', { lock: 'silent' });
     await later(RETRY_MS);
     expect(x.made).toHaveLength(2);
+  });
+
+  describe('once this browser has to unlock again', () => {
+    const locked = {
+      state: 'locked' as const,
+      ...known({ [A.machine_id]: at('locked'), [B.machine_id]: at('unlocked') }),
+    };
+    async function listing(...machines: MachineSummary[]) {
+      const lock = fakeLock({ state: 'open', machines: locked.machines });
+      const x = channels(
+        machines.map((m) => [m, [aTerminal('1')]]),
+        true,
+        lock,
+      );
+      const askers = machines.map((m) => {
+        const a = asker();
+        x.c.ask(m.machine_id, 'sessions', a.a);
+        return a;
+      });
+      await later(START_MS);
+      for (const l of x.made) l.set('open');
+      return { ...x, lock, askers };
+    }
+
+    it('closes the list of a locked machine at once, and asks for it again after the unlock alone', async () => {
+      const x = await listing(A);
+      x.lock.show(locked);
+      expect(x.live()).toEqual([]);
+      expect(x.askers[0]?.states.at(-1)).toBe('locked');
+      x.setMachines([[A, [aTerminal('1'), aTerminal('2')]]]);
+      await later(RETRY_MAX_MS * 4);
+      expect(x.made).toHaveLength(1);
+      x.lock.show({ state: 'open' });
+      await later(0);
+      expect(x.live()).toHaveLength(1);
+      x.live()[0]?.set('open');
+      expect(x.askers[0]?.states.at(-1)).toBe('open');
+    });
+
+    it('asks at once after the unlock, though the machine had failed before', async () => {
+      const x = await listing(A);
+      x.made[0]?.set('failed');
+      x.lock.show(locked);
+      x.lock.show({ state: 'open' });
+      await later(0);
+      expect(x.live()).toHaveLength(1);
+    });
+
+    it('takes nothing more from a pane that is still open', async () => {
+      const x = await listing(A);
+      const pane = new FakeLink(A.machine_id, 'trm_1', 'open');
+      x.setPanes([x.pane(pane)]);
+      expect(pane.asked.size).toBe(1);
+      x.lock.show(locked);
+      expect(pane.asked.size).toBe(0);
+      expect(x.askers[0]?.states.at(-1)).toBe('locked');
+      expect(pane.close).not.toHaveBeenCalled();
+    });
+
+    it('says so in a page that is asleep, which keeps what was said', async () => {
+      const x = await listing(A);
+      setVisible(false);
+      await later(HIDDEN_MS);
+      expect(x.askers[0]?.states.at(-1)).toBe('waiting');
+      x.lock.show(locked);
+      expect(x.askers[0]?.states.at(-1)).toBe('locked');
+    });
+
+    it('starts none that was still being made', async () => {
+      const lock = fakeLock({ state: 'open', machines: locked.machines });
+      const x = channels([[A, [aTerminal('1')]]], false, lock);
+      x.c.ask(A.machine_id, 'sessions', asker().a);
+      lock.show(locked);
+      await later(0);
+      expect(x.made).toHaveLength(1);
+      expect(x.made[0]?.start).not.toHaveBeenCalled();
+      expect(x.live()).toEqual([]);
+    });
+
+    it('goes on with a machine that is not locked', async () => {
+      const x = await listing(A, B);
+      x.lock.show(locked);
+      expect(x.live().map((l) => l.machineId)).toEqual([B.machine_id]);
+      expect(x.askers[1]?.states.at(-1)).toBe('open');
+    });
   });
 
   it('waits for nothing of Lock after the sign-in ended', async () => {

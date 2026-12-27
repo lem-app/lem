@@ -1811,6 +1811,62 @@ test.describe('a browser the person does not trust', () => {
     await unlock(next);
     await expect(listed.first()).toBeVisible({ timeout: 90_000 });
   });
+
+  test('no longer trusted: its agent sessions are gone at once in each of its tabs, though nothing answers', async ({
+    seat,
+  }) => {
+    test.setTimeout(400_000);
+    const me = await seat();
+    await turnOn(me);
+    const t = await createTerminal(me.page, await machineId(me.page, 'a'));
+    await open(me.page, t);
+    const title = uniq('agent');
+    await startAgent(me.page, t, title);
+
+    const next = await seat();
+    const { context, page } = next;
+    await me.device.syncTo(next.device);
+    const locked = (p: Page) => p.getByText(`${MACHINES.a} is locked. Use your passkey to see its sessions.`);
+    const listed = (p: Page) =>
+      p.getByRole('list', { name: 'Sessions' }).getByRole('listitem').filter({ hasText: title }).first();
+    const connections = (p: Page) => p.frames().filter((f) => f.url().includes('/__bb/machine')).length;
+    await go(page, '/');
+    await expect(locked(page)).toBeVisible({ timeout: 90_000 });
+    await unlock(next);
+    await expect(listed(page)).toBeVisible({ timeout: 90_000 });
+    const other = await context.newPage();
+    await next.device.ready(other);
+    await other.goto(`${D}/`);
+    await expect(listed(other)).toBeVisible({ timeout: 90_000 });
+    await other.keyboard.press('Control+k');
+    await other.getByRole('dialog').getByRole('combobox').fill('agent');
+    await expect(other.getByRole('dialog').getByRole('option').filter({ hasText: title })).toBeVisible();
+    await openSettings(page, 'Security');
+    await expect(listed(page)).toBeVisible();
+    for (const p of [page, other]) expect(connections(p), 'connections that carry the list').toBeGreaterThan(0);
+
+    const asks = [listRequests(page), listRequests(other)];
+    const engine = door('a');
+    await context.route(/\/v1\//, () => {});
+    await page.getByRole('button', { name: 'Stop trusting' }).click();
+    for (const p of [page, other]) {
+      await expect.poll(async () => (await p.content()).includes(title), { timeout: 5_000 }).toBe(false);
+      await expect.poll(() => connections(p), { timeout: 5_000 }).toBe(0);
+    }
+    await other.keyboard.press('Escape');
+    await expect(locked(other)).toBeVisible();
+    await go(page, '/');
+    await expect(locked(page)).toBeVisible();
+    // wait-ok: that they ask no more has no event to wait for.
+    await page.waitForTimeout(5_000);
+    for (const p of [page, other]) expect(await p.content()).not.toContain(title);
+    expect(asks.flat(), 'lists asked for by a browser that must unlock').toEqual([]);
+    engine.letNobodyIn();
+
+    await context.unroute(/\/v1\//);
+    await unlock(next);
+    for (const p of [page, other]) await expect(listed(p)).toBeVisible({ timeout: 90_000 });
+  });
 });
 
 test.describe('a machine added from a browser that never met the lock', () => {
