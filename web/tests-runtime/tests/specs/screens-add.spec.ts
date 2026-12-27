@@ -41,6 +41,22 @@ for (const w of WIDTHS) {
     await plant(rid, false, await machineHello(k, rid, enrollingKeys(), 'build-box'));
     await expect(dialog.getByText('Added to your machines')).toBeVisible();
     await snap(page, `add-dialog-added-${w}`);
+    await fetch(`${D}/__rt/links/online?rid=${b64(rid)}`, { method: 'POST' });
+    await expect(dialog.getByTestId('new-up')).toHaveText('Online');
+    await snap(page, `add-dialog-online-${w}`);
+  });
+
+  test(`a machine that has not answered at ${w}`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: height(w) });
+    const rid = globalThis.crypto.getRandomValues(new Uint8Array(16));
+    const secret = globalThis.crypto.getRandomValues(new Uint8Array(16));
+    await plant(rid, true, await machineHello(await linkKeys(rid, secret, true), rid, enrollingKeys(), 'build-box'));
+    expect((await fetch(`${D}/__rt/links/mute?rid=${b64(rid)}`, { method: 'POST' })).status).toBe(204);
+    await signIn(page, 'u1', '/machines');
+    await page.goto(`${D}/add#k=${b64(new Uint8Array([...rid, ...secret]))}`);
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(page.getByText('has not answered')).toBeVisible({ timeout: 40_000 });
+    await snap(page, `add-page-silent-${w}`);
   });
 
   test(`the /add page at ${w}`, async ({ page }) => {

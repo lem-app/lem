@@ -1350,8 +1350,8 @@
     {
       "id": "added-before-it-confirmed",
       "file": "machine/link.ts",
-      "find": "if (listed) this.set(",
-      "put": "if (list !== null) this.set(",
+      "find": "if (it?.status === 'active') {\n        if (it.online)",
+      "put": "if (list !== null) {\n        if (it?.online)",
       "test": {
         "file": "machine/link.test.ts",
         "name": "EnrolFlow > a machine that was sent its answer > is added once the account lists it, and online once it is"
@@ -1360,21 +1360,141 @@
     {
       "id": "added-a-machine-that-was-removed",
       "file": "machine/link.ts",
-      "find": "x.machine_id === m.machineId && x.status === 'active'",
-      "put": "x.machine_id === m.machineId",
+      "find": "if (it?.status === 'active') {",
+      "put": "if (it !== undefined) {",
       "test": {
         "file": "machine/link.test.ts",
-        "name": "EnrolFlow > a machine that was sent its answer > is added once the account lists it, and online once it is"
+        "name": "EnrolFlow > a machine that was sent its answer > and is removed before it is online: listed as removed"
+      }
+    },
+    {
+      "id": "added-still-though-gone",
+      "file": "machine/link.ts",
+      "find": "(wasListed || it !== undefined)",
+      "put": "it !== undefined",
+      "test": {
+        "file": "machine/link.test.ts",
+        "name": "EnrolFlow > a machine that was sent its answer > and is removed before it is online: gone from the list"
       }
     },
     {
       "id": "added-never-said-silent",
       "file": "machine/link.ts",
-      "find": "else if (list !== null && late && this.state.s === 'adding') this.set({ s: 'silent', name: m.name });",
+      "find": "else if (late && list !== null) this.set({ s: 'silent', name: m.name });",
       "put": "",
       "test": {
         "file": "components/AddPage.test.tsx",
         "name": "AddPage > a machine that never confirms: said so, by the name it was to have, and not called added"
+      }
+    },
+    {
+      "id": "added-silent-though-unread",
+      "file": "machine/link.ts",
+      "find": "else if (late && list !== null) this",
+      "put": "else if (late) this",
+      "test": {
+        "file": "machine/link.test.ts",
+        "name": "EnrolFlow > a machine that was sent its answer > where the list cannot be read: is not said to be silent, nor to be adding for ever"
+      }
+    },
+    {
+      "id": "added-adding-for-ever",
+      "file": "machine/link.ts",
+      "find": "else if (late && this.state.s === 'adding') this.set({ s: 'unread', name: m.name });",
+      "put": "",
+      "test": {
+        "file": "machine/link.test.ts",
+        "name": "EnrolFlow > a machine that was sent its answer > where the list cannot be read: is not said to be silent, nor to be adding for ever"
+      }
+    },
+    {
+      "id": "added-connecting-for-ever",
+      "file": "machine/link.ts",
+      "find": "else if (late && wasListed) this.set({ s: 'added', ...m, up: null });",
+      "put": "",
+      "test": {
+        "file": "machine/link.test.ts",
+        "name": "EnrolFlow > a machine that was sent its answer > listed, then the list cannot be read: added, and no word of where it stands"
+      }
+    },
+    {
+      "id": "added-asked-as-often-when-late",
+      "file": "machine/link.ts",
+      "find": "late ? AGAIN_MS : POLL_MS",
+      "put": "POLL_MS",
+      "test": {
+        "file": "machine/link.test.ts",
+        "name": "EnrolFlow > a machine that was sent its answer > is asked after every second, and every other one once it is late"
+      }
+    },
+    {
+      "id": "added-asked-while-hidden",
+      "file": "machine/link.ts",
+      "find": "await this.shown();",
+      "put": "",
+      "test": {
+        "file": "machine/link.test.ts",
+        "name": "EnrolFlow > a machine that was sent its answer > is not asked after while the page is hidden, and is as soon as it shows"
+      }
+    },
+    {
+      "id": "added-hidden-time-counts",
+      "file": "machine/link.ts",
+      "find": "since += Date.now() - hidden;",
+      "put": "",
+      "test": {
+        "file": "machine/link.test.ts",
+        "name": "EnrolFlow > a machine that was sent its answer > is not asked after while the page is hidden, and is as soon as it shows"
+      }
+    },
+    {
+      "id": "added-page-never-hidden",
+      "file": "machine/link.ts",
+      "find": "document.visibilityState === 'visible'\n    ? Promise.resolve()",
+      "put": "document.visibilityState !== null\n    ? Promise.resolve()",
+      "test": {
+        "file": "components/AddPage.test.tsx",
+        "name": "AddPage > is asked after only while the page is shown"
+      }
+    },
+    {
+      "id": "added-after-the-page-is-left",
+      "file": "machine/link.ts",
+      "find": "await this.shown();\n      since += Date.now() - hidden;\n      if (this.stopped) return;",
+      "put": "await this.shown();\n      since += Date.now() - hidden;",
+      "test": {
+        "file": "machine/link.test.ts",
+        "name": "EnrolFlow > a machine that was sent its answer > is asked after no more once the page is left while a list is on its way"
+      }
+    },
+    {
+      "id": "added-twice-is-refused",
+      "file": "machine/link.ts",
+      "find": "if (e instanceof ProblemError && e.problem.code !== 'conflict') {",
+      "put": "if (e instanceof ProblemError) {",
+      "test": {
+        "file": "machine/link.test.ts",
+        "name": "EnrolFlow > answered already, before the page was loaded again: the machine is kept, and said to be added once it is"
+      }
+    },
+    {
+      "id": "added-no-word-is-refused",
+      "file": "machine/link.ts",
+      "find": "if (e instanceof ProblemError && e.problem.code !== 'conflict') {",
+      "put": "if (!(e instanceof ProblemError) || e.problem.code !== 'conflict') {",
+      "test": {
+        "file": "machine/link.test.ts",
+        "name": "EnrolFlow > the answer sent, and no word of it: the machine is kept, and said to be added once it is"
+      }
+    },
+    {
+      "id": "added-not-as-the-list-says",
+      "file": "components/dialogs/AddMachineDialog.tsx",
+      "find": "listed === undefined ? up :",
+      "put": "listed === undefined || up !== null ? up :",
+      "test": {
+        "file": "components/dialogs/AddMachineDialog.test.tsx",
+        "name": "AddMachineDialog > says where the added machine stands, as the list behind it does"
       }
     }
   ]

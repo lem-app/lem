@@ -267,10 +267,14 @@ export type EnrolState =
       name: string;
       fingerprint: string;
       machineId: string;
-      up: 'connecting' | 'online' | 'offline';
+      // null: it was, and the account's list cannot be read any more.
+      up: 'connecting' | 'online' | 'offline' | null;
     }
   // It was sent its answer and has not confirmed.
   | { s: 'silent'; name: string }
+  // The same, and the account's list, which would say, cannot be read.
+  | { s: 'unread'; name: string }
+  | { s: 'removed'; name: string }
   // Another account added it first.
   | { s: 'claimed'; hostname: string }
   | { s: 'expired' }
@@ -282,6 +286,11 @@ export const ENROL_TEXT = {
   failed: 'Lem could not add the machine. Try again.',
   replyFailed: 'Lem could not send the machine its answer. Nothing was added.',
 } as const;
+
+const onScreen = (): Promise<void> =>
+  document.visibilityState === 'visible'
+    ? Promise.resolve()
+    : new Promise((r) => document.addEventListener('visibilitychange', () => r(), { once: true }));
 
 // The control plane's machine id (token.NewID): prefix, then an upper-case Crockford ULID.
 const MACHINE_ID_RE = /^m_[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
@@ -328,6 +337,7 @@ export class EnrolFlow {
     private readonly owner: { user: string; tenant: string },
     private readonly lock: EnrolLock,
     private readonly random: (n: number) => Uint8Array = (n) => crypto.getRandomValues(new Uint8Array(n)),
+    private readonly shown: () => Promise<void> = onScreen,
   ) {}
 
   get snapshot(): EnrolState {
@@ -555,8 +565,13 @@ export class EnrolFlow {
       this.unsay(claim.machine_id);
       return;
     }
+    const notSent = () => {
+      this.unsay(claim.machine_id);
+      this.end({ s: 'failed', text: ENROL_TEXT.replyFailed });
+    };
+    let reply: { mac: Uint8Array; sealed: Uint8Array };
     try {
-      const reply = await buildReply(p.k, p.rid, p.hello.keys, this.name, {
+      reply = await buildReply(p.k, p.rid, p.hello.keys, this.name, {
         machine_id: claim.machine_id,
         key_version: claim.key_version,
         owner: this.owner.user,
@@ -565,28 +580,45 @@ export class EnrolFlow {
           ? {}
           : { lock: { lock_id: encodeBase64Url(known.id), head: encodeBase64Url(known.head) } }),
       });
-      await this.api.replyLink(p.ridText, encodeBase64Url(reply.mac), encodeBase64Url(reply.sealed));
     } catch {
-      this.unsay(claim.machine_id);
-      this.end({ s: 'failed', text: ENROL_TEXT.replyFailed });
+      notSent();
       return;
+    }
+    try {
+      await this.api.replyLink(p.ridText, encodeBase64Url(reply.mac), encodeBase64Url(reply.sealed));
+    } catch (e) {
+      // conflict: this account answered it already, before the page was loaded again. With no word from
+      // the control plane the answer may have arrived. In both the account's list says.
+      if (e instanceof ProblemError && e.problem.code !== 'conflict') {
+        notSent();
+        return;
+      }
     }
     await this.follow({ hostname, name: claim.alias, fingerprint, machineId: claim.machine_id });
   }
 
   // The account lists a machine once it has confirmed, and only then is it added.
   private async follow(m: { hostname: string; name: string; fingerprint: string; machineId: string }) {
-    const since = Date.now();
-    while (!this.stopped && Date.now() - since < LINK_MS) {
-      const list = await this.api.machines().catch(() => null);
+    let since = Date.now();
+    do {
+      const hidden = Date.now();
+      await this.shown();
+      since += Date.now() - hidden;
       if (this.stopped) return;
+      const list = await this.api.machines().catch(() => null);
       const late = Date.now() - since >= ANSWER_MS;
-      const listed = list?.machines.find((x) => x.machine_id === m.machineId && x.status === 'active');
-      if (listed?.online) return this.end({ s: 'added', ...m, up: 'online' });
-      if (listed) this.set({ s: 'added', ...m, up: late ? 'offline' : 'connecting' });
-      else if (list !== null && late && this.state.s === 'adding') this.set({ s: 'silent', name: m.name });
+      const wasListed = this.state.s === 'added';
+      const it = list?.machines.find((x) => x.machine_id === m.machineId);
+      if (it?.status === 'active') {
+        if (it.online) return this.end({ s: 'added', ...m, up: 'online' });
+        this.set({ s: 'added', ...m, up: late ? 'offline' : 'connecting' });
+      } else if (list !== null && (wasListed || it !== undefined))
+        return this.end({ s: 'removed', name: m.name });
+      else if (late && wasListed) this.set({ s: 'added', ...m, up: null });
+      else if (late && list !== null) this.set({ s: 'silent', name: m.name });
+      else if (late && this.state.s === 'adding') this.set({ s: 'unread', name: m.name });
       await new Promise((r) => setTimeout(r, late ? AGAIN_MS : POLL_MS));
-    }
+    } while (Date.now() - since < LINK_MS);
     this.stop();
   }
 }

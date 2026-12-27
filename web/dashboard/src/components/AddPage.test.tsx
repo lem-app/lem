@@ -229,7 +229,7 @@ describe('AddPage', () => {
   // Every end but added: the link opens nothing more, and the tab keeps no secret.
   const failures: [string, Parameters<typeof page>[0], string | RegExp][] = [
     ['a claim the control plane fails', { claim: problem(500, 'internal' as never) }, ENROL_TEXT.failed],
-    ['an answer that could not be sent', { reply: new Error('down') }, ENROL_TEXT.replyFailed],
+    ['an answer that was refused', { reply: problem(404, 'not_found') }, ENROL_TEXT.replyFailed],
     ['a claim of no new machine', { claimed: { machine_id: NEW, key_version: 2 } }, ADD_TEXT.bad],
   ];
   for (const [what, opts, text] of failures) {
@@ -416,6 +416,23 @@ describe('AddPage', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('is asked after only while the page is shown', async () => {
+    let list: ReturnType<typeof machine>[] = [];
+    const joins = vi.fn(() => list);
+    page({ joins });
+    await pressAdd();
+    await waitFor(() => expect(joins).toHaveBeenCalled());
+    const see = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    await act(() => new Promise((r) => setTimeout(r, 1.5 * POLL_MS))); // wait-ok: proves an absence: the poll under way ends
+    joins.mockClear();
+    await act(() => new Promise((r) => setTimeout(r, 1.5 * POLL_MS))); // wait-ok: proves an absence: a hidden page asks nothing
+    expect(joins).not.toHaveBeenCalled();
+    list = [machine(NEW, 'build-box')];
+    see.mockReturnValue('visible');
+    fireEvent(document, new Event('visibilitychange'));
+    expect(await screen.findByRole('heading', { name: 'Added build-box' })).toBeTruthy();
   });
 
   it('no secret in this tab: the link is asked for again, and nothing is fetched', async () => {

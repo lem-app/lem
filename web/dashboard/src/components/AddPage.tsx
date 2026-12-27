@@ -12,15 +12,16 @@ import { stepUpUrl } from '@/api/client';
 import { useLem } from '@/app-context';
 import {
   NewLocked,
-  SILENT_TEXT,
+  NewUp,
+  NotListed,
   UnsureButtons,
   UNSURE_TEXT,
   useEnrolFlow,
+  useNewUp,
   useSameName,
 } from '@/components/dialogs/AddMachineDialog';
 import { UNTOLD } from '@/components/lock/standing';
 import { UnlockCard } from '@/components/lock/UnlockCard';
-import { Dot } from '@/components/brand';
 import { Button } from '@/components/ui/button';
 import { Alert, Card, FieldError, Input, Label } from '@/components/ui/card';
 import { aliasOf, ENROL_TEXT, type EnrolFlow, type EnrolState } from '@/machine/link';
@@ -51,6 +52,8 @@ export const ADD_TEXT = {
 const DONE: ReadonlySet<EnrolState['s']> = new Set([
   'added',
   'silent',
+  'unread',
+  'removed',
   'claimed',
   'expired',
   'bad',
@@ -75,8 +78,7 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
   const { session, takeAddTrip } = useLem();
   const [round, setRound] = useState(0);
   const { flow, state } = useEnrolFlow(round, (f: EnrolFlow) => f.open(link.rid, link.secret));
-  const reload = useRef(inv.reload);
-  reload.current = inv.reload;
+  const up = useNewUp(state);
   const s = state.s;
   const rid = encodeBase64Url(link.rid);
   const [came] = useState(() => afterAdd(takeAddTrip(), session, rid));
@@ -135,10 +137,6 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
   useEffect(() => {
     if (going === 'pressed' && s === 'confirm' && listed !== 'loading') goOn();
   }, [going, s, listed]);
-  const up = state.s === 'added' ? state.up : null;
-  useEffect(() => {
-    if (up !== null) void reload.current();
-  }, [up]);
   useEffect(() => {
     const shown = (e: PageTransitionEvent) => onShown(e);
     window.addEventListener('pageshow', shown);
@@ -219,7 +217,7 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
             Added <bdi className="font-mono">{state.name}</bdi>
           </h1>
           <div className="-mt-3 flex flex-col gap-1">
-            <NewUp up={state.up} />
+            <NewUp up={up} />
             <NewLocked machineId={state.machineId} />
           </div>
           <Button
@@ -232,11 +230,11 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
         </Frame>
       );
     case 'silent':
+    case 'unread':
+    case 'removed':
       return (
         <Frame>
-          <Alert role="status">
-            <bdi>{state.name}</bdi> {SILENT_TEXT}
-          </Alert>
+          <NotListed state={state} />
         </Frame>
       );
     case 'claimed':
@@ -335,20 +333,6 @@ function AddForm({
         )}
       </Button>
     </form>
-  );
-}
-
-const UP_TEXT = { connecting: 'Connecting…', online: 'Online', offline: 'Offline' } as const;
-
-function NewUp({ up }: { up: keyof typeof UP_TEXT }) {
-  return (
-    <p role="status" data-testid="new-up" className="flex items-center gap-1.5 text-sm text-muted-foreground">
-      <Dot
-        tone={up === 'online' ? 'green' : up === 'connecting' ? 'amber' : 'grey'}
-        pulse={up === 'connecting'}
-      />
-      {UP_TEXT[up]}
-    </p>
   );
 }
 

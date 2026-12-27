@@ -58,7 +58,7 @@ async function machineHello(line: string, tail: Uint8Array, breakMac = false) {
   return { hello, pub, keys, k, rid };
 }
 
-function setup(opts: { listed?: MachineSummary[]; stale?: boolean } = {}) {
+function setup(opts: { listed?: MachineSummary[]; stale?: boolean; joins?: () => MachineSummary } = {}) {
   let hello: LinkHello | null = null;
   const order: string[] = [];
   const replies: { mac: string; sealed: string }[] = [];
@@ -68,7 +68,10 @@ function setup(opts: { listed?: MachineSummary[]; stale?: boolean } = {}) {
   });
   const api: Partial<Api> = {
     machines: vi.fn(async () => ({
-      machines: [...(opts.listed ?? []), ...(replies.length > 0 ? [machine(NEW, 'build-box')] : [])],
+      machines: [
+        ...(opts.listed ?? []),
+        ...(replies.length > 0 ? [opts.joins?.() ?? machine(NEW, 'build-box')] : []),
+      ],
     })),
     openLink: vi.fn(async () => {
       if (opts.stale === true)
@@ -126,8 +129,21 @@ describe('AddMachineDialog', () => {
     // Owner and tenant from the session; id and key version from the claim.
     expect(read?.enrol).toEqual({ machine_id: NEW, key_version: 1, owner: 'u_1', tenant: 't_1' });
     expect(screen.getByRole('button', { name: 'Open machine' })).toBeTruthy();
+    expect(screen.getByTestId('new-up').textContent).toBe('Online');
     // No other machine goes by its name: no fingerprint to tell them apart.
     expect(screen.queryByTestId('added-fingerprint')).toBeNull();
+  });
+
+  it('says where the added machine stands, as the list behind it does', async () => {
+    const online = [false, false, true];
+    const t = setup({ joins: () => machine(NEW, 'build-box', { online: online.shift() ?? false }) });
+    const line = (await screen.findByText(/lem1_/)).textContent ?? '';
+    t.answer((await machineHello(line, NOT_ENROLLED)).hello);
+    const up = await screen.findByTestId('new-up', undefined, { timeout: 4000 });
+    expect(up.textContent).toBe('Connecting…');
+    // Online as it was asked, and gone again by the time the list was read.
+    await waitFor(() => expect(online).toEqual([]), { timeout: 4000 });
+    await waitFor(() => expect(screen.getByTestId('new-up').textContent).toBe('Offline'));
   });
 
   it('without a recent sign-in: says so, and the way there comes back to this dialog', async () => {

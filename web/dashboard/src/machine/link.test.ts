@@ -33,6 +33,7 @@ import {
   checkHello,
   enrolCommand,
   EnrolFlow,
+  ENROL_TEXT,
   LINK_MS,
   linkKeys,
   linkToken,
@@ -215,6 +216,7 @@ describe('EnrolFlow', () => {
       lock?: EnrolLock;
       machines?: MachineSummary[];
       joins?: () => MachineSummary[];
+      shown?: () => Promise<void>;
     } = {},
   ) {
     const calls: string[] = [];
@@ -223,7 +225,7 @@ describe('EnrolFlow', () => {
     const opened: string[] = [];
     const api: EnrolApi = {
       machines: async () => {
-        const added = replies.length > 0 ? (opts.joins?.() ?? [listedAs(NEW)]) : null;
+        const added = calls.includes('reply') ? (opts.joins?.() ?? [listedAs(NEW)]) : null;
         if (opts.machines === undefined && added === null) throw new Error('offline');
         return { machines: [...(opts.machines ?? []), ...(added ?? [])] };
       },
@@ -250,7 +252,14 @@ describe('EnrolFlow', () => {
     };
     const draws = [rid, secret];
     const lock = opts.lock ?? fakeLock();
-    const flow = new EnrolFlow(api, L.name, owner, lock, () => draws.shift() ?? new Uint8Array(16));
+    const flow = new EnrolFlow(
+      api,
+      L.name,
+      owner,
+      lock,
+      () => draws.shift() ?? new Uint8Array(16),
+      opts.shown ?? (() => Promise.resolve()),
+    );
     const settled = (...s: string[]) =>
       vi.waitFor(() => expect(s).toContain(flow.snapshot.s), { timeout: 5000 });
     return { flow, calls, replies, claims, opened, settled };
@@ -671,11 +680,23 @@ describe('EnrolFlow', () => {
     expect(h.calls).toEqual(['hello']);
   });
 
-  it('a reply that could not be sent, or a page closed before it: the machine is not kept', async () => {
+  it.each([
+    ['answered already, before the page was loaded again', problem(409, 'conflict')],
+    ['the answer sent, and no word of it', new Error('offline')],
+  ])('%s: the machine is kept, and said to be added once it is', async (_, reply) => {
     const lock = fakeLock();
-    const h = await asked({ lock, reply: new Error('offline') });
+    const h = await asked({ lock, reply });
     await h.flow.add();
-    expect(h.flow.snapshot.s).toBe('failed');
+    expect(h.flow.snapshot).toMatchObject({ s: 'added', name: L.hostname, up: 'online' });
+    expect(lock.calls.map((c) => c.what)).toContain('added');
+    expect(lock.calls.map((c) => c.what)).not.toContain('forget');
+  });
+
+  it('a reply that was refused, or a page closed before it: the machine is not kept', async () => {
+    const lock = fakeLock();
+    const h = await asked({ lock, reply: problem(404, 'not_found') });
+    await h.flow.add();
+    expect(h.flow.snapshot).toEqual({ s: 'failed', text: ENROL_TEXT.replyFailed });
     expect(lock.calls.at(-1)).toEqual({ what: 'forget', args: [NEW] });
 
     const other = fakeLock();
@@ -687,8 +708,11 @@ describe('EnrolFlow', () => {
   });
 
   describe('a machine that was sent its answer', () => {
-    async function sent(joins: () => MachineSummary[]) {
-      const h = harness(helloOf(L.shown), { joins });
+    const unread = (): MachineSummary[] => {
+      throw new Error('offline');
+    };
+    async function sent(joins: () => MachineSummary[], shown?: () => Promise<void>) {
+      const h = harness(helloOf(L.shown), { joins, ...(shown && { shown }) });
       await h.flow.open(rid, secret);
       await h.settled('confirm');
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
@@ -705,7 +729,7 @@ describe('EnrolFlow', () => {
       let list: MachineSummary[] = [];
       const h = await sent(() => list);
       expect(up(h)).toBe('adding');
-      list = [listedAs(NEW, { status: 'revoked' }), listedAs('m_01JZ0000000000000000000009')];
+      list = [listedAs('m_01JZ0000000000000000000009')];
       await vi.advanceTimersByTimeAsync(POLL_MS);
       expect(up(h)).toBe('adding');
       list = [listedAs(NEW, { online: false })];
@@ -727,6 +751,80 @@ describe('EnrolFlow', () => {
       list = [listedAs(NEW, { online: false })];
       await vi.advanceTimersByTimeAsync(2 * POLL_MS);
       expect(up(h)).toBe('offline');
+    });
+
+    it.each([
+      ['gone from the list', () => []],
+      ['listed as removed', () => [listedAs(NEW, { status: 'revoked' })]],
+    ])('and is removed before it is online: %s', async (_, gone) => {
+      let list = [listedAs(NEW, { online: false })];
+      const h = await sent(() => list);
+      expect(up(h)).toBe('connecting');
+      list = gone();
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+      expect(h.flow.snapshot).toEqual({ s: 'removed', name: L.hostname });
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('where the list cannot be read: is not said to be silent, nor to be adding for ever', async () => {
+      let list = unread;
+      const h = await sent(() => list());
+      await vi.advanceTimersByTimeAsync(ANSWER_MS - POLL_MS);
+      expect(up(h)).toBe('adding');
+      await vi.advanceTimersByTimeAsync(2 * POLL_MS);
+      expect(h.flow.snapshot).toEqual({ s: 'unread', name: L.hostname });
+      await vi.advanceTimersByTimeAsync(LINK_MS / 2);
+      expect(up(h)).toBe('unread');
+      list = () => [listedAs(NEW)];
+      await vi.advanceTimersByTimeAsync(2 * POLL_MS);
+      expect(up(h)).toBe('online');
+    });
+
+    it('listed, then the list cannot be read: added, and no word of where it stands', async () => {
+      let list = () => [listedAs(NEW, { online: false })];
+      const h = await sent(() => list());
+      list = unread;
+      await vi.advanceTimersByTimeAsync(ANSWER_MS + POLL_MS);
+      expect(h.flow.snapshot).toMatchObject({ s: 'added', up: null });
+    });
+
+    it('is asked after every second, and every other one once it is late', async () => {
+      const asked = vi.fn((): MachineSummary[] => []);
+      await sent(asked);
+      await vi.advanceTimersByTimeAsync(ANSWER_MS);
+      asked.mockClear();
+      await vi.advanceTimersByTimeAsync(10 * POLL_MS);
+      expect(asked).toHaveBeenCalledTimes(5);
+    });
+
+    it('is not asked after while the page is hidden, and is as soon as it shows', async () => {
+      const asked = vi.fn((): MachineSummary[] => []);
+      let see = () => {};
+      let shown = Promise.resolve();
+      const h = await sent(asked, () => shown);
+      shown = new Promise((r) => (see = r));
+      asked.mockClear();
+      await vi.advanceTimersByTimeAsync(2 * LINK_MS);
+      expect(asked).not.toHaveBeenCalled();
+      expect(up(h)).toBe('adding');
+      see();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(asked).toHaveBeenCalledTimes(1);
+      expect(up(h), 'the time out of sight counted as its silence').toBe('adding');
+    });
+
+    it('is asked after no more once the page is left while a list is on its way', async () => {
+      let answer = (): MachineSummary[] => [];
+      const h = await sent(() => answer());
+      const now = h.flow.snapshot;
+      const list = vi.fn(() => {
+        h.flow.stop();
+        return [listedAs(NEW, { online: false })];
+      });
+      answer = list;
+      await vi.advanceTimersByTimeAsync(ANSWER_MS);
+      expect(list).toHaveBeenCalledTimes(1);
+      expect(h.flow.snapshot).toEqual(now);
     });
 
     it('is asked after no longer than its link lasts, nor once the page is left', async () => {
