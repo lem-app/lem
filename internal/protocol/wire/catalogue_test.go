@@ -39,6 +39,7 @@ var docFacts = []docFact{
 	{dir: "internal/cp/live", name: "SocketsPerSession", phrase: "(%v sockets per session)"},
 	{dir: "internal/cp/live", name: "MessagesPerMinute", phrase: "over %s messages a minute; or"},
 	{dir: "internal/cp/live", name: "MessagesPerMinute", phrase: "over %s messages a minute besides"},
+	{dir: "internal/protocol/wire", name: "SignalBytes", phrase: "of at most %s bytes each"},
 	{dir: "internal/protocol/wire", name: "MaxICEPerCID", phrase: "Receivers accept at most %v per `cid`"},
 	{dir: "internal/protocol/wire", name: "MaxICEPerCID", phrase: "up to %v candidates each way"},
 	{dir: "internal/cp/live", name: "RestartInFlight", unit: sec, phrase: "no restart in flight (%v s)"},

@@ -223,8 +223,19 @@ type Rounds struct{ r rounds }
 func NewRounds() *Rounds { return &Rounds{} }
 
 func (r *Rounds) Begin(cid string, now time.Time)  { r.r.begin(cid, now) }
-func (r *Rounds) Take(msg any, now time.Time) bool { return r.r.take(msg, now) }
-func (r *Rounds) Len() int                         { return len(r.r.left) }
+func (r *Rounds) Take(msg any, now time.Time) bool { return r.TakeOf(msg, wire.SignalBytes, now) }
+func (r *Rounds) Len() int                         { return len(r.r.asked) }
+func (r *Rounds) TakeOf(msg any, size int, now time.Time) bool {
+	return r.r.take(msg, size, now)
+}
+
+// Spends what is left of the restarts of the machine's owner, or of its guests, and says how many that was.
+func (h *Hub) SpendRestarts(machineID string, pool turn.Pool) (n int) {
+	for h.restartsMachine.Allow(machineID+"/"+string(pool), time.Now()) {
+		n++
+	}
+	return n
+}
 
 func (h *Hub) RestartBudgets() int {
 	n := 0

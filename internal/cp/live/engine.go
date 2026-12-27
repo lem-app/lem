@@ -412,7 +412,7 @@ func (h *Hub) serveEngine(ctx context.Context, a *engineSession) {
 			}
 			return
 		}
-		if now := time.Now(); !a.rounds.take(v, now) && !a.msgs.Allow("", now) {
+		if now := time.Now(); !a.rounds.take(v, a.p.size, now) && !a.msgs.Allow("", now) {
 			a.p.close(wire.CloseProtocol, "message rate")
 			return
 		}

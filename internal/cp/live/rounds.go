@@ -11,64 +11,83 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-const (
-	// All that an engine has to say of one connection it is asked for or to restart: an offer, its
-	// candidates, that it is established, and its end.
-	SignalsPerRound = MaxSDPPerCID + MaxICEPerCID + 2
-	// The engine gives a handshake up one deadline after the request reaches it. The other is for the
-	// way there and back.
-	RoundKept = 2 * protocol.HandshakeDeadline
-)
+// The engine gives a handshake up one deadline after the request reaches it. The other is for the
+// way there and back.
+const RoundKept = 2 * protocol.HandshakeDeadline
 
-// rounds is what an engine may still send because it was asked to. People who share the machine
-// cause those messages, so its message limit, which ends the session for everyone, does not count
-// them. A round outlives its connection: the engine is still answering one whose browser has left.
+// rounds is what an engine may still send because it was asked to connect or to restart. People who
+// share the machine cause those messages, so its message limit, which ends the session for everyone,
+// does not count them. A round outlives its connection, since the engine is still answering one whose
+// browser has left, and it outlives the next restart, since what it covers may not have been read yet.
 type rounds struct {
-	mu   sync.Mutex
-	left map[string]*round // cid
+	mu    sync.Mutex
+	asked map[string][]*round // cid, oldest first
 }
 
 type round struct {
-	signals int
-	asked   time.Time
+	at   time.Time
+	left [signalKinds]int
 }
+
+type signalKind int
+
+const (
+	offerSignal signalKind = iota
+	iceSignal
+	establishedSignal
+	endSignal
+	signalKinds
+)
 
 func (r *rounds) begin(cid string, now time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.left == nil {
-		r.left = map[string]*round{}
+	if r.asked == nil {
+		r.asked = map[string][]*round{}
 	}
-	for k, x := range r.left {
-		if now.Sub(x.asked) >= RoundKept {
-			delete(r.left, k)
+	for k, xs := range r.asked {
+		for len(xs) > 0 && now.Sub(xs[0].at) >= RoundKept {
+			xs = xs[1:]
+		}
+		if len(xs) == 0 {
+			delete(r.asked, k)
+		} else {
+			r.asked[k] = xs
 		}
 	}
-	r.left[cid] = &round{signals: SignalsPerRound, asked: now}
+	r.asked[cid] = append(r.asked[cid], &round{at: now, left: [signalKinds]int{
+		offerSignal: MaxSDPPerCID, iceSignal: MaxICEPerCID, establishedSignal: 1, endSignal: 1}})
 }
 
-func (r *rounds) take(msg any, now time.Time) bool {
-	var cid string
-	switch m := msg.(type) {
-	case *wire.ConnectionOffer:
-		cid = m.CID
-	case *wire.ConnectionICE:
-		cid = m.CID
-	case *wire.ConnectionEstablished:
-		cid = m.CID
-	case *wire.ConnectionClosed:
-		cid = m.CID
-	case *wire.EngineConnectionError:
-		cid = m.CID
-	default:
+// size is the message's as it was sent.
+func (r *rounds) take(msg any, size int, now time.Time) bool {
+	cid, kind, ok := signalOf(msg)
+	if !ok || size > wire.SignalBytes {
 		return false
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	x := r.left[cid]
-	if x == nil || x.signals == 0 || now.Sub(x.asked) >= RoundKept {
-		return false
+	for _, x := range r.asked[cid] {
+		if x.left[kind] > 0 && now.Sub(x.at) < RoundKept {
+			x.left[kind]--
+			return true
+		}
 	}
-	x.signals--
-	return true
+	return false
+}
+
+func signalOf(msg any) (cid string, kind signalKind, ok bool) {
+	switch m := msg.(type) {
+	case *wire.ConnectionOffer:
+		return m.CID, offerSignal, true
+	case *wire.ConnectionICE:
+		return m.CID, iceSignal, true
+	case *wire.ConnectionEstablished:
+		return m.CID, establishedSignal, true
+	case *wire.ConnectionClosed:
+		return m.CID, endSignal, true
+	case *wire.EngineConnectionError:
+		return m.CID, endSignal, true
+	}
+	return "", 0, false
 }

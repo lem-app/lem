@@ -73,7 +73,10 @@ const (
 	RestartInFlight = 10 * time.Second
 	// Each restart mints servers, and passes none of the limits a new connection does.
 	RestartsPerConn = 6
-	RestartProbe    = 2 * time.Second
+	// Of its owner's connections, and as many of its guests' together, in the same window: all that
+	// the 64 connections an engine holds may ask for.
+	RestartsPerMachine = 64 * RestartsPerConn
+	RestartProbe       = 2 * time.Second
 	// Repeated probes would keep the socket's connections' extension suspended, and fish for a late pong.
 	RestartProbeCooldown = 10 * time.Second
 	DisconnectedEvery    = 5 * time.Second
@@ -159,6 +162,7 @@ type Hub struct {
 	listsUser        *ratelimit.Window // these two are checked and counted under mu, with the connection's record
 	listsMachine     *ratelimit.Window
 	restartsConn     *ratelimit.Window
+	restartsMachine  *ratelimit.Window
 	opsUser          *ratelimit.Window
 	locksUser        *ratelimit.Window
 	updatesMachine   *ratelimit.Window
@@ -246,6 +250,13 @@ func (c *conn) holder() *browserSession {
 	return c.browser
 }
 
+func (c *conn) pool() turn.Pool {
+	if c.shareID != "" {
+		return turn.Shared
+	}
+	return turn.Own
+}
+
 type revoked struct {
 	jti string
 	at  time.Time
@@ -305,6 +316,7 @@ func New(o Options) *Hub {
 		listsUser:        ratelimit.New(ListsPerUserPerMin, time.Minute),
 		listsMachine:     ratelimit.New(ListsPerMachinePerMin, time.Minute),
 		restartsConn:     ratelimit.New(RestartsPerConn, ReconnectWindow),
+		restartsMachine:  ratelimit.New(RestartsPerMachine, ReconnectWindow),
 		opsUser:          ratelimit.New(opsPerUserPerMin, time.Minute),
 		locksUser:        ratelimit.New(locksPerUserPerMin, time.Minute),
 		updatesMachine:   ratelimit.New(UpdatesPerMachine, UpdateWindow),

@@ -5,11 +5,14 @@ package live_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/cp/live"
+	"github.com/lem-app/lem/internal/cp/turn"
+	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -136,34 +139,117 @@ func TestRestartsDoNotCutTheSession(t *testing.T) {
 	}
 }
 
+// The messages of one round are still unread when the next begins.
+func TestARestartKeepsWhatTheLastRoundWasOwed(t *testing.T) {
+	parallel(t)
+	w := restartSetup(t, noLeaseRounds)
+	sig := w.alice.Signal()
+	var cids []string
+	for _, r := range []string{trm, trm2, trm3} {
+		for range 5 {
+			cr, _ := w.opened(sig, w.alice.Connections(w.m.ID, r, "auto"), true)
+			cids = append(cids, cr.CID)
+		}
+	}
+	for range 2 {
+		for _, cid := range cids {
+			w.h.Core.Hub.RestartedAgo(cid, time.Minute)
+			askRestart(sig, cid)
+			w.restarted(sig, cid)
+		}
+	}
+	for _, cid := range cids {
+		gathers(w.ctl, cid)
+		gathers(w.ctl, cid)
+	}
+	w.linked("fifteen connections restarted twice")
+}
+
+func TestRestartsOfAMachineAreLimited(t *testing.T) {
+	parallel(t)
+	w := restartSetup(t, noLeaseRounds)
+	s := w.share(trm, "terminal.viewer")
+	w.snap(item(s))
+	alices, bobs := w.alice.Signal(), w.bob.Signal()
+	own, _ := w.own(alices, "auto")
+	guests := w.guest(bobs, s).CID
+	restart := func(sig *cptest.Socket, cid string) {
+		t.Helper()
+		w.h.Core.Hub.RestartedAgo(cid, time.Minute)
+		askRestart(sig, cid)
+		w.restarted(sig, cid)
+		w.ctl.Send(&wire.ConnectionEstablished{Envelope: cptest.Env(), CID: cid})
+		cptest.Expect[wire.ConnectionEstablished](t, sig, wait)
+	}
+	restart(bobs, guests)
+	// Sixty-four connections, six times each, less the one above.
+	if n := w.h.Core.Hub.SpendRestarts(w.m.ID, turn.Shared); n != 383 {
+		t.Errorf("the guests had %d restarts left, want 383", n)
+	}
+	w.h.Core.Hub.RestartedAgo(guests, time.Minute)
+	askRestart(bobs, guests)
+	w.refusedRestart(bobs, guests, "a guest's restart past the guests' limit")
+	restart(alices, own)
+	if n := w.h.Core.Hub.SpendRestarts(w.m.ID, turn.Own); n != 383 {
+		t.Errorf("the owner had %d restarts left, want 383", n)
+	}
+	w.h.Core.Hub.RestartedAgo(own, time.Minute)
+	askRestart(alices, own)
+	w.refusedRestart(alices, own, "the owner's restart past the limit")
+}
+
+// padded is msg as an engine may send it, with spaces up to size.
+func padded(t *testing.T, w *sworld, msg any, size int) []byte {
+	b, err := wire.EncodeV(wire.ChanControl, w.m.Negotiated, msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return append(append([]byte("{"), strings.Repeat(" ", size-len(b))...), b[1:]...)
+}
+
 // Whatever it names, an engine past what it was asked for and its limit is cut off.
 func TestAnEngineThatFloodsIsCutOff(t *testing.T) {
-	candidate := func(cid string) *wire.ConnectionICE {
-		return &wire.ConnectionICE{Envelope: cptest.Env(), CID: cid}
-	}
-	for what, flood := range map[string]func(w *sworld, cid string) (n int, msg func(i int) any){
-		"a connection it has": func(_ *sworld, cid string) (int, func(int) any) {
-			return live.SignalsPerRound, func(int) any { return candidate(cid) }
-		},
-		"a connection that ended": func(w *sworld, cid string) (int, func(int) any) {
-			w.h.Core.Hub.Forget(cid)
-			return live.SignalsPerRound, func(int) any { return candidate(cid) }
-		},
-		"connections it was never asked for": func(*sworld, string) (int, func(int) any) {
-			return 0, func(i int) any { return candidate(fmt.Sprintf("%021dA", i)) }
-		},
-		"no connection": func(*sworld, string) (int, func(int) any) {
-			return 0, func(int) any { return &wire.Heartbeat{Envelope: cptest.Env(), TS: 1} }
-		},
+	for what, flood := range map[string]struct {
+		free int
+		msg  func(cid string, i int) any
+		size int
+	}{
+		"candidates of a connection it has": {free: live.MaxICEPerCID, msg: func(cid string, _ int) any {
+			return &wire.ConnectionICE{Envelope: cptest.Env(), CID: cid}
+		}},
+		"offers for a connection it has": {free: 1, msg: func(cid string, _ int) any {
+			return &wire.ConnectionOffer{Envelope: cptest.Env(), CID: cid, SDP: "v=0\r\n", HP: offerHP}
+		}},
+		"candidates heavier than any": {size: wire.SignalBytes + 1, msg: func(cid string, _ int) any {
+			return &wire.ConnectionICE{Envelope: cptest.Env(), CID: cid}
+		}},
+		"the word that a connection is disconnected": {msg: func(cid string, _ int) any {
+			return &wire.ConnectionDisconnected{Envelope: cptest.Env(), CID: cid}
+		}},
+		"connections it was never asked for": {msg: func(_ string, i int) any {
+			return &wire.ConnectionICE{Envelope: cptest.Env(), CID: fmt.Sprintf("%021dA", i)}
+		}},
+		"no connection": {msg: func(string, int) any {
+			return &wire.Heartbeat{Envelope: cptest.Env(), TS: 1}
+		}},
 	} {
 		t.Run(what, func(t *testing.T) {
 			parallel(t)
 			w := sharingSetup(t, false)
 			cr, _ := w.opened(w.alice.Signal(), w.alice.Connections(w.m.ID, trm, "auto"), false)
-			n, msg := flood(w, cr.CID)
-			for i := range n + live.MessagesPerMinute + 1 {
-				w.ctl.Send(msg(i))
+			send := func(n int) {
+				for i := range n {
+					if msg := flood.msg(cr.CID, i); flood.size > 0 {
+						w.ctl.SendRaw(padded(t, w, msg, flood.size))
+					} else {
+						w.ctl.Send(msg)
+					}
+				}
 			}
+			// 1,200 less the snapshots before and after.
+			send(flood.free + 1198)
+			w.linked("a flood within its limit")
+			send(1)
 			if code := w.ctl.CloseCode(wait); code != wire.CloseProtocol {
 				t.Fatalf("close %d, want %d", code, wire.CloseProtocol)
 			}
@@ -171,33 +257,55 @@ func TestAnEngineThatFloodsIsCutOff(t *testing.T) {
 	}
 }
 
+// One round's messages for the connection c, its end as given.
+func roundOf(end any) []any {
+	all := []any{&wire.ConnectionOffer{CID: "c"}}
+	for range live.MaxICEPerCID {
+		all = append(all, &wire.ConnectionICE{CID: "c"})
+	}
+	return append(all, &wire.ConnectionEstablished{CID: "c"}, end)
+}
+
 func TestARoundIsAllOfOneConnectionAndNoMore(t *testing.T) {
-	r, now := live.NewRounds(), time.Unix(1_800_000_000, 0)
-	for _, last := range []any{&wire.ConnectionClosed{CID: "c"}, &wire.EngineConnectionError{CID: "c"}} {
+	now := time.Unix(1_800_000_000, 0)
+	for _, end := range []any{&wire.ConnectionClosed{CID: "c"}, &wire.EngineConnectionError{CID: "c"}} {
+		r := live.NewRounds()
 		r.Begin("c", now)
-		all := []any{&wire.ConnectionOffer{CID: "c"}}
-		for range live.MaxICEPerCID {
-			all = append(all, &wire.ConnectionICE{CID: "c"})
-		}
-		for i, msg := range append(all, &wire.ConnectionEstablished{CID: "c"}, last) {
+		for i, msg := range roundOf(end) {
+			if r.TakeOf(msg, wire.SignalBytes+1, now) {
+				t.Errorf("%T over the weight was the round's", msg)
+			}
 			if !r.Take(msg, now) {
 				t.Fatalf("message %d, %T, was not the round's", i+1, msg)
 			}
 		}
-		if r.Take(last, now) {
-			t.Error("a message past them was the round's")
+		for _, msg := range roundOf(end) {
+			if r.Take(msg, now) {
+				t.Fatalf("one more %T was the round's", msg)
+			}
 		}
 	}
 }
 
 func TestARoundEndsWithItsTime(t *testing.T) {
 	r, start := live.NewRounds(), time.Unix(1_800_000_000, 0)
-	r.Begin("old", start)
-	if !r.Take(&wire.ConnectionICE{CID: "old"}, start.Add(live.RoundKept-1)) {
-		t.Error("a candidate within the round was not the round's")
+	end := &wire.EngineConnectionError{CID: "c"}
+	r.Begin("c", start)
+	// An engine that gives up at the deadline says so later than that.
+	if !r.Take(end, start.Add(protocol.HandshakeDeadline+20*time.Second)) {
+		t.Error("the end of a handshake that ran out was not the round's")
 	}
-	if r.Take(&wire.ConnectionICE{CID: "old"}, start.Add(live.RoundKept)) {
-		t.Error("a candidate after the round was the round's")
+	again := start.Add(30 * time.Second)
+	r.Begin("c", again)
+	n := 0
+	for r.Take(&wire.ConnectionICE{CID: "c"}, start.Add(live.RoundKept)) {
+		n++
+	}
+	if n != live.MaxICEPerCID {
+		t.Errorf("%d candidates once the first round's time was over, want the second's %d", n, live.MaxICEPerCID)
+	}
+	if r.Take(end, again.Add(live.RoundKept)) {
+		t.Error("an end after the last round's time was the round's")
 	}
 	for i := range 1000 {
 		r.Begin(fmt.Sprint(i), start.Add(time.Duration(i)*time.Second))

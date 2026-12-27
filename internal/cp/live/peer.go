@@ -42,6 +42,7 @@ type peer struct {
 	// Off for the engine until hello_ack: pings must not hold an
 	// unauthenticated socket open. Only the reading goroutine touches it.
 	keepalive   bool
+	size        int // of the message read last; only the reading goroutine touches it
 	closeLater  bool
 	closeCode   int
 	closeReason string
@@ -227,6 +228,7 @@ func (p *peer) read(deadline time.Duration) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	p.size = len(b)
 	if len(b) > p.max {
 		return nil, errOversize
 	}
