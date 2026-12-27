@@ -370,15 +370,9 @@ function main() {
             onFocus() {
                 if (!document.hasFocus() || document.activeElement !== content.el) content.el.contentWindow?.focus();
             },
-            async onSession(session) {
+            async onSession() {
                 open = true;
-                // Requests that came while the channel read as not open (ProxyRequests.start) go
-                // now, or at its open event, which can come after the session opened: only within
-                // this session.
                 requests?.resume();
-                session.swsp.dc?.addEventListener('open', () => {
-                    if (open && frame.session === session) requests?.resume();
-                });
                 if (making) return;
                 // The content frame's first fetch must reach the worker: on
                 // the network, an a-host answers every path with this page.

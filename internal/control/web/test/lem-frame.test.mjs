@@ -957,6 +957,17 @@ test('a channel the browser takes back to connecting ends the connection at the 
     assert.deepEqual(states(s), ['closed']);
 });
 
+test('a channel taken back to connecting once the hello is answered opens no session', async () => {
+    const { s, pc, dc } = await withChannel();
+    dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'session.hello', cid: CID }) });
+    dc.readyState = 'connecting';
+    dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'ready', negotiated_version: 4 }) });
+    await settle();
+    assert.ok(pc.closed);
+    assert.deepEqual(states(s), ['closed']);
+    assert.equal(s.sessions.length, 0);
+});
+
 test('a send the open channel refuses ends no session: the frame is not told, and the connection stays', async () => {
     let swsp;
     const s = await ready({ hooks: { onSession: (session) => { swsp = session.swsp; }, onSessionEnd: () => { throw new Error('ended'); } } });

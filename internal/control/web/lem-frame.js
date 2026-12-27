@@ -755,6 +755,9 @@ export class ResourceFrame {
             }
             if (phase === 'ready') {
                 if (msg.type !== 'ready') return this.teardown('failed');
+                // Chromium can take the channel back to connecting for good after the hello's answer
+                // went: messages still come in, and nothing can go out.
+                if (!this.swsp.open) return this.teardown('closed');
                 const v = Number.isSafeInteger(msg.negotiated_version) ? msg.negotiated_version : 0;
                 if (v < 2 || v > SWSP_VERSION) return this.teardown('failed');
                 this.swsp.version = v;

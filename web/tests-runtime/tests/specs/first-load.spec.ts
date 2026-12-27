@@ -6,7 +6,7 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, HOST_API, RES, cpState, open, resourceFrame, setGlobalHooks, signIn, tab, workspace } from '../lib/rt.ts';
+import { D, HOST_API, RES, cpState, open, resourceFrame, setGlobalHooks, signIn, since, tab, workspace } from '../lib/rt.ts';
 
 async function relayOnly(page: Page): Promise<void> {
   await page.route(`${D}/v1/connections`, async (route) => {
@@ -133,42 +133,31 @@ test("a terminal's frame has no content word: one posted from it shows nothing",
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open');
 });
 
-test("a content frame's first load that finds the channel not open waits for its open event, and the app shows", async ({ page, context }) => {
-  // Chromium hands a data channel's state to the page apart from its messages, so the channel can
-  // read as not open just after the session opened. Made here at will: from the worker's first
-  // request, the start page's channel reads 'connecting' until a late open event.
+test('a channel the browser takes back to connecting once the hello is answered: the pane asks for another, and the app shows', async ({ page, context }) => {
+  // Chromium does this at times, and for good: messages still come in, and nothing can be sent.
   await context.addInitScript(() => {
     if (location.pathname !== '/__bb/start') return;
-    const real = Object.getOwnPropertyDescriptor(RTCDataChannel.prototype, 'readyState');
-    if (real?.get === undefined) return;
-    const get = real.get;
-    const channels = new Set<RTCDataChannel>();
-    let lagging = false;
-    let lagged = false;
-    Object.defineProperty(RTCDataChannel.prototype, 'readyState', {
+    const proto = RTCDataChannel.prototype;
+    const send = proto.send as (this: RTCDataChannel, data: string) => void;
+    const real = Object.getOwnPropertyDescriptor(proto, 'readyState')?.get;
+    let lost: RTCDataChannel | null = null;
+    proto.send = function (this: RTCDataChannel, data: string) {
+      if (this === lost) throw new DOMException("RTCDataChannel.readyState is not 'open'", 'InvalidStateError');
+      send.call(this, data);
+      lost ??= this;
+    } as typeof proto.send;
+    Object.defineProperty(proto, 'readyState', {
       configurable: true,
       get(this: RTCDataChannel) {
-        channels.add(this);
-        const s = get.call(this) as RTCDataChannelState;
-        return lagging && s === 'open' ? 'connecting' : s;
+        return this === lost ? 'connecting' : (real?.call(this) as RTCDataChannelState);
       },
-    });
-    // Before the start page's own listener, so the channel lags for the request it is handling.
-    navigator.serviceWorker.addEventListener('message', (e) => {
-      if (lagged || (e.data as { type?: string } | null)?.type !== 'proxy_request') return;
-      lagged = true;
-      lagging = true;
-      (window as unknown as { __rtLagged: boolean }).__rtLagged = true;
-      setTimeout(() => {
-        lagging = false;
-        for (const dc of channels) dc.dispatchEvent(new Event('open'));
-      }, 1500);
     });
   });
   await signIn(page);
+  const t0 = Date.now();
   await open(page, RES.a1);
-  await expect.poll(() => appShown(page), { timeout: 20_000, message: 'the app, once the channel reads open' }).toBe(RES.a1.id);
-  const conn = await resourceFrame(page, RES.a1);
-  expect(await conn.evaluate(() => (window as unknown as { __rtLagged?: boolean }).__rtLagged), 'precondition: the first request found the channel not open').toBe(true);
+  await expect.poll(() => appShown(page), { timeout: 8_000, message: 'the app, over a channel that can send' }).toBe(RES.a1.id);
   await expect(tab(page, RES.a1)).toHaveAttribute('data-status', 'open');
+  const asked = since((await cpState()).connections, t0).filter((c) => c.resource === RES.a1.id);
+  expect(asked, 'one connection for the channel that was lost, and one more').toHaveLength(2);
 });
