@@ -9,7 +9,6 @@
 package ptyholder
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -417,6 +416,22 @@ func TestClientRefusesASocketThatIsNotAHoldersOwn(t *testing.T) {
 	})
 }
 
+// hang stops a holder that this process started and returns once every thread of it has: a signal is
+// sent before it is taken, and until then the holder may still answer.
+func hang(pid int) error {
+	if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
+		return err
+	}
+	var ws syscall.WaitStatus
+	if _, err := syscall.Wait4(pid, &ws, syscall.WUNTRACED, nil); err != nil {
+		return err
+	}
+	if !ws.Stopped() {
+		return fmt.Errorf("the holder ended before it stopped: %#x", ws)
+	}
+	return nil
+}
+
 // A holder that runs and does not answer, stopped here, still has the user's shells. It is
 // never replaced: the service manager says its unit is there, and nothing else is tried. A
 // terminal asked for meanwhile waits a bounded time and is told why it cannot be made.
@@ -436,15 +451,10 @@ func TestSupervisorNeverReplacesAHolderThatDoesNotAnswer(t *testing.T) {
 	})
 	waitFor(t, "the holder to be found", func() bool { return sv.sup.State().Phase == PhaseAnswers })
 	pid := h.cmd.Process.Pid
-	if err := h.cmd.Process.Signal(syscall.SIGSTOP); err != nil {
+	if err := hang(pid); err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = h.cmd.Process.Signal(syscall.SIGCONT) }()
-	// The signal is sent, not yet taken: until it has stopped it may still answer once.
-	waitFor(t, "the holder to have stopped", func() bool {
-		b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-		return err == nil && bytes.HasPrefix(b[bytes.LastIndexByte(b, ')')+1:], []byte(" T"))
-	})
 	// The look that finds it out takes a while. Whoever asks meanwhile is told what is known.
 	if err := sv.sup.Ensure(ctx(t)); !errors.Is(err, ErrUnreachable) || !strings.Contains(err.Error(), "is not answering now") {
 		t.Errorf("a holder that has just gone silent: %v", err)
@@ -708,13 +718,17 @@ func TestSupervisorRestartOfAHungHolder(t *testing.T) {
 	for name, stops := range map[string]int32{"before the stop": 0, "after a stop that failed": 1} {
 		t.Run(name, func(t *testing.T) {
 			var pid int
-			hang := func() { _ = syscall.Kill(pid, syscall.SIGSTOP) }
-			sv, asked := restartable(t, nil, func(func()) ([]byte, int, error) { hang(); return []byte("not permitted"), 1, nil })
+			stop := func() {
+				if err := hang(pid); err != nil {
+					t.Error(err)
+				}
+			}
+			sv, asked := restartable(t, nil, func(func()) ([]byte, int, error) { stop(); return []byte("not permitted"), 1, nil })
 			defer func() { sv.stop(); <-sv.done }()
 			pid = sv.firstPID()
 			defer func() { _ = syscall.Kill(pid, syscall.SIGCONT) }()
 			if stops == 0 {
-				hang()
+				stop()
 			}
 			if err := sv.sup.Restart(ctx(t)); err == nil || errors.Is(err, ErrNoHolder) || asked.Load() != stops {
 				t.Errorf("%v, %d stops", err, asked.Load())
