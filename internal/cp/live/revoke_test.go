@@ -62,6 +62,28 @@ func TestMachineRevoke(t *testing.T) {
 	}
 }
 
+// A machine whose engine is gone, perhaps for good: it is removed without being reached, and should it
+// come back with its old key it is refused.
+func TestMachineRevokeWhileOffline(t *testing.T) {
+	parallel(t)
+	w := setup(t)
+	w.ctl.Close()
+	eventually(t, "the machine to be offline", func() bool { return !w.h.Core.Hub.Online(w.m.ID) })
+	if r := w.b.Do(http.MethodPost, revokePath(w.m.ID), nil); r.Status != http.StatusNoContent {
+		t.Fatalf("revoke: %d %s", r.Status, r.Body)
+	}
+	ml := cptest.Body[wire.MachineListResponse](t, w.b.Do(http.MethodGet, "/v1/machines", nil), "machine.list.response")
+	if len(ml.Machines) != 1 || ml.Machines[0].Status != "revoked" {
+		t.Fatalf("machines after revoke %+v", ml.Machines)
+	}
+	s := w.h.DialControl(w.m.A.IP, true)
+	ch := cptest.Expect[wire.AuthChallenge](t, s, wait)
+	s.Send(w.m.AuthResponse(t, ch, w.m.A.Priv))
+	if code := s.CloseCode(wait); code != wire.CloseRevoked {
+		t.Fatalf("back with the removed key: closed with %d, want 4010", code)
+	}
+}
+
 func TestMachineRevokeByAnotherAccount(t *testing.T) {
 	parallel(t)
 	w := setup(t)

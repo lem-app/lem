@@ -24,8 +24,8 @@ test('Remove without a recent sign-in signs in again, then asks once more before
   });
   await signIn(page);
   await page.goto(`${D}/auth/login?as=u1&stale=1&return_to=${encodeURIComponent(`/machines/${ALPHA}`)}`);
-  const dialog = page.getByRole('alertdialog', { name: 'Remove alpha' });
-  const remove = dialog.getByRole('button', { name: 'Remove alpha' });
+  const dialog = page.getByRole('alertdialog', { name: 'Remove alpha?' });
+  const remove = dialog.getByRole('button', { name: 'Remove' });
   await page.getByRole('button', { name: 'Remove machine' }).click();
   const back = page.waitForRequest((r) => r.url().startsWith(`${D}/auth/step-up`));
   await remove.click();

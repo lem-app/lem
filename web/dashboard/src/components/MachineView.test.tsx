@@ -85,8 +85,8 @@ describe('removing the machine', () => {
     });
     renderView({ revokeMachine });
     fireEvent.click(await screen.findByRole('button', { name: 'Remove machine' }));
-    const ask = screen.getByRole('alertdialog', { name: 'Remove alpha' });
-    fireEvent.click(within(ask).getByRole('button', { name: 'Remove alpha' }));
+    const ask = screen.getByRole('alertdialog', { name: 'Remove alpha?' });
+    fireEvent.click(within(ask).getByRole('button', { name: 'Remove' }));
     expect(await within(ask).findByText('No answer.')).toBeTruthy();
     expect(location.pathname).toBe('/machines/m_1');
   });
@@ -103,7 +103,7 @@ describe('removing the machine', () => {
     });
     renderView({ revokeMachine });
     fireEvent.click(await screen.findByRole('button', { name: 'Remove machine' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Remove alpha' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
     await waitFor(() =>
       expect(to).toHaveBeenCalledWith(
         `/auth/step-up?return_to=${encodeURIComponent('/machines/m_1?remove=machine')}`,
@@ -117,10 +117,10 @@ describe('removing the machine', () => {
     history.replaceState(null, '', '/machines/m_1?remove=machine');
     const revokeMachine = vi.fn(async () => {});
     renderView({ revokeMachine });
-    const ask = await screen.findByRole('alertdialog', { name: 'Remove alpha' });
+    const ask = await screen.findByRole('alertdialog', { name: 'Remove alpha?' });
     expect(location.search).toBe('');
     expect(revokeMachine).not.toHaveBeenCalled();
-    fireEvent.click(within(ask).getByRole('button', { name: 'Remove alpha' }));
+    fireEvent.click(within(ask).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(revokeMachine).toHaveBeenCalledWith('m_1'));
   });
 
@@ -142,7 +142,7 @@ describe('removing the machine', () => {
       lem: { lock },
     });
     fireEvent.click(await screen.findByRole('button', { name: 'Remove machine' }));
-    const remove = () => fireEvent.click(screen.getByRole('button', { name: 'Remove alpha' }));
+    const remove = () => fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
     remove();
     expect(await screen.findByText('no')).toBeTruthy();
     expect(order).toEqual([]);

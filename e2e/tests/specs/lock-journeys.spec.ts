@@ -348,8 +348,8 @@ async function addAgain(page: Page, m: 'b', who: Person): Promise<void> {
   await go(page, `/machines/${await machineId(page, m)}`);
   await page.getByRole('button', { name: 'Remove machine' }).click();
   const remove = page
-    .getByRole('alertdialog', { name: `Remove ${MACHINES[m]}` })
-    .getByRole('button', { name: `Remove ${MACHINES[m]}` });
+    .getByRole('alertdialog', { name: `Remove ${MACHINES[m]}?` })
+    .getByRole('button', { name: 'Remove' });
   await remove.click();
   // This control plane calls a sign-in recent for a minute, and this one is older or about to be.
   await page.waitForURL((u) => u.href === `${D}/machines` || u.origin !== D);

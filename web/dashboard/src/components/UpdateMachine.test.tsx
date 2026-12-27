@@ -138,7 +138,9 @@ describe('updating a machine from the machines page', () => {
       lem: { session: session('v0.2.3') },
     });
     await screen.findByRole('button', { name: 'Update' });
-    const rows = within(screen.getByRole('list', { name: 'Machines' })).getAllByRole('listitem');
+    const rows = ['Machines', 'Offline machines'].flatMap((name) =>
+      within(screen.getByRole('list', { name })).getAllByRole('listitem'),
+    );
     expect(rows).toHaveLength(2);
     for (const row of rows) {
       expect(row.className).toContain('hover:bg-subtle');

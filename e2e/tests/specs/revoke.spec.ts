@@ -40,8 +40,8 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   // A new tab, so the terminal's tab stays open.
   const mpage = await page.context().newPage();
   await mpage.goto(`${D}/machines/${old}`);
-  const confirm = mpage.getByRole('alertdialog', { name: `Remove ${MACHINES.b}` });
-  const press = () => confirm.getByRole('button', { name: `Remove ${MACHINES.b}` }).click();
+  const confirm = mpage.getByRole('alertdialog', { name: `Remove ${MACHINES.b}?` });
+  const press = () => confirm.getByRole('button', { name: 'Remove' }).click();
   await mpage.getByRole('button', { name: 'Remove machine' }).click();
   await expect(confirm).toContainText(MACHINES.b);
   await press();
