@@ -1668,6 +1668,26 @@ test.describe('a browser the person does not trust', () => {
     expect(await me.device.passkeys()).toEqual([]);
   });
 
+  test('no longer trusted: a list read again gives no name back, on that page or the next', async ({ seat }) => {
+    test.setTimeout(300_000);
+    const me = await seat();
+    await turnOn(me);
+    await me.page.clock.install();
+    const t = await createTerminal(me.page, await machineId(me.page, 'a'));
+    const listed = ({ label }: Res) =>
+      me.page.getByRole('list', { name: 'Terminals' }).getByRole('button', { name: `Resume ${label}`, exact: true });
+    await go(me.page, `/machines/${t.machine}`);
+    await expect(listed(t)).toBeVisible();
+    await stopTrusting(me.page);
+    // Past the 15 seconds in which a page does not read its lists again.
+    await me.page.clock.fastForward(20_000);
+    await go(me.page, `/machines/${t.machine}`);
+    await expect(listed(unnamed(t))).toBeVisible({ timeout: 30_000 });
+    await me.page.reload();
+    await expect(listed(unnamed(t))).toBeVisible({ timeout: 60_000 });
+    await expect(listed(t)).toHaveCount(0);
+  });
+
   test('no longer trusted: its unlock of 30 days is over at once', async ({ seat }) => {
     test.setTimeout(300_000);
     const me = await seat();

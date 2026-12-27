@@ -228,8 +228,8 @@ export interface KeeperDeps extends AskDeps {
   // guess, and learns only that the secret changed, as the epoch beside every sealed secret says already.
   renewed?: (machineId: string) => void;
   // The person has just said that they do not trust this browser: what it keeps of this machine from before
-  // goes too.
-  untrusted?: (machineId: string) => void;
+  // goes too. False where some of it may still be there.
+  untrusted?: (machineId: string) => Promise<boolean>;
   // In milliseconds, this browser's own clock. Never a time that the control plane gave.
   now?: () => number;
 }

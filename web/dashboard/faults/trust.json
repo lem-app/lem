@@ -388,6 +388,36 @@
       }
     },
     {
+      "id": "secret-stays-in-memory",
+      "file": "session/page.ts",
+      "find": "    this.workspace.secrets.drop(machineId);\n",
+      "put": "",
+      "test": {
+        "file": "session/page.test.ts",
+        "name": "PageSignIn: once the person stopped trusting this browser > a list read again saves no key to the names, which was gone from the disk when it was said to be"
+      }
+    },
+    {
+      "id": "secret-asked-for-before-is-kept",
+      "file": "api/operations.ts",
+      "find": "if (drops === this.drops.get(machineId)) this.keep",
+      "put": "this.keep",
+      "test": {
+        "file": "session/page.test.ts",
+        "name": "PageSignIn: once the person stopped trusting this browser > a secret that Lock asked for before is not kept"
+      }
+    },
+    {
+      "id": "operation-keeps-a-secret-asked-for-before",
+      "file": "api/operations.ts",
+      "find": "held = await secrets.ask(machineId, askSecret);",
+      "put": "held = await askSecret();\n          secrets.keep(machineId, held);",
+      "test": {
+        "file": "api/operations.test.ts",
+        "name": "runOperation > uses a secret that it asked for before one was dropped, and does not keep it"
+      }
+    },
+    {
       "id": "refused-once-for-good-though-short",
       "file": "session/page.ts",
       "find": "() => told.now().is === 'short'",

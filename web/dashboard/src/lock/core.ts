@@ -106,7 +106,7 @@ import { actionFor, NOTHING, writeHandover, type ConnectionAsk } from './tab';
 import { sharesIn } from './report';
 import { begin, join, newChange, newPass, passUnder, type Newcomer, type Touch } from './touch';
 import { madeHere } from './transports';
-import { noteTrust, passEnd, trustNow, type BrowserTrust, type Term } from './trust';
+import { noteClear, noteTrust, passEnd, trustNow, type BrowserTrust, type Term } from './trust';
 import { delegate, type MachineIdentity } from './vouch';
 
 // Passes are dated back by this, for a browser whose clock is a little fast.
@@ -221,7 +221,7 @@ export class LockKeeper implements Lock {
   private over = false;
   private readonly outs = signOuts();
   private readonly unwatch: (() => void)[];
-  // The machines' secrets kept while the person trusted this browser, or before they said, have yet to go.
+  // The machines' secrets kept while the person trusts this browser, or before they said, have yet to go.
   private secretsToGo: boolean;
   private readonly reader: NewsReader;
 
@@ -367,14 +367,21 @@ export class LockKeeper implements Lock {
       this.ended = old;
       this.reader.take(text);
       this.machines.load(machines);
-      if (this.secretsToGo) for (const id of this.ids('known')) this.d.untrusted?.(id);
-      this.secretsToGo = false;
+      if (this.secretsToGo && this.browser.is === 'short') {
+        this.secretsToGo = false;
+        void this.dropSecrets();
+      }
       this.stored = 'done';
     } catch (e) {
       this.stored = e instanceof LockError && e.code === 'newer' ? 'newer' : 'storage';
     }
     this.reader.hasRead(text);
     await this.refresh();
+  }
+
+  private async dropSecrets(): Promise<void> {
+    const gone = await Promise.all(this.ids('known').map((id) => this.d.untrusted?.(id)));
+    if (gone.every((g) => g === true)) noteClear(this.d.accountId);
   }
 
   private async use(kept: Me | null): Promise<void> {

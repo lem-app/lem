@@ -4,12 +4,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HttpApi, type Fetch } from '@/api/client';
 import type { HeldSecret } from '@/api/operations';
+import type { SecretResult } from '@/api/signaling';
+import type { ResourceListResponse } from '@/api/types';
 import type { DashboardConfig } from '@/lib/config';
 import type { KeeperDeps } from '@/lock/keeper';
 import type { HeldAccount } from '@/machine/names';
 import { NAMES_DB } from '@/machine/names-store';
 import { FakeIdb } from '@/test-idb';
 import { machine, terminal } from '@/test-layout';
+import { FakeMachine, must } from '@/test-machine';
 import { PageSignIn, pageTeardown } from './page';
 import { ToldTrust } from './told';
 import { LOGOUT_KEY } from './origins';
@@ -234,17 +237,81 @@ describe('PageSignIn: the machines’ secrets', () => {
     page.end();
   });
 
-  it('one that a machine replaced is dropped, and no other', () => {
+  it.each([
+    ['one that a machine replaced', 'renewed'],
+    ['one from before the person stopped trusting this browser', 'untrusted'],
+  ] as const)('%s is dropped, and no other', (_, why) => {
     const page = new PageSignIn(CFG, new HttpApi(foreignCP([])), 'u_1', () => {}, null);
     const held = { epoch: 1, keyVersion: 1, pub: new Uint8Array(32), key: {} } as unknown as HeldSecret;
     const { secrets } = page.workspace;
     secrets.keep('m_1', held);
     secrets.keep('m_2', held);
     const drop = vi.spyOn(page.names, 'drop');
-    (page.lock as unknown as { d: KeeperDeps }).d.renewed?.('m_1');
+    (page.lock as unknown as { d: KeeperDeps }).d[why]?.('m_1');
     expect(drop.mock.calls).toEqual([['m_1']]);
     expect(secrets.get('m_1')).toBeNull();
     expect(secrets.get('m_2')).toBe(held);
+    page.end();
+  });
+});
+
+describe('PageSignIn: once the person stopped trusting this browser', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const opened = async () => {
+    vi.stubGlobal('indexedDB', new FakeIdb().asFactory());
+    const page = new PageSignIn(CFG, new HttpApi(foreignCP([])), 'u_1', () => {}, null);
+    const { untrusted, secret } = (page.lock as unknown as { d: KeeperDeps }).d;
+    const m = await FakeMachine.make('m_1', CFG.cpOrigin);
+    return { page, m, untrusted: must(untrusted), secret };
+  };
+  const list = {
+    machine_id: 'm_1',
+    state_id: 'AAAAAAAAAAAAAAAAAAAAAA',
+    seq: 1,
+    resources: [
+      { ref: { kind: 'terminal', id: terminal(1) }, label: '', name: 'AAAA' },
+    ] as unknown as ResourceListResponse['resources'],
+    unknown: [],
+  };
+
+  it('a list read again saves no key to the names, which was gone from the disk when it was said to be', async () => {
+    const { page, m, untrusted } = await opened();
+    page.workspace.secrets.keep('m_1', await m.held());
+    await page.names.open(list);
+    expect(await page.accounts.nameKey('m_1')).not.toBeNull();
+    expect(await untrusted('m_1')).toBe(true);
+    expect(await page.accounts.nameKey('m_1')).toBeNull();
+    await page.names.open(list);
+    expect(await page.accounts.nameKey('m_1')).toBeNull();
+    page.end();
+  });
+
+  it('it is not said to be gone where it could not be deleted', async () => {
+    const { page, untrusted } = await opened();
+    vi.stubGlobal('indexedDB', undefined);
+    expect(await untrusted('m_1')).toBe(false);
+    page.end();
+  });
+
+  it('a secret that Lock asked for before is not kept', async () => {
+    const { page, m, untrusted, secret } = await opened();
+    let answer: (r: SecretResult) => void = () => {};
+    vi.spyOn(page.signaling, 'ready').mockResolvedValue();
+    vi.spyOn(page.signaling, 'onSecret').mockImplementation((_, fn) => {
+      answer = fn;
+      return () => {};
+    });
+    const create = vi
+      .spyOn(page.api, 'createSecret')
+      .mockImplementation(async ({ key }) => ({ key, host_key: m.hostKey }));
+    const asking = secret('m_1');
+    await vi.waitFor(() => expect(create).toHaveBeenCalled());
+    await untrusted('m_1');
+    const req = must(create.mock.calls[0])[0];
+    answer({ machine_id: 'm_1', key: req.key, ...(await m.answerSecret(req)) } as SecretResult);
+    expect((await asking).epoch).toBe(m.b.epoch);
+    expect(page.workspace.secrets.get('m_1')).toBeNull();
     page.end();
   });
 });
