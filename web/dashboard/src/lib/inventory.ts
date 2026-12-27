@@ -30,6 +30,8 @@ export interface InventorySnapshot {
 
 export interface Inventory extends InventorySnapshot {
   reload: () => Promise<void>;
+  /** The machines alone; it throws when they cannot be read, and leaves what the page has. */
+  reloadMachines: () => Promise<void>;
   reloadMachine: (machineId: string) => Promise<ResourceListResponse | null>;
   machine: (machineId: string) => MachineSummary | undefined;
 }
@@ -130,24 +132,29 @@ export class InventoryStore {
       : undefined;
 
   reload = async (): Promise<void> => {
-    const gen = ++this.machinesGen;
-    const at = stamp();
-    this.lastLoad = Date.now();
+    const gen = this.machinesGen + 1;
     if (this.snap.machines.state === 'error') this.set({ state: 'loading' }, this.snap.resources);
-    let list: MachineSummary[];
     try {
-      list = (await this.api.machines()).machines;
+      await this.reloadMachines();
     } catch (e) {
       if (gen === this.machinesGen) this.set({ state: 'error', message: message(e) }, this.snap.resources);
       return;
     }
+    if (gen !== this.machinesGen) return;
+    await pool(this.snap.active, this.concurrency, (m) => this.read(m.machine_id));
+  };
+
+  reloadMachines = async (): Promise<void> => {
+    const gen = ++this.machinesGen;
+    const at = stamp();
+    this.lastLoad = Date.now();
+    const list = (await this.api.machines()).machines;
     if (gen !== this.machinesGen) return;
     const active = list.filter((m) => m.status === 'active');
     const resources: Record<string, Loaded<ResourceListResponse>> = {};
     for (const m of active)
       resources[m.machine_id] = this.snap.resources[m.machine_id] ?? { state: 'loading' };
     this.set({ state: 'ok', value: list }, resources, at);
-    await pool(active, this.concurrency, (m) => this.read(m.machine_id));
   };
 
   reloadMachine = async (machineId: string): Promise<ResourceListResponse | null> => {
@@ -208,9 +215,9 @@ export function useInventory(): Inventory {
     () => ({
       ...snap,
       reload: store.reload,
+      reloadMachines: store.reloadMachines,
       reloadMachine: store.reloadMachine,
-      machine: (id: string) =>
-        snap.machines.state === 'ok' ? snap.machines.value.find((m) => m.machine_id === id) : undefined,
+      machine: store.machine,
     }),
     [snap, store],
   );

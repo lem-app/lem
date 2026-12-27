@@ -2,6 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { ArrowsClockwiseIcon, PlusIcon } from '@phosphor-icons/react';
+import { useEffect } from 'react';
 import { Eyebrow, PageHeader } from '@/components/brand';
 import { Collapsible } from '@/components/Collapsible';
 import { MachineRows } from '@/components/MachineRows';
@@ -10,6 +11,8 @@ import { Button } from '@/components/ui/button';
 import { Alert, Card, Skeleton } from '@/components/ui/card';
 import { useInventory } from '@/lib/inventory';
 import { useDialogs } from '@/components/dialogs/controller';
+import { REVIEW_MACHINES_RESUME } from '@/components/dialogs/ReviewMachinesDialog';
+import { countMachines, unseen, UNSEEN_DAYS } from '@/lib/unseen';
 
 function Step({ n, children }: { n: number; children: string }) {
   return (
@@ -64,6 +67,7 @@ export function AddFirstMachine() {
 
 export function MachinesSection() {
   const inv = useInventory();
+  const dialogs = useDialogs();
   const { machines } = inv;
   if (machines.state === 'loading')
     return (
@@ -86,6 +90,7 @@ export function MachinesSection() {
   const live = machines.value.filter((m) => m.status !== 'revoked');
   const online = live.filter((m) => m.online);
   const offline = live.filter((m) => !m.online);
+  const old = unseen(live).length;
   const removed = machines.value.filter((m) => m.status === 'revoked');
   return (
     <div className="flex flex-col gap-3">
@@ -94,6 +99,16 @@ export function MachinesSection() {
       {offline.length > 0 && (
         <>
           <h3 className="text-sm font-semibold not-first:mt-3">Offline</h3>
+          {old > 0 && (
+            <div className="flex min-h-8 items-center justify-between gap-3 text-sm text-secondary-foreground">
+              <p>
+                {countMachines(old)} not seen for {UNSEEN_DAYS} days
+              </p>
+              <Button size="sm" variant="outline" onClick={() => dialogs.open({ kind: 'review-machines' })}>
+                Review
+              </Button>
+            </div>
+          )}
           <MachineRows machines={offline} label="Offline machines" />
         </>
       )}
@@ -106,6 +121,12 @@ export function MachinesSection() {
 
 export function MachineList() {
   const inv = useInventory();
+  const { open } = useDialogs();
+  useEffect(() => {
+    if (location.search !== `?${REVIEW_MACHINES_RESUME}`) return;
+    history.replaceState(history.state, '', location.pathname);
+    open({ kind: 'review-machines' });
+  }, [open]);
   const empty = inv.machines.state === 'ok' && inv.machines.value.length === 0;
   return (
     <div className="flex flex-col gap-6">

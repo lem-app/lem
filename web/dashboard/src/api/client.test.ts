@@ -250,6 +250,8 @@ describe('HttpApi', () => {
     expect(seen[0]?.url).toBe('/v1/machines/m_1%2Fx/revoke');
     expect(seen[0]?.init?.method).toBe('POST');
     expect(seen[0]?.init?.body).toBeUndefined();
+    await bound(fake(204, '', seen)).revokeMachine('m_1', 1700000000000);
+    expect(seen[1]?.url).toBe('/v1/machines/m_1/revoke?last_seen=1700000000000');
     const err = await bound(fake(404, problem(404, 'not_found')))
       .revokeMachine('m_1')
       .catch((e: unknown) => e);

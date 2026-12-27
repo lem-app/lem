@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+import { CircleNotchIcon, TrashIcon } from '@phosphor-icons/react';
+import { useState } from 'react';
+import { stepUpUrl } from '@/api/client';
+import type { MachineSummary } from '@/api/types';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogBody,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { useInventory } from '@/lib/inventory';
+import { leavePage, problemCode } from '@/lib/sharing';
+import { countMachines, unseen, UNSEEN_DAYS } from '@/lib/unseen';
+import { cn, since } from '@/lib/utils';
+import { useHoldDialog, type DialogProps } from './controller';
+import { SEEN_SINCE, useRemoveMachine, whyNotRemoved } from './remove';
+
+// Back from a step-up the dialog asked for: the Machines page opens it again, with nothing ticked.
+export const REVIEW_MACHINES_RESUME = 'review=machines';
+
+export function ReviewMachinesDialog({ close }: DialogProps<'review-machines'>) {
+  const inv = useInventory();
+  const removeMachine = useRemoveMachine();
+  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
+  const [notes, setNotes] = useState<Readonly<Record<string, string>>>({});
+  // From the press on: a machine that comes back online keeps its row, which says so.
+  const [asked, setAsked] = useState<readonly MachineSummary[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  useHoldDialog(busy);
+  const listed = asked ?? (inv.machines.state === 'ok' ? unseen(inv.machines.value) : []);
+  const chosen = listed.filter((m) => ticked.has(m.machine_id));
+
+  function tick(machineId: string, on: boolean): void {
+    const next = new Set(ticked);
+    if (on) next.add(machineId);
+    else next.delete(machineId);
+    setTicked(next);
+  }
+
+  function seenSince({ machine_id: id, last_seen }: MachineSummary): boolean {
+    const now = inv.machine(id);
+    return now?.status === 'active' && (now.online || now.last_seen !== last_seen);
+  }
+
+  async function remove(): Promise<void> {
+    setBusy(true);
+    setAsked(listed);
+    const kept: Record<string, string> = {};
+    try {
+      await inv.reloadMachines();
+      for (const m of chosen) {
+        if (seenSince(m)) {
+          kept[m.machine_id] = SEEN_SINCE;
+          continue;
+        }
+        try {
+          await removeMachine(m);
+        } catch (e) {
+          if (problemCode(e) === 'reauth_required') {
+            leavePage.to(stepUpUrl(`/machines?${REVIEW_MACHINES_RESUME}`));
+            return;
+          }
+          kept[m.machine_id] = whyNotRemoved(e);
+        }
+      }
+    } catch (e) {
+      for (const m of chosen) kept[m.machine_id] = whyNotRemoved(e);
+    }
+    void inv.reload();
+    if (Object.keys(kept).length === 0) {
+      close();
+      return;
+    }
+    setNotes(kept);
+    setAsked(listed.filter((m) => !ticked.has(m.machine_id) || kept[m.machine_id] !== undefined));
+    setTicked(new Set(Object.keys(kept).filter((id) => kept[id] !== SEEN_SINCE)));
+    setBusy(false);
+  }
+
+  return (
+    <Dialog open size="sm" onOpenChange={(o) => !o && !busy && close()}>
+      <DialogHeader>
+        <DialogTitle>Not seen for {UNSEEN_DAYS} days</DialogTitle>
+        <DialogDescription>
+          Machines you remove leave your account now, and this cannot be undone. If one comes back online, Lem
+          stops on it.
+        </DialogDescription>
+      </DialogHeader>
+      <DialogBody>
+        <ul className="divide-y divide-border" aria-label={`Not seen for ${UNSEEN_DAYS} days`}>
+          {listed.map((m) => (
+            <li key={m.machine_id}>
+              <label className="flex cursor-pointer items-center gap-3 py-2.5 max-md:min-h-11">
+                <input
+                  type="checkbox"
+                  className="size-4 shrink-0 accent-foreground"
+                  checked={ticked.has(m.machine_id)}
+                  disabled={busy || notes[m.machine_id] === SEEN_SINCE}
+                  onChange={(e) => tick(m.machine_id, e.target.checked)}
+                />
+                <span className="flex min-w-0 flex-col gap-0.5">
+                  <span className="truncate text-sm font-medium">{m.alias}</span>
+                  {notes[m.machine_id] !== SEEN_SINCE && (
+                    <span className="text-xs text-muted-foreground">
+                      {m.last_seen !== undefined && `Last seen ${since(m.last_seen)}`}
+                    </span>
+                  )}
+                  {notes[m.machine_id] !== undefined && (
+                    <span
+                      role="alert"
+                      className={cn('text-xs', notes[m.machine_id] !== SEEN_SINCE && 'text-red-700')}
+                    >
+                      {notes[m.machine_id]}
+                    </span>
+                  )}
+                </span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      </DialogBody>
+      <DialogFooter>
+        <Button variant="outline" disabled={busy} data-autofocus onClick={close}>
+          Cancel
+        </Button>
+        <Button variant="destructive" disabled={busy || chosen.length === 0} onClick={() => void remove()}>
+          {busy ? (
+            <CircleNotchIcon className="animate-spin" aria-hidden="true" />
+          ) : (
+            <TrashIcon aria-hidden="true" />
+          )}
+          {busy ? 'Removing…' : chosen.length === 0 ? 'Remove' : `Remove ${countMachines(chosen.length)}`}
+        </Button>
+      </DialogFooter>
+    </Dialog>
+  );
+}

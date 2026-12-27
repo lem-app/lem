@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { createContext, useContext } from 'react';
+import { createContext, useContext, useLayoutEffect } from 'react';
 import type { ResourceRef, ShareItem } from '@/api/types';
 import type { ShareDraft, Side } from '@/lib/sharing';
 
@@ -15,6 +15,7 @@ export type DialogRequest =
   | { kind: 'rename'; machineId: string; ref: ResourceRef }
   | { kind: 'rename-machine'; machineId: string }
   | { kind: 'remove-machine'; machineId: string }
+  | { kind: 'review-machines' }
   // Adding a machine not enrolled yet, with an install line this browser makes.
   | { kind: 'add-machine' }
   // keys: its frame had the keys by D's give when the press opened it; they go back to it as the
@@ -56,6 +57,7 @@ export interface Dialogs {
   current: DialogRequest | null;
   open: (d: DialogRequest) => void;
   close: () => void;
+  hold: (on: boolean) => void;
 }
 
 export const DialogsContext = createContext<Dialogs | null>(null);
@@ -64,4 +66,14 @@ export function useDialogs(): Dialogs {
   const v = useContext(DialogsContext);
   if (v === null) throw new Error('useDialogs outside the signed-in shell');
   return v;
+}
+
+/** While on, no other dialog takes this one's place: what it waits for is told here. */
+export function useHoldDialog(on: boolean): void {
+  const { hold } = useDialogs();
+  useLayoutEffect(() => {
+    if (!on) return;
+    hold(true);
+    return () => hold(false);
+  }, [on, hold]);
 }

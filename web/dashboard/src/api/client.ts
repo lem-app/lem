@@ -70,7 +70,8 @@ export interface Api {
   createSecret(req: SecretCreateRequest): Promise<SecretCreateResponse>;
   // Reads what a machine holds of Lock, or hands it Changes. No connection to the machine.
   createLock(req: LockCreateRequest): Promise<LockCreateResponse>;
-  revokeMachine(machineId: string): Promise<void>;
+  /** lastSeen: only if the machine was not seen since (0: never), else 409 conflict. */
+  revokeMachine(machineId: string, lastSeen?: number): Promise<void>;
   renameMachine(machineId: string, alias: string): Promise<void>;
   sessions(): Promise<SessionListResponse>;
   logoutAll(): Promise<void>;
@@ -344,8 +345,9 @@ export class HttpApi implements Api {
     );
   }
 
-  async revokeMachine(machineId: string): Promise<void> {
-    await this.call('POST', `/v1/machines/${encodeURIComponent(machineId)}/revoke`, null, 204);
+  async revokeMachine(machineId: string, lastSeen?: number): Promise<void> {
+    const unless = lastSeen === undefined ? '' : `?last_seen=${lastSeen}`;
+    await this.call('POST', `/v1/machines/${encodeURIComponent(machineId)}/revoke${unless}`, null, 204);
   }
 
   async renameMachine(machineId: string, alias: string): Promise<void> {

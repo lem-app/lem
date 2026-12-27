@@ -6,6 +6,8 @@ package live_test
 import (
 	"bytes"
 	"net/http"
+	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -84,6 +86,107 @@ func TestMachineRevokeWhileOffline(t *testing.T) {
 	}
 }
 
+// The dashboard removes machines not seen for long by a list it read earlier. One of them may come
+// online after that list, up to the moment its request is acted on.
+func TestMachineRevokeUnlessSeenSince(t *testing.T) {
+	parallel(t)
+	w := setup(t)
+	list := func() wire.MachineSummary {
+		return cptest.Body[wire.MachineListResponse](t, w.b.Do(http.MethodGet, "/v1/machines", nil), "machine.list.response").Machines[0]
+	}
+	revoke := func(lastSeen string) string {
+		r := w.b.Do(http.MethodPost, revokePath(w.m.ID)+"?last_seen="+lastSeen, nil)
+		if r.Status == http.StatusNoContent {
+			return "removed"
+		}
+		return r.Error()
+	}
+	offline := func() {
+		w.ctl.Close()
+		eventually(t, "the machine to be offline", func() bool { return !w.h.Core.Hub.Online(w.m.ID) })
+	}
+	kept := func(when, lastSeen, want string) {
+		t.Helper()
+		if got := revoke(lastSeen); got != want {
+			t.Fatalf("%s: %s, want %s", when, got, want)
+		}
+		if m, err := w.h.Core.DB.MachineByID(t.Context(), w.m.ID); err != nil || m.Status != "active" {
+			t.Fatalf("%s: %+v %v", when, m, err)
+		}
+	}
+	offline()
+	eventually(t, "when it left to be written", func() bool { return list().LastSeen != nil })
+	listed := strconv.FormatInt(*list().LastSeen, 10)
+	w.ctl = w.m.Connect(t, w.h)
+	kept("online again, in the second it was last seen", listed, "conflict")
+	w.h.Clock.Advance(time.Minute)
+	offline()
+	eventually(t, "when it left again to be written", func() bool { return strconv.FormatInt(*list().LastSeen, 10) != listed })
+	kept("online and gone again since", listed, "conflict")
+	for _, unread := range []string{"soon", "", "-1", "1;x", "%zz", listed + "&last_seen=" + listed, listed + "&force=1"} {
+		kept("cannot be read: "+unread, unread, "bad_request")
+	}
+	kept("seen, and said never to be", "0", "conflict")
+	if got := revoke(strconv.FormatInt(*list().LastSeen, 10)); got != "removed" {
+		t.Fatalf("not seen since: %s", got)
+	}
+}
+
+func TestMachineRevokeNeverSeen(t *testing.T) {
+	parallel(t)
+	w := enrolled(t)
+	if r := w.b.Do(http.MethodPost, revokePath(w.m.ID)+"?last_seen=0", nil); r.Status != http.StatusNoContent {
+		t.Fatalf("a machine that never connected: %d %s", r.Status, r.Body)
+	}
+}
+
+// The machine comes online while its removal waits for the write lock, and its hello is not recorded.
+func TestMachineRevokeAsItComesOnline(t *testing.T) {
+	parallel(t)
+	w := enrolled(t)
+	db := w.h.Core.DB.SQL()
+	if _, err := db.Exec(`CREATE TRIGGER hello_not_recorded BEFORE UPDATE OF engine_version ON machines
+		BEGIN SELECT RAISE(ABORT, 'held'); END`); err != nil {
+		t.Fatal(err)
+	}
+	reached, attach := make(chan struct{}), make(chan struct{})
+	free := sync.OnceFunc(func() { close(attach) })
+	defer free()
+	w.h.Core.Hub.BeforeAttach(func() {
+		close(reached)
+		<-attach
+	})
+	w.m.Greet(t, w.h)
+	<-reached
+	lock, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Rollback() //nolint:errcheck
+	answer := make(chan *cptest.Response, 1)
+	go func() { answer <- w.b.Do(http.MethodPost, revokePath(w.m.ID)+"?last_seen=0", nil) }()
+	waiting := 0
+	eventually(t, "the removal to wait for the lock", func() bool {
+		if db.Stats().InUse < 2 {
+			waiting = 0
+			return false
+		}
+		waiting++
+		return waiting == 5
+	})
+	free()
+	eventually(t, "the machine to be online", func() bool { return w.h.Core.Hub.Online(w.m.ID) })
+	if err := lock.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-answer; r.Error() != "conflict" {
+		t.Fatalf("removed while online: %d %s", r.Status, r.Body)
+	}
+	if m, err := w.h.Core.DB.MachineByID(t.Context(), w.m.ID); err != nil || m.Status != "active" {
+		t.Fatalf("%+v %v", m, err)
+	}
+}
+
 func TestMachineRevokeByAnotherAccount(t *testing.T) {
 	parallel(t)
 	w := setup(t)
@@ -125,6 +228,11 @@ func TestMachineRevokeNeedsARecentSignIn(t *testing.T) {
 	w.h.Clock.Advance(auth.StepUpMaxAge + time.Second)
 	if r := w.b.Do(http.MethodPost, revokePath(w.m.ID), nil); r.Status != http.StatusUnauthorized || r.Error() != "reauth_required" {
 		t.Errorf("a live session past the window: %d %s, want 401 reauth_required", r.Status, r.Body)
+	}
+	for _, q := range []string{"?last_seen=0", "?last_seen=9223372036854775807", "?last_seen=soon"} {
+		if r := w.b.Do(http.MethodPost, revokePath(w.m.ID)+q, nil); r.Status != http.StatusUnauthorized || r.Error() != "reauth_required" {
+			t.Errorf("a live session past the window, %s: %d %s, want 401 reauth_required", q, r.Status, r.Body)
+		}
 	}
 	if m, err := w.h.Core.DB.MachineByID(t.Context(), w.m.ID); err != nil || m.Status != "active" || audits(t, w, audit.MachineRevoked) != 0 {
 		t.Fatalf("a stale session removed the machine: %+v %v", m, err)

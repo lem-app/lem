@@ -12,10 +12,15 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ### Added
 
+- `lem uninstall` ends by saying that your account still lists the machine, and where to remove it.
+- The Machines page lists offline machines apart, and each machine has a menu to open, rename or remove
+  it. A machine you no longer have, or that Lem was uninstalled from, can be removed there.
 - `lem uninstall` asks whether to remove the machine from your account too. In a script,
   `--remove-from-account` does it and `--yes` alone leaves it. A copy of the machine, such as a cloned
   disk image, shares its key and is removed with it. The dashboard says which machines removed
   themselves. Self-hosters: needs the control plane of this release.
+- Machines not seen for 30 days can be reviewed together, and those you tick removed. None is ever
+  removed by itself, and one that has been online since the list was read is kept.
 
 ### Changed
 
@@ -40,9 +45,6 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 - A machine whose terminals still run an older version of Lem says so on its page, with what a
   restart brings, such as the Agent view. **Restart terminals** closes them and starts the new version.
-- `lem uninstall` ends by saying that your account still lists the machine, and where to remove it.
-- The Machines page lists offline machines apart, and each machine has a menu to open, rename or remove
-  it. A machine you no longer have, or that Lem was uninstalled from, can be removed there.
 
 ## [0.3.0] - 2026-12-25
 
