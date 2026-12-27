@@ -153,7 +153,8 @@ export async function startLabelWorker() {
 // deadline:
 // on a first visit only a claim makes the page controlled, so claim again periodically and poll as
 // well,
-// since a controllerchange can be missed.
+// since a controllerchange can be missed. WebKit can leave the page untold for good, where it loaded
+// as the worker started: every later claim finds it claimed. So the worker's own word ends the wait too.
 const CLAIM_AGAIN_MS = 2000;
 const CONTROLLER_POLL_MS = 250;
 export function waitForController(claim = () => {}) {
@@ -162,18 +163,19 @@ export function waitForController(claim = () => {}) {
     return new Promise((resolve) => {
         let waited = 0;
         const done = () => {
-            if (!sw.controller) return;
             clearInterval(timer);
-            sw.removeEventListener('controllerchange', done);
+            sw.removeEventListener('controllerchange', look);
             resolve();
         };
+        const look = () => { if (sw.controller) done(); };
+        const ask = () => claim((controls) => { if (controls) done(); });
         const timer = setInterval(() => {
             waited += CONTROLLER_POLL_MS;
-            if (waited % CLAIM_AGAIN_MS === 0) claim();
-            done();
+            if (waited % CLAIM_AGAIN_MS === 0) ask();
+            look();
         }, CONTROLLER_POLL_MS);
-        sw.addEventListener('controllerchange', done);
-        claim();
+        sw.addEventListener('controllerchange', look);
+        ask();
     });
 }
 

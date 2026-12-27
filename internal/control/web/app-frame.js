@@ -55,10 +55,12 @@ function jarCookies(path) {
     })).catch(() => '');
 }
 
-// Ask the worker to claim this page (label-sw.js `claim`). Through the
-// registration, so it works while this page is not controlled.
-function askClaim() {
-    navigator.serviceWorker.ready.then((r) => r.active?.postMessage({ type: 'claim' })).catch(() => {});
+// Ask the worker to claim this page (label-sw.js `claim`), and hear whether it
+// controls it. Through the registration, so it works while this page is not controlled.
+function askClaim(answered) {
+    const ch = new MessageChannel();
+    ch.port1.onmessage = (e) => answered(e.data?.controls === true);
+    navigator.serviceWorker.ready.then((r) => r.active?.postMessage({ type: 'claim' }, [ch.port2])).catch(() => {});
 }
 
 // Whether a content frame's document is this start page, which the network
@@ -350,14 +352,14 @@ function main() {
             // frame goes there, held to the first path's rule. Only once the worker controls this
             // page, so the navigation is the worker's and never reaches the control plane.
             // One that comes before the content frame is opened is its first page.
-            onGo(path, hash) {
+            async onGo(path, hash) {
                 const target = appTarget(path, hash, location.origin);
                 if (target === null) return;
                 if (!opened) {
                     goFirst = target;
                     return;
                 }
-                if (!navigator.serviceWorker.controller) return;
+                await waitForController(askClaim);
                 const url = new URL(target, location.origin).href;
                 try {
                     content.el.contentWindow.location.href = url;

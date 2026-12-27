@@ -680,6 +680,18 @@ test('activation at any scope but / unregisters; claim claims', async () => {
     assert.equal(ok.calls.claim, 2);
 });
 
+test('a page that asks for a claim is told whether the worker controls it', async () => {
+    const w = load();
+    const conn = tabFrame(w, 'conn');
+    const told = [];
+    for (conn.controlled of [false, true]) {
+        const waits = [];
+        w.listeners.message({ data: { type: 'claim' }, source: { id: 'conn' }, ports: [{ postMessage: (m) => told.push(m.controls) }], waitUntil: (p) => waits.push(p) });
+        await Promise.all(waits);
+    }
+    assert.deepEqual(told, [false, true]);
+});
+
 // WebKit hands a Blob body over as one chunk. Sent whole, it bypasses the
 // upload credit, and a large upload over a slow relay times out.
 test('a streamed body handed over as one large chunk goes out in credit-sized pieces', async () => {
