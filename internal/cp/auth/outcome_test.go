@@ -244,6 +244,11 @@ func TestStepUpThatFailedKeepsItsSecret(t *testing.T) {
 			q.Set("error", "access_denied")
 		})},
 		{"as someone else", "That’s a different IdP account", http.StatusBadRequest, as(cptest.Bob.Subject, func(url.Values) {})},
+		{"as another person with an account", "That’s a different IdP account", http.StatusBadRequest,
+			func(t *testing.T, h *cptest.Harness, b *cptest.Browser, returnTo string) *cptest.Response {
+				h.NewBrowser().Login("idp", cptest.Bob.Subject)
+				return follow(b, callback(t, b, returnTo, cptest.Bob.Subject, func(url.Values) {}))
+			}},
 		{"with another state", "Couldn’t confirm it’s you", http.StatusBadRequest, as(cptest.Alice.Subject, func(q url.Values) {
 			q.Set("state", "x")
 		})},

@@ -21,8 +21,9 @@ export interface Trip {
   // The session in which Trust was pressed, if that is what the step-up is for.
   trust?: string;
   what?: PressedFor;
-  // The session in which Add was pressed, and the machine's link it was pressed on.
-  add?: { session: string; rid: string };
+  // The session in which Add was pressed, the machine's link it was pressed on, and the name
+  // the machine is to have.
+  add?: { session: string; rid: string; name: string };
 }
 
 // Leaves for a step-up. The nonce is this tab's secret, and the control plane goes back to the address with it

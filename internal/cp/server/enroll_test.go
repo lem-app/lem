@@ -173,6 +173,11 @@ func TestClaims(t *testing.T) {
 	alice, aliceTenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
 	bob, bobTenant, _ := signedIn(t, h, "idp", cptest.Bob.Subject)
 	c := h.NewEngine("192.0.2.6").StartShown()
+	for _, name := range []string{"  ", "alpha\u3164", "alpha\u2800", "alpha\u034f", "alpha\ufe0f"} {
+		if r := bob.ClaimAs(c.RID, bobTenant, name); r.Status != http.StatusBadRequest || r.Error() != "bad_request" {
+			t.Fatalf("a name of %+q: %d %s", name, r.Status, r.Body)
+		}
+	}
 	first := bob.Claim(c.RID, bobTenant)
 	if first.Status != http.StatusOK {
 		t.Fatalf("claim: %d %s", first.Status, first.Body)

@@ -28,7 +28,8 @@ test('the machines are added: a by the link it shows, b and c by the dashboard l
   });
   await page.goto(link);
   await expect(page).toHaveURL(`${D}/add`);
-  await expect(page.getByRole('heading', { name: `Add ${hostnameOf('a')} to alice@lem.test?` })).toBeVisible();
+  await expect(page.getByLabel('Name')).toHaveValue(hostnameOf('a'));
+  await expect(page.getByText('alice@lem.test', { exact: true }).first()).toBeVisible();
   await page.getByRole('button', { name: 'Sign in and add' }).click();
   await expect(page.locator('button[data-sub="alice"]')).toBeVisible();
   await page.unroute(`${D}/v1/me`);

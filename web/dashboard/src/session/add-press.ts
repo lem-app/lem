@@ -12,9 +12,14 @@ export interface AddTrip {
   back: boolean;
 }
 
-export function pressAdd(tab: Storage | null, session: Pick<MeResponse, 'session_id'>, rid: string): boolean {
+export function pressAdd(
+  tab: Storage | null,
+  session: Pick<MeResponse, 'session_id'>,
+  rid: string,
+  name: string,
+): boolean {
   if (session.session_id === undefined) return false;
-  return stepUpFrom(tab, ADD_PATH, { add: { session: session.session_id, rid } });
+  return stepUpFrom(tab, ADD_PATH, { add: { session: session.session_id, rid, name } });
 }
 
 // What becomes of the press on the link that is open now. Null: there was none.
@@ -22,7 +27,7 @@ export function afterAdd(
   ended: AddTrip | null,
   session: Pick<MeResponse, 'session_id' | 'step_up_fresh'>,
   rid: string,
-): 'goes-on' | 'gave-up' | null {
+): { press: 'goes-on' | 'gave-up'; name: string } | null {
   if (ended === null) return null;
   const { trip, back } = ended;
   const age = Date.now() - trip.at;
@@ -34,5 +39,5 @@ export function afterAdd(
     age >= LINK_MS
   )
     return null;
-  return back && session.step_up_fresh ? 'goes-on' : 'gave-up';
+  return { press: back && session.step_up_fresh ? 'goes-on' : 'gave-up', name: trip.add.name };
 }

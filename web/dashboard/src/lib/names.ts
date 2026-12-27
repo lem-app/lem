@@ -4,6 +4,7 @@
 // The engine is the authority (name_taken): these checks only save a round trip, from a possibly
 // stale inventory.
 
+import { sanitizeText } from '@lem/runtime/lem-wire.js';
 import type { InventorySnapshot } from '@/lib/inventory';
 
 // The wire's `label`: 1 to 64 UTF-8 bytes.
@@ -36,6 +37,21 @@ export function nextName(base: string, taken: Iterable<string>): string {
   }
 }
 
+export function freeName(name: string, taken: readonly string[]): string {
+  return isTaken(name, taken) ? nextName(name, taken) : name;
+}
+
+// Without what a new machine's name may not have, as Go's PlainLabel: what the wire's `label` refuses,
+// and what shows nothing, which could make it read as another. U+2800 is a blank with no such property.
+export function plainName(name: string, maxBytes: number): string {
+  return sanitizeText(name.replace(/[#\p{Default_Ignorable_Code_Point}\u2800]/gu, ''), maxBytes);
+}
+
+export function nameNotPlain(name: string): string | null {
+  if (plainName(name, Infinity) === name) return null;
+  return 'A name cannot have # or invisible characters.';
+}
+
 // The field's maxLength counts UTF-16 units, so a name can pass it and still be too long for the
 // wire.
 export function nameTooLong(name: string): string | null {
@@ -63,7 +79,7 @@ export function namesOn(
 
 export function machineNames(
   machines: readonly { machine_id: string; alias: string; status: string }[],
-  exceptId: string,
+  exceptId?: string,
 ): string[] {
   return machines.filter((m) => m.machine_id !== exceptId && m.status !== 'revoked').map((m) => m.alias);
 }

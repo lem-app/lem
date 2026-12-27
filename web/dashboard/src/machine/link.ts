@@ -6,7 +6,7 @@
 // terminal, and both messages are authenticated and sealed with keys made from it, so a relay that
 // is not the control plane can drop a message and nothing else.
 
-import { parseStrictJSON, sanitizeText } from '@lem/runtime/lem-wire.js';
+import { parseStrictJSON } from '@lem/runtime/lem-wire.js';
 import {
   decodeBase64Url,
   encodeBase64Url,
@@ -15,6 +15,7 @@ import {
 } from '@lem/runtime/lem-protocol.js';
 import { ProblemError } from '@/api/client';
 import type { LinkClaim, LinkHello, MachineSummary } from '@/api/types';
+import { LABEL_MAX_BYTES, plainName } from '@/lib/names';
 import { LockStop, type Lock } from '@/lock/keeper';
 import { ascii, concat, isNameText, sha256 } from './codec';
 
@@ -257,7 +258,8 @@ export type EnrolState =
   // No machine said whether there is a lock: retry() asks again, withoutLock() goes on.
   | { s: 'unsure'; hostname: string; fingerprint: string }
   | { s: 'adding'; hostname: string; fingerprint: string }
-  | { s: 'added'; hostname: string; fingerprint: string; machineId: string }
+  // name: the one the control plane saved, with a number where another machine had it first.
+  | { s: 'added'; hostname: string; name: string; fingerprint: string; machineId: string }
   // Another account added it first.
   | { s: 'claimed'; hostname: string }
   | { s: 'expired' }
@@ -273,9 +275,9 @@ export const ENROL_TEXT = {
 // The control plane's machine id (token.NewID): prefix, then an upper-case Crockford ULID.
 const MACHINE_ID_RE = /^m_[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
 
-// What the control plane may call the machine: the name it gave itself, as a label allows.
+// What the control plane may call the machine: the name it gave itself, as far as it is plain.
 export function aliasOf(hostname: string): string {
-  return sanitizeText(hostname.replaceAll('#', ''), 64).trim() || 'machine';
+  return plainName(hostname, LABEL_MAX_BYTES).trim() || 'machine';
 }
 
 // The install line with the token: given to the installer as its own argument.
@@ -295,6 +297,7 @@ interface Pending {
   ridText: string;
   hello: CheckedHello;
   fingerprint: string;
+  alias: string;
 }
 
 export class EnrolFlow {
@@ -418,15 +421,16 @@ export class EnrolFlow {
       this.clearTimers();
       const fingerprint = await humanFingerprint(ok.machine.pub);
       if (this.stopped) return;
-      this.pending = { k, rid, ridText, hello: ok, fingerprint };
+      this.pending = { k, rid, ridText, hello: ok, fingerprint, alias: aliasOf(ok.hostname) };
       then(ok.hostname, fingerprint);
     };
     void poll();
   }
 
-  // The person said add.
-  async add(): Promise<void> {
-    if (this.state.s !== 'confirm') return;
+  // The person said add, by this name.
+  async add(name?: string): Promise<void> {
+    if (this.state.s !== 'confirm' || this.pending === null) return;
+    if (name !== undefined) this.pending.alias = name;
     await this.enrol();
   }
 
@@ -504,7 +508,7 @@ export class EnrolFlow {
     if (this.stopped) return;
     let claim: LinkClaim;
     try {
-      claim = await this.api.claimLink(p.ridText, this.owner.tenant, aliasOf(hostname));
+      claim = await this.api.claimLink(p.ridText, this.owner.tenant, p.alias);
     } catch (e) {
       const code = e instanceof ProblemError ? e.problem.code : null;
       this.end(
@@ -556,6 +560,6 @@ export class EnrolFlow {
       this.end({ s: 'failed', text: ENROL_TEXT.replyFailed });
       return;
     }
-    this.end({ s: 'added', hostname, fingerprint, machineId: claim.machine_id });
+    this.end({ s: 'added', hostname, name: claim.alias, fingerprint, machineId: claim.machine_id });
   }
 }

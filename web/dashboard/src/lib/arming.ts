@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Lem
 
 // A button takes nothing until ARM_MS after the page is visible, focused and quiet, and only a
-// press begun on it while armed counts:
+// press begun on it while armed counts, or Enter in a field that carries its name:
 // a site that opens the page under repeated clicks or keys lands nothing. A click with no press
 // (assistive technology) is taken
 // once armed: the dashboard is never framed. Arm and label change in one update from one timer,
@@ -31,9 +31,12 @@ type Arm = { armed: boolean; refused: string | null };
 
 // held: nothing arms while it is true, e.g. while part of what the click consents to is out of
 // view; the wait starts when it turns false.
+// field: the button whose name a field carries. Once the page has had its quiet, filling that field in
+// does not start the wait again: a person types a name and then presses.
 export function useArming(
   shown = '',
   held = false,
+  field: string | null = null,
 ): {
   armed: boolean;
   guard: (name: string, run: () => void) => (e: MouseEvent) => void;
@@ -62,12 +65,15 @@ export function useArming(
       }, ARM_MS);
     };
     restart.current = wait;
+    const fillsIn = (e: Event): boolean =>
+      armedNow.current && field !== null && e.target instanceof HTMLInputElement && armOf(e.target) === field;
     const onPointer = (e: PointerEvent) => {
       pressed.current = armedNow.current ? armOf(e.target instanceof Element ? e.target : null) : null;
       keyed.current = null;
-      wait();
+      if (!fillsIn(e)) wait();
     };
     const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' && fillsIn(e)) return;
       const activates = e.key === 'Enter' || e.key === ' ';
       keyed.current = armedNow.current && activates && !e.repeat ? armOf(document.activeElement) : null;
       pressed.current = null;
@@ -89,7 +95,7 @@ export function useArming(
       window.removeEventListener('blur', wait);
       window.removeEventListener('focus', wait);
     };
-  }, [shown, held]);
+  }, [shown, held, field]);
   const guard = useCallback(
     (name: string, run: () => void) => (e: MouseEvent) => {
       // detail 0: a click no pointer made (a key's, or assistive technology's): the key's press,

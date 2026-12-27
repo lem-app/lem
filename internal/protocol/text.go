@@ -56,6 +56,13 @@ func ShowsText(s string) bool {
 	return strings.ContainsFunc(s, func(r rune) bool { return !ForbiddenText(r) && !SpaceText(r) && !UnseenText(r) })
 }
 
+// PlainLabel is a label whose every character shows or is a gap: what a machine may newly be called, so that
+// no two of an account's read as one. An emoji that needs a selector or a joiner is not plain. A name stored
+// before this rule stays.
+func PlainLabel(s string) bool {
+	return ValidLabel(s) && ShowsText(s) && !strings.ContainsFunc(s, UnseenText)
+}
+
 const maxLabel = 64
 
 // ValidLabel is the wire format's `label`: what a machine, a terminal or an app may be called. It

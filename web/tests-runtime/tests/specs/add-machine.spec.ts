@@ -102,6 +102,24 @@ test('one press on Add adds the machine across a sign-in; given up there, it say
   expect(page.url()).toBe(`${D}/add`);
 });
 
+test('a machine named as one the account has: a free name is offered, and it is added by the one typed', async ({ page }) => {
+  const rid = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const secret = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  await plant(rid, true, await machineHello(await linkKeys(rid, secret, true), rid, enrollingKeys(), 'alpha'));
+  await signIn(page, 'u1', '/machines');
+  await page.goto(`${D}/add#k=${b64(new Uint8Array([...rid, ...secret]))}`);
+  const name = page.getByLabel('Name');
+  await expect(name).toHaveValue('alpha 2');
+  await name.fill('Alpha');
+  await expect(page.getByText('You already have a machine named Alpha.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add', exact: true })).toBeDisabled();
+  await name.fill('studio');
+  await expect(page.getByRole('button', { name: 'Add', exact: true })).toBeEnabled();
+  await name.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Added studio' })).toBeVisible();
+  expect((await cpState()).claims.at(-1)).toMatchObject({ rid: b64(rid), alias: 'studio' });
+});
+
 test("the machine's own link: opened signed out, signed in, added with one click; its secret never leaves the browser", async ({ page }) => {
   const rid = globalThis.crypto.getRandomValues(new Uint8Array(16));
   const secret = globalThis.crypto.getRandomValues(new Uint8Array(16));
@@ -119,7 +137,8 @@ test("the machine's own link: opened signed out, signed in, added with one click
   await signInLink.click();
 
   const add = page.getByRole('button', { name: 'Add', exact: true });
-  await expect(page.getByRole('heading', { name: 'Add build-box to ada@lem.test?' })).toBeVisible();
+  await expect(page.getByLabel('Name')).toHaveValue('build-box');
+  await expect(page.getByText('ada@lem.test', { exact: true }).first()).toBeVisible();
   await expect(add).toBeEnabled();
   // Shown, not acted on: nothing is claimed until the click.
   expect((await cpState()).claims.filter((c) => c.rid === b64(rid))).toEqual([]);

@@ -41,11 +41,19 @@ const problem = (status: number, code: string) =>
 
 // The control plane's side: a session, how long ago it signed in, and a machine's own link.
 function server({ fresh = false } = {}) {
-  const s = { session: `sd_${'A'.repeat(20)}`, user: 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U1', fresh, claims: 0 };
+  const s = {
+    session: `sd_${'A'.repeat(20)}`,
+    user: 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U1',
+    fresh,
+    claims: 0,
+    name: '',
+    machines: [] as object[],
+    down: false,
+  };
   const link = `/v1/links/${RID}`;
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (input: RequestInfo | URL) => {
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = new URL(String(input instanceof Request ? input.url : input), CFG.cpOrigin).pathname;
       switch (path) {
         case '/v1/me':
@@ -57,7 +65,7 @@ function server({ fresh = false } = {}) {
             session_id: s.session,
           });
         case '/v1/machines':
-          return json({ machines: [] });
+          return s.down ? problem(503, 'unavailable') : json({ machines: s.machines });
         case link:
           return json({
             kind: 'machine',
@@ -68,7 +76,8 @@ function server({ fresh = false } = {}) {
         case `${link}/claim`:
           if (!s.fresh) return problem(401, 'reauth_required');
           s.claims++;
-          return json({ machine_id: 'm_01JZ0000000000000000000000', key_version: 1, alias: 'build-box' });
+          s.name = (JSON.parse(String(init?.body)) as { alias: string }).alias;
+          return json({ machine_id: 'm_01JZ0000000000000000000000', key_version: 1, alias: s.name });
         case `${link}/reply`:
           return new Response(null, { status: 204 });
         default:
@@ -78,6 +87,26 @@ function server({ fresh = false } = {}) {
   );
   return s;
 }
+
+// Holds the answers to a path until what it returns is called.
+function hold(path: string) {
+  const all = globalThis.fetch;
+  let go = () => {};
+  const gone = new Promise<void>((r) => (go = r));
+  vi.stubGlobal('fetch', async (i: RequestInfo | URL, init?: RequestInit) => {
+    if (new URL(String(i), CFG.cpOrigin).pathname === path) await gone;
+    return all(i, init);
+  });
+  return () => go();
+}
+const OTHER = {
+  machine_id: 'm_01JY0000000000000000000000',
+  alias: 'build-box',
+  status: 'active',
+  online: true,
+  key_version: 1,
+};
+const nameField = () => screen.getByLabelText<HTMLInputElement>('Name');
 
 let left: string[] = [];
 // Where the control plane goes back to from the trip the page last left for.
@@ -142,6 +171,75 @@ afterEach(() => {
   history.replaceState(null, '', '/');
 });
 
+describe('a card that came up under a click or a keyboard in use', () => {
+  const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  const card = async () => {
+    const s = server({ fresh: true });
+    load(LINK);
+    await screen.findByLabelText('Name');
+    return s;
+  };
+  // As a browser: Enter in the field clicks the form's button.
+  const enter = (repeat = false) => {
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Enter', repeat });
+    if (document.activeElement === nameField())
+      fireEvent.click(screen.getByRole('button', { name: /^(Add|Not ready yet)$/ }), { detail: 0 });
+  };
+  const type = async (forMs: number) => {
+    for (let t = 0; t < forMs; t += 100) {
+      fireEvent.keyDown(nameField(), { key: 'x' });
+      fireEvent.change(nameField(), { target: { value: 'x'.repeat(1 + t / 100) } });
+      await wait(100);
+    }
+  };
+
+  it('a click that fell in the name, typing with no pause, Enter: adds nothing', async () => {
+    const s = await card();
+    fireEvent.pointerDown(nameField());
+    nameField().focus();
+    await type(2 * ARM_MS);
+    enter();
+    await wait(300);
+    expect(s.claims).toBe(0);
+  });
+
+  it('taps on the name with no pause, then one on Add: adds nothing', async () => {
+    const s = await card();
+    for (let t = 0; t < 2 * ARM_MS; t += 200) {
+      fireEvent.pointerDown(nameField());
+      await wait(200);
+    }
+    const add = screen.getByRole('button', { name: 'Add' });
+    fireEvent.pointerDown(add);
+    fireEvent.click(add, { detail: 1 });
+    await wait(300);
+    expect(s.claims).toBe(0);
+  });
+
+  it('Enter with the focus nowhere, within the wait, or held down: adds nothing', async () => {
+    const s = await card();
+    enter();
+    nameField().focus();
+    await wait(ARM_MS - 500);
+    enter();
+    await wait(2 * ARM_MS);
+    enter(true);
+    await wait(300);
+    expect(s.claims).toBe(0);
+  });
+
+  it('read, then typed, then Enter at once: adds it', async () => {
+    const s = await card();
+    await wait(ARM_MS);
+    fireEvent.pointerDown(nameField());
+    nameField().focus();
+    await type(600);
+    enter();
+    await screen.findByRole('heading', { name: 'Added xxxxxx' });
+    expect(s.claims).toBe(1);
+  });
+});
+
 describe('one press on Add', () => {
   it('adds the machine across a sign-in, with no second press', async () => {
     const s = await press();
@@ -152,6 +250,78 @@ describe('one press on Add', () => {
     await added();
     expect(s.claims).toBe(1);
     expect(location.pathname + location.search).toBe('/add');
+  });
+
+  it('keeps the name the person gave it, whether they signed in or gave up', async () => {
+    const s = server();
+    const nameIt = async (name: string) => {
+      fireEvent.change(await screen.findByLabelText('Name'), { target: { value: name } });
+      await pressButton('Sign in and add');
+    };
+    load(LINK);
+    await nameIt(' Studio ');
+    expect(left.join()).not.toContain('Studio');
+    load(gaveUpTo());
+    await screen.findByText(NOT_SIGNED_IN);
+    expect(screen.getByLabelText<HTMLInputElement>('Name').value).toBe('Studio');
+    await nameIt('Atelier');
+    s.fresh = true;
+    load(returnTo());
+    await screen.findByRole('heading', { name: 'Added Atelier' });
+    expect(s.name).toBe('Atelier');
+  });
+
+  it('back with a name another machine took meanwhile: stops at the card, and says so', async () => {
+    const s = await press();
+    s.fresh = true;
+    s.machines = [OTHER];
+    const list = hold('/v1/machines');
+    load(returnTo());
+    await waitFor(() => expect(nameField().value).toBe('build-box'));
+    await nothingAdded(s, 'Adding…');
+    await act(() => vi.advanceTimersByTimeAsync(ARM_MS));
+    list();
+    await screen.findByText('You already have a machine named build-box.');
+    expect(nameField().value).toBe('build-box');
+    fireEvent.change(nameField(), { target: { value: 'Studio' } });
+    const add = screen.getByRole('button', { name: 'Add' });
+    fireEvent.pointerDown(add);
+    fireEvent.click(add, { detail: 1 });
+    expect(screen.getByRole('button', { name: NOT_READY })).toBe(add);
+    await act(() => vi.advanceTimersByTimeAsync(ARM_MS));
+    expect(s.claims).toBe(0);
+    await pressButton('Add');
+    await screen.findByRole('heading', { name: 'Added Studio' });
+    expect(s.claims).toBe(1);
+  });
+
+  it.each([
+    ['back from the sign-in', true],
+    ['with no sign-in to do', false],
+  ])('%s, where the machines cannot be read: stops at the card, and says so', async (_, signsIn) => {
+    const s = signsIn ? await press() : server({ fresh: true });
+    s.fresh = true;
+    s.down = true;
+    load(signsIn ? returnTo() : LINK);
+    if (!signsIn) await pressButton('Add');
+    await screen.findByText(ENROL_TEXT.failed);
+    await nothingAdded(s);
+    s.down = false;
+    await pressButton('Add');
+    await added();
+    expect(s.claims).toBe(1);
+  });
+
+  it('before the machines are read: waits for them, and adds it by the name that was shown or not at all', async () => {
+    const s = server({ fresh: true });
+    s.machines = [OTHER];
+    const list = hold('/v1/machines');
+    load(LINK);
+    await pressButton('Add');
+    await nothingAdded(s, 'Adding…');
+    list();
+    await screen.findByText('You already have a machine named build-box.');
+    await nothingAdded(s);
   });
 
   it('adds it where the sign-in grew too old while the page was open', async () => {
@@ -197,9 +367,13 @@ describe('one press on Add', () => {
     await nothingAdded(s, 'Sign in and add');
   });
 
-  it('is not taken from a press begun as the card came up', async () => {
+  it.each([0, 2 * ARM_MS])('is not taken from a press begun as the card came up, after %d ms', async (ms) => {
     const s = server();
+    const link = hold(`/v1/links/${RID}`);
     load(LINK);
+    await screen.findByText('Reading the link…');
+    await act(() => vi.advanceTimersByTimeAsync(ms));
+    link();
     const add = await button('Sign in and add');
     fireEvent.pointerDown(add);
     fireEvent.click(add, { detail: 1 });
@@ -311,7 +485,7 @@ describe('a press on Add adds nothing', () => {
   });
 
   it('of a session the control plane gives no id', () => {
-    expect(pressAdd(sessionStorage, {}, RID)).toBe(false);
+    expect(pressAdd(sessionStorage, {}, RID, 'build-box')).toBe(false);
     expect(sessionStorage.getItem('lem.step-up.v1')).toBeNull();
     expect(left).toHaveLength(0);
   });

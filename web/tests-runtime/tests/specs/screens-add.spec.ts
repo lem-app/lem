@@ -51,7 +51,9 @@ for (const w of WIDTHS) {
     await plant(rid, true, await machineHello(k, rid, enrollingKeys(), 'build-box'));
     await signIn(page, 'u1', '/machines');
     await page.goto(`${D}/add#k=${b64(new Uint8Array([...rid, ...secret]))}`);
-    await expect(page.getByRole('heading', { name: 'Add build-box to ada@lem.test?' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Add this machine?' })).toBeVisible();
+    await snap(page, `add-page-dimmed-${w}`);
+    await expect(page.getByRole('button', { name: 'Add', exact: true })).toBeEnabled();
     await snap(page, `add-page-${w}`);
     await page.getByRole('button', { name: 'Add', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Added build-box' })).toBeVisible();
@@ -65,7 +67,7 @@ for (const w of WIDTHS) {
     await page.goto(`${D}/auth/login?as=u1&stale=1&return_to=%2F`);
     await page.goto(`${D}${await machineLink()}`);
     const add = page.getByRole('button', { name: 'Sign in and add' });
-    await expect(add).toBeVisible();
+    await expect(add).toBeEnabled();
     await snap(page, `add-page-signin-${w}`);
     await page.route('**/auth/step-up*', (r) => r.fulfill({ status: 204 }));
     await add.click();
@@ -73,6 +75,7 @@ for (const w of WIDTHS) {
     await snap(page, `add-page-adding-${w}`);
     await page.reload();
     await expect(page.getByText('You did not sign in. Nothing was added.')).toBeVisible();
+    await expect(add).toBeEnabled();
     await snap(page, `add-page-gaveup-${w}`);
   });
 }
@@ -102,14 +105,20 @@ for (const w of WIDTHS) {
 }
 
 // A machine named as one the account has: its key fingerprint shows beside the name.
-test('the /add page, a name the account has, at 1280', async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: height(1280) });
-  const rid = globalThis.crypto.getRandomValues(new Uint8Array(16));
-  const secret = globalThis.crypto.getRandomValues(new Uint8Array(16));
-  const k = await linkKeys(rid, secret, true);
-  await plant(rid, true, await machineHello(k, rid, enrollingKeys(), 'alpha'));
-  await signIn(page, 'u1', '/machines');
-  await page.goto(`${D}/add#k=${b64(new Uint8Array([...rid, ...secret]))}`);
-  await expect(page.getByTestId('add-fingerprint')).toBeVisible();
-  await snap(page, 'add-page-samename-1280');
-});
+for (const w of WIDTHS) {
+  test(`the /add page, a name the account has, at ${w}`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: height(w) });
+    const rid = globalThis.crypto.getRandomValues(new Uint8Array(16));
+    const secret = globalThis.crypto.getRandomValues(new Uint8Array(16));
+    const k = await linkKeys(rid, secret, true);
+    await plant(rid, true, await machineHello(k, rid, enrollingKeys(), 'alpha'));
+    await signIn(page, 'u1', '/machines');
+    await page.goto(`${D}/add#k=${b64(new Uint8Array([...rid, ...secret]))}`);
+    await expect(page.getByTestId('add-fingerprint')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Add', exact: true })).toBeEnabled();
+    await snap(page, `add-page-samename-${w}`);
+    await page.getByLabel('Name').fill('Alpha');
+    await expect(page.getByText('You already have a machine named Alpha.')).toBeVisible();
+    await snap(page, `add-page-taken-${w}`);
+  });
+}

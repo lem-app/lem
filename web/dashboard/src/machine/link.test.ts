@@ -164,6 +164,7 @@ describe('the link and the token', () => {
 
   it("the machine's name, as a label takes it", () => {
     expect(aliasOf('build#box\u202e')).toBe('buildbox');
+    expect(aliasOf('build\u3164box\ufe0f')).toBe('buildbox');
     expect(aliasOf('#')).toBe('machine');
     expect(new TextEncoder().encode(aliasOf('é'.repeat(40))).length).toBeLessThanOrEqual(64);
   });
@@ -259,6 +260,7 @@ describe('EnrolFlow', () => {
     expect(h.flow.snapshot).toEqual({
       s: 'added',
       hostname: L.hostname,
+      name: L.hostname,
       fingerprint: await humanFingerprint(keys.slice(0, 32)),
       machineId: NEW,
     });

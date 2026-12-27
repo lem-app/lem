@@ -53,7 +53,7 @@ describe('a step-up', () => {
   ])('is over once the tab loads %s', (_, path) => {
     const url = left();
     expect(back(path)).toBeNull();
-    expect(location.search).toBe('');
+    expect(location.pathname + location.search).toBe(path.split('?')[0]);
     expect(back(url)).toBeNull();
   });
 

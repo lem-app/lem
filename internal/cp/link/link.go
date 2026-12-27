@@ -16,6 +16,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/auth"
 	"github.com/lem-app/lem/internal/cp/httpx"
 	"github.com/lem-app/lem/internal/cp/ratelimit"
+	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -282,6 +283,10 @@ func (h *Handlers) Claim(w http.ResponseWriter, r *http.Request, p auth.Principa
 		return
 	}
 	req := v.(*wire.LinkClaimRequest)
+	if !protocol.PlainLabel(req.Alias) {
+		httpx.Problem(w, "bad_request")
+		return
+	}
 	rid := r.PathValue("rid")
 	h.mu.Lock()
 	m := h.live(rid, h.now())

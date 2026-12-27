@@ -20,6 +20,7 @@ import { browserName } from '@/machine/codec';
 import { ENROL_TEXT, EnrolFlow, type EnrolState } from '@/machine/link';
 import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
+import { isTaken, machineNames } from '@/lib/names';
 import { machinePath, navigate } from '@/lib/router';
 import { tabStorage } from '@/lib/sharing';
 import { stepUp } from '@/session/step-up';
@@ -71,18 +72,13 @@ export function useEnrolFlow(
 // Back from a step-up the dialog asked for: it opens again, with a new line.
 export const ADD_MACHINE_RESUME = 'add=machine';
 
-// True when another machine this account lists goes by the same name (case aside): the two then
-// read the same, and the new one is told apart by its key. self: the new machine's id once it is
-// added, so it does not match itself.
+// True when another machine of this account goes by the same name: the two then read the same, and the
+// new one is told apart by its key. self: the new machine's id once it is added.
 export function useSameName(hostname: string | null, self?: string): boolean {
-  const inv = useInventory();
-  if (hostname === null) return false;
-  const name = hostname.toLowerCase();
-  const listed =
-    inv.machines.state === 'ok'
-      ? inv.machines.value.filter((m) => m.machine_id !== self).map((m) => m.alias)
-      : [];
-  return listed.some((n) => n.toLowerCase() === name);
+  const { machines } = useInventory();
+  return (
+    hostname !== null && machines.state === 'ok' && isTaken(hostname, machineNames(machines.value, self))
+  );
 }
 
 export function AddMachineResume() {
@@ -209,7 +205,7 @@ function AddMachineBody({
     case 'added':
       return (
         <>
-          <Added hostname={state.hostname} fingerprint={sameName ? state.fingerprint : null} />
+          <Added name={state.name} fingerprint={sameName ? state.fingerprint : null} />
           <NewLocked machineId={state.machineId} />
         </>
       );
@@ -283,7 +279,7 @@ export function NewLocked({ machineId }: { machineId: string }) {
   );
 }
 
-export function Added({ hostname, fingerprint }: { hostname: string; fingerprint: string | null }) {
+export function Added({ name, fingerprint }: { name: string; fingerprint: string | null }) {
   return (
     <div role="status" className="flex items-center gap-3 rounded-lg border border-border bg-subtle p-3.5">
       <span
@@ -293,7 +289,7 @@ export function Added({ hostname, fingerprint }: { hostname: string; fingerprint
         <CheckIcon className="size-4" weight="bold" />
       </span>
       <p className="min-w-0 text-sm">
-        <bdi className="block truncate font-medium">{hostname}</bdi>
+        <bdi className="block truncate font-medium">{name}</bdi>
         {fingerprint !== null && (
           <span className="block font-mono text-xs" data-testid="added-fingerprint">
             {fingerprint}
