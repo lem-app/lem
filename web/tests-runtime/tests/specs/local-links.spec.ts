@@ -61,31 +61,38 @@ test('a link to a page of an app asks with the whole address; the app opens ther
   expect(await cpSaw(t0, NEEDLES), 'the page reached the control plane').toEqual([]);
 });
 
-test('a link to a page of an app that is open asks too; the pane goes there only on the armed click', async ({ page }) => {
-  await signIn(page);
-  await open(page, RES.a1);
-  const c = await contentFrame(page, RES.a1);
-  await open(page, RES.termA);
-  const f = await resourceFrame(page, RES.termA);
-  await expect(f.locator('.lem-test-rows')).toContainText('$');
-  await activateFrame(page, f);
-  await f.locator('.xterm').click();
-  const t0 = Date.now();
-  await hostPrint(RES.termA, `\r\n  Setup: http://${WHOLE}\r\n`);
-  await expect(f.locator('.lem-test-rows')).toContainText(WHOLE);
-  await clickText(f, 'localhost:8080/setup', { mod: 'Control' });
-  await expect(page.getByTestId('link-address')).toHaveText(WHOLE);
-  // An early press, before the question is armed, sends nothing on.
-  await page.locator('[data-arm="link-open"]').click({ force: true });
-  await expect(ask(page)).toBeVisible();
-  expect(await upstreamPaths(t0), 'the app went to the page before the armed click').toEqual([]);
-  expect(await c.evaluate(() => location.pathname)).toBe('/');
-  await pressArmed(page);
-  await expect(ask(page)).toHaveCount(0);
-  await expect.poll(() => upstreamPaths(t0), { timeout: 20_000 }).toContain(`${PAGE.path}${PAGE.query}`);
-  await expect.poll(() => c.evaluate(() => location.pathname + location.search + location.hash).catch(() => null)).toBe(`${PAGE.path}${PAGE.query}${PAGE.hash}`);
-  expect(await cpSaw(t0, NEEDLES), 'the page reached the control plane').toEqual([]);
-});
+for (const told of [true, false]) {
+  test(`a link to a page of an app that is open${told ? '' : ', in a frame the browser never tells of its worker,'} asks too; the pane goes there only on the armed click`, async ({ page }) => {
+    if (!told) {
+      await page.addInitScript(() => {
+        if (location.pathname === '/__bb/start') Object.defineProperty(ServiceWorkerContainer.prototype, 'controller', { get: () => null });
+      });
+    }
+    await signIn(page);
+    await open(page, RES.a1);
+    const c = await contentFrame(page, RES.a1);
+    await open(page, RES.termA);
+    const f = await resourceFrame(page, RES.termA);
+    await expect(f.locator('.lem-test-rows')).toContainText('$');
+    await activateFrame(page, f);
+    await f.locator('.xterm').click();
+    const t0 = Date.now();
+    await hostPrint(RES.termA, `\r\n  Setup: http://${WHOLE}\r\n`);
+    await expect(f.locator('.lem-test-rows')).toContainText(WHOLE);
+    await clickText(f, 'localhost:8080/setup', { mod: 'Control' });
+    await expect(page.getByTestId('link-address')).toHaveText(WHOLE);
+    // An early press, before the question is armed, sends nothing on.
+    await page.locator('[data-arm="link-open"]').click({ force: true });
+    await expect(ask(page)).toBeVisible();
+    expect(await upstreamPaths(t0), 'the app went to the page before the armed click').toEqual([]);
+    expect(await c.evaluate(() => location.pathname)).toBe('/');
+    await pressArmed(page);
+    await expect(ask(page)).toHaveCount(0);
+    await expect.poll(() => upstreamPaths(t0), { timeout: 20_000 }).toContain(`${PAGE.path}${PAGE.query}`);
+    await expect.poll(() => c.evaluate(() => location.pathname + location.search + location.hash).catch(() => null)).toBe(`${PAGE.path}${PAGE.query}${PAGE.hash}`);
+    expect(await cpSaw(t0, NEEDLES), 'the page reached the control plane').toEqual([]);
+  });
+}
 
 test('on a narrow screen the whole address of a page is in view, wrapped, with no sideways scroll', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 });

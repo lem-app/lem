@@ -147,6 +147,8 @@ self.addEventListener('message', async (event) => {
         // Firefox leaves the connection frame uncontrolled when this worker declined its
         // navigation.
         event.waitUntil(self.clients.claim());
+        event.waitUntil(self.clients.matchAll({ type: 'window' }).then((own) =>
+            event.ports?.[0]?.postMessage({ controls: own.some((c) => c.id === event.source?.id) })));
         return;
     }
     if (type === 'started') {
