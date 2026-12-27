@@ -61,6 +61,8 @@ COPY --chown=10001:10001 web/dashboard/package.json web/dashboard/pnpm-lock.yaml
 COPY --chown=10001:10001 web/tests-runtime/tests/package.json web/tests-runtime/tests/pnpm-lock.yaml /work/deps/web/tests-runtime/tests/
 COPY --chown=10001:10001 e2e/tests/package.json e2e/tests/pnpm-lock.yaml /work/deps/e2e/tests/
 COPY --chown=10001:10001 deploy/pins.env /work/deps/deploy/pins.env
+# What is copied above, before a section plants more (scripts/test/harness/79-harness-asked.sh).
+RUN find /work -type f >/copied
 COPY --from=jq /jq /usr/bin/jq
 COPY --from=lost-status /lost-status /usr/local/bin/lost-status
 USER 10001:10001

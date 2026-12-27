@@ -144,27 +144,36 @@ check "lock lane: its script asks at the end, whatever the phases were" bash -c 
   t="$(sed -n "/^for ph in \$PHASES; do\$/,\$p" "$1" | sed "1,/^done\$/d")"
   grep -qF "lock_lane_ok \"\$OUT/playwright-browsers/results.json\"" <<<"$t"' _ scripts/e2e.sh
 
-# Each journey signs in as an account of its own, and a retry as another.
-ll_owners() { # e2e.sh, specs dir, playwright.config.ts
-  local own have tries n
-  own="$(grep -lE '^ +const who: Person = `owner-' "$2"/lock-*.spec.ts)" && have="$(sed -nE 's/^LOCK_OWNERS=([0-9]+)$/\1/p' "$1")" &&
-    tries="$(sed -nE 's/^  retries: process\.env\.CI \? ([0-9]+) : [0-9]+,$/\1/p' "$3")" && [ -n "$have" ] && [ -n "$tries" ] ||
-    { echo "LOCK_OWNERS, the retries or the journeys' accounts cannot be read" >&2; return 1; }
-  # shellcheck disable=SC2086 # file names
-  ! grep -nE '(^|[^.a-zA-Z])test\(`[^`]*\$\{' $own >&2 || { echo "a journey made in a loop cannot be counted: write each out" >&2; return 1; }
-  # shellcheck disable=SC2086
-  n="$(cat $own | grep -cE '^ *test\(')"
-  [ "$n" -gt 0 ] && [ "$have" -ge $((n * (tries + 1))) ] ||
-    { echo "$n journeys, each tried up to $((tries + 1)) times, take $((n * (tries + 1))) accounts, and there are $have: raise LOCK_OWNERS in scripts/e2e.sh" >&2; return 1; }
+eval "$(sed -n '/^lock_count() {/,/^}$/p; /^lock_owners() {/,/^}$/p' scripts/e2e.sh)"
+
+# A floor under the count would let one drop out unseen.
+ll_tests() { # e2e.sh, specs dir
+  local have n
+  have="$(sed -nE 's/^LOCK_TESTS=([0-9]+)$/\1/p' "$1")" && n="$(lock_count "$2"/lock-*.spec.ts)" || return 1
+  [ "$have" = "$n" ] || { echo "the lock specs hold $n tests, and LOCK_TESTS in scripts/e2e.sh is ${have:-not to be read}: make it $n" >&2; return 1; }
 }
-check "lock lane: there is an account for every try of every journey" ll_owners scripts/e2e.sh "$LL_SRC/tests/specs" "$LL_SRC/tests/playwright.config.ts"
-ll_short() { ! ll_owners scripts/e2e.sh "$LL/c/specs" "$LL/c/playwright.config.ts" 2>"$LL/said" && grep -q "$1" "$LL/said"; }
+check "lock lane: LOCK_TESTS is how many tests the lock specs hold" ll_tests scripts/e2e.sh "$LL_SRC/tests/specs"
+ll_miscounted() { ! ll_tests scripts/e2e.sh "$LL/c/specs" 2>"$LL/said" && grep -q "$1" "$LL/said"; }
 ll_copy
-echo "test('one more', async ({ seat }) => {});" >>"$LL/c/specs/lock-journeys.spec.ts"
-check "lock lane guard: a journey added without accounts for it fails, and it says what to raise" ll_short "take 62 accounts, and there are 60: raise LOCK_OWNERS"
+echo "test('one more', async ({ page }) => {});" >>"$LL/c/specs/lock-base.spec.ts"
+check "lock lane guard: a test added without raising it fails, and it says what to make it" ll_miscounted "make it $((LOCK_TESTS + 1))"
 ll_copy
-sed -i 's/process.env.CI ? 1 : 0/process.env.CI ? 2 : 0/' "$LL/c/playwright.config.ts"
-check "lock lane guard: ... so does another try of each" ll_short "take 90 accounts"
-ll_copy
-echo 'for (const x of [1, 2]) test(`journey ${x}`, async ({ seat }) => {});' >>"$LL/c/specs/lock-journeys.spec.ts"
-check "lock lane guard: ... and journeys nobody can count" ll_short "made in a loop"
+sed -i "0,/^test(/s//test.skip(/" "$LL/c/specs/lock-base.spec.ts"
+check "lock lane guard: ... so does one taken out" ll_miscounted "make it $((LOCK_TESTS - 1))"
+
+# Each journey signs in as an account of its own, and a retry as another.
+check "lock lane: how many accounts the journeys take can be read" lock_owners "$LL_SRC/tests/specs" "$LL_SRC/tests/playwright.config.ts"
+ll_owners() { [ "$(lock_owners "$LL/o" "$LL/o/config.ts" 2>"$LL/said")" = "$1" ]; }
+mkdir -p "$LL/o"
+echo '  retries: process.env.CI ? 1 : 0,' >"$LL/o/config.ts"
+printf '%s\n' '    const who: Person = `owner-${taken}`;' "  test('a', async ({ seat }) => {});" "  test('b', async ({ seat }) => {});" >"$LL/o/lock-journeys.spec.ts"
+echo "test('on no account', async ({ page }) => {});" >"$LL/o/lock-base.spec.ts"
+check "lock lane: there is an account for both tries of every journey" ll_owners 4
+echo "  test('c', async ({ seat }) => {});" >>"$LL/o/lock-journeys.spec.ts"
+check "lock lane: ... of one added too" ll_owners 6
+sed -i 's/? 1 : 0/? 2 : 0/' "$LL/o/config.ts"
+check "lock lane: ... and for another try of each" ll_owners 9
+echo '  for (const x of [1, 2]) test(`journey ${x}`, async ({ seat }) => {});' >>"$LL/o/lock-journeys.spec.ts"
+check "lock lane guard: journeys nobody can count are refused" eval 'll_owners "" && grep -q "made in a loop" "$LL/said"'
+: >"$LL/o/config.ts"
+check "lock lane guard: ... and so are retries that cannot be read" eval 'll_owners "" && grep -q "cannot be read" "$LL/said"'
