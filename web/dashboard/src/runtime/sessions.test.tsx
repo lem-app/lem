@@ -5,6 +5,9 @@ import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentBar, InventoryItem, MachineSummary, SessionRow } from '@/api/types';
 import { channels, FakeLink, setVisible } from '@/test-channel';
+import type { Lock } from '@/lock/keeper';
+import { fakeLock } from '@/test-lock';
+import { at, known } from '@/test-lock-screens';
 import { app } from '@/test-utils';
 import { HIDDEN_MS, MOST, RETRY_MS, START_MS } from './machine-channel';
 import {
@@ -81,16 +84,16 @@ describe('SessionsStore', () => {
     since: 5,
     ...over,
   });
-  function setup(machines: [MachineSummary, InventoryItem[]][]) {
-    const x = channels(machines);
+  function setup(machines: [MachineSummary, InventoryItem[]][], lock?: Lock) {
+    const x = channels(machines, true, lock);
     const store = new SessionsStore(x.c, x.inventory);
     const is = (m: MachineSummary) =>
       store.getSnapshot().machines.find((e) => e.machine.machine_id === m.machine_id)?.is;
     const link = (m: MachineSummary) => x.live().find((l) => l.machineId === m.machine_id) as FakeLink;
     return { ...x, store, is, link };
   }
-  async function asking(machines: [MachineSummary, InventoryItem[]][]) {
-    const x = setup(machines);
+  async function asking(machines: [MachineSummary, InventoryItem[]][], lock?: Lock) {
+    const x = setup(machines, lock);
     await later(START_MS);
     for (const l of x.made) l.set('open');
     return x;
@@ -401,6 +404,19 @@ describe('SessionsStore', () => {
     expect(x.is(A), 'a passkey does not put this right').toEqual({ state: 'unavailable', why: 'failed' });
     await later(RETRY_MS);
     expect(x.is(A)).toEqual({ state: 'unavailable', why: 'failed' });
+  });
+
+  it('forgets what a machine said as soon as this browser has to unlock again, in a page asleep too', async () => {
+    const machines = known({ [A.machine_id]: at('locked') });
+    const lock = fakeLock({ state: 'open', ...machines });
+    const x = await asking([[A, [aTerminal('1')]]], lock);
+    x.link(A).say({ s: 'list', sessions: [row('1')], more: false });
+    setVisible(false);
+    await later(HIDDEN_MS);
+    expect(x.store.getSnapshot().sessions).toHaveLength(1);
+    lock.show({ state: 'locked' });
+    expect(x.store.getSnapshot()).toMatchObject({ sessions: [], needYou: 0 });
+    expect(x.is(A)).toEqual({ state: 'unavailable', why: 'locked' });
   });
 
   // Planted: a host that is not who it says it is, on a machine that goes away and comes back. The

@@ -6,6 +6,7 @@
 import { vi } from 'vitest';
 import type { InventoryItem, MachineSummary, TerminalItem } from '@/api/types';
 import type { InventorySnapshot } from '@/lib/inventory';
+import type { Lock } from '@/lock/keeper';
 import type { Stop } from '@/lock/stop';
 import type { ConnSnapshot, ConnStatus } from '@/runtime/connection';
 import type { MachineKind, MachineSaid } from '@/runtime/frame-host';
@@ -66,7 +67,7 @@ export class FakeLink extends Watched {
   }
 }
 
-export function channels(machines: [MachineSummary, InventoryItem[]][], startLate = true) {
+export function channels(machines: [MachineSummary, InventoryItem[]][], startLate = true, lock?: Lock) {
   const inventory = new Watched();
   let snap: InventorySnapshot;
   const setMachines = (list: [MachineSummary, InventoryItem[]][]) => {
@@ -98,6 +99,7 @@ export function channels(machines: [MachineSummary, InventoryItem[]][], startLat
   const made: FakeLink[] = [];
   const over = new AbortController();
   const workspace = {
+    lock,
     get snapshot() {
       return { tabs };
     },

@@ -764,6 +764,27 @@ describe('a browser that is not trusted', () => {
     await screen.findByText(/^You were signed out at /, {}, { timeout: 5000 });
   }, 15_000);
 
+  it('Stop trusting counts from the press, though the control plane never answers', async () => {
+    const s = server({ short: false });
+    load('/settings/security');
+    const stop = await onItsRow('Stop trusting');
+    vi.stubGlobal('fetch', () => new Promise(() => {}));
+    fireEvent.click(stop);
+    expect(trustNow(USER, { is: 'trusted', session: s.id, asked: 0 }).is).toBe('short');
+    expect(untrustedUser(localStorage)).toBe(USER);
+  });
+
+  it('Stop trusting that was refused says so, and the page goes by the answer', async () => {
+    const s = server({ short: false });
+    load('/settings/security');
+    const stop = await onItsRow('Stop trusting');
+    spoil('/v1/session/untrust', problem(503, 'unavailable'));
+    fireEvent.click(stop);
+    await screen.findByRole('alert');
+    expect(trustNow(USER, { is: 'trusted', session: s.id, asked: 0 }).is).toBe('trusted');
+    expect(screen.getByText('You trust this browser.')).toBeTruthy();
+  });
+
   it('Stop trusting while the page is already looking: what it says is of after the press', async () => {
     server({ short: false });
     load('/settings/security');

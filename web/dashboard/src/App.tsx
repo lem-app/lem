@@ -27,6 +27,7 @@ import { restartAnswered, signInReturn, signOutLine } from '@/lib/own-tab';
 import { forgetOnSignOut, INVITATION_PATH, isInvitationPath, leavePage, tabStorage } from '@/lib/sharing';
 import { navigate } from '@/lib/router';
 import type { Lock } from '@/lock/keeper';
+import { SHORT_LIFE } from '@/lock/statements';
 import { knewAny } from '@/lock/store';
 import { ADD_PATH } from '@/lib/add-link';
 import { clock } from '@/lib/utils';
@@ -311,6 +312,7 @@ export function App({
   const end = useRef<SignInEnd | null>(null);
   const provider = useRef<Provider | null>(null);
   const lookAgain = useRef<(tell?: boolean) => Promise<void>>(async () => {});
+  const pressedStop = useRef(() => {});
 
   const probe = useCallback(async (): Promise<SessionProbe> => {
     try {
@@ -554,6 +556,12 @@ export function App({
       workspace.current = p.workspace;
       workspaceSync.current = p.sync;
       p.sync.start();
+      pressedStop.current = () => {
+        const at = Date.now();
+        const short_session = { ends_at: at + SHORT_LIFE * 1000 };
+        const now = sessionId.current === null ? {} : { session_id: sessionId.current };
+        follow(p, { ...session, ...now, short_session }, at, false);
+      };
       const notices = new NoticesStore(p.api, {
         notices: session.notices ?? [],
         more: session.notices_more === true,
@@ -733,7 +741,10 @@ export function App({
           await boot.api.logoutAll();
           signOutRef.current();
         },
-        sessionChanged: () => lookAgain.current(true),
+        stopTrusting: async () => {
+          pressedStop.current();
+          await boot.api.untrustBrowser().finally(() => lookAgain.current(true));
+        },
         takePressedFor: () => {
           const what = pressedFor.current;
           pressedFor.current = null;

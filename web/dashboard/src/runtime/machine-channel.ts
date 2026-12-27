@@ -13,6 +13,7 @@
 import type { MachineSummary, TerminalItem } from '@/api/types';
 import { newerEngineNeeded } from '@/lib/engine-features';
 import type { InventoryStore } from '@/lib/inventory';
+import { isShut } from '@/lock/keeper';
 import type { Stop } from '@/lock/stop';
 import type { ConnectionLock } from '@/lock/tab';
 import type { FrameHost, MachineKind, MachineSaid } from './frame-host';
@@ -104,7 +105,7 @@ function startAnew(tries: Tries): void {
 }
 
 export interface MachineChannelsDeps {
-  workspace: Pick<Workspaces, 'snapshot' | 'subscribe' | 'signal'> & {
+  workspace: Pick<Workspaces, 'snapshot' | 'subscribe' | 'signal' | 'lock'> & {
     machineConnection: (
       machineId: string,
       terminal: TerminalItem,
@@ -152,6 +153,7 @@ export class MachineChannels {
     this.asleep = document.visibilityState !== 'visible';
     const settle = () => this.settle();
     this.offs.push(d.workspace.subscribe(settle), d.inventory.subscribe(settle));
+    if (d.workspace.lock !== undefined) this.offs.push(d.workspace.lock.subscribe(settle));
     document.addEventListener('visibilitychange', this.onVisibility);
     this.offs.push(() => document.removeEventListener('visibilitychange', this.onVisibility));
     if (d.workspace.signal.aborted) this.close();
@@ -395,6 +397,13 @@ export class MachineChannels {
       if (!line.making) this.lines.delete(line.machineId);
       return 'change';
     }
+    // Before all else: a page asleep keeps what was said, and an open pane goes on after its unlock is over.
+    if (this.isShut(line)) {
+      this.drop(line);
+      startAnew(line.tries);
+      this.is(line, 'locked');
+      return 'change';
+    }
     if (this.asleep) {
       this.drop(line);
       this.is(line, 'waiting');
@@ -428,6 +437,11 @@ export class MachineChannels {
     const [state, next] = this.make(line, panes.length > 0, now);
     this.is(line, state);
     return next;
+  }
+
+  private isShut({ machineId }: Line): boolean {
+    const { lock } = this.d.workspace;
+    return lock !== undefined && isShut(lock.view, machineId);
   }
 
   // The user's own terminals of that machine: a guest's pane and an app's may ask a machine nothing.
@@ -558,7 +572,13 @@ export class MachineChannels {
         if (made === null) {
           line.tries.failed = true;
           line.tries.at = Date.now() + line.tries.ms;
-        } else if (this.over || this.asleep || line.askers.size === 0 || line.carrier !== null) {
+        } else if (
+          this.over ||
+          this.asleep ||
+          this.isShut(line) ||
+          line.askers.size === 0 ||
+          line.carrier !== null
+        ) {
           made.conn.close();
         } else {
           line.tries.lost = false;

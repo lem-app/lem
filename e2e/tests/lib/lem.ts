@@ -462,7 +462,6 @@ export async function emptyWorkspace(page: Page): Promise<boolean> {
   throw new Error('the workspace could not be emptied');
 }
 
-/** Goes to the sign-in link directly so it works when already signed in; waits for wherever it ends. */
 /** Starts what the engine takes for a coding agent with one session, in terminal t; the page has it open. */
 export async function startAgent(page: Page, t: Res, title: string): Promise<void> {
   await typeIn(page, await resourceFrame(page, t), `agent.sh ${title}\r`, `linked: ${title}`);
@@ -486,6 +485,7 @@ export async function onEngineB(page: Page, m: string, name: string, line: strin
   }
 }
 
+/** Goes to the sign-in link directly so it works when already signed in; waits for wherever it ends. */
 export async function signInAttempt(page: Page, who: string, provider: ProviderName): Promise<void> {
   await page.goto(`${D}/auth/login?issuer=${provider}&return_to=%2F`);
   await page.locator(`button[data-sub="${who}"]`).click();
