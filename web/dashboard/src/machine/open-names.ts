@@ -98,15 +98,14 @@ export class Names {
     return { ...list, resources };
   }
 
-  // The machine has another secret: the key made from the one before is no use to anyone but whoever
-  // would show an old name as today's.
-  drop(machineId: string): void {
+  // The key made from the machine's secret goes with it. False where this browser may still keep it.
+  drop(machineId: string): Promise<boolean> {
     this.turns.set(machineId, this.turn(machineId) + 1);
     this.keys.delete(machineId);
     this.answered.delete(machineId);
     this.rereads.delete(machineId);
     this.rested(machineId);
-    void this.d.store.dropNameKey(machineId);
+    return this.d.store.dropNameKey(machineId);
   }
 
   // Whom the page may ask has changed.

@@ -63,7 +63,7 @@ export class PageSignIn {
       offered: lockOffered,
       store: new IdbLockStore(),
       trust: told,
-      untrusted: (machineId) => this.names.drop(machineId),
+      untrusted: (machineId) => this.dropSecret(machineId),
       run: (machineId, doc) => runOperation(this.api, this.signaling, this.workspace, machineId, doc),
       names: this.accounts,
       secret: (machineId) => this.secret(machineId),
@@ -72,10 +72,7 @@ export class PageSignIn {
         if (user !== undefined) signalName(rpId)(lockId, oldPasskeyName(user, at));
       },
       makesHere,
-      renewed: (machineId) => {
-        this.workspace.secrets.drop(machineId);
-        this.names.drop(machineId);
-      },
+      renewed: (machineId) => void this.dropSecret(machineId),
     });
     this.workspace = new Workspaces(cfg, this.api, this.signaling, userId, store, { lock: this.lock });
     this.names = new Names({
@@ -101,15 +98,21 @@ export class PageSignIn {
     this.sync = sync;
   }
 
+  // The machine's secret, and all that this browser made from it.
+  private dropSecret(machineId: string): Promise<boolean> {
+    this.workspace.secrets.drop(machineId);
+    return this.names.drop(machineId);
+  }
+
   private async secret(machineId: string): Promise<HeldSecret> {
     const { secrets, signal } = this.workspace;
     const held = secrets.get(machineId) ?? secrets.coming(machineId);
     if (held !== null) return held;
-    const answer = machineSecret(this.api, this.signaling, this.workspace, machineId, { signal });
+    const answer = secrets.ask(machineId, () =>
+      machineSecret(this.api, this.signaling, this.workspace, machineId, { signal }),
+    );
     secrets.expect(machineId, answer);
-    const s = await answer;
-    secrets.keep(machineId, s);
-    return s;
+    return answer;
   }
 
   get ended(): boolean {

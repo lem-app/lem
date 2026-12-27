@@ -182,17 +182,20 @@ export class AccountStore {
     await this.onNameKeys((s) => s.put(k, [this.a.id, k.machineId]));
   }
 
-  async dropNameKey(machineId: string): Promise<void> {
-    await this.onNameKeys((s) => s.delete([this.a.id, machineId]));
+  // False where it may still be there.
+  async dropNameKey(machineId: string): Promise<boolean> {
+    return this.onNameKeys((s) => s.delete([this.a.id, machineId]));
   }
 
-  private async onNameKeys(run: (s: IDBObjectStore) => unknown): Promise<void> {
+  private async onNameKeys(run: (s: IDBObjectStore) => unknown): Promise<boolean> {
     try {
       await withStore((s) => {
         if (!this.over) run(s);
       }, MACHINES);
+      return !this.over;
     } catch {
       // Not kept: the next page asks the machine.
+      return false;
     }
   }
 

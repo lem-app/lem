@@ -61,6 +61,7 @@ export interface HeldSecret {
 export class MachineSecrets {
   private readonly held = new Map<string, HeldSecret>();
   private readonly asked = new Map<string, Promise<HeldSecret>>();
+  private readonly drops = new Map<string, number>();
 
   get(machineId: string): HeldSecret | null {
     return this.held.get(machineId) ?? null;
@@ -70,7 +71,16 @@ export class MachineSecrets {
     this.held.set(machineId, s);
   }
 
+  // Whoever asked has the answer. It is kept only where none was dropped since they asked.
+  async ask(machineId: string, asking: () => Promise<HeldSecret>): Promise<HeldSecret> {
+    const drops = this.drops.get(machineId);
+    const s = await asking();
+    if (drops === this.drops.get(machineId)) this.keep(machineId, s);
+    return s;
+  }
+
   drop(machineId: string): void {
+    this.drops.set(machineId, (this.drops.get(machineId) ?? 0) + 1);
     this.held.delete(machineId);
     this.asked.delete(machineId);
   }
@@ -687,10 +697,9 @@ export async function runOperation(
     async function freshen(): Promise<void> {
       const was = prepared?.sealed;
       if (was === null || was === undefined) return;
-      const s = await askSecret(true);
+      const s = await secrets.ask(machineId, () => askSecret(true));
       if (done || (s.epoch === was.b.epoch && s.keyVersion === was.b.keyVersion && same(s.pub, was.pub)))
         return;
-      secrets.keep(machineId, s);
       prepared = await prepare();
       doubtful = false;
       resend();
@@ -712,7 +721,7 @@ export async function runOperation(
       doubtful = held !== null;
       if (held === null) {
         try {
-          held = await askSecret();
+          held = await secrets.ask(machineId, askSecret);
         } catch (e) {
           // Only machine.update goes to an engine too old to seal, in the clear as it always did.
           if (!(e instanceof ProblemError)) throw e;
@@ -721,7 +730,6 @@ export async function runOperation(
           return clearUpdate();
         }
         if (done) throw new Error('ended');
-        secrets.keep(machineId, held);
       }
       const b: OpBinding = {
         cpOrigin: operator.cpOrigin,

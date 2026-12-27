@@ -251,7 +251,7 @@ describe('an unlock of 30 days', () => {
   });
 
   it('is over at once, and deleted, when the person stops trusting the browser', async () => {
-    const untrusted = vi.fn();
+    const untrusted = vi.fn(async () => true);
     const { lock, trust } = await unlocked(trusted('sd_1'), { untrusted });
     expect(await shows(lock)).toBe(true);
     trust.say(short('sd_1'));
@@ -267,13 +267,36 @@ describe('an unlock of 30 days', () => {
 
   it('takes the machines’ secrets with it once, in a page opened after the trust ended too', async () => {
     await unlocked(trusted('sd_1'));
-    const untrusted = vi.fn();
+    const untrusted = vi.fn(async () => true);
     const { trust } = await visit(short('sd_1'), { untrusted });
     expect(untrusted.mock.calls).toEqual([['mch_1']]);
     trust.say(short('sd_1'));
     await quiet();
     await visit(short('sd_1'), { untrusted });
     expect(untrusted, 'those of this sign-in stay').toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['the page ended before they were gone from the disk', () => new Promise<boolean>(() => {})],
+    ['they could not be deleted', async () => false],
+  ])('takes the machines’ secrets with it in the next page where %s', async (_, untrusted) => {
+    const { trust } = await unlocked(trusted('sd_1'), { untrusted });
+    trust.say(short('sd_1'));
+    await quiet();
+    const next = vi.fn(async () => true);
+    await visit(short('sd_1'), { untrusted: next });
+    expect(next.mock.calls).toEqual([['mch_1']]);
+  });
+
+  it('takes them once more in a page that was told of a trust in between', async () => {
+    const untrusted = vi.fn(async () => true);
+    await unlocked(trusted('sd_1'));
+    const { trust } = await visit(short('sd_1'), { untrusted });
+    trust.say(trusted('sd_1'));
+    await quiet();
+    trust.say(short('sd_1'));
+    await quiet();
+    expect(untrusted.mock.calls).toEqual([['mch_1'], ['mch_1']]);
   });
 
   it('starts Lock at no machine once the trust it came with is over, though a short one took its place on the way', async () => {
@@ -324,6 +347,21 @@ describe('an unlock of 30 days in a page that no one told', () => {
     await vi.waitFor(() => expect(lock.view.state).toBe('locked'));
     await lock.unlock(phone);
     expect(lock.view.until).toBe(START - BACK + SHORT_LIFE);
+  });
+
+  it('takes the machines’ secrets out of that page too, and leaves it those of the short one', async () => {
+    const untrusted = vi.fn(async () => true);
+    const { lock, trust } = await unlocked(trusted('sd_1'), { untrusted });
+    const other = await visit(trusted('sd_1'), { untrusted: async () => true });
+    other.trust.say(short('sd_1'));
+    await quiet();
+    store.wrote();
+    await quiet();
+    expect(untrusted.mock.calls).toEqual([['mch_1']]);
+    await lock.unlock(phone);
+    trust.say(short('sd_1'));
+    await quiet();
+    expect(untrusted).toHaveBeenCalledTimes(1);
   });
 
   it('nor does a short one, once the browser has another sign-in', async () => {

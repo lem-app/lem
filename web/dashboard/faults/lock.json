@@ -3084,8 +3084,8 @@
     {
       "id": "secrets-cleared-before-the-machines-are-read",
       "file": "lock/core.ts",
-      "find": "      this.machines.load(machines);\n      if (this.secretsToGo) for (const id of this.ids('known')) this.d.untrusted?.(id);\n",
-      "put": "      if (this.secretsToGo) for (const id of this.ids('known')) this.d.untrusted?.(id);\n      this.machines.load(machines);\n",
+      "find": "      this.machines.load(machines);\n      if (this.secretsToGo && this.browser.is === 'short') {\n        this.secretsToGo = false;\n        void this.dropSecrets();\n      }\n",
+      "put": "      if (this.secretsToGo && this.browser.is === 'short') {\n        this.secretsToGo = false;\n        void this.dropSecrets();\n      }\n      this.machines.load(machines);\n",
       "test": {
         "file": "lock/trust.test.ts",
         "name": "an unlock of 30 days > takes the machines’ secrets with it once, in a page opened after the trust ended too"
@@ -3094,7 +3094,7 @@
     {
       "id": "secrets-cleared-at-every-load",
       "file": "lock/core.ts",
-      "find": "      this.secretsToGo = false;\n",
+      "find": "        this.secretsToGo = false;\n",
       "put": "",
       "test": {
         "file": "lock/trust.test.ts",
@@ -3108,7 +3108,37 @@
       "put": "noteTrust(d.accountId, d.trust.now());",
       "test": {
         "file": "lock/trust.test.ts",
-        "name": "an unlock of 30 days > is over at once, and deleted, when the person stops trusting the browser"
+        "name": "an unlock of 30 days > takes them once more in a page that was told of a trust in between"
+      }
+    },
+    {
+      "id": "secrets-gone-before-they-are",
+      "file": "lock/core.ts",
+      "find": "if (gone.every((g) => g === true)) noteClear",
+      "put": "noteClear",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock of 30 days > takes the machines’ secrets with it in the next page where they could not be deleted"
+      }
+    },
+    {
+      "id": "secrets-gone-before-the-disk-says-so",
+      "file": "lock/core.ts",
+      "find": "    const gone = await Promise.all(",
+      "put": "    noteClear(this.d.accountId);\n    const gone = await Promise.all(",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock of 30 days > takes the machines’ secrets with it in the next page where the page ended before they were gone from the disk"
+      }
+    },
+    {
+      "id": "secrets-stay-in-another-tab",
+      "file": "lock/trust.ts",
+      "find": "  return !isClear;\n",
+      "put": "  return t.is === 'short' && !isClear;\n",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock of 30 days in a page that no one told > takes the machines’ secrets out of that page too, and leaves it those of the short one"
       }
     },
     {

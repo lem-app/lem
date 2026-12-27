@@ -4,7 +4,7 @@
 // How long a pass may last here, by whether the person trusts this browser. That one is short is also noted
 // in this browser: for its other pages, and so that the next sign-in here finds what this one could not clear.
 
-import { keysFrom, mustWrite, read } from './local';
+import { keysFrom, mustWrite, read, write } from './local';
 import { MAX_LIFE } from './state';
 import { SHORT_LIFE } from './statements';
 
@@ -32,17 +32,23 @@ export const passEnd = (t: BrowserTrust, from: number): number =>
 
 const SHORT = 'lem.lock-short.v1:';
 const LEFT = 'lem.lock-left.v1:';
+const CLEAR = 'clear';
 
 interface Note {
   session: string;
   endsAt: number;
+  // What was kept from before this sign-in was short is gone.
+  isClear: boolean;
 }
+
+const noteOf = ({ session, endsAt, isClear }: Note): string =>
+  [session, endsAt, ...(isClear ? [CLEAR] : [])].join(' ');
 
 const noted = (account: string): Note | null =>
   read(SHORT + account, null, (text) => {
-    const [session, end] = (text ?? '').split(' ');
+    const [session, end, clear] = (text ?? '').split(' ');
     const endsAt = Number(end);
-    return session && Number.isSafeInteger(endsAt) ? { session, endsAt } : null;
+    return session && Number.isSafeInteger(endsAt) ? { session, endsAt, isClear: clear === CLEAR } : null;
   });
 
 // Another page of this browser may have heard first that it is not trusted.
@@ -53,16 +59,22 @@ export function trustNow(account: string, told: BrowserTrust): BrowserTrust {
     : { is: 'short', session: told.session, endsAt: note.endsAt };
 }
 
-// True where this sign-in was not known for a short one.
+// True while something may be kept from before this sign-in was short.
 export function noteTrust(account: string, t: BrowserTrust): boolean {
   const was = noted(account);
+  const isClear = t.is === 'short' && was?.session === t.session && was.isClear;
   try {
-    if (t.is === 'trusted') mustWrite(SHORT + account, null);
-    if (t.is === 'short') mustWrite(SHORT + account, `${t.session} ${t.endsAt}`);
+    mustWrite(SHORT + account, t.is === 'short' ? noteOf({ ...t, isClear }) : null);
   } catch {
     // A pass names its sign-in itself. Only the clearing hangs on the note.
   }
-  return t.is === 'short' && was?.session !== t.session;
+  return !isClear;
+}
+
+// Only once it is gone from the disk: a page that ends before that leaves it to the next.
+export function noteClear(account: string): void {
+  const note = noted(account);
+  if (note !== null) write(SHORT + account, noteOf({ ...note, isClear: true }));
 }
 
 const withKey = (prefix: string): string[] => keysFrom(prefix).map((k) => k.slice(prefix.length));
