@@ -112,6 +112,7 @@ export class InventoryStore {
   private readonly readGen = new Map<string, number>();
   private readonly hides = new Map<string, number>();
   private lastLoad = 0;
+  private lastLook = 0;
   private readonly again = new Set<string>();
   private readers = 0;
 
@@ -144,6 +145,7 @@ export class InventoryStore {
 
   reload = async (): Promise<void> => {
     const gen = this.machinesGen + 1;
+    this.lastLoad = Date.now();
     if (this.snap.machines.state === 'error') this.set({ state: 'loading' }, this.snap.resources);
     try {
       await this.reloadMachines();
@@ -158,7 +160,7 @@ export class InventoryStore {
   reloadMachines = async (): Promise<void> => {
     const gen = ++this.machinesGen;
     const at = stamp();
-    this.lastLoad = Date.now();
+    this.lastLook = Date.now();
     const list = (await this.api.machines()).machines;
     if (gen !== this.machinesGen) return;
     const active = list.filter((m) => m.status === 'active');
@@ -229,6 +231,21 @@ export class InventoryStore {
 
   refresh = (minMs = REFOCUS_MS): void => {
     if (Date.now() - this.lastLoad >= minMs) void this.reload();
+  };
+
+  // The machines alone, and what is on those that came online since or were not read yet.
+  lookAgain = async (minMs: number): Promise<void> => {
+    if (Date.now() - this.lastLook < minMs) return;
+    const up = new Set(this.snap.active.filter((m) => m.online).map((m) => m.machine_id));
+    try {
+      await this.reloadMachines();
+    } catch {
+      return;
+    }
+    const unread = this.snap.active.filter(
+      (m) => this.snap.resources[m.machine_id]?.state === 'loading' || (m.online && !up.has(m.machine_id)),
+    );
+    await pool(unread, this.concurrency, (m) => this.read(m.machine_id));
   };
 
   refreshOnFocus(win: Window = window, minMs = REFOCUS_MS): () => void {
