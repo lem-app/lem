@@ -86,6 +86,7 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 		return
 	}
 	c.browser, c.orphan, c.ice = b, false, ice
+	c.round++
 	c.offers, c.answers, c.engineICE, c.browserICE = 0, 0, 0, 0
 	c.extended = time.Now()
 	transport := c.transport

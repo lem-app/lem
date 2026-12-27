@@ -6,7 +6,6 @@ package live
 import (
 	"slices"
 	"sync"
-	"time"
 
 	"github.com/lem-app/lem/internal/cp/turn"
 )
@@ -28,7 +27,7 @@ type forwards struct {
 	closed bool
 	wake   chan struct{}
 	// Whether c still has its browser, and is in the round it was in when it sent.
-	current func(c *conn, round time.Time) bool
+	current func(c *conn, round int) bool
 }
 
 type line struct {
@@ -38,11 +37,11 @@ type line struct {
 
 type forwarded struct {
 	c     *conn
-	round time.Time
+	round int
 	msgs  [][]byte
 }
 
-func (r *forwards) add(c *conn, round time.Time, pool turn.Pool, msg []byte) {
+func (r *forwards) add(c *conn, round int, pool turn.Pool, msg []byte) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	l := &r.own
@@ -55,7 +54,7 @@ func (r *forwards) add(c *conn, round time.Time, pool turn.Pool, msg []byte) {
 	if r.closed || l.bytes+len(msg) > ForwardedBytes {
 		return
 	}
-	i := slices.IndexFunc(l.waiting, func(x *forwarded) bool { return x.c == c && x.round.Equal(round) })
+	i := slices.IndexFunc(l.waiting, func(x *forwarded) bool { return x.c == c && x.round == round })
 	if i < 0 {
 		i = len(l.waiting)
 		l.waiting = append(l.waiting, &forwarded{c: c, round: round})
@@ -116,10 +115,10 @@ func (r *forwards) close() {
 	r.closed, r.own, r.shared = true, line{}, line{}
 }
 
-func (h *Hub) inRound(c *conn, round time.Time) bool {
+func (h *Hub) inRound(c *conn, round int) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.conns[c.cid] == c && c.holder() != nil && c.restartAt.Equal(round)
+	return h.conns[c.cid] == c && c.holder() != nil && c.round == round
 }
 
 // forward passes on what c's browser sent, and never closes the engine's session over it.
@@ -129,7 +128,7 @@ func (h *Hub) forward(a *engineSession, c *conn, msg any) {
 		return
 	}
 	h.mu.Lock()
-	round := c.restartAt
+	round := c.round
 	h.mu.Unlock()
 	a.p.forwards.add(c, round, c.pool(), b)
 }

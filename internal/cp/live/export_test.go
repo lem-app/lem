@@ -386,7 +386,7 @@ type Forwards struct {
 func NewForwards() *Forwards {
 	q := &Forwards{conns: map[string]*conn{}, Ended: map[string]bool{}}
 	q.r.wake = make(chan struct{}, 1)
-	q.r.current = func(c *conn, _ time.Time) bool { return !q.Ended[c.cid] }
+	q.r.current = func(c *conn, _ int) bool { return !q.Ended[c.cid] }
 	return q
 }
 
@@ -396,7 +396,7 @@ func (q *Forwards) add(cid string, pool turn.Pool, msg []byte) {
 	if q.conns[cid] == nil {
 		q.conns[cid] = &conn{cid: cid}
 	}
-	q.r.add(q.conns[cid], time.Time{}, pool, msg)
+	q.r.add(q.conns[cid], 0, pool, msg)
 }
 
 func (q *Forwards) Close() { q.r.close() }

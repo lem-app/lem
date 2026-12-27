@@ -1831,11 +1831,12 @@ test('a local candidate that is not one line of candidate text does not leave th
     s.send(offer());
     await settle();
     const pc = FakePC.instances[1];
-    for (const candidate of [`a=${HOST(1)}`, `${HOST(1)}\r\na=fingerprint:sha-256 00`, `${HOST(1)} \u00e9`, `${HOST(1)} ${'x'.repeat(2048)}`]) {
+    const longest = `${HOST(1)} ufrag `.padEnd(512, 'x');
+    for (const candidate of [`a=${HOST(1)}`, `${HOST(1)}\r\na=fingerprint:sha-256 00`, `${HOST(1)} \u00e9`, longest + 'x']) {
         pc.onicecandidate({ candidate: { candidate } });
     }
-    pc.onicecandidate({ candidate: { candidate: HOST(2) } });
-    assert.deepEqual(s.posted.filter((p) => p.msg.t === 'ice').map((p) => p.msg.candidate), [HOST(2)]);
+    pc.onicecandidate({ candidate: { candidate: longest } });
+    assert.deepEqual(s.posted.filter((p) => p.msg.t === 'ice').map((p) => p.msg.candidate), [longest]);
 });
 
 test('a connection closed at any step of its answer, or of a restart\'s, posts no answer', async () => {
