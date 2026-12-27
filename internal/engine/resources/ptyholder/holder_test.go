@@ -1277,8 +1277,13 @@ func TestTerminalFloodStaysWithinTheBounds(t *testing.T) {
 		id := termID()
 		h.create(id)
 		ty, f := h.typist(id)
-		hello(t, h.cfg.Socket, roleView, id)
-		hello(t, h.cfg.Socket, roleView, id)
+		h.settled(id, uint64(len("$ ")), f)
+		// Both have one snapshot, the same: two of their own would leave a stand-in's typist no room.
+		for range 2 {
+			if typ, _, err := readFrame(hello(t, h.cfg.Socket, roleView, id)); err != nil || typ != msgSnap {
+				t.Fatalf("%s: a viewer's first frame %d, %v", id, typ, err)
+			}
+		}
 		all = append(all, one{id: id, ty: ty, f: f})
 	}
 	if _, _, err := h.c.Create(ctx(t), termID(), "", 80, 24); CodeOf(err) != CodeExhausted {
@@ -1288,7 +1293,8 @@ func TestTerminalFloodStaysWithinTheBounds(t *testing.T) {
 		all[i].want = flood(t, all[i].ty, 20000)
 	}
 	for _, o := range all {
-		total := h.settled(o.id, o.want, o.f)
+		total := h.settled(o.id, o.want)
+		soonLive(t, h, o.id, o.f)
 		if total < o.want || total > o.want+4096 {
 			t.Errorf("%s: the screen took %d bytes, the program wrote %d", o.id, total, o.want)
 		}
