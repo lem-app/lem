@@ -89,7 +89,7 @@ for (const w of WIDTHS) {
       const answer = await r.fetch();
       await r.fulfill({ response: answer, json: { ...((await answer.json()) as object), lock: true } });
     });
-    await page.route(`${D}/v1/machines`, async (r) => {
+    await page.route(`${D}/v1/machines?*`, async (r) => {
       const answer = await r.fetch();
       const { machines } = (await answer.json()) as { machines: object[] };
       await r.fulfill({ response: answer, json: { machines: machines.map((m) => ({ ...m, online: false, last_seen: 0 })) } });

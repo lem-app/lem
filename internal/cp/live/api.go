@@ -532,6 +532,14 @@ func (h *Hub) listMachines(w http.ResponseWriter, r *http.Request, p auth.Princi
 		httpx.Internal(w, r, err)
 		return
 	}
+	// Only for a page that asks: one loaded before there was a removed_by refuses the whole list over it.
+	var left map[string]bool
+	if r.URL.Query().Get("removed_by") == "1" {
+		if left, err = h.db.MachinesRemovedByThemselves(r.Context(), t.Tenant.ID); err != nil {
+			httpx.Internal(w, r, err)
+			return
+		}
+	}
 	out := wire.MachineListResponse{Machines: make([]wire.MachineSummary, 0, len(ms))}
 	for _, m := range ms {
 		s := wire.MachineSummary{MachineID: m.ID, Alias: m.Alias, Status: m.Status, KeyVersion: m.KeyVersion,
@@ -539,6 +547,9 @@ func (h *Hub) listMachines(w http.ResponseWriter, r *http.Request, p auth.Princi
 		if m.LastSeenAt != nil {
 			ms := m.LastSeenAt.UnixMilli()
 			s.LastSeen = &ms
+		}
+		if left[m.ID] {
+			s.RemovedBy = store.RemovedByMachine
 		}
 		out.Machines = append(out.Machines, s)
 	}

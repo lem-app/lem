@@ -40,7 +40,7 @@ interface World {
 }
 
 async function world(page: Page, { versions = {}, offline = [], more = [], none = false, on = true, extras = 16 }: World = {}): Promise<void> {
-  await page.route(`${D}/v1/machines`, async (r) => {
+  await page.route(`${D}/v1/machines?*`, async (r) => {
     const res = await r.fetch();
     const { machines, ...rest } = (await res.json()) as { machines: { machine_id: string; alias: string; online: boolean }[] };
     const own = machines.map((m) => ({

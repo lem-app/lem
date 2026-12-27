@@ -890,6 +890,28 @@ func (d *DB) RevokeMachine(ctx context.Context, id string, now time.Time, ev aud
 	return changed, err
 }
 
+// The audit reason of a removal the machine itself asked for.
+const RemovedByMachine = "machine"
+
+// The account's machines that removed themselves.
+func (d *DB) MachinesRemovedByThemselves(ctx context.Context, tenantID string) (map[string]bool, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT machine_id FROM audit_events
+		WHERE tenant_id = ? AND type = ? AND reason = ?`, tenantID, string(audit.MachineRevoked), RemovedByMachine)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
 var ErrAliasTaken = errors.New("store: alias taken")
 
 // The rule the engine applies to terminal and app names.

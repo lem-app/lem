@@ -423,7 +423,7 @@ const endSession = async (p: import('@playwright/test').Page) =>
 test('the session ends while the dashboard loads: the page leads to sign-in', async ({ page }) => {
   await signIn(page);
   let ended = false;
-  await page.route('**/v1/machines', async (r) => {
+  await page.route('**/v1/machines?*', async (r) => {
     if (!ended) await endSession(page);
     ended = true;
     await r.continue();

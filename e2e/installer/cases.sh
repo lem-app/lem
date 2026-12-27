@@ -1042,7 +1042,7 @@ case_onecommand() {
 
   # (2b) Uninstalled at a terminal, Enter at the question of the account: the
   # machine removes itself there with its own key, and its state says so.
-  if on_tty "$LIB/0.1.0/lem uninstall" "Uninstall Lem?" y "Remove this machine from your Lem account too? [Y/n]" ""; then
+  if on_tty "$LIB/0.1.0/lem uninstall" "Uninstall Lem?" y "Remove this machine, and any copy of it, from your Lem account too? [Y/n]" ""; then
     ok "one command: lem uninstall at a terminal"
   else
     bad "one command: lem uninstall at a terminal"

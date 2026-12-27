@@ -98,7 +98,7 @@ func (h *Hub) leaveMachine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	changed, err := h.db.RevokeMachine(ctx, m.ID, h.now(), audit.Event{Type: audit.MachineRevoked,
-		TenantID: m.TenantID, ClientIP: ip, Reason: "machine"})
+		TenantID: m.TenantID, ClientIP: ip, Reason: store.RemovedByMachine})
 	if err != nil {
 		httpx.Internal(w, r, err)
 		return

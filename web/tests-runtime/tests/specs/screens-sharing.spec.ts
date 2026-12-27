@@ -112,7 +112,7 @@ async function owner(page: Page, owned: Share[] = OWNED, here: Share[] = [ADA_HE
 }
 
 async function oldEngine(page: Page): Promise<void> {
-  await page.route(`${D}/v1/machines`, async (r) => {
+  await page.route(`${D}/v1/machines?*`, async (r) => {
     const res = await r.fetch();
     const body = (await res.json()) as { machines: Record<string, unknown>[] };
     for (const m of body.machines) if (m.machine_id === RES.termA.machine) m.engine_version = 'v0.1.6';

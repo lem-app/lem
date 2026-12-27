@@ -6,11 +6,15 @@ package enroll
 import (
 	"bytes"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/lem-app/lem/internal/engine/devstate"
 	"github.com/lem-app/lem/internal/engine/gate"
@@ -83,6 +87,60 @@ func TestLeaveSaysWhatBecameOfIt(t *testing.T) {
 				t.Errorf("the lock's file changed: %v", err)
 			}
 		})
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func challengeAnswer() *http.Response {
+	b, _ := wire.Encode(wire.ChanHTTP, wire.MachineLeaveChallengeResponse{Challenge: protocol.EncodeBase64URL(make([]byte, 32))})
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(b))}
+}
+
+// A control plane that takes the request and never answers holds an uninstall up for 20 seconds.
+func TestLeaveWaitsForAnAnswerOnlySoLong(t *testing.T) {
+	d := leaving(t, "https://cp.example")
+	synctest.Test(t, func(t *testing.T) {
+		silent := roundTrip(func(r *http.Request) (*http.Response, error) {
+			if strings.HasSuffix(r.URL.Path, "/challenge") {
+				return challengeAnswer(), nil
+			}
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		})
+		start := time.Now()
+		err := Leave(t.Context(), Config{Dir: d, HTTP: &http.Client{Transport: silent}})
+		if took := time.Since(start); !errors.Is(err, ErrUnanswered) || took != 20*time.Second {
+			t.Fatalf("after %v: %v", took, err)
+		}
+	})
+}
+
+// Another origin's word is not the control plane's, whoever sends the request on to it.
+func TestLeaveFollowsNoRedirect(t *testing.T) {
+	d := leaving(t, "https://cp.example")
+	c := Config{Dir: d}
+	if err := c.defaults(); err != nil {
+		t.Fatal(err)
+	}
+	c.HTTP.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		switch {
+		case r.URL.Host != "cp.example":
+			t.Errorf("sent on to %s", r.URL.Host)
+			return &http.Response{StatusCode: http.StatusNoContent, Header: http.Header{}, Body: http.NoBody}, nil
+		case strings.HasSuffix(r.URL.Path, "/challenge"):
+			return challengeAnswer(), nil
+		}
+		return &http.Response{StatusCode: http.StatusTemporaryRedirect,
+			Header: http.Header{"Location": {"https://elsewhere.example/"}}, Body: http.NoBody}, nil
+	})
+	if err := Leave(t.Context(), c); err == nil {
+		t.Error("a redirect was taken for a yes")
+	}
+	if revoked, err := d.Revoked(); err != nil || revoked {
+		t.Errorf("the state says removed: %v %v", revoked, err)
 	}
 }
 

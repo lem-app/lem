@@ -288,7 +288,7 @@ describe('the names a machine sealed', () => {
     const given = { ...r, resources: r.resources.map((x) => ({ ...x, label: 'made up' })) };
     const answers = async (url: RequestInfo | URL) =>
       Response.json(
-        String(url).endsWith('/machines')
+        String(url).endsWith('/machines?removed_by=1')
           ? { machines: [aMachine('a', { machine_id: id })] }
           : String(url).endsWith(`/machines/${id}/resources?names=1&terminals=1`)
             ? given

@@ -863,6 +863,7 @@ type MachineSummary struct {
 	KeyVersion    uint32 `json:"key_version"`
 	LastSeen      *int64 `json:"last_seen,omitempty"`
 	EngineVersion string `json:"engine_version,omitempty"`
+	RemovedBy     string `json:"removed_by,omitempty"`
 }
 
 type MeUser struct {

@@ -287,6 +287,7 @@ func TestUninstallLeavesTheAccount(t *testing.T) {
 	still := "This machine is still in your Lem account. Remove it at " + cp + "/machines"
 	for name, c := range map[string]struct {
 		opt     install.UninstallOptions
+		noLib   bool
 		tty     bool
 		answers []bool
 		err     error
@@ -302,6 +303,7 @@ func TestUninstallLeavesTheAccount(t *testing.T) {
 		"told to, at a terminal": {opt: install.UninstallOptions{RemoveFromAccount: true}, tty: true, answers: []bool{true}, leaves: 1, says: gone},
 		"told not to":            {opt: install.UninstallOptions{KeepInAccount: true}, tty: true, answers: []bool{true}, says: still},
 		"with its state renamed": {opt: install.UninstallOptions{Yes: true, RemoveFromAccount: true, PurgeState: true}, leaves: 1, says: gone},
+		"not installed any more": {opt: install.UninstallOptions{Yes: true, RemoveFromAccount: true}, noLib: true, leaves: 1, says: gone},
 		"refused":                {opt: install.UninstallOptions{Yes: true, RemoveFromAccount: true}, err: errors.New("refused"), leaves: 1, says: still},
 		"unanswered": {opt: install.UninstallOptions{Yes: true, RemoveFromAccount: true}, err: install.ErrLeaveUnanswered, leaves: 1,
 			says: "This machine may still be in your Lem account. Remove it at " + cp + "/machines"},
@@ -311,6 +313,11 @@ func TestUninstallLeavesTheAccount(t *testing.T) {
 			m.Out.Reset()
 			m.Prompt.Asked = nil
 			m.Prompt.Tty, m.Prompt.Answers, m.LeaveErr = c.tty, c.answers, c.err
+			if c.noLib {
+				if err := os.RemoveAll(m.L.Lib()); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if err := m.Installer().Uninstall(ctx, c.opt); err != nil {
 				t.Fatalf("%v\n%s", err, m.Lines())
 			}
@@ -324,7 +331,7 @@ func TestUninstallLeavesTheAccount(t *testing.T) {
 				t.Errorf("the machine left the account %d times, want %d", len(m.Leaves), c.leaves)
 			}
 			for _, before := range m.Leaves {
-				if !slices.Contains(before, "disable --now lem-engine.service") {
+				if !c.noLib && !slices.Contains(before, "disable --now lem-engine.service") {
 					t.Error("the machine left the account with its engine still running")
 				}
 			}
@@ -350,7 +357,8 @@ func TestAnUninstallThatIsRefusedLeavesNoAccount(t *testing.T) {
 	}
 }
 
-// The run outside Lem's terminal is told the answer given in it: it has no terminal to ask on.
+// The run outside Lem's terminal is told the answer given in it: it has no terminal to ask on. Nor is
+// what it says seen in this one, which says only what is true however that run ends.
 func TestUninstallInsideLemCarriesTheAnswer(t *testing.T) {
 	for _, yes := range []bool{true, false} {
 		m := installed(t, "0.1.0")
@@ -360,11 +368,16 @@ func TestUninstallInsideLemCarriesTheAnswer(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := []string{m.L.CurrentBin(), "uninstall", "--yes"}
+		says := "This machine is still in your Lem account. Remove it at " + cp + "/machines\n"
 		if yes {
+			says = "If this machine is still at " + cp + "/machines once Lem is uninstalled, remove it there.\n"
 			want = append(want, "--remove-from-account")
 		}
 		if len(m.Sys.Transient) != 1 || !slices.Equal(m.Sys.Transient[0], want) || len(m.Leaves) != 0 {
 			t.Fatalf("answered %v: ran %q, left the account %d times", yes, m.Sys.Transient, len(m.Leaves))
+		}
+		if !strings.Contains(m.Lines(), says) || strings.Contains(m.Lines(), "Removed from your Lem account.") {
+			t.Errorf("answered %v: want %q in:\n%s", yes, says, m.Lines())
 		}
 	}
 }

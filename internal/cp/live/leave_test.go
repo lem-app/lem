@@ -4,9 +4,12 @@
 package live_test
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/x509"
 	"encoding/pem"
+	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -75,7 +78,7 @@ func TestAMachineLeavesItsAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctl := m.Connect(t, w.h)
-	if err := enroll.Leave(t.Context(), enroll.Config{Dir: dir, HTTP: &http.Client{Transport: toHarness{w.h}}}); err != nil {
+	if err := enroll.Leave(t.Context(), enroll.Config{Dir: dir, HTTP: &http.Client{Transport: toHarness{a}}}); err != nil {
 		t.Fatal(err)
 	}
 	if revoked, err := dir.Revoked(); err != nil || !revoked {
@@ -96,10 +99,36 @@ func TestAMachineLeavesItsAccount(t *testing.T) {
 		}
 	}
 	evs, err := w.h.Core.DB.AuditEvents(t.Context(), audit.MachineRevoked)
-	if err != nil || len(evs) != 1 || evs[0].MachineID != m.ID || evs[0].Reason != "machine" || evs[0].ActorID != "" {
+	if err != nil || len(evs) != 1 || evs[0].MachineID != m.ID || evs[0].Reason != "machine" || evs[0].ActorID != "" ||
+		evs[0].TenantID != tenant || evs[0].ClientIP != "192.0.2.0/24" {
 		t.Fatalf("audit %+v %v", evs, err)
 	}
 	w.ctl.Quiet(200 * time.Millisecond)
+}
+
+// Which machines removed themselves is said to a page that asks, and of no machine its owner removed.
+func TestTheListSaysWhichMachineRemovedItself(t *testing.T) {
+	parallel(t)
+	w := setup(t)
+	byOwner := cptest.EnrollMachine(t, w.b, w.h.NewEngine("192.0.2.11"))
+	kept := cptest.EnrollMachine(t, w.b, w.h.NewEngine("192.0.2.12"))
+	if r := w.b.Do(http.MethodPost, "/v1/machines/"+byOwner.ID+"/revoke", nil); r.Status != http.StatusNoContent {
+		t.Fatalf("%d %s", r.Status, r.Body)
+	}
+	if r := w.m.A.Post(leavePath(w.m.ID), leaveBody(t, w.m.A.Priv, w.m.ID, 1, leaveChallenge(t, w.m.A, w.m.ID))); r.Status != http.StatusNoContent {
+		t.Fatalf("%d %s", r.Status, r.Body)
+	}
+	ml := cptest.Body[wire.MachineListResponse](t, w.b.Do(http.MethodGet, "/v1/machines?removed_by=1", nil), "machine.list.response")
+	got := map[string]string{}
+	for _, m := range ml.Machines {
+		got[m.MachineID] = m.RemovedBy
+	}
+	if want := map[string]string{w.m.ID: "machine", byOwner.ID: "", kept.ID: ""}; !maps.Equal(got, want) {
+		t.Errorf("asked: %v, want %v", got, want)
+	}
+	if r := w.b.Do(http.MethodGet, "/v1/machines", nil); r.Status != http.StatusOK || bytes.Contains(r.Body, []byte("removed_by")) {
+		t.Errorf("a page that did not ask: %d %s", r.Status, r.Body)
+	}
 }
 
 // Every request that is not the machine's own word, now, that it leaves.
@@ -124,6 +153,31 @@ func TestNobodyElseMakesAMachineLeave(t *testing.T) {
 		if r := w.m.A.Post(leavePath(w.m.ID), body); r.Status != http.StatusBadRequest || r.Error() != "access_denied" {
 			t.Errorf("%s: %d %s", name, r.Status, r.Body)
 		}
+	}
+	evs, err := w.h.Core.DB.AuditEvents(t.Context(), audit.MachineAuthFailed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed := 0
+	for _, e := range evs {
+		if e.Reason == "leave_signature" && e.MachineID == w.m.ID && e.ClientIP == "192.0.2.0/24" {
+			signed++
+		}
+	}
+	// Those of the requests above whose challenge was good.
+	if signed != 5 {
+		t.Errorf("%d failed signatures are on record, want 5: %+v", signed, evs)
+	}
+	elsewhere := setup(t)
+	if d := elsewhere.h.Clock.Now().Sub(w.h.Clock.Now()).Abs(); d >= live.LeaveChallengeTTL {
+		t.Fatalf("the two control planes' clocks are %v apart", d)
+	}
+	foreign := leaveBody(t, w.m.A.Priv, w.m.ID, 1, leaveChallenge(t, elsewhere.m.A, w.m.ID))
+	if r := w.m.A.Post(leavePath(w.m.ID), foreign); r.Error() != "access_denied" {
+		t.Errorf("a challenge another control plane issued: %d %s", r.Status, r.Body)
+	}
+	if r := w.m.A.Post(leavePath(w.m.ID)+"/challenge", wire.MachineLeaveRequest{Challenge: challenge, Sig: auth.Sig}); r.Error() != "bad_request" {
+		t.Errorf("a challenge asked for with a body: %d %s", r.Status, r.Body)
 	}
 	old := leaveBody(t, w.m.A.Priv, w.m.ID, 1, fresh())
 	w.h.Clock.Advance(live.LeaveChallengeTTL)
@@ -185,17 +239,29 @@ func TestLeaveIsLimitedAsSignInsOfMachinesAre(t *testing.T) {
 	if r := a.Post(leavePath(w.m.ID), wire.MachineLeaveRequest{Challenge: cptest.RandomB64(32), Sig: cptest.RandomB64(64)}); r.Status != http.StatusTooManyRequests {
 		t.Fatalf("the request itself, past the limit: %d %s", r.Status, r.Body)
 	}
+	for i := range live.AuthsPerWidePerMin {
+		from := w.h.NewEngine(fmt.Sprintf("198.51.100.%d", i+1))
+		if r := from.Post(leavePath(w.m.ID)+"/challenge", nil); r.Status != http.StatusOK {
+			t.Fatalf("address %d of its /24: %d %s", i+1, r.Status, r.Body)
+		}
+	}
+	for from, want := range map[string]int{"198.51.100.200": http.StatusTooManyRequests, "203.0.113.1": http.StatusOK} {
+		if r := w.h.NewEngine(from).Post(leavePath(w.m.ID)+"/challenge", nil); r.Status != want {
+			t.Errorf("from %s, after a full /24: %d, want %d", from, r.Status, want)
+		}
+	}
 }
 
-// Carries the client's requests for the public origin to the harness.
-type toHarness struct{ h *cptest.Harness }
+// Carries the client's requests for the public origin to the harness, from the machine's address.
+type toHarness struct{ a *cptest.Engine }
 
 func (x toHarness) RoundTrip(r *http.Request) (*http.Response, error) {
-	at, err := url.Parse(x.h.CP.URL)
+	at, err := url.Parse(x.a.H.CP.URL)
 	if err != nil {
 		return nil, err
 	}
 	out := r.Clone(r.Context())
+	out.Header.Set("X-Real-IP", x.a.IP)
 	out.Host, out.URL.Scheme, out.URL.Host = cptest.Host, at.Scheme, at.Host
-	return x.h.CP.Client().Transport.RoundTrip(out)
+	return x.a.H.CP.Client().Transport.RoundTrip(out)
 }

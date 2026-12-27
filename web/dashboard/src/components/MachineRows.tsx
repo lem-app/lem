@@ -26,7 +26,14 @@ export function MachineStatus({ m, className }: { m: MachineSummary; className?:
     return (
       <span className={cn('flex items-center gap-1.5 text-xs text-muted-foreground', className)}>
         <Badge variant="destructive">Removed</Badge>
-        {m.last_seen !== undefined && <span>last seen {since(m.last_seen)}</span>}
+        <span>
+          {[
+            m.removed_by === 'machine' && 'by itself',
+            m.last_seen !== undefined && `last seen ${since(m.last_seen)}`,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </span>
       </span>
     );
   return (

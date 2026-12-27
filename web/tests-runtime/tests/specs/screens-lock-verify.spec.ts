@@ -51,7 +51,7 @@ async function world(page: Page): Promise<void> {
     await r.fulfill({ response: res, json: { ...((await res.json()) as object), lock: true } });
   });
   let id = '';
-  await page.route(`${D}/v1/machines`, async (r) => {
+  await page.route(`${D}/v1/machines?*`, async (r) => {
     const res = await r.fetch();
     const { machines } = (await res.json()) as { machines: { machine_id: string }[] };
     id = machines[0]?.machine_id ?? '';

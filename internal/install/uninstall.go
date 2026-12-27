@@ -26,7 +26,7 @@ type UninstallOptions struct {
 	RemoveFromAccount, KeepInAccount bool
 }
 
-const LeaveQuestion = "Remove this machine from your Lem account too?"
+const LeaveQuestion = "Remove this machine, and any copy of it, from your Lem account too?"
 
 // Never deletes recursively; the state directory is kept, or renamed with --purge-state, never deleted.
 func (in *Installer) Uninstall(ctx context.Context, opt UninstallOptions) error {
@@ -99,8 +99,12 @@ func (in *Installer) Uninstall(ctx context.Context, opt UninstallOptions) error 
 		if opt.DisableLinger {
 			args = append(args, "--disable-linger")
 		}
+		// How it ends is told where the re-run writes, not on this terminal, which ends with it.
 		if leave {
 			args = append(args, "--remove-from-account")
+			in.say("If this machine is still at %s/machines once Lem is uninstalled, remove it there.", cp)
+		} else if account != "" {
+			in.say("%s", account)
 		}
 		return in.reRun(ctx, "", args)
 	}

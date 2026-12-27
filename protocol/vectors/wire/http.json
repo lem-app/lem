@@ -867,6 +867,12 @@
       "ok": true
     },
     {
+      "id": "machine.list.response-removed-by",
+      "name": "machine.list.response",
+      "json": "{\"machines\":[{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"alias\":\"build box\",\"status\":\"revoked\",\"online\":false,\"key_version\":1,\"removed_by\":\"machine\"}]}",
+      "ok": true
+    },
+    {
       "id": "resource.list.response-ok",
       "name": "resource.list.response",
       "json": "{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"state_id\":\"c7lIiPWeHgV7prh2OFlMWw\",\"seq\":8,\"resources\":[{\"ref\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"label\":\"build\",\"created_at\":1795799950000,\"updated_at\":1795800010000,\"state\":\"running\",\"attached\":1,\"last_attached_at\":1795800009000},{\"ref\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"label\":\"vite dev ☃\",\"created_at\":1795799950000,\"updated_at\":1795800010000,\"upstream\":{\"kind\":\"loopback\",\"port\":5173,\"family\":\"v4\"},\"published\":true,\"reachability\":\"reachable\"}],\"unknown\":[{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VY\"}]}",

@@ -126,6 +126,9 @@ A machine's key can remove that machine from your account, as `lem uninstall` do
 can remove no other, and the removal is for good. Whoever holds the key could already take the machine's
 place.
 
+A copy of a machine, such as a cloned disk image, holds the same key. Say yes on the copy, and the
+original is removed from your account too. To uninstall only the copy, answer no.
+
 There is no key rotation. If a machine's key is lost, the machine is reinstalled, or you think its
 state was copied, remove the machine in the dashboard, run `lem uninstall --purge-state` on it if
 you still can, and add it again as a new machine. The control plane records an alert in its audit
