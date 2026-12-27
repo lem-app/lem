@@ -18,6 +18,7 @@ import type { AgentBar, AgentLayout } from '@/api/types';
 import { coarseNow } from '@/lib/viewport';
 import type { KeyLike } from '@/runtime/pane-mode';
 import type { ProgramState } from '@/runtime/terminal-signals';
+import { backdropOf, currentLook, onLookChange } from '@/runtime/term-look';
 import type { Tab } from '@/runtime/workspace';
 
 // Two of the dashboard's own beside the frame's: a turn that ended while this page watched, and an
@@ -102,4 +103,11 @@ const unwatched = () => () => {};
 // What the terminal's frame says of its coding agent; null where it says there is none.
 export function useAgentBar(host: AgentHost | null): AgentBar | null {
   return useSyncExternalStore(host?.onAgent ?? unwatched, () => host?.agent() ?? null);
+}
+
+/** The colour behind a terminal's frame, before it is there too; undefined for an app's. */
+export function useBackdrop(tab: Tab | null): string | undefined {
+  const layout = useAgentBar(tab?.host ?? null)?.layout;
+  const colour = useSyncExternalStore(onLookChange, () => backdropOf(currentLook(), layout));
+  return tab?.ref.kind === 'terminal' ? colour : undefined;
 }

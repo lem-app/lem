@@ -6,7 +6,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, activateFrame, closeConnections, hostLog, hostPrint, menusSettled, paneHead, pressChrome, resourceFrame, watchCsp, paneItem } from '../lib/rt.ts';
+import { D, RES, activateFrame, closeConnections, go, hostLog, hostPrint, menusSettled, open, paneHead, pressChrome, resourceFrame, splitPane, watchCsp, paneItem, workspace } from '../lib/rt.ts';
 import { termStats } from '../lib/term-hook.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 import { SESSION, STORY, agent, agentBar, agentState, delta, layoutButton, live, result, says, state, terminal, tool, units, user, view, type Event, showBoth } from '../lib/agent.ts';
@@ -89,6 +89,104 @@ test('the switch is there with a session only, one press each way, and the termi
   await page.reload();
   await expect.poll(async () => page.frames().some((x) => x.url().endsWith('/__bb/term'))).toBe(true);
   await expect.poll(async () => layout(page.frames().find((x) => x.url().endsWith('/__bb/term')) as Frame)).toBe('both');
+});
+
+/** The conversation in a pane beside an app, and the divider between them. From hold() to let() the
+ *  terminal's page does not see that its steps stopped, however slow the machine. */
+async function besideApp(page: Page) {
+  type Held = Window & { rtSteps?: { hold(): void; let(): void } };
+  await page.addInitScript(() => {
+    const w = window as Held;
+    const [set, clear] = [w.setTimeout.bind(w), w.clearTimeout.bind(w)];
+    const held = new Map<number, () => void>();
+    let holding = false;
+    let n = 0;
+    w.setTimeout = ((fn: () => void, ms?: number) => {
+      if (!holding || ms !== 250) return set(fn, ms);
+      held.set(--n, fn);
+      return n;
+    }) as typeof w.setTimeout;
+    w.clearTimeout = (id) => { if (!held.delete(id as number)) clear(id); };
+    w.rtSteps = {
+      hold: () => { holding = true; },
+      let: () => {
+        holding = false;
+        for (const fn of held.values()) fn();
+        held.clear();
+      },
+    };
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const f = await terminal(page);
+  await agent.session();
+  await agent.say(...STORY);
+  await activateFrame(page, f);
+  await layoutButton(f, 'Agent').click();
+  await splitPane(page, RES.termA);
+  await open(page, RES.a1);
+  await expect(view(f)).toBeVisible();
+  const still = () => expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
+  await still();
+  await expect.poll(() => bare(f)).toBeLessThan(40);
+  await sized(f);
+  return {
+    f,
+    let: () => f.evaluate(() => (window as Held).rtSteps!.let()),
+    drag: async (steps: number) => {
+      await f.evaluate(() => (window as Held).rtSteps!.hold());
+      const d = await workspace(page).getByTestId('divider').boundingBox();
+      if (d === null) throw new Error('no divider');
+      await page.mouse.move(d.x + d.width / 2, d.y + d.height / 2);
+      await page.mouse.down();
+      // Over the app beside it, whose frame must not take the pointer.
+      for (let i = 1; i <= steps; i++) {
+        await page.mouse.move(d.x + d.width / 2 + i * 10, d.y + d.height / 2);
+        await page.waitForTimeout(20); // wait-ok: the pace of a hand, never at rest
+      }
+      return async () => {
+        await page.mouse.up();
+        await still();
+      };
+    },
+  };
+}
+/** The width beside the grid that it does not fill. */
+const bare = (f: Frame) => f.evaluate(() => document.getElementById('terminal')!.clientWidth - document.querySelector('.xterm-screen')!.clientWidth);
+
+test('a divider dragged: the conversation follows each step, on its own colour, and the terminal behind it is resized once', async ({ page }) => {
+  const { f, drag, let: stopped } = await besideApp(page);
+  await f.evaluate(() => {
+    const widths: number[] = [];
+    Object.defineProperty(window, '__widths', { value: widths });
+    new ResizeObserver(([e]) => widths.push(e!.contentRect.width)).observe(document.querySelector('.lem-agent')!);
+  });
+  const t0 = Date.now();
+  const release = await drag(24);
+  const widths = await f.evaluate(() => (window as unknown as { __widths: number[] }).__widths.slice());
+  const behind = await page.getByTestId(`slot-${RES.termA.id}`).evaluate((e) => [e, e.querySelector('iframe')!].map((x) => getComputedStyle(x).backgroundColor));
+  const own = await view(f).evaluate((e) => getComputedStyle(e).backgroundColor);
+  await release();
+  // WebKit hands on several moves as one.
+  expect.soft(new Set(widths).size, 'the conversation waited for the pointer to rest').toBeGreaterThan(4);
+  expect.soft(behind, 'another colour behind the conversation').toEqual([own, own]);
+  expect(await resizes(t0), 'the terminal was resized before the steps stopped').toEqual([]);
+  await stopped();
+  await expect.poll(() => bare(f), { message: 'the terminal was not laid out once they stopped' }).toBeLessThan(40);
+  await sized(f);
+  expect(await resizes(t0)).toHaveLength(1);
+});
+
+test('a pane hidden as its divider is let go: the terminal has its new size once it is shown again', async ({ page }) => {
+  const { f, drag, let: stopped } = await besideApp(page);
+  await (await drag(24))();
+  expect(await bare(f)).toBeGreaterThan(100);
+  await page.getByRole('link', { name: 'Home', exact: true }).first().click();
+  await expect(page.getByTestId(`slot-${RES.termA.id}`)).toBeHidden();
+  await stopped();
+  await go(page, '/workspaces');
+  await expect(view(f)).toBeVisible();
+  await expect.poll(() => bare(f), { message: 'the terminal kept the size it had before the drag' }).toBeLessThan(40);
+  await sized(f);
 });
 
 test('a subagent is a line of its own, with its steps under it', async ({ page }) => {

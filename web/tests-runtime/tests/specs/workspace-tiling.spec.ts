@@ -4,7 +4,7 @@
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { openAsViewer, ownToo } from '../lib/viewer.ts';
-import { RES, activate, activateFrame, contentFrame, held, holdable, hostLog, open, resourceFrame, signIn, workspace, type Res, D, phoneMore, phoneShow, splitPane, choosePane, paneItem, nameOn, accountItem, menusSettled, pressChrome } from '../lib/rt.ts';
+import { RES, activate, activateFrame, contentFrame, drawn, held, holdable, hostLog, open, resourceFrame, signIn, workspace, type Res, D, phoneMore, phoneShow, splitPane, choosePane, paneItem, nameOn, accountItem, menusSettled, pressChrome, setTheme } from '../lib/rt.ts';
 import { STORY, agent } from '../lib/agent.ts';
 
 const SETTLE_MS = 300;
@@ -578,6 +578,27 @@ test.describe('frames and sizes', () => {
     expect(sent, '[regression] the terminal was resized at each step').toBeLessThanOrEqual(2);
     expect(sent).toBeGreaterThanOrEqual(1);
   });
+
+  for (const [theme, colour] of [
+    ['Solarized Light', 'rgb(253, 246, 227)'],
+    ['Dracula', 'rgb(40, 42, 54)'],
+  ] as const)
+    test(`a terminal made wider by its divider: what it does not fill yet is ${theme}'s colour`, async ({ page }) => {
+      await setup(page);
+      await setTheme(page, theme);
+      await drawn(page);
+      const d = await boxOf(page, workspace(page).getByTestId('divider'));
+      await page.mouse.move(d.x + d.width / 2, d.y + d.height / 2);
+      await page.mouse.down();
+      await expect(async () => {
+        await page.mouse.move(d.x + 100, d.y + d.height / 2);
+        await page.mouse.move(d.x + 200, d.y + d.height / 2);
+        const [pane, frame] = await slot(page, RES.termA).evaluate((e) => [e, e.querySelector('iframe')!].map((x) => x.getBoundingClientRect().right));
+        expect(pane! - frame!, 'the terminal fills its pane: there is nothing behind it to see').toBeGreaterThan(50);
+      }).toPass();
+      expect(await slot(page, RES.termA).evaluate((e) => getComputedStyle(e).backgroundColor)).toBe(colour);
+      await page.mouse.up();
+    });
 });
 
 test.describe('the controls of a pane the user is not in', () => {

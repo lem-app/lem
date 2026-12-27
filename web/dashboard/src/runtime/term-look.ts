@@ -6,7 +6,7 @@
 // the page's own font and size: what terminals looked like before it. A preview (the Appearance
 // panel over a live terminal) is drawn without being kept, until it is saved or cancelled.
 
-import type { AgentLook, TermLook } from '@/api/types';
+import type { AgentLayout, AgentLook, TermLook } from '@/api/types';
 import { FONT_NAME, type GhosttyRead } from '@/lib/ghostty';
 import { LEM_DARK, themeById, type Colours } from '@/lib/term-themes';
 
@@ -179,6 +179,11 @@ export function lookOf(p: LookPrefs, dark: boolean): TermLook {
     shape: p.shape,
     agent: agentLookOf(p.agent),
   };
+}
+
+// What lies behind a terminal's frame: the colour of what fills it.
+export function backdropOf(look: TermLook, layout: AgentLayout | undefined): string {
+  return layout === 'agent' && look.agent?.scheme !== 'terminal' ? 'var(--color-background)' : look.bg;
 }
 
 // One colour changed: the theme in use becomes Custom, from its colours.

@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button';
 import { Alert, AlertRow } from '@/components/ui/card';
 import { Reminder } from '@/components/lock/Reminder';
 import { FullBar } from '@/components/workspace/FullBar';
+import { useBackdrop } from '@/components/workspace/agent-bar';
 import { giveTab, type BesideAction } from '@/components/workspace/Panes';
 import { NoWorkspaces } from '@/components/workspace/NoWorkspaces';
 import { useSyncStatus, type Without } from '@/components/workspace/sync-status';
@@ -395,6 +396,7 @@ export function WorkspaceView({
   const granted = useSyncExternalStore(guard.subscribe, () => guard.granted);
   const [prefs] = useViewPrefs();
   const flush = edgeToEdge(prefs);
+  const backdrop = useBackdrop(fullTab ?? null);
   if (view.tiles === null) return null;
   return (
     <section
@@ -405,15 +407,17 @@ export function WorkspaceView({
         'flex min-h-0 flex-1 flex-col outline-none',
         full
           ? cn(
-              'fixed inset-0 z-40 gap-0',
+              'fixed inset-0 z-40 gap-0 bg-background',
               'pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]',
               kb === null && 'pb-[env(safe-area-inset-bottom)]',
-              fullTab.ref.kind === 'terminal' ? 'bg-black' : 'bg-background',
             )
           : !flush && 'md:gap-1.5',
         visible ? '' : 'hidden',
       )}
-      style={full && kb !== null ? { top: kb.top, height: kb.height, bottom: 'auto' } : undefined}
+      style={{
+        backgroundColor: backdrop,
+        ...(full && kb !== null ? { top: kb.top, height: kb.height, bottom: 'auto' } : {}),
+      }}
       aria-label="Workspace"
       aria-keyshortcuts="Control+Shift+Space"
       data-full={full ? (browserFull ? 'browser' : 'page') : undefined}

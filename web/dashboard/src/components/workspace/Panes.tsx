@@ -40,6 +40,7 @@ import { useSharedByMe } from '@/components/sharing/Presence';
 import { useDialogs } from '@/components/dialogs/controller';
 import { Button } from '@/components/ui/button';
 import { useMenuShield, type MenuItem } from '@/components/ui/menu';
+import { useBackdrop } from '@/components/workspace/agent-bar';
 import { StillLoading } from '@/components/workspace/StillLoading';
 import { useInventory } from '@/lib/inventory';
 import { newerEngineNeeded } from '@/lib/engine-features';
@@ -770,6 +771,7 @@ export function FrameSlot({
   const cover = covered || held;
   const locked = cardStop(useConn(tab)) !== null;
   const t = tiled;
+  const backdrop = useBackdrop(tab);
   // A menu may lie or have lain over this frame: its item's click, the closing press or a double
   // click's second is not the frame's.
   const menuShield = useMenuShield();
@@ -781,7 +783,7 @@ export function FrameSlot({
         t === undefined && (keys ? 'border-brand' : 'border-border'),
         // The padding a divider's hit area reaches over is the slot's own, so a press there is
         // never the frame's.
-        t !== undefined && cn('absolute', tab.ref.kind === 'terminal' ? 'bg-black' : 'bg-surface'),
+        t !== undefined && 'absolute',
         t !== undefined && !t.edge && 'rounded-b-lg border border-t-0',
         t !== undefined &&
           !t.edge &&
@@ -790,7 +792,7 @@ export function FrameSlot({
         menuShield && 'pointer-events-none',
         place,
       )}
-      style={t === undefined ? area : t.style}
+      style={t === undefined ? area : { ...t.style, backgroundColor: backdrop }}
       data-testid={`slot-${tab.ref.id}`}
       data-tab={tab.id}
       data-keys={keys ? 'true' : undefined}
