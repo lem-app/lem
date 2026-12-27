@@ -22,7 +22,6 @@
 # ignored.
 
 LEM_REPO=lem-app/lem
-LEM_DEV_IMAGE=ghcr.io/lem-app/lem-control
 LEM_DEV_WORKFLOW=.github/workflows/publish-main.yml
 LEM_DEV_IDENTITY="https://github.com/$LEM_REPO/$LEM_DEV_WORKFLOW@refs/heads/main"
 LEM_DEV_ISSUER=https://token.actions.githubusercontent.com
@@ -324,13 +323,21 @@ lem_verify_image() {
   fi
 }
 
+# lem_bare_control REF VOLUME ARGS...: lem-control in a container with nothing
+# but VOLUME (none when empty), gone after a minute.
+lem_bare_control() {
+  local rc=0 name="lem-bare-$$-$RANDOM"
+  timeout 60 docker run --rm --name "$name" --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+    --user 10001:10001 ${2:+--volume "$2"} --entrypoint lem-control "$1" "${@:3}" || rc=$?
+  docker rm -f "$name" >/dev/null 2>&1 || true
+  return "$rc"
+}
+
 # lem_image_schema REF: "unknown" from an image without the schema command,
 # or one that does not answer within a minute.
 lem_image_schema() {
-  local s name="lem-schema-$$-$RANDOM"
-  s="$(timeout 60 docker run --rm --name "$name" --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-    --user 10001:10001 --entrypoint lem-control "$1" schema 2>/dev/null)" || s=""
-  docker rm -f "$name" >/dev/null 2>&1 || true
+  local s
+  s="$(lem_bare_control "$1" "" schema 2>/dev/null)" || s=""
   if [[ "$s" =~ ^[0-9]{1,6}$ ]]; then echo "$s"; else echo unknown; fi
 }
 

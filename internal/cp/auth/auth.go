@@ -75,7 +75,7 @@ type Options struct {
 	Now                 func() time.Time
 	OnSessionRevoked    RevocationListener
 	OnTabsEnded         func([]store.TabSession)
-	LatestEngineVersion string
+	LatestEngineVersion func() string
 	// nil: off for everyone.
 	AgentView func(ctx context.Context, userID string) bool
 	// The dashboard's font files by weight, for the sign-in pages; none for the system face.
@@ -89,7 +89,7 @@ type Service struct {
 	now         func() time.Time
 	onRevoked   RevocationListener
 	onTabsEnded func([]store.TabSession)
-	latest      string
+	latest      func() string
 	agentView   func(ctx context.Context, userID string) bool
 	pages       pageStyle
 
@@ -788,7 +788,7 @@ func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
 		SessionID:           SessionDiscriminator(p.Session.SID),
 		Notices:             notices,
 		NoticesMore:         more,
-		LatestEngineVersion: s.latest,
+		LatestEngineVersion: s.latest(),
 		Sharing:             s.cfg.Sharing.Enabled,
 		AppSharing:          s.cfg.AppSharing(),
 		OwnTab:              s.cfg.OwnTabs(),

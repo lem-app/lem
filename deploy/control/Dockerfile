@@ -74,7 +74,8 @@ LABEL org.opencontainers.image.title="lem-control" \
       org.opencontainers.image.revision="${LEM_COMMIT}" \
       org.opencontainers.image.licenses="AGPL-3.0-or-later" \
       org.opencontainers.image.source="https://github.com/lem-app/lem" \
-      org.lem.release.signed="no: built from source"
+      org.lem.release.signed="no: built from source" \
+      org.lem.control.engine-release-file="yes"
 COPY --from=certs /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=go-build /out/lem-control /usr/local/bin/lem-control
 COPY internal/control/web /usr/share/lem-control/runtime

@@ -89,6 +89,14 @@ $one"; fi
     engine_release=""
     [ -z "$LEM_ENGINE_RELEASE" ] || engine_release="
   \"engine_release\": \"$LEM_ENGINE_RELEASE\","
+    # lem-offer-release's file, where it runs: builds of main, not on staging.
+    # Only for an image that says it takes the key: an older one, put back by
+    # hand or left by a promotion cut short, refuses to start on it.
+    if [ "$LEM_STAGING" != on ] && [[ "${LEM_CONTROL_IMAGE:-}" == "$LEM_DEV_IMAGE@"* ]] &&
+      [ "$(docker image inspect --format '{{index .Config.Labels "org.lem.control.engine-release-file"}}' "$LEM_CONTROL_IMAGE" 2>/dev/null)" = yes ]; then
+      engine_release+='
+  "engine_release_file": "/etc/lem-control/engine-release",'
+    fi
     staging=""
     if [ "$LEM_STAGING" = on ]; then
       rev="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$LEM_CONTROL_IMAGE" 2>/dev/null || true)"

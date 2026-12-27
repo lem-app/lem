@@ -82,7 +82,7 @@ owner shared; shares are kept on the engine. A connection holds a 5-minute lease
 plane renews while your browser stays connected to it. The engine refuses to run as root.
 
 The dashboard's Update button asks a machine to update Lem Engine to the release the control plane
-offers (its operator's `LEM_ENGINE_RELEASE`, or else the control plane's own release version). The
+offers (its operator's `LEM_ENGINE_RELEASE`, else the release its deploy script verified, else the control plane's own release version). The
 machine decides: it updates only for your own permit, only to a version newer than its own (to a
 release candidate only from a candidate of the same version), and its installer installs
 only a release signed with the key the machine pinned, refusing a downgrade or a change of a stored

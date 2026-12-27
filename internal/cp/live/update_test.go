@@ -6,6 +6,8 @@ package live_test
 import (
 	"bytes"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -174,6 +176,21 @@ func TestMachineUpdateEngineRelease(t *testing.T) {
 		req := cptest.Expect[wire.OperationRequestMsg](t, w.ctl, wait)
 		if raw, _ := protocol.DecodeBase64URL(req.Request); !bytes.Contains(raw, []byte(`"version":"0.2.3"`)) {
 			t.Fatalf("%s: relayed %q", cp, raw)
+		}
+	}
+}
+
+// The release in engine_release_file is the one asked for as soon as the file names it.
+func TestMachineUpdateEngineReleaseFile(t *testing.T) {
+	parallel(t)
+	file := filepath.Join(t.TempDir(), "engine-release")
+	w := updateWorld(t, "dev", stableProto, func(s *cptest.Setup) { s.Config.EngineReleaseFile = file })
+	for v, want := range map[string]int{"0.2.2": http.StatusBadRequest, "0.2.3": http.StatusAccepted} {
+		if err := os.WriteFile(file, []byte("v0.2.3\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if r := postOp(w.b, w.m.ID, "uk-f"+v, updateDoc("uk-f"+v, w.m.ID, v)); r.Status != want {
+			t.Errorf("the file names v0.2.3, %s asked for: %d %s", v, r.Status, r.Body)
 		}
 	}
 }

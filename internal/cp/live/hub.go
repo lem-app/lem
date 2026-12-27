@@ -122,10 +122,9 @@ type Options struct {
 	Reports          *reports.Intake
 	StepUpFresh      func(store.Session) bool
 	SessionPrincipal func(ctx context.Context, sid, user string) (auth.Principal, error)
-	// The release this control plane offers, X.Y.Z (engine_release, else its own release
-	// version): the one engine version it asks a machine below the sealed version to update to.
+	// The release this control plane offers now, X.Y.Z (server.EngineRelease): the one engine version it asks a machine below the sealed version to update to.
 	// Empty: it asks for none.
-	EngineRelease string
+	EngineRelease func() string
 }
 
 type Hub struct {
@@ -153,7 +152,7 @@ type Hub struct {
 	locksUser        *ratelimit.Window
 	updatesMachine   *ratelimit.Window
 	updateSend       sync.Mutex // the check of updatesMachine, the send and the count, as one
-	engineRelease    string
+	engineRelease    func() string
 	authsNet         *ratelimit.Window
 	authsWide        *ratelimit.Window
 	handshakes       atomic.Int32

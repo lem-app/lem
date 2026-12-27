@@ -43,6 +43,8 @@ COPY --chown=10001:10001 e2e/tests/lib/retry-reporter.ts /work/carriers/e2e/test
 # What E2E_FULL enlarges, read as text (scripts/test/harness/48-main-only.sh).
 COPY --chown=10001:10001 e2e /work/e2e-src
 COPY --chown=10001:10001 deploy/bin /work/repo/deploy/bin
+COPY --chown=10001:10001 deploy/control/control.json.template /work/repo/deploy/control/
+COPY --chown=10001:10001 deploy/control/issuers /work/repo/deploy/control/issuers
 COPY --chown=10001:10001 web/dashboard/scripts/check-rules.mjs /work/repo/web/dashboard/scripts/check-rules.mjs
 # What installer-plant.sh changes (scripts/test/harness/70-installer-plants.sh).
 COPY --chown=10001:10001 install.sh /work/plants/

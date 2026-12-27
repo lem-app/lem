@@ -343,6 +343,7 @@ func (h *Hub) clearUpdate(a *engineSession, req *wire.OperationCreateRequest, ra
 		return "engine_outdated"
 	}
 	doc, err := wire.DecodeOperationAt(raw, a.proto)
+	offered := h.engineRelease()
 	u, ok := doc.(*wire.MachineUpdate)
 	switch {
 	case err != nil || !ok:
@@ -350,10 +351,9 @@ func (h *Hub) clearUpdate(a *engineSession, req *wire.OperationCreateRequest, ra
 		return "engine_outdated"
 	case u.Key != req.Key || u.Target != (wire.Ref{Kind: "machine", ID: req.MachineID}):
 		return "bad_request"
-	// The one version this control plane asks for is the release it offers: the deploy's
-	// engine_release, else its own release version. The release steps put the control plane
-	// on a release before any machine takes its engine.
-	case h.engineRelease == "" || u.Args.Version != h.engineRelease:
+	// The one version this control plane asks for is the release it offers
+	// (server.EngineRelease). The control plane is on a release before any machine takes its engine.
+	case offered == "" || u.Args.Version != offered:
 		return "bad_request"
 	// Counted once relayed (sendOp): a request refused here or never sent does not use up the
 	// machine's allowance. This check only refuses early.

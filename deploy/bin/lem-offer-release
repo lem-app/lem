@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# The dashboard's Update offers the latest stable release by itself: every 15
+# minutes, as root, on a CP instance that runs a build of main (lem-promote's).
+# It does nothing on staging, or where the image is a signed release's own:
+# that one offers the release it is.
+#
+#   lem-offer-release         one run (the timer's)
+#
+# It asks GitHub for the latest release's signed manifest and writes that
+# release to $LEM_ETC/control/engine-release, which lem-control reads each time
+# it is asked: nothing restarts. Only when:
+#   - the running lem-control verifies the signature with the key it pins;
+#   - it is a stable release, newer than the one offered now and no older than
+#     any this script ever offered ($LEM_DEPLOY_DIR/highest): GitHub's "latest"
+#     is a mark that anyone who may publish there can move back;
+#   - the commit production runs has the release's commit in its history: a
+#     page older than the engine may not read what the engine sends;
+#   - release-verify.yml passed on it: the release as shipped, installed.
+# Until then the next run asks again. After a rollback to a commit that lacks
+# the offered release's, that release is withdrawn.
+#
+# LEM_ENGINE_RELEASE in lem.env, when set, wins over the file. While
+# $LEM_DEPLOY_DIR/paused is there the file is a person's; without it, what a
+# person wrote there stays until a release passes all of the above.
+set -euo pipefail
+# shellcheck source=lem-common.sh
+. "$(dirname "$(readlink -f "$0")")/lem-common.sh"
+lem_load
+LEM_DEPLOY_DIR="${LEM_OFFER_STATE:-/var/lib/lem/offer}"
+# shellcheck source=lem-deploy.sh
+. "$LEM_BUNDLE/deploy/bin/lem-deploy.sh"
+
+[ $# = 0 ] || lem_die "usage: lem-offer-release"
+[ "$LEM_ROLE" = cp ] && [ "$LEM_STAGING" != on ] && ! lem_staging_marker_present || exit 0
+[[ "$(lem_env_get LEM_CONTROL_IMAGE)" == "$LEM_DEV_IMAGE@"* ]] || exit 0
+lem_deploy_tools
+install -d -m 0700 "$LEM_DEPLOY_DIR"
+
+say() { lem_say "offer-release: $*"; }
+fail() { say "$*; no new release is offered"; exit 1; }
+wait_for() { say "$*; the next run looks again"; exit 0; }
+
+exec 9>"$LEM_DEPLOY_DIR/lock"
+flock -n 9 || wait_for "another run holds $LEM_DEPLOY_DIR/lock"
+paused="$LEM_DEPLOY_DIR/paused"
+[ ! -e "$paused" ] || { say "paused ($paused)"; exit 0; }
+
+# What runs, not what lem.env names: a promotion may be half done.
+id="$(lem_compose ps --quiet control 2>/dev/null)" && [ -n "$id" ] || fail "lem-control does not run"
+image="$(docker inspect --format '{{.Config.Image}}' "$id")" || fail "cannot inspect lem-control"
+running="$(lem_image_commit "$image")" || fail "$running"
+
+# The file: the release, its commit, and the commit of production it was
+# checked against.
+served="$LEM_ETC/control/engine-release"
+[ ! -e "$served" ] || [ -f "$served" ] || fail "$served is not a regular file: remove it"
+was="$(cat "$served" 2>/dev/null || true)"
+now="" commit="" checked=""
+# Any other line is a person's, and counts as none offered.
+[[ ! "$was" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\ [0-9a-f]{40}){2}$ ]] || read -r now commit checked <<<"$was"
+put() { # LINE: it becomes the file, unless a person paused or wrote it meanwhile
+  [ ! -e "$paused" ] || wait_for "paused meanwhile ($paused)"
+  [ "$(cat "$served" 2>/dev/null || true)" = "$was" ] || wait_for "$served was changed meanwhile"
+  { printf '%s' "$1" >"$served.new" && chmod 0644 "$served.new" && mv -f "$served.new" "$served"; } 2>/dev/null ||
+    { rm -f "$served.new"; fail "could not write $served"; }
+  was="$1"
+}
+has() { # COMMIT: production's commit is it, or has it in its history; 2: cannot tell
+  [ "$1" = "$running" ] || lem_descends "$1" "$running"
+}
+
+if [ -n "$now" ] && [ "$checked" != "$running" ]; then
+  rc=0
+  has "$commit" || rc=$?
+  case "$rc" in
+    0) put "$now $commit $running" ;;
+    1)
+      put ""
+      say "$now is no longer offered: its commit is not in the history of $running, which production runs"
+      now=""
+      ;;
+    # The file stays; only a release that passes everything below replaces it.
+    *) now="" ;;
+  esac
+fi
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+# The container's user reads it: a public file and its signature.
+chmod 0755 "$work"
+latest() { # NAME: that file of the latest release, never a draft or a pre-release
+  curl -fsSL --max-time 30 --max-filesize 16384 -o "$work/$1" "https://github.com/$LEM_REPO/releases/latest/download/$1" 2>/dev/null ||
+    fail "GitHub served no $1 of the latest release"
+  chmod 0644 "$work/$1"
+}
+latest lem-release.txt
+# Nearly every run ends here. Not verified yet, so it decides nothing else.
+[ "v$(sed -n '2s/^version //p' "$work/lem-release.txt")" != "$now" ] || exit 0
+
+latest lem-release.txt.minisig
+signed="$(lem_bare_control "$image" "$work:/release:ro" verify-release /release 2>"$work/why")" ||
+  fail "the latest release does not verify: $(head -c 300 "$work/why" | tr '\n' ' ')"
+read -r version commit <<<"$signed"
+new="v$version"
+[[ "$new" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "$new is not a stable release"
+highest="$LEM_DEPLOY_DIR/highest"
+top="$(printf '%s\n' "$now" "$(cat "$highest" 2>/dev/null || true)" "$new" | sort -V | tail -1)"
+if [ "$top" != "$new" ]; then
+  say "$top was offered, newer than the latest release $new: that one is not offered"
+  exit 0
+fi
+rc=0
+has "$commit" || rc=$?
+case "$rc" in
+  0) ;;
+  1) wait_for "$new is published, and production's $running does not have its commit $commit: promote it or a later one" ;;
+  *) fail "could not tell from main's history ($LEM_GIT_URL) whether $running has $commit" ;;
+esac
+
+# Without a token GitHub allows 60 requests an hour: this one is made only
+# while a release waits. It can only hold a signed release back.
+checks="$(lem_api "repos/$LEM_REPO/actions/workflows/release-verify.yml/runs?event=release&branch=$new&per_page=10" |
+  jq -r --arg c "$commit" '[.workflow_runs[] | select(.head_sha == $c)][0] | "\(.status) \(.conclusion)"')" ||
+  fail "could not read release-verify.yml's run on $new"
+case "$checks" in
+  "completed success") ;;
+  completed*) fail "release-verify.yml did not pass on $new ($checks)" ;;
+  *) wait_for "release-verify.yml has not finished on $new" ;;
+esac
+
+{ echo "$new" >"$highest.new" && mv -f "$highest.new" "$highest"; } 2>/dev/null || fail "could not write $highest"
+put "$new $commit $running"
+say "the dashboard now offers $new (before: ${now:-none})"

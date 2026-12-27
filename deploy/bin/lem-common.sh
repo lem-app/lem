@@ -14,6 +14,8 @@ LEM_GATE="${LEM_GATE:-/etc/lem/enabled}"
 LEM_ETC="${LEM_ETC:-/etc/lem}"
 LEM_STATE_DIR="${LEM_STATE_DIR:-/var/lib/lem/selfcheck}"
 LEM_PINS="$LEM_BUNDLE/deploy/pins.env"
+# The builds of main (publish-main.yml): what staging and lem-promote run.
+LEM_DEV_IMAGE=ghcr.io/lem-app/lem-control
 
 lem_say() {
   echo "lem: $*" >&2

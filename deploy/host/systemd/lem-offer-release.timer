@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# Every 15 minutes, on a CP instance. Pause: touch
+# /var/lib/lem/offer/paused.
+[Unit]
+Description=Lem: offer machines the latest stable release, every 15 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

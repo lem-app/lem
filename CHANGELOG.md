@@ -10,6 +10,14 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ## [Unreleased]
 
+### Changed
+
+- On the hosted service, the dashboard's **Update** offers a new stable release by itself, soon after
+  it is published and checked, and nothing reconnects for it. Self-hosters: a control plane built from a signed release still offers
+  the release it is, and asks GitHub nothing.
+
+## [0.3.1] - 2026-12-26
+
 ### Added
 
 - A machine whose terminals still run an older version of Lem says so on its page, with what a

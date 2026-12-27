@@ -5,10 +5,18 @@ package server_test
 
 import (
 	"bytes"
+	"log/slog"
 	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/lem-app/lem/internal/cp/config"
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/cp/server"
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -116,4 +124,148 @@ func TestMeEngineRelease(t *testing.T) {
 			t.Errorf("build %q, engine_release %q: offered %q, want %q", c.build, c.setting, me.LatestEngineVersion, c.want)
 		}
 	}
+}
+
+// deploy/bin/lem-offer-release rewrites the file while lem-control runs.
+func TestMeEngineReleaseFile(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "engine-release")
+	offers := func(build, pin string) func() string {
+		h := cptest.New(t, func(s *cptest.Setup) {
+			s.Server.Version = build
+			s.Config.EngineRelease, s.Config.EngineReleaseFile = pin, file
+		})
+		b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+		return func() string {
+			return cptest.Body[wire.MeResponse](t, b.Do(http.MethodGet, "/v1/me", nil), "me.response").LatestEngineVersion
+		}
+	}
+	write := func(s string) {
+		if err := os.WriteFile(file, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dev, pinned, release := offers("dev", ""), offers("dev", "v0.2.9"), offers("0.3.0", "")
+	if a, b := dev(), release(); a != "" || b != "v0.3.0" {
+		t.Fatalf("no file yet: %q %q", a, b)
+	}
+	commits := " " + strings.Repeat("a", 40) + " " + strings.Repeat("b", 40)
+	write("v0.3.1" + commits + "\n")
+	if a, b, c := dev(), release(), pinned(); a != "v0.3.1" || b != "v0.3.1" || c != "v0.2.9" {
+		t.Fatalf("the file names v0.3.1: %q %q, pinned to v0.2.9: %q", a, b, c)
+	}
+	for _, bad := range []string{"v0.3.2-rc.1" + commits, "0.3.2", "latest", "v0.03.2", "v0.3.2\nv0.3.3\n", "v0.3.2 x", "\n",
+		"v0.3.2 " + strings.Repeat("a", 39), `v0.3.2"`, "v0.3.2" + strings.Repeat(" ", 300)} {
+		write(bad)
+		if got := dev(); got != "v0.3.1" {
+			t.Errorf("%q: offered %q, want what was offered before", bad, got)
+		}
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if got := dev(); got != "v0.3.1" {
+		t.Errorf("the file gone: offered %q", got)
+	}
+	write("v0.3.0\n")
+	if got := dev(); got != "v0.3.0" {
+		t.Errorf("written by hand: offered %q", got)
+	}
+	write("")
+	if a, b := dev(), release(); a != "" || b != "v0.3.0" {
+		t.Errorf("withdrawn: %q, a release build %q, want its own", a, b)
+	}
+	write("garbage")
+	if a, b := dev(), release(); a != "" || b != "v0.3.0" {
+		t.Errorf("garbage after a withdrawal: %q, a release build %q, want its own", a, b)
+	}
+}
+
+// Whatever is at the path, every page load asks: no call may wait, take much memory or fill the log.
+func TestEngineReleaseFileNotAsWritten(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	file := filepath.Join(t.TempDir(), "engine-release")
+	for _, c := range []struct {
+		name string
+		make func() error
+	}{
+		{"a FIFO", func() error { return syscall.Mkfifo(file, 0o644) }},
+		{"a directory", func() error { return os.Mkdir(file, 0o755) }},
+		{"a large file", func() error {
+			if err := os.WriteFile(file, nil, 0o644); err != nil {
+				return err
+			}
+			return os.Truncate(file, 64<<20)
+		}},
+	} {
+		if err := os.WriteFile(file, []byte("v0.3.1"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		offered := server.EngineRelease(&config.Config{EngineReleaseFile: file}, "dev")
+		if got := offered(); got != "v0.3.1" {
+			t.Fatalf("offered %q", got)
+		}
+		if err := os.Remove(file); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.make(); err != nil {
+			t.Fatal(err)
+		}
+		logs.Reset()
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		done := make(chan string, 3)
+		go func() {
+			for range 3 {
+				done <- offered()
+			}
+		}()
+		for range 3 {
+			select {
+			case got := <-done:
+				if got != "v0.3.1" {
+					t.Errorf("%s: offered %q, want what was offered before", c.name, got)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatalf("%s: the call waits", c.name)
+			}
+		}
+		runtime.ReadMemStats(&after)
+		if n := after.TotalAlloc - before.TotalAlloc; n > 1<<20 {
+			t.Errorf("%s: %d bytes allocated", c.name, n)
+		}
+		if n := strings.Count(logs.String(), "stays as it was"); n != 1 {
+			t.Errorf("%s: %d log lines for 3 calls, want 1:\n%s", c.name, n, &logs)
+		}
+		if err := os.Remove(file); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Page loads ask at the same time: the race detector watches what they share.
+func TestEngineReleaseFileConcurrent(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "engine-release")
+	offered := server.EngineRelease(&config.Config{EngineReleaseFile: file}, "0.3.0")
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for range 100 {
+				if got := offered(); got != "v0.3.0" && got != "v0.3.1" {
+					t.Errorf("offered %q", got)
+				}
+			}
+		})
+	}
+	for i := range 100 {
+		if err := os.WriteFile(file+".new", []byte([]string{"v0.3.1", "garbage"}[i%2]), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(file+".new", file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wg.Wait()
 }
