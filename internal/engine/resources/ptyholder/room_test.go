@@ -23,7 +23,6 @@ func filled(t *testing.T, lim Limits) (h *holderProc, id string, ty *Typist, f *
 	h.create(id)
 	ty, f = h.typist(id)
 	h.settled(id, flood(t, ty, 20000), f)
-	waitFor(t, "the typist's history", f.owesNothing)
 	return h, id, ty, f
 }
 
@@ -146,7 +145,6 @@ func TestThoseThatShareASnapshotAreAllKept(t *testing.T) {
 	}
 	h.settled(id, 1, fs...)
 	for i, o := range fs {
-		waitFor(t, "everyone's history", o.owesNothing)
 		if o.err != nil {
 			t.Errorf("subscriber %d: %v", i, o.err)
 		}

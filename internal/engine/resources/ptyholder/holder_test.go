@@ -503,6 +503,15 @@ func (f *follower) saw(s string) bool {
 	return bytes.Contains(f.text, []byte(s))
 }
 
+// hasAll says that it has the terminal's total bytes and is to be sent no other snapshot. One that
+// was sent the screen alone is owed one more, and what the shell printed after that one's offset
+// comes behind it: its count goes back for a moment.
+func (f *follower) hasAll(total uint64) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.count == total && !f.lastScreen
+}
+
 // owesNothing says that its last snapshot was a whole one: it is owed no history.
 func (f *follower) owesNothing() bool {
 	f.mu.Lock()
@@ -827,7 +836,7 @@ func (h *holderProc) settled(id string, want uint64, fs ...*follower) uint64 {
 			return false
 		}
 		for _, f := range fs {
-			if c, _ := f.state(); c != a {
+			if !f.hasAll(a) {
 				return false
 			}
 		}
