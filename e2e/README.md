@@ -56,6 +56,12 @@ Pictures of the screens a spec passes through, at 320 or 360 px up to 1280 px, a
 `playwright-browsers/lock-screens/` in the lane's output, and in a run on GitHub in
 the artifacts `lock-screens-…`. They are for a person to judge the layout by; no test reads them.
 
+### Agent sessions
+
+The Agent view is switched on for each account as it first signs in, so every page asks for the lists of
+its machines' sessions beside what its spec does. No agent is installed: `config/agent.sh`, run in a
+terminal, tells the engine what Claude Code's plugin would.
+
 ### Machines
 
 What [`userd/`](userd/main.go), the stand-in for `systemd --user`, does

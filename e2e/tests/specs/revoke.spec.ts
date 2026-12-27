@@ -9,7 +9,7 @@ import type { Page } from '@playwright/test';
 import { test, expect } from '../lib/fixtures.ts';
 import {
   accountMenu,
-  D, ENROLL_SESSION, MACHINES, ask, createTerminal, handLine, holdSignaling, log, machineId, machines, me, open, permitRequests, resourceFrame, sessionCookie,
+  D, ENROLL_SESSION, MACHINES, ask, createTerminal, handLine, holdSignaling, listRequests, log, machineId, machines, me, open, permitRequests, resourceFrame, sessionCookie,
   signIn, tab, typeIn,
 } from '../lib/lem.ts';
 
@@ -34,6 +34,7 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   const f2 = await resourceFrame(blip, t2);
   await typeIn(blip, f2, 'echo before-blip\r', 'before-blip');
   const permits = permitRequests(blip);
+  const lists = listRequests(blip);
   sig.drop();
   await typeIn(blip, f2, 'echo in-blip\r', 'in-blip');
   const engineLog = log('b-engine.log').length;
@@ -61,7 +62,12 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   });
   console.log(`the terminal in a blip closed ${Date.now() - start} ms after the removal`);
   sig.release();
+  // wait-ok: that nothing is asked again has no event to wait for.
+  await blip.waitForTimeout(5_000);
   expect(permits, 'a permit was asked for the removed machine').toEqual([]);
+  const ofRemoved = lists.filter((l) => l.machine === old).map((l) => l.status);
+  expect(ofRemoved.length, 'the list of the removed machine, asked before the page heard of it').toBeLessThanOrEqual(1);
+  expect(ofRemoved.filter((s) => s !== 404), 'a permit was given for the removed machine').toEqual([]);
   await blip.close();
   await expect.poll(() => log('b-engine.log').slice(engineLog), { timeout: 30_000 }).toContain('exited: exit status 3 (status 3)');
   const after = log('b-engine.log').slice(engineLog);

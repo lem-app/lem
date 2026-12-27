@@ -9,7 +9,6 @@
 
 import { test, expect } from '../lib/fixtures.ts';
 import {
-  LOGS,
   MACHINES,
   PROVIDERS,
   activateFrame,
@@ -20,6 +19,8 @@ import {
   machineId,
   machines,
   open,
+  listRequests,
+  onEngineB,
   permitRequests,
   reconnectsLeft,
   relayIdle,
@@ -32,11 +33,11 @@ import {
   watchSignaling,
   D,
   workspace,
+  type ListAsk,
   type Res,
   type Signal,
 } from '../lib/lem.ts';
 import type { Frame, Page } from '@playwright/test';
-import { rmSync, writeFileSync } from 'node:fs';
 
 const ENGINE_LOG = 'c-engine.log';
 
@@ -50,8 +51,15 @@ async function onlineC(page: Page): Promise<string> {
   return machineId(page, 'c');
 }
 
+// The page has connections of its own beside its panes', for the lists of agent sessions.
+let lists: ListAsk[] = [];
+test.beforeEach(({ page }) => {
+  lists = listRequests(page);
+});
+const ofPane = (s: Signal) => !lists.some((l) => l.cid === s.cid);
+
 function lastEstablished(sig: Signal[]): string {
-  const m = sig.filter((s) => s.dir === 'in' && s.type === 'connection.established').at(-1);
+  const m = sig.filter((s) => s.dir === 'in' && s.type === 'connection.established' && ofPane(s)).at(-1);
   if (m?.cid === undefined) throw new Error('no connection.established yet');
   return m.cid;
 }
@@ -175,7 +183,7 @@ for (const relay of [false, true]) {
 
       expect(permits, 'no permit was asked for').toEqual([]);
       expect(
-        after(sig, from).filter((s) => s.dir === 'out' && s.type === 'connection.open'),
+        after(sig, from).filter((s) => s.dir === 'out' && s.type === 'connection.open' && ofPane(s)),
         'no new connection was opened',
       ).toEqual([]);
       expect(lastEstablished(sig), 'the connection established is the one from before the cut').toBe(cid);
@@ -321,24 +329,6 @@ async function openAgain(page: Page, t: Res): Promise<void> {
     .toBe('open');
 }
 
-// Puts machine b on another engine for the duration of `body`, then back on this checkout's.
-async function onEngineB(page: Page, m: string, name: string, line: string, body: () => Promise<void>): Promise<void> {
-  const flag = `${LOGS}/b-engine-${name}`;
-  const at = log('b-engine.log').length;
-  writeFileSync(flag, '');
-  await ask('restart b-engine');
-  try {
-    await expect.poll(() => log('b-engine.log').slice(at), { timeout: 60_000, message: `machine b on ${line}` }).toContain(line);
-    await expect
-      .poll(async () => (await machines(page)).some((x) => x.machine_id === m && x.online), { timeout: 120_000, message: 'machine b online again' })
-      .toBe(true);
-    await body();
-  } finally {
-    rmSync(flag, { force: true });
-    await ask('restart b-engine');
-  }
-}
-
 async function blip(page: Page, tap: { drop(): void; release(): void }): Promise<void> {
   tap.drop();
   // wait-ok: the cut itself: signaling stays down for a second, as a network blip does.
@@ -453,7 +443,7 @@ async function bridged(page: Page, sig: Signal[], f: Frame, mark: string, pid: s
   await typeIn(page, f, 'echo after-$CUT\r', `after-${mark}-${pid}`);
   expect(lastEstablished(sig), 'the connection established is the one from before').toBe(cid);
   expect(
-    after(sig, from).filter((s) => s.dir === 'out' && s.type === 'connection.open'),
+    after(sig, from).filter((s) => s.dir === 'out' && s.type === 'connection.open' && ofPane(s)),
     'no new connection was opened',
   ).toEqual([]);
   return { from, taken };

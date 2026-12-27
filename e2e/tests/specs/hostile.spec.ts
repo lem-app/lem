@@ -6,7 +6,7 @@
 import type { Frame, Page } from '@playwright/test';
 import { test, expect } from '../lib/fixtures.ts';
 import {
-  D, OWN_TABS, SUFFIX, admissions, connectApp, contentFrame, createTerminal, machineId, open, originOf, plant, probe, reconnect, resourceFrame, seen,
+  D, OWN_TABS, SUFFIX, admissions, connectApp, contentFrame, createTerminal, listRequests, machineId, open, originOf, plant, probe, reconnect, resourceFrame, seen,
   signIn, storageOf, expectProbeSees, typeIn, type Res,
   pressChrome,
 } from '../lib/lem.ts';
@@ -73,7 +73,7 @@ test('app script cannot poison routing so that apps share an origin; each app ha
   });
   await open(page, w.a2);
   await contentFrame(page, w.a2);
-  expect(page.frames().map((f) => new URL(f.url()).origin).filter((o) => o.endsWith(`.${SUFFIX}`)).every((o) => origins.includes(o))).toBe(true);
+  expect(page.frames().map((f) => new URL(f.url())).filter((u) => u.pathname !== '/__bb/machine').map((u) => u.origin).filter((o) => o.endsWith(`.${SUFFIX}`)).every((o) => origins.includes(o))).toBe(true);
 });
 
 test('dashboard messages forged by app content or another app change nothing', async ({ page }) => {
@@ -126,8 +126,10 @@ test('neither another app nor a foreign popup opens a stream through the connect
 });
 
 test('whatever app script asks, the host admits only http/websocket for this app', async ({ page }) => {
+  const lists = listRequests(page);
   await signIn(page);
   const w = await world(page);
+  const ma = await machineId(page, 'a');
   await open(page, w.a1);
   const a1 = await contentFrame(page, w.a1);
   const t0 = Date.now();
@@ -145,7 +147,7 @@ test('whatever app script asks, the host admits only http/websocket for this app
   const adm = admissions('a', t0);
   expect(adm.length, 'precondition: SYNs were admitted').toBeGreaterThan(0);
   for (const l of adm.filter((x) => x.outcome === 'admitted')) {
-    expect([l.action, l.resource]).toEqual(['app.open', w.a1.id]);
+    expect([l.action, l.resource]).toEqual(lists.some((x) => x.cid === l.cid) ? ['sessions.list', ma] : ['app.open', w.a1.id]);
   }
 });
 

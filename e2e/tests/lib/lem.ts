@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { appendFileSync, closeSync, constants, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync, writeSync } from 'node:fs';
+import { appendFileSync, closeSync, constants, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { createHmac, randomBytes } from 'node:crypto';
-import { expect, test, type BrowserContext, type Frame, type Locator, type Page, type WebSocketRoute } from '@playwright/test';
+import { expect, test, type BrowserContext, type Frame, type Locator, type Page, type Request, type WebSocketRoute } from '@playwright/test';
 
 export const D = 'https://app.lem.test';
 /** Another site than D by default; u.lem.test, the same site, in the samesite lane. */
@@ -101,11 +101,15 @@ export function relayHeldSince(handle: string, before: Set<string>): number {
   return [...relaySessions(handle).held].filter((s) => !before.has(s)).length;
 }
 
+/** The page is left meanwhile: its list of the sessions of a machine behind NAT is relayed too. */
 export async function relayIdle(page: Page, timeoutMs = 120_000): Promise<void> {
   const handle = await relayHandle(page);
+  const at = page.url();
+  await page.goto('about:blank');
   await expect
     .poll(() => relayHeld(handle), { timeout: timeoutMs, intervals: [500], message: 'the relay allocations of earlier specs to end' })
     .toBe(0);
+  await page.goto(at);
 }
 
 /** scripts/e2e.sh acts only on its own fixed list of actions. */
@@ -122,6 +126,18 @@ export async function ask(action: string, timeoutMs = 120_000): Promise<void> {
   }
   const res = readFileSync(`${dir}/${id}.done`, 'utf8').trim();
   if (res !== 'ok') throw new Error(`harness: ${action}: ${res}`);
+}
+
+/** Reopens UDP only once the page is gone and its allocations given back: a retransmitted
+ * Allocate reaching coturn after its connection closed is held by nobody for 2 min, which the
+ * next spec's relayIdle would wait out. */
+export async function udpOpenAfter(page: Page, handle: string): Promise<void> {
+  await page.goto('about:blank').catch(() => {});
+  await expect
+    .poll(() => relayHeld(handle), { timeout: 30_000, intervals: [500] })
+    .toBe(0)
+    .catch(() => {});
+  await ask('udp-open c');
 }
 
 /** The link machine m's lem enroll shows on its terminal (e2e/config/machine-engine.sh, interactive). */
@@ -274,12 +290,63 @@ export async function tapSignaling(page: Page): Promise<{ seen: Signal[]; drop()
   };
 }
 
+interface PermitBody {
+  machine_id: string;
+  resource?: string;
+  transport: string;
+  replaces?: string;
+}
+
+const permitBody = (r: Request): PermitBody | null =>
+  r.method() === 'POST' && r.url() === `${D}/v1/connections` ? (r.postDataJSON() as PermitBody) : null;
+
+/** When the page asked for permits for terminals and apps. */
 export function permitRequests(page: Page): number[] {
   const at: number[] = [];
   page.on('request', (r) => {
-    if (r.method() === 'POST' && r.url() === `${D}/v1/connections`) at.push(Date.now());
+    if (permitBody(r)?.resource !== undefined) at.push(Date.now());
   });
   return at;
+}
+
+/** A permit asked for as script of the page would: the answer's status. */
+export async function askPermit(page: Page, body: object): Promise<number> {
+  const headers = { ...(await asPage(page)), 'Content-Type': 'application/json' };
+  return page.evaluate(
+    async ([h, b]) => (await fetch('/v1/connections', { method: 'POST', headers: h, body: JSON.stringify(b) })).status,
+    [headers, body] as const,
+  );
+}
+
+export interface ListAsk {
+  machine: string;
+  transport: string;
+  replaces?: string | undefined;
+  request: Request;
+  at: number;
+  status?: number;
+  /** Refused: when it may be asked again, as the control plane said. */
+  notBefore?: number;
+  cid?: string;
+}
+
+/** The permits the page asked for to list the agent sessions of a machine. */
+export function listRequests(page: Page): ListAsk[] {
+  const asks: ListAsk[] = [];
+  page.on('request', (r) => {
+    const body = permitBody(r);
+    if (body === null || body.resource !== undefined) return;
+    asks.push({ machine: body.machine_id, transport: body.transport, replaces: body.replaces, request: r, at: Date.now() });
+  });
+  page.on('response', async (r) => {
+    const ask = asks.find((a) => a.request === r.request());
+    if (ask === undefined) return;
+    ask.status = r.status();
+    if (ask.status === 429) ask.notBefore = Date.now() + Number(r.headers()['retry-after']) * 1000;
+    // The body goes with a page that is left.
+    if (r.ok()) ask.cid = ((await r.json().catch(() => null)) as { cid: string } | null)?.cid;
+  });
+  return asks;
 }
 
 export const PROVIDERS = { idp: 'Sign in with Test IdP', github: 'Sign in with GitHub (fake)' } as const;
@@ -334,6 +401,12 @@ export async function signIn(page: Page, who: Person | 'alice-gh' = 'alice', ret
   // Trust takes a sign-in of its own.
   if (answer === 'Trust') await page.locator(`button[data-sub="${who}"]`).click();
   await signedIn();
+  const { user, agent_view } = await me(page);
+  if (agent_view !== true) {
+    await ask(`agent-view ${user.id}`);
+    await page.reload();
+    await signedIn();
+  }
   if (!first) return;
   emptied.set(who, attempt);
   const had = await emptyWorkspace(page);
@@ -390,6 +463,29 @@ export async function emptyWorkspace(page: Page): Promise<boolean> {
 }
 
 /** Goes to the sign-in link directly so it works when already signed in; waits for wherever it ends. */
+/** Starts what the engine takes for a coding agent with one session, in terminal t; the page has it open. */
+export async function startAgent(page: Page, t: Res, title: string): Promise<void> {
+  await typeIn(page, await resourceFrame(page, t), `agent.sh ${title}\r`, `linked: ${title}`);
+}
+
+/** Puts machine b on another engine for the duration of `body`, then back on this checkout's. */
+export async function onEngineB(page: Page, m: string, name: string, line: string, body: () => Promise<void>): Promise<void> {
+  const flag = `${LOGS}/b-engine-${name}`;
+  const at = log('b-engine.log').length;
+  writeFileSync(flag, '');
+  await ask('restart b-engine');
+  try {
+    await expect.poll(() => log('b-engine.log').slice(at), { timeout: 60_000, message: `machine b on ${line}` }).toContain(line);
+    await expect
+      .poll(async () => (await machines(page)).some((x) => x.machine_id === m && x.online), { timeout: 120_000, message: 'machine b online again' })
+      .toBe(true);
+    await body();
+  } finally {
+    rmSync(flag, { force: true });
+    await ask('restart b-engine');
+  }
+}
+
 export async function signInAttempt(page: Page, who: string, provider: ProviderName): Promise<void> {
   await page.goto(`${D}/auth/login?issuer=${provider}&return_to=%2F`);
   await page.locator(`button[data-sub="${who}"]`).click();
@@ -446,6 +542,7 @@ export interface Me {
   tenant: { id: string };
   session_id?: string;
   step_up_fresh: boolean;
+  agent_view?: boolean;
   short_session?: { ends_at: number };
   notices?: { seq: number; kind: 'added' | 'rekeyed'; machine_id: string; alias: string; at: number; network?: string }[];
 }
@@ -925,13 +1022,13 @@ export async function seen(f: Frame, since = 0): Promise<Seen[]> {
   return (all as Seen[]).filter((s) => s.at >= since);
 }
 
-export function admissions(m: MachineName, since: number): { resource: string; action: string; outcome: string }[] {
-  const out: { resource: string; action: string; outcome: string }[] = [];
+export function admissions(m: MachineName, since: number): { cid: string; resource: string; action: string; outcome: string }[] {
+  const out: { cid: string; resource: string; action: string; outcome: string }[] = [];
   for (const line of log(`${m}-engine.log`).split('\n')) {
-    const x = /^lem: (\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d) admission: connection \S+ permit \S+ resource (\S*) action (\S*): (\S+)$/.exec(line);
+    const x = /^lem: (\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d) admission: connection (\S+) permit \S+ resource (\S*) action (\S*): (\S+)$/.exec(line);
     if (!x || !x[1]) continue;
     const at = Date.parse(x[1].replace(/\//g, '-').replace(' ', 'T') + 'Z');
-    if (at + 1000 >= since) out.push({ resource: x[2] ?? '', action: x[3] ?? '', outcome: x[4] ?? '' });
+    if (at + 1000 >= since) out.push({ cid: x[2] ?? '', resource: x[3] ?? '', action: x[4] ?? '', outcome: x[5] ?? '' });
   }
   return out;
 }
