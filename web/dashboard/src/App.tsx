@@ -41,6 +41,7 @@ import { SignInEnd } from '@/session/end';
 import { assertOwnOrigin } from '@/session/me';
 import { PageSignIn, pageTeardown } from '@/session/page';
 import { CLEAR_KEY, pendingClears, readOrigins } from '@/session/origins';
+import { trustNow } from '@/lock/trust';
 import { ToldTrust } from '@/session/told';
 import { clearUntrusted } from '@/session/lock-left';
 import {
@@ -379,10 +380,10 @@ export function App({
       if (live) setBoot({ state: 'signed-out', left });
     };
     // What the control plane last said of this browser, here and in what it keeps.
-    const follow = (p: PageSignIn, me: MeResponse, first: boolean) => {
+    const follow = (p: PageSignIn, me: MeResponse, asked: number, first: boolean) => {
       const was = p.told.now().is;
-      p.told.tell(me);
-      const { is } = p.told.now();
+      p.told.tell(me, asked);
+      const { is } = trustNow(p.userId, p.told.now());
       if (end.current !== null) end.current.at = endOf(me);
       sessionId.current = me.session_id ?? null;
       if (is === 'trusted') {
@@ -401,12 +402,14 @@ export function App({
       await end.current?.look();
     };
     // The session this page goes by, once the question that follows a sign-in is out of the way.
-    const signedIn = async (trip: Trip | null): Promise<MeResponse | null> => {
+    const signedIn = async (trip: Trip | null): Promise<{ session: MeResponse; asked: number } | null> => {
       let pressed = false;
       for (let loaded = true; ; loaded = false) {
+        let at = Date.now();
         let me = await api.me();
         if (me === null && untrustedUser(localStorage) !== null) {
           await new Promise((r) => setTimeout(r, COOKIE_MS));
+          at = Date.now();
           me = await api.me();
         }
         if (me === null) return null;
@@ -446,7 +449,7 @@ export function App({
           if (pressed) channel.postMessage('trust');
           if (endOf(session) === null && trip?.trust === session.session_id)
             pressedFor.current = trip?.what ?? null;
-          return session;
+          return { session, asked: at };
         }
         const failed = pressed;
         await new Promise<void>((resolve) => {
@@ -496,12 +499,13 @@ export function App({
         clearInBackground();
         return;
       }
-      const session = await signedIn(trip);
-      await clearUntrusted(session?.session_id ?? null);
-      if (session === null) {
+      const signIn = await signedIn(trip);
+      await clearUntrusted(signIn?.session.session_id ?? null);
+      if (signIn === null) {
         signedOut();
         return;
       }
+      const { session, asked } = signIn;
       // What this browser kept of another user's names goes before anything here waits.
       void new AccountStore({ cpOrigin: cfg.cpOrigin, id: session.user.id }).load();
       // Another user's app origins in this profile are cleared before this user's inventory
@@ -531,12 +535,12 @@ export function App({
         undefined,
         session.lock === true,
         session.user,
-        new ToldTrust(session),
+        new ToldTrust(session, asked),
       );
       page.current = p;
       end.current = new SignInEnd(p, () => signingOut.current, {
-        there: (me) => {
-          follow(p, me, false);
+        there: (me, at) => {
+          follow(p, me, at, false);
           setBoot((b) => (b.state === 'in' ? { ...b, session: me } : b));
         },
         over: () => {
@@ -546,7 +550,7 @@ export function App({
           signedOut();
         },
       });
-      follow(p, session, true);
+      follow(p, session, asked, true);
       workspace.current = p.workspace;
       workspaceSync.current = p.sync;
       p.sync.start();

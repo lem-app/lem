@@ -248,7 +248,7 @@ describe('sign-out', () => {
         keepOffAt(bytes, 1);
         if (waiting)
           expect(await store.keepPending('u1', bytes, { lockId: bytes, changes: [] })).toBe('kept');
-        noteTrust('u1', { is: 'short', session: 'sd_1', endsAt: 2_000_000_000 });
+        noteTrust('u1', { is: 'short', session: 'sd_1', asked: 1, endsAt: 2_000_000_000 });
         await signOut(deps([]), 's1');
         expect(await store.me('u1')).toBeNull();
         expect(await store.chain('u1')).toEqual(waiting ? chain : null);

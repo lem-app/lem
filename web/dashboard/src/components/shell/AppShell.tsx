@@ -294,7 +294,8 @@ export function AppShell({ lem }: { lem: Lem }) {
     store.refresh();
     return store.refreshOnFocus();
   }, [store]);
-  useEffect(() => lem.names?.subscribe((id) => void store.reloadMachine(id)), [lem.names, store]);
+  useEffect(() => lem.names?.subscribe(store.readAgain), [lem.names, store]);
+  useEffect(() => lem.names?.watchHidden(store.hide), [lem.names, store]);
   useEffect(() => {
     void sharing.refresh('owned');
     return () => sharing.close();

@@ -56,6 +56,7 @@ export class Names {
   private asks: number[] = [];
   private readonly waiting = new Set<string>();
   private readonly listeners = new Set<(machineId: string) => void>();
+  private readonly hiders = new Set<(machineId: string) => void>();
   private readonly d: NamesDeps;
 
   constructor(d: NamesDeps) {
@@ -120,6 +121,18 @@ export class Names {
   private rested(machineId: string): void {
     this.notBefore.delete(machineId);
     this.pauses.delete(machineId);
+  }
+
+  // Told of a machine whose names may be shown no more.
+  watchHidden = (fn: (machineId: string) => void): (() => void) => {
+    this.hiders.add(fn);
+    return () => this.hiders.delete(fn);
+  };
+
+  // Until the page may ask the machine again.
+  hide(machineId: string): void {
+    this.waiting.add(machineId);
+    for (const fn of this.hiders) fn(machineId);
   }
 
   private tell(machineId: string): void {

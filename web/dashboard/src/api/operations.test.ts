@@ -349,6 +349,23 @@ describe('runOperation', () => {
     expect(h.secretsHeld.get('m_1')).toBeNull();
   });
 
+  it('asks again where one was dropped while it asked for the secret in the place of another', async () => {
+    const h = await harness(() => ['succeeded'], undefined, {
+      secret: (n) => [
+        async (m, r) => {
+          if (n === 1) h.secretsHeld.drop('m_1');
+          return m.answerSecret(r);
+        },
+      ],
+    });
+    const run = () =>
+      runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(fast));
+    expect((await run()).ok).toBe(true);
+    h.renew();
+    expect((await run()).ok).toBe(true);
+    expect(h.secrets).toHaveLength(3);
+  });
+
   it('fails at once, and leaves no timer, when signaling cannot open', async () => {
     const h = await harness(() => ['succeeded']);
     h.signaling.ready = () => Promise.reject(new Error('signaling unavailable'));

@@ -106,7 +106,7 @@ import { actionFor, NOTHING, writeHandover, type ConnectionAsk } from './tab';
 import { sharesIn } from './report';
 import { begin, join, newChange, newPass, passUnder, type Newcomer, type Touch } from './touch';
 import { madeHere } from './transports';
-import { noteClear, noteTrust, passEnd, trustNow, type BrowserTrust, type Term } from './trust';
+import { noteClear, noteTrust, passEnd, trustNow, watchReturn, type BrowserTrust, type Term } from './trust';
 import { delegate, type MachineIdentity } from './vouch';
 
 // Passes are dated back by this, for a browser whose clock is a little fast.
@@ -269,6 +269,7 @@ export class LockKeeper implements Lock {
     this.unwatch = [
       d.store.watch(reload),
       watchNote(d.accountId, reload),
+      watchReturn(reload),
       d.trust.watch(() => {
         if (this.over) return;
         if (noteTrust(d.accountId, d.trust.now())) this.secretsToGo = true;
@@ -303,6 +304,11 @@ export class LockKeeper implements Lock {
     this.reader.close();
     this.snap = { ...OFF, offered: this.d.offered, kept: 'loading' };
     for (const fn of [...this.listeners]) fn();
+  }
+
+  // Whether this page still has what it held while the person trusted this browser, though they no longer do.
+  get holdsUntrusted(): boolean {
+    return this.secretsToGo && this.browser.is === 'short' && knewLock(this.d.accountId);
   }
 
   private get browser(): BrowserTrust {
@@ -367,7 +373,7 @@ export class LockKeeper implements Lock {
       this.ended = old;
       this.reader.take(text);
       this.machines.load(machines);
-      if (this.secretsToGo && this.browser.is === 'short') {
+      if (this.holdsUntrusted) {
         this.secretsToGo = false;
         void this.dropSecrets();
       }

@@ -103,6 +103,15 @@ describe('the look', () => {
     expect(found.over).not.toHaveBeenCalled();
   });
 
+  it('says when it asked, and not when it heard', async () => {
+    const { asked, found, end } = page();
+    const look = end.look();
+    vi.advanceTimersByTime(HOURS);
+    asked[0]?.(HERE);
+    await look;
+    expect(found.there.mock.calls).toEqual([[HERE, NOW]]);
+  });
+
   it('is not taken while the person signs out, and one from before does not find it over', async () => {
     const { is, asked, found, end } = page();
     const look = end.look();

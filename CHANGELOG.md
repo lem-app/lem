@@ -34,10 +34,11 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ### Security
 
-- With Lock on, **Stop trusting** now also ends what lets a browser read the names of your terminals and
-  apps. Before, a browser that had just used a machine, or another open tab, could go on showing them
-  after a reload. No terminal or app could be opened. A browser where you stopped trusting before this
-  release drops what it kept the next time it opens Lem.
+- With Lock on, **Stop trusting** now also ends what lets a browser read the names of your terminals
+  and apps, and takes the names off the screen at once. Before, a browser that had just used a
+  machine, or another open tab, could go on showing them after a reload. No terminal or app could be
+  opened. A browser where you stopped trusting before this release drops what it kept the next time
+  it opens Lem.
 
 ## [0.3.1] - 2026-12-26
 

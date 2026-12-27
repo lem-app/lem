@@ -3084,8 +3084,8 @@
     {
       "id": "secrets-cleared-before-the-machines-are-read",
       "file": "lock/core.ts",
-      "find": "      this.machines.load(machines);\n      if (this.secretsToGo && this.browser.is === 'short') {\n        this.secretsToGo = false;\n        void this.dropSecrets();\n      }\n",
-      "put": "      if (this.secretsToGo && this.browser.is === 'short') {\n        this.secretsToGo = false;\n        void this.dropSecrets();\n      }\n      this.machines.load(machines);\n",
+      "find": "      this.machines.load(machines);\n      if (this.holdsUntrusted) {\n        this.secretsToGo = false;\n        void this.dropSecrets();\n      }\n",
+      "put": "      if (this.holdsUntrusted) {\n        this.secretsToGo = false;\n        void this.dropSecrets();\n      }\n      this.machines.load(machines);\n",
       "test": {
         "file": "lock/trust.test.ts",
         "name": "an unlock of 30 days > takes the machines’ secrets with it once, in a page opened after the trust ended too"
@@ -3139,6 +3139,96 @@
       "test": {
         "file": "lock/trust.test.ts",
         "name": "an unlock of 30 days in a page that no one told > takes the machines’ secrets out of that page too, and leaves it those of the short one"
+      }
+    },
+    {
+      "id": "secrets-of-the-first-machine-alone",
+      "file": "lock/core.ts",
+      "find": "this.ids('known').map((id) => this.d.untrusted",
+      "put": "this.ids('known').slice(0, 1).map((id) => this.d.untrusted",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock of 30 days > takes the secrets of every machine, and all of them again where one could not be deleted"
+      }
+    },
+    {
+      "id": "secrets-gone-where-one-machine-s-are",
+      "file": "lock/core.ts",
+      "find": "gone.every((g) => g === true)",
+      "put": "gone.some((g) => g === true)",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock of 30 days > takes the secrets of every machine, and all of them again where one could not be deleted"
+      }
+    },
+    {
+      "id": "secrets-gone-in-another-sign-in",
+      "file": "lock/trust.ts",
+      "find": "t.is === 'short' && was?.session === t.session && was.isClear",
+      "put": "t.is === 'short' && was?.isClear === true",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock of 30 days > takes them again in the next sign-in that is not trusted, though they were gone in the one before"
+      }
+    },
+    {
+      "id": "a-page-that-heard-nothing-may-keep-them",
+      "file": "lock/core.ts",
+      "find": "return this.secretsToGo && this.browser.is === 'short'",
+      "put": "return this.secretsToGo && this.d.trust.now().is === 'short'",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock of 30 days in a page that no one told > may keep nothing more of them from that moment, until it has dropped what it holds"
+      }
+    },
+    {
+      "id": "secrets-stay-in-a-page-that-comes-back",
+      "file": "lock/core.ts",
+      "find": "      watchReturn(reload),\n",
+      "put": "",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock of 30 days in a page that no one told > takes them as the page comes back from the back/forward cache, where it heard nothing"
+      }
+    },
+    {
+      "id": "note-removed-by-an-answer-from-before",
+      "file": "lock/trust.ts",
+      "find": "else if (t.asked === asked) mustWrite",
+      "put": "else mustWrite",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock of 30 days in a page that no one told > comes up as not trusted, and leaves it noted, where its own answer is from before"
+      }
+    },
+    {
+      "id": "note-cleared-without-its-time",
+      "file": "lock/trust.ts",
+      "find": "noteOf({ ...note, isClear: true })",
+      "put": "noteOf({ ...note, asked: 0, isClear: true })",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock of 30 days in a page that no one told > leaves it noted on an answer from before, once the secrets are gone too"
+      }
+    },
+    {
+      "id": "note-without-a-time-never-removed",
+      "file": "lock/trust.ts",
+      "find": "Number(asked) || 0",
+      "put": "Number(asked)",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock of 30 days in a page that no one told > is trusted again by any answer, where the note does not say when it was asked for"
+      }
+    },
+    {
+      "id": "names-kept-nowhere-without-a-lock",
+      "file": "lock/core.ts",
+      "find": "this.browser.is === 'short' && knewLock(this.d.accountId)",
+      "put": "this.browser.is === 'short'",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock of 30 days in a page that no one told > may keep names where no lock is known, which are not under one"
       }
     },
     {
@@ -4064,8 +4154,8 @@
     {
       "id": "trust-by-the-sign-in-of-the-note",
       "file": "lock/trust.ts",
-      "find": "session: told.session, endsAt: note.endsAt",
-      "put": "session: note.session, endsAt: note.endsAt",
+      "find": "session: told.session, asked: told.asked, endsAt: note.endsAt",
+      "put": "session: note.session, asked: told.asked, endsAt: note.endsAt",
       "test": {
         "file": "lock/trust.test.ts",
         "name": "an unlock of 30 days in a page that no one told > goes by its own sign-in, and by the end that the other tab noted"

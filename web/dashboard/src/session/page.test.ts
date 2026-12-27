@@ -287,7 +287,41 @@ describe('PageSignIn: once the person stopped trusting this browser', () => {
     page.end();
   });
 
-  it('it is not said to be gone where it could not be deleted', async () => {
+  it('its names are hidden as its secret goes, and read again once the page may ask it', async () => {
+    const { page, untrusted } = await opened();
+    const [hidden, told] = [vi.fn(), vi.fn()];
+    page.names.watchHidden(hidden);
+    page.names.subscribe(told);
+    const gone = untrusted('m_1');
+    expect(hidden.mock.calls).toEqual([['m_1']]);
+    expect(told).not.toHaveBeenCalled();
+    await gone;
+    page.names.retry();
+    expect(told.mock.calls).toEqual([['m_1']]);
+    page.end();
+  });
+
+  it('a page that has not heard of it saves no key after another page deleted it', async () => {
+    const { page, m } = await opened();
+    page.workspace.secrets.keep('m_1', await m.held());
+    const holds = vi.spyOn(page.lock, 'holdsUntrusted', 'get').mockReturnValue(true);
+    await page.names.open(list);
+    expect(await page.accounts.nameKey('m_1')).toBeNull();
+    holds.mockReturnValue(false);
+    page.names.drop('m_1');
+    await page.names.open(list);
+    expect(await page.accounts.nameKey('m_1')).not.toBeNull();
+    page.end();
+  });
+
+  it('it is not said to be gone where it could not be deleted, or by a sign-in that is over', async () => {
+    const { page, untrusted } = await opened();
+    page.accounts.end();
+    expect(await untrusted('m_1')).toBe(false);
+    page.end();
+  });
+
+  it('nor in a browser whose store does not open', async () => {
     const { page, untrusted } = await opened();
     vi.stubGlobal('indexedDB', undefined);
     expect(await untrusted('m_1')).toBe(false);
@@ -356,12 +390,12 @@ describe('PageSignIn: a request refused with 401', () => {
       null,
       false,
       undefined,
-      new ToldTrust({}),
+      new ToldTrust({}, 1),
     );
     expect(await sentTo(page, sent)).toBe(1);
-    page.told.tell({ short_session: { ends_at: Date.now() + 60_000 } });
+    page.told.tell({ short_session: { ends_at: Date.now() + 60_000 } }, 2);
     expect(await sentTo(page, sent)).toBe(2);
-    page.told.tell({});
+    page.told.tell({}, 3);
     expect(await sentTo(page, sent)).toBe(1);
     page.end();
   });
