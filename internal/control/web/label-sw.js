@@ -584,6 +584,8 @@ function ownerOf(id, frames) {
     return named.length === 1 ? named[0] : null;
 }
 
+const CONNECTED_WAIT_MS = 10000;
+
 // A tab's requests go over its own connection: over another tab's they would end when that one
 // closes, and the focus does not tell the tabs apart.
 async function pickConnection(clientId) {
@@ -598,10 +600,17 @@ async function pickConnection(clientId) {
     if (frames.length === 0) return null;
     if (frames.length === 1) return frames[0];
     await claimed(clientId);
-    const states = await Promise.all(frames.map(askState));
+    const asked = frames.map(askState);
+    const states = await Promise.all(asked.map((word) => within(word, 300, {})));
     const own = ownerOf(clientId, frames);
     // Silence is a busy page, not a lost connection: only its own word sends a request elsewhere.
     if (own && states[frames.indexOf(own)].connected !== false) return own;
+    // A silent frame may be one still starting, which does not listen yet: a request sent to it is lost.
+    if (!states.some((s) => s.connected)) {
+        const connected = asked.map((word, i) => word.then((s) => (s.connected ? frames[i] : Promise.reject())));
+        const first = await within(Promise.any(connected).catch(() => null), CONNECTED_WAIT_MS, null);
+        if (first) return first;
+    }
     const rank = (c, connected) => (connected ? 4 : 0) + (c.focused ? 2 : 0)
         + (c.visibilityState === 'visible' ? 1 : 0);
     let best = null, bestRank = -1;
@@ -612,23 +621,24 @@ async function pickConnection(clientId) {
     return best;
 }
 
-// connected is undefined from a frame that gave no answer.
+function within(promise, ms, otherwise) {
+    return new Promise((resolve) => {
+        const timer = setTimeout(() => resolve(otherwise), ms);
+        promise.then((v) => {
+            clearTimeout(timer);
+            resolve(v);
+        });
+    });
+}
+
 function askState(client) {
     return new Promise((resolve) => {
-        const none = {};
         const ch = new MessageChannel();
-        const timer = setTimeout(() => resolve(none), 300);
         ch.port1.onmessage = (e) => {
-            clearTimeout(timer);
             noteDocuments(client.id, e.data);
             resolve({ connected: !!e.data?.connected });
         };
-        try {
-            client.postMessage({ type: 'connection_state' }, [ch.port2]);
-        } catch {
-            clearTimeout(timer);
-            resolve(none);
-        }
+        client.postMessage({ type: 'connection_state' }, [ch.port2]);
     });
 }
 

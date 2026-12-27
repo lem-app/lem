@@ -163,6 +163,19 @@ test('two tabs on one app: a request of a tab whose frame answers the worker lat
   await outlives(await content(t1), t1, t2);
 });
 
+test('two tabs on one app: a page opened in a busy tab while the other still starts is not lost', async ({ context }) => {
+  const t1 = await openTab(context);
+  const t2 = await context.newPage();
+  await t2.addInitScript(() => {
+    if (location.pathname === '/__bb/start') window.addEventListener('message', (e) => e.stopImmediatePropagation());
+  });
+  await signIn(t2);
+  await open(t2, RES.a1, { expectOpen: false });
+  await focus(t2);
+  await answerLate(t1);
+  await link(t1);
+});
+
 test('two tabs on one app: a request of a busy tab outlives the other after the browser stopped the idle worker', async ({ context, browserName }) => {
   test.skip(browserName !== 'chromium', 'Only Chromium lets a test stop the worker');
   const t1 = await openTab(context);
