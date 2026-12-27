@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MachineSummary } from '@/api/types';
 import { channels, FakeLink, setVisible } from '@/test-channel';
 import {
-  ENDED_MS,
   HIDDEN_MS,
   MOST,
   RETRY_MAX_MS,
@@ -25,6 +24,11 @@ beforeEach(() => {
   setVisible(true);
 });
 afterEach(() => vi.useRealTimers());
+
+const limited = (retryAfter: number | null) => ({
+  refused: { code: 'rate_limited' as const, retryAfter },
+});
+const OUTDATED = { refused: { code: 'engine_outdated' as const, retryAfter: null } };
 
 const later = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 function asker() {
@@ -393,24 +397,114 @@ describe('MachineChannels', () => {
     expect(x.live()).toHaveLength(1);
   });
 
-  it('goes on through another terminal when the one it was made through has ended', async () => {
+  it('outlives the terminal that lent it its origin, and ended by the machine is made again later', async () => {
     const x = channels([[A, [aTerminal('1'), aTerminal('2')]]]);
     const a = asker();
     x.c.ask(A.machine_id, 'sessions', a.a);
     await later(START_MS);
     x.made[0]?.set('open');
-    x.made[0]?.say({ s: 'ended' });
+    x.setMachines([[A, [aTerminal('2')]]]);
     await later(0);
-    expect(a.said).toEqual([]);
-    expect(x.made.map((l) => l.terminal)).toEqual(['trm_1', 'trm_2']);
-    expect(x.live()).toHaveLength(1);
-    x.made[1]?.set('open');
-    x.made[1]?.say({ s: 'ended' });
-    await later(ENDED_MS - 1);
-    expect(x.made).toHaveLength(2);
-    // The first of them again, once it may be running after all.
+    expect(x.live()).toEqual(x.made);
+    x.made[0]?.say({ s: 'ended' });
+    await later(RETRY_MS - 1);
+    expect([a.said, a.states.at(-1), x.made.length]).toEqual([[], 'failed', 1]);
     await later(1);
-    expect(x.made.map((l) => l.terminal)).toEqual(['trm_1', 'trm_2', 'trm_1']);
+    expect(x.live().map((l) => l.terminal)).toEqual(['trm_2']);
+  });
+
+  it('lets the pane of a terminal just made go first, on a page long open', async () => {
+    const x = channels([
+      [A, []],
+      [B, [aTerminal('9')]],
+    ]);
+    const asks = asker();
+    x.c.ask(B.machine_id, 'sessions', asker().a);
+    await later(60_000);
+    expect(x.made.map((l) => l.machineId)).toEqual([B.machine_id]);
+    // The list is asked for once a terminal runs there, which is before its pane is.
+    x.setMachines([
+      [A, [aTerminal('1')]],
+      [B, [aTerminal('9')]],
+    ]);
+    x.c.ask(A.machine_id, 'sessions', asks.a);
+    await later(START_MS - 1);
+    const pane = new FakeLink(A.machine_id, 'trm_1');
+    x.setPanes([x.pane(pane)]);
+    await later(60_000);
+    pane.set('open');
+    expect([x.made.length, asks.states.at(-1)]).toEqual([1, 'open']);
+    // One that no pane is opened for has its machine asked all the same.
+    pane.set('closed');
+    x.setPanes([]);
+    await later(0);
+    expect(x.made).toHaveLength(2);
+  });
+
+  // Planted: a control plane past its limit for ever, and what else has a machine asked at once.
+  it('past the limit, asks no sooner than it was told to, then later and later, and says nothing is wrong', async () => {
+    const x = channels([[A, [aTerminal('1')]]], false);
+    const a = asker();
+    const stop = x.c.ask(A.machine_id, 'sessions', a.a);
+    await later(0);
+    x.made[0]?.set('failed', limited(60));
+    const pane = new FakeLink(A.machine_id, 'trm_1', 'open');
+    x.setPanes([x.pane(pane)]);
+    x.setPanes([]);
+    x.setMachines([[{ ...A, online: false }, [aTerminal('1')]]]);
+    x.setMachines([[A, [aTerminal('1')]]]);
+    stop();
+    const again = asker();
+    x.c.ask(A.machine_id, 'sessions', again.a);
+    await later(60_000 - 1);
+    expect(x.made).toHaveLength(1);
+    await later(12_001);
+    expect(x.made).toHaveLength(2);
+    for (let wait = RETRY_MS; wait < RETRY_MAX_MS * 2; wait *= 2) {
+      const n = x.made.length;
+      x.made.at(-1)?.set('failed', limited(60));
+      const ms = Math.min(wait, RETRY_MAX_MS);
+      await later(ms - 1);
+      expect(x.made).toHaveLength(n);
+      await later(1);
+      expect(x.made).toHaveLength(n + 1);
+    }
+    expect([...new Set(again.states)]).toEqual(['waiting']);
+    x.made.at(-1)?.set('failed', limited(null));
+    const n = x.made.length;
+    await later(RETRY_MS - 1);
+    expect(x.made).toHaveLength(n);
+  });
+
+  it('asks a machine with an older engine over a pane alone, and as before once it has a newer one', async () => {
+    const old = { ...A, engine_version: 'v0.3.1' };
+    const x = channels([[old, [aTerminal('1')]]], false);
+    const a = asker();
+    x.c.ask(A.machine_id, 'sessions', a.a);
+    await later(RETRY_MAX_MS * 2);
+    expect([x.made, a.states]).toEqual([[], ['waiting', 'old']]);
+    const pane = new FakeLink(A.machine_id, 'trm_1', 'open');
+    x.setPanes([x.pane(pane)]);
+    pane.say(LIST);
+    expect([a.states.at(-1), a.said]).toEqual(['open', ['list']]);
+    x.setPanes([]);
+    expect(a.states.at(-1)).toBe('old');
+    x.setMachines([[A, [aTerminal('1')]]]);
+    await later(0);
+    expect(x.made).toHaveLength(1);
+  });
+
+  // Planted: an engine whose version says nothing, or says more than it can do.
+  it('goes back to a machine the control plane calls too old once its engine is another', async () => {
+    const x = channels([[A, [aTerminal('1')]]], false);
+    const a = asker();
+    x.c.ask(A.machine_id, 'sessions', a.a);
+    await later(0);
+    x.made[0]?.set('failed', OUTDATED);
+    await later(RETRY_MAX_MS * 4);
+    expect([x.made.length, a.states]).toEqual([1, ['waiting', 'old']]);
+    x.setMachines([[{ ...A, engine_version: 'v0.3.3' }, [aTerminal('1')]]]);
+    await later(0);
     expect(x.live()).toHaveLength(1);
   });
 
@@ -491,6 +585,8 @@ describe('MachineChannels', () => {
         fail: () => link()?.set('failed'),
         lose: () => link()?.set('connecting'),
         end: () => link()?.say({ s: 'ended' }),
+        limit: () => link()?.set('failed', limited(60)),
+        outdated: () => link()?.set('failed', OUTDATED),
         lock: () => link()?.set('failed', { lock: 'unlock' }),
         unlock: () => x.made.forEach((l) => l.stopped?.righted()),
         away: () => {
@@ -520,7 +616,7 @@ describe('MachineChannels', () => {
       list();
       for (let i = 0; i < 40; i++) {
         const step = Object.keys(steps)[draw(Object.keys(steps).length)] ?? '';
-        const wait = [0, 1000, START_MS, RETRY_MS, ENDED_MS][draw(5)] ?? 0;
+        const wait = [0, 1000, START_MS, RETRY_MS, RETRY_MAX_MS][draw(5)] ?? 0;
         did.push(`${step} ${wait}`);
         steps[step]?.();
         await later(wait);

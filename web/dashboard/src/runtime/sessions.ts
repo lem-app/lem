@@ -7,7 +7,7 @@
 
 import { createContext, useContext, useSyncExternalStore } from 'react';
 import type { AgentId, InventoryItem, MachineSummary, SessionRow, TerminalItem } from '@/api/types';
-import { newerEngineNeeded } from '@/lib/engine-features';
+import { ENGINE_FEATURES, newerEngineNeeded } from '@/lib/engine-features';
 import type { InventorySnapshot, InventoryStore } from '@/lib/inventory';
 import { openInWorkspace } from '@/lib/open-resource';
 import type { FrameHost } from './frame-host';
@@ -46,7 +46,7 @@ export type MachineSessions =
   // On its way. One that could not be reached keeps saying so while it is tried again.
   | { readonly state: 'asking' }
   | { readonly state: 'offline' }
-  // Its engine is older than the list; needs is the first version with it.
+  // Its engine is too old to list while no terminal of it is open; needs is the first that is not.
   | { readonly state: 'old'; readonly needs: string }
   // Online, and there is no list to show. refused: it gives none. failed: no connection to it.
   // locked: it wants the passkey first. limit: not asked, since the dashboard is connected to as many
@@ -282,7 +282,7 @@ export class SessionsStore implements SessionsSource {
     a.stop = this.channels.ask(id, 'sessions', {
       is: (state) => {
         a.channel = state;
-        if (FORGETS.has(state) || (state !== 'open' && !this.online(id))) a.rows = null;
+        if (FORGETS.has(state) || state === 'old' || (state !== 'open' && !this.online(id))) a.rows = null;
         if (FORGETS.has(state)) this.agents.delete(id);
         if (mine()) this.publish();
       },
@@ -352,8 +352,8 @@ export class SessionsStore implements SessionsSource {
         ...(a.channel === 'failed' || a.channel === 'limit' ? { why: a.channel } : {}),
       };
     if (!m.online) return { state: 'offline' };
-    const needs = newerEngineNeeded('sessions', m.engine_version);
-    if (needs !== null) return { state: 'old', needs };
+    if (a?.channel === 'old' || newerEngineNeeded('sessions', m.engine_version) !== null)
+      return { state: 'old', needs: ENGINE_FEATURES.sessionsPermit };
     if (this.refused.has(m.machine_id)) return { state: 'unavailable', why: 'refused' };
     if (a !== undefined) {
       if (a.channel === 'stopped') return { state: 'unavailable', why: 'failed' };

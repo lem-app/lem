@@ -181,6 +181,47 @@ export interface Turn {
   leave(): void;
 }
 
+// The frames that load, and those that wait to.
+class Loads {
+  private readonly waiting = new Map<() => boolean, (ok: boolean) => void>();
+  private loading = 0;
+
+  get idle(): boolean {
+    return this.loading === 0 && this.waiting.size === 0;
+  }
+
+  add(key: () => boolean, grant: (ok: boolean) => void): void {
+    this.waiting.set(key, grant);
+  }
+
+  leave(key: () => boolean): void {
+    const grant = this.waiting.get(key);
+    if (grant === undefined) this.loading--;
+    else {
+      this.waiting.delete(key);
+      grant(false);
+    }
+  }
+
+  next(): void {
+    const room = () =>
+      this.loading + this.waiting.size > LOADING_AT_ONCE ? LOADING_OF_MANY : LOADING_AT_ONCE;
+    while (this.waiting.size > 0 && this.loading < room()) {
+      const all = [...this.waiting];
+      const next = all.find(([shown]) => shown()) ?? all[0];
+      if (next === undefined) return;
+      this.waiting.delete(next[0]);
+      this.loading++;
+      next[1](true);
+    }
+  }
+
+  end(): void {
+    for (const grant of this.waiting.values()) grant(false);
+    this.waiting.clear();
+  }
+}
+
 const TICK_MS = 1_000;
 // A shorter wait is not worth saying: the pane would show it and take it back at once.
 export const SAY_FROM_MS = 1_000;
@@ -196,8 +237,8 @@ export class StartQueue {
     Waiter,
     { grant: (ok: boolean) => void; say: (s: number) => void; said: number }
   >();
-  private readonly toLoad = new Map<() => boolean, (ok: boolean) => void>();
-  private loading = 0;
+  private readonly loads = new Loads();
+  private readonly unseenLoads = new Loads();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private readonly signal: AbortSignal;
   private readonly now: () => number;
@@ -231,11 +272,20 @@ export class StartQueue {
   // A frame's turn to load, before its connection's turn to start: its place is taken until it
   // leaves.
   load(shown: () => boolean): Turn {
+    return this.loadIn(this.loads, shown);
+  }
+
+  // The turn of a frame nobody sees: once no pane's loads or waits to.
+  loadUnseen(): Turn {
+    return this.loadIn(this.unseenLoads, () => false);
+  }
+
+  private loadIn(loads: Loads, shown: () => boolean): Turn {
     if (this.signal.aborted) return { granted: Promise.resolve(false), leave: () => {} };
     const key = () => shown();
     let grant: (ok: boolean) => void = () => {};
     const granted = new Promise<boolean>((r) => (grant = r));
-    this.toLoad.set(key, grant);
+    loads.add(key, grant);
     this.loadNext();
     let left = false;
     return {
@@ -243,24 +293,15 @@ export class StartQueue {
       leave: () => {
         if (left) return;
         left = true;
-        if (this.toLoad.delete(key)) grant(false);
-        else this.loading--;
+        loads.leave(key);
         this.loadNext();
       },
     };
   }
 
   private loadNext(): void {
-    const room = () =>
-      this.loading + this.toLoad.size > LOADING_AT_ONCE ? LOADING_OF_MANY : LOADING_AT_ONCE;
-    while (this.toLoad.size > 0 && this.loading < room()) {
-      const all = [...this.toLoad];
-      const next = all.find(([shown]) => shown()) ?? all[0];
-      if (next === undefined) return;
-      this.toLoad.delete(next[0]);
-      this.loading++;
-      next[1](true);
-    }
+    this.loads.next();
+    if (this.loads.idle) this.unseenLoads.next();
   }
 
   unused(resource: string): void {
@@ -313,7 +354,7 @@ export class StartQueue {
     const all = [...this.held.values()];
     this.held.clear();
     for (const h of all) h.grant(false);
-    for (const grant of this.toLoad.values()) grant(false);
-    this.toLoad.clear();
+    this.loads.end();
+    this.unseenLoads.end();
   }
 }

@@ -2,9 +2,9 @@
 // Copyright (c) 2025 Lem
 
 // The page of a connection to a machine with no terminal open in the dashboard (machine.html). It
-// speaks the terminal frame's protocol, holds its connection to the same permit, and opens only
-// the streams of a whole machine that the dashboard asks for: the live agent sessions. It opens
-// no terminal, takes no keys and draws nothing.
+// speaks the terminal frame's protocol and opens only the streams of a whole machine that the
+// dashboard asks for, which are all its permit admits: the live agent sessions. It opens no
+// terminal, takes no keys and draws nothing.
 
 import { SessionsStream } from './agent-sessions.js';
 import { ResourceFrame } from './lem-frame.js';
@@ -27,7 +27,7 @@ export function machineFrame({ win, rtc, config }) {
             onStreamReset: (id, why, code) => sessions.onReset(id, code),
         },
     });
-    sessions = new SessionsStream({ resource: () => frame.resourceId, post: (m) => frame.post(m) });
+    sessions = new SessionsStream({ resource: () => frame.machineId, post: (m) => frame.post(m) });
     return frame;
 }
 

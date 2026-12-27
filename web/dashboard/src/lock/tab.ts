@@ -42,10 +42,13 @@ export interface ConnectionAsk {
   cid: string;
   permit: string;
   resource: string;
-  action: 'terminal.attach' | 'app.open';
+  action: 'terminal.attach' | 'app.open' | 'sessions.list';
   hostFingerprint: Uint8Array;
   browserFingerprint: Uint8Array;
 }
+
+// A tab has one terminal or app, and never a machine's list.
+export type TabAction = Exclude<ConnectionAsk['action'], 'sessions.list'>;
 
 // All a tab needs, none of which it may take from the control plane.
 export interface Handover {
@@ -56,7 +59,7 @@ export interface Handover {
   machineKey: Uint8Array;
   keyVersion: number;
   resource: string;
-  action: ConnectionAsk['action'];
+  action: TabAction;
   // The tab's own, that this was made for.
   tabKey: Uint8Array;
   // What lets the tab in, and the key to seal its proof to. Both null: the machine was not locked, and
@@ -68,7 +71,7 @@ export interface Handover {
 // What a browser that knows of Lock and has nothing to show sends, so that it is told why it is refused.
 export const NOTHING = encodeBase64Url(Uint8Array.of(0));
 
-export const actionFor = (resource: string): ConnectionAsk['action'] | null =>
+export const actionFor = (resource: string): TabAction | null =>
   resource.startsWith('trm_') ? 'terminal.attach' : resource.startsWith('app_') ? 'app.open' : null;
 
 // The key a tab makes for itself. Nothing exports its private half.

@@ -45,7 +45,7 @@ async function world(page: Page, { versions = {}, offline = [], more = [], none 
     const { machines, ...rest } = (await res.json()) as { machines: { machine_id: string; alias: string; online: boolean }[] };
     const own = machines.map((m) => ({
       ...m,
-      engine_version: versions[m.alias] ?? 'v0.3.0',
+      engine_version: versions[m.alias] ?? 'v0.3.2',
       ...(offline.includes(m.alias) ? { online: false, last_seen: Date.now() - 26 * 60 * MIN } : {}),
     }));
     const added = more.map((m, i) => ({
@@ -54,7 +54,7 @@ async function world(page: Page, { versions = {}, offline = [], more = [], none 
       status: 'active',
       online: m.engine !== undefined,
       key_version: 1,
-      engine_version: m.engine ?? 'v0.3.0',
+      engine_version: m.engine ?? 'v0.3.2',
       last_seen: Date.now() - 26 * 60 * MIN,
     }));
     await r.fulfill({ response: res, json: { ...rest, machines: none ? [] : [...own, ...added] } });

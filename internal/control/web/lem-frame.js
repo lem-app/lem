@@ -421,6 +421,8 @@ export class ResourceFrame {
 
     get resourceId() { return this.init?.resource_id ?? null; }
 
+    get machineId() { return this.init?.machine_id ?? null; }
+
     // The upstream's literal authority, as an origin.
     get upstreamOrigin() {
         const u = this.init?.upstream;

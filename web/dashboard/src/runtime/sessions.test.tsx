@@ -189,11 +189,24 @@ describe('SessionsStore', () => {
     x.link(none).say({ s: 'list', sessions: [], more: false });
     x.link(refuses).say({ s: 'cannot' });
     expect(x.is(gone)).toEqual({ state: 'offline' });
-    expect(x.is(old)).toEqual({ state: 'old', needs: 'v0.3.0' });
+    expect(x.is(old)).toEqual({ state: 'old', needs: 'v0.3.2' });
     expect(x.is(bare)).toEqual({ state: 'listed', sessions: [], more: false });
     expect(x.is(none)).toEqual({ state: 'listed', sessions: [], more: false });
     expect(x.is(refuses)).toEqual({ state: 'unavailable', why: 'refused' });
     expect(x.store.getSnapshot().settled).toBe(true);
+  });
+
+  it('lists a machine with an older engine while a pane of it is open, and no longer', async () => {
+    const old = aMachine('old', { engine_version: 'v0.3.1' });
+    const x = await asking([[old, [aTerminal('1')]]]);
+    expect(x.is(old)).toEqual({ state: 'old', needs: 'v0.3.2' });
+    const pane = new FakeLink(old.machine_id, 'trm_1', 'open');
+    x.setPanes([x.pane(pane)]);
+    pane.say({ s: 'list', sessions: [row('1')], more: false });
+    expect(x.is(old)).toMatchObject({ state: 'listed', sessions: [{ title: 'Fix the login' }] });
+    x.setPanes([]);
+    expect(x.is(old)).toEqual({ state: 'old', needs: 'v0.3.2' });
+    expect(x.made).toEqual([]);
   });
 
   it('a machine that stops giving its list has none, and the others keep theirs', async () => {
@@ -221,7 +234,7 @@ describe('SessionsStore', () => {
     x.link(A).set('open');
     x.link(A).say({ s: 'cannot' });
     x.setMachines([
-      [{ ...A, engine_version: 'v0.3.1' }, [aTerminal('1')]],
+      [{ ...A, engine_version: 'v0.3.3' }, [aTerminal('1')]],
       [B, [aTerminal('2')]],
     ]);
     await later(0);

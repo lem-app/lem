@@ -14,7 +14,7 @@ export function aMachine(alias: string, over: Partial<MachineSummary> = {}): Mac
     status: 'active',
     online: true,
     key_version: 1,
-    engine_version: 'v0.3.0',
+    engine_version: 'v0.3.2',
     ...over,
   };
 }
