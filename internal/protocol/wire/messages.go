@@ -516,7 +516,9 @@ type EnrollmentConfirmResponse struct {
 type ConnectionCreateRequest struct {
 	UserID    string `json:"user_id"`
 	MachineID string `json:"machine_id"`
-	Resource  string `json:"resource"`
+	Resource  string `json:"resource,omitempty"`
+	// In place of Resource and ShareID.
+	Sessions  bool   `json:"sessions,omitempty"`
 	FPB       string `json:"fp_b"`
 	Transport string `json:"transport"`
 	ShareID   string `json:"share_id,omitempty"`

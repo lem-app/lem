@@ -31,7 +31,12 @@ func (h *Hub) createConnection(w http.ResponseWriter, r *http.Request, p auth.Pr
 	if !ok {
 		return
 	}
-	h.connect(w, r, p, v.(*wire.ConnectionCreateRequest), nil)
+	req := v.(*wire.ConnectionCreateRequest)
+	if req.Sessions {
+		h.connectList(w, r, p, req)
+		return
+	}
+	h.connect(w, r, p, req, nil)
 }
 
 func (h *Hub) connect(w http.ResponseWriter, r *http.Request, p auth.Principal, req *wire.ConnectionCreateRequest, tab *tabRef) {
@@ -41,7 +46,7 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request, p auth.Principal, 
 	}
 	// The replaced attempt stops counting first: a relay fallback or reconnect would
 	// otherwise find the one it gave up still held.
-	h.replace(p, req, tab)
+	h.replace(p, req, req.Resource, tab)
 	if req.ShareID != "" {
 		// A guest's connection: only under the share it names, never the owner's decision.
 		h.createGuestConnection(w, r, p, req, tab)
@@ -132,7 +137,7 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request, p auth.Principal, 
 // Only the caller's own attempt that never connected, or that a restart may have
 // failed to bring back, is ended; a live page's connection never is. Anything else
 // is ignored silently, revealing nothing of whether the cid exists or whose it is.
-func (h *Hub) replace(p auth.Principal, req *wire.ConnectionCreateRequest, tab *tabRef) {
+func (h *Hub) replace(p auth.Principal, req *wire.ConnectionCreateRequest, resource string, tab *tabRef) {
 	if req.Replaces == "" {
 		return
 	}
@@ -144,7 +149,7 @@ func (h *Hub) replace(p auth.Principal, req *wire.ConnectionCreateRequest, tab *
 	ok := c != nil && (!c.established || c.orphan || time.Now().Before(c.replaceUntil)) &&
 		c.userID == p.User.ID && c.sid == p.Session.SID &&
 		c.tabID == tab.tabID() && c.jkt == tab.key() &&
-		c.machineID == req.MachineID && c.resource == req.Resource && c.shareID == req.ShareID
+		c.machineID == req.MachineID && c.resource == resource && c.shareID == req.ShareID
 	if ok {
 		delete(h.conns, req.Replaces)
 	}
@@ -214,13 +219,18 @@ func (h *Hub) iceFor(w http.ResponseWriter, r *http.Request, userID string, pool
 		if problem == "rate_limited" {
 			// The mint limit clears only as its window moves: the page waits that long instead of
 			// spending its reconnects against it.
-			wait := h.turn.LimitedFor(userID, machineID, pool)
-			w.Header().Set("Retry-After", strconv.Itoa(int((wait+time.Second-1)/time.Second)))
+			rateLimited(w, h.turn.LimitedFor(userID, machineID, pool))
+			return nil, "", false
 		}
 		httpx.Problem(w, problem)
 		return nil, "", false
 	}
 	return ice, note, true
+}
+
+func rateLimited(w http.ResponseWriter, wait time.Duration) {
+	w.Header().Set("Retry-After", strconv.Itoa(int((wait+time.Second-1)/time.Second)))
+	httpx.Problem(w, "rate_limited")
 }
 
 func (h *Hub) mintICE(ctx context.Context, userID string, pool turn.Pool, machineID, transport string,

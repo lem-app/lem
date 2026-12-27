@@ -84,6 +84,15 @@ const (
 	connectsPerUserPerMin = 30
 	connectsPerMachine    = 60 // per minute for its owner, and as many for its guests together
 	opsPerUserPerMin      = 60
+	// Lists of a machine's sessions, counted apart from the connections above.
+	ListsPerUserPerMin = 24
+	// Of a user on one machine. A permit waits up to one handshake deadline to be opened and the
+	// engine another for an answer, so what can be pending there is two of these windows at most: 12
+	// of the 16 lists an engine holds.
+	ListsPerMachinePerMin = 6
+	// Of a user, at once. With TURN URLs of both kinds, UDP and TCP or TLS, each holds two of the
+	// user's 16 places on the relay, one an end, so terminals and apps keep half.
+	RelayedLists = 4
 	// Turning Lock on is at most five requests a machine, its secret and the operation included. This
 	// has room for that on twenty machines, twice over, and for as much beside it as everything else is
 	// allowed.
@@ -147,6 +156,8 @@ type Hub struct {
 	connectsUser     *ratelimit.Window
 	connectsMachine  *ratelimit.Window
 	connectsResource *ratelimit.Window
+	listsUser        *ratelimit.Window // these two are checked and counted under mu, with the connection's record
+	listsMachine     *ratelimit.Window
 	restartsConn     *ratelimit.Window
 	opsUser          *ratelimit.Window
 	locksUser        *ratelimit.Window
@@ -291,6 +302,8 @@ func New(o Options) *Hub {
 		connectsUser:     ratelimit.New(connectsPerUserPerMin, time.Minute),
 		connectsMachine:  ratelimit.New(connectsPerMachine, time.Minute),
 		connectsResource: ratelimit.New(ConnectsPerResource, ReconnectWindow),
+		listsUser:        ratelimit.New(ListsPerUserPerMin, time.Minute),
+		listsMachine:     ratelimit.New(ListsPerMachinePerMin, time.Minute),
 		restartsConn:     ratelimit.New(RestartsPerConn, ReconnectWindow),
 		opsUser:          ratelimit.New(opsPerUserPerMin, time.Minute),
 		locksUser:        ratelimit.New(locksPerUserPerMin, time.Minute),

@@ -43,6 +43,12 @@ other credential of the same user. The template bounds what they can do together
 | `min-port`, `max-port` | 49160–49999 | Open exactly this range in the firewall. |
 | no `cli`, no `web-admin` | unset | No management listener. With a relay allowance the bundle's entrypoint adds `cli` and a `cli-password` (127.0.0.1:5766) for the relay meter ([`deploy.md`](deploy.md), "The relay allowance"). The CLI can stop coturn and change its quotas: keep its password as you keep the TURN secret. |
 
+A relay-only connection holds 2 only when the URLs have both kinds, UDP and TCP or TLS, as those above
+do: each end then tries UDP first and the others only when UDP gives no relay. URLs of one kind alone
+are all tried at once, and each end holds an allocation for every one. With two of them the 4 relayed
+lists of agent sessions a user may have at once can fill their 16, and leave their terminals and apps
+no relay. List both kinds.
+
 When a user's quota is used up, coturn refuses the next allocation with `486 Allocation Quota
 Reached`: that end gathers no relay candidate. A relay-only connection fails, and the user's
 other connections carry on.

@@ -297,6 +297,14 @@ func TestPermitsVerifyOnTheHost(t *testing.T) {
 		t.Fatalf("host refused the CP's connection permit: %v", err)
 	}
 	lease.Close()
+	li, err := s.IssueConnection(ctx, p, conn, signing.ConnectionRequest{Resource: c.MachineID, Action: protocol.ActSessionsList, BrowserFP: fp}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lease, err = v.VerifyConnection([]byte(li.Permit), protocol.ConnBinding{CID: li.CID, LocalFP: fp}); err != nil {
+		t.Fatalf("host refused the CP's permit to list: %v", err)
+	}
+	lease.Close()
 
 	bob := h.NewBrowser()
 	bob.Login("idp", cptest.Bob.Subject)
@@ -355,6 +363,23 @@ func TestPermitsVerifyOnTheHost(t *testing.T) {
 	for name, f := range cases {
 		if f() == nil {
 			t.Errorf("%s: issued", name)
+		}
+	}
+	// Refused by the signer itself, before the permit's own rules would.
+	for name, r := range map[string]struct {
+		p   auth.Principal
+		res string
+		act protocol.Action
+	}{
+		"the list of a terminal":        {p, term, protocol.ActSessionsList},
+		"the list of another machine":   {p, "m_2", protocol.ActSessionsList},
+		"the list of nothing":           {p, "", protocol.ActSessionsList},
+		"the list by another account":   {bp, c.MachineID, protocol.ActSessionsList},
+		"a terminal's act, the machine": {p, c.MachineID, protocol.ActTerminalAttach},
+		"an app's act, the machine":     {p, c.MachineID, protocol.ActAppOpen},
+	} {
+		if _, err := s.IssueConnection(ctx, r.p, conn, signing.ConnectionRequest{Resource: r.res, Action: r.act, BrowserFP: fp}, now); !errors.Is(err, signing.ErrNotAllowed) {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 	// The session must be live at issue time, not only when the decision

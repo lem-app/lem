@@ -197,3 +197,37 @@ func TestSessionsListPermitEndToEnd(t *testing.T) {
 		}
 	}
 }
+
+// Planted behind the verifier, which gives neither lease: another account's, under no share, and a
+// guest's to list. The router asks for itself whose it is.
+func TestTheRouterRefusesWhoeverTheVerifierLetThrough(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{})
+	lease := func(res string) *protocol.ConnectionLease {
+		t.Helper()
+		b := h.establish(browserOpts{res: res})
+		h.engine.mu.Lock()
+		defer h.engine.mu.Unlock()
+		return h.engine.conns[b.cid].lease
+	}
+	theirs := h.cp.owner
+	theirs.Subject = "u_other"
+	v, err := protocol.NewPermitVerifier(protocol.VerifierConfig{CPOrigin: h.cp.origin, MachineID: testMachine, KeyVersion: 1, Owner: theirs,
+		Policy: h.engine.cfg.Policy, Resources: h.res.Exists, Secret: protocol.MachineSecret{1}, SecretEpoch: 1, Clock: h.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	of := func(v *protocol.PermitVerifier) *Engine { return &Engine{cfg: h.engine.cfg, verifier: v} }
+	for _, c := range []struct{ res, syn string }{{trmA, terminalSYN(trmA)}, {appA, appHTTPSYN("GET", "/")}, {testMachine, sessionsSYN(testMachine)}} {
+		l := lease(c.res)
+		if _, _, _, r := (&hostConn{a: of(h.engine.verifier), lease: l}).admitSteps([]byte(c.syn)); r != nil {
+			t.Fatalf("the owner's %s: %+v", c.syn, r)
+		}
+		if _, _, _, r := (&hostConn{a: of(v), lease: l}).admitSteps([]byte(c.syn)); r != refuseNotFound {
+			t.Errorf("another account's %s: %+v", c.syn, r)
+		}
+	}
+	if _, _, _, r := (&hostConn{a: of(h.engine.verifier), lease: lease(testMachine), asGuest: true}).admitSteps([]byte(sessionsSYN(testMachine))); r != refuseNotFound {
+		t.Errorf("a guest's list: %+v", r)
+	}
+}
