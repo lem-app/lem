@@ -16,12 +16,17 @@ test.afterEach(async () => {
   for (const r of [RES.termA, RES.termB]) await hostSessions(r, 'refuse');
 });
 
-/** The connections made but for a second try, by the relay, of one that found no direct path. */
-const made = async (t0: number) => (await cpState()).connections.filter((c) => c.at >= t0 && (c.transport !== 'relay' || c.replaces === null)).map((c) => c.resource).sort();
+/** The connections made, but for the one more try by the relay that each may have where it found no direct path. */
+async function made(t0: number): Promise<string[]> {
+  const since = (await cpState()).connections.filter((c) => c.at >= t0);
+  const direct = new Set(since.filter((c) => c.transport !== 'relay').map((c) => c.cid));
+  return since.filter((c) => !(c.transport === 'relay' && c.replaces !== null && direct.delete(c.replaces))).map((c) => c.resource).sort();
+}
 /** The list let go, and asked for again, for a pane that only the relay could carry. */
 const again = async (t0: number) => ((await cpState()).connections.some((c) => c.at >= t0 && c.resource === RES.termA.id && c.transport === 'relay') ? [RES.termB.machine] : []);
 const hidden = (page: Page) => page.frames().filter((f) => f.url().endsWith('/__bb/machine')).length;
-const asked = async (t0: number) => (await hostLog('syn')).filter((l) => l.at >= t0 && l['type'] === 'sessions').map((l) => String(l['machine'])).sort();
+const asks = async (t0: number) => (await hostLog('syn')).filter((l) => l.at >= t0 && l['type'] === 'sessions');
+const asked = async (t0: number) => (await asks(t0)).map((l) => String(l['machine'])).sort();
 const both = [RES.termA.machine, RES.termB.machine].sort();
 
 /** Signed in with the Agent view on or off, on Home, from a fresh page load. */
@@ -53,7 +58,7 @@ test('with the Agent view off a page makes the connections of its panes and no o
   expect(await asked(t0)).toEqual([]);
 });
 
-test('with it on, each machine is asked once, over a pane where one is open and else over one hidden connection', async ({ page }) => {
+test('with it on, each machine is asked once, over one hidden connection', async ({ page }) => {
   for (const r of [RES.termA, RES.termB]) await hostSessions(r, [row({ terminal: r.id })]);
   const t0 = await home(page, true);
   await expect.poll(async () => (await hostSessionsOpen()).sort(), { timeout: 30_000 }).toEqual(both);
@@ -63,19 +68,35 @@ test('with it on, each machine is asked once, over a pane where one is open and 
   expect(hidden(page)).toBe(2);
   // No terminal is attached to, and nothing else is opened.
   expect([...new Set((await hostLog('syn')).filter((l) => l.at >= t0).map((l) => l['type']))]).toEqual(['sessions']);
+});
 
+test('a pane that opens carries the list of its machine from then on', async ({ page }) => {
+  for (const r of [RES.termA, RES.termB]) await hostSessions(r, [row({ terminal: r.id })]);
+  const t0 = await home(page, true);
+  await expect.poll(async () => (await hostSessionsOpen()).sort(), { timeout: 30_000 }).toEqual(both);
   await open(page, RES.termA);
   await expect.poll(() => hidden(page)).toBe(1);
-  await expect.poll(async () => (await hostSessionsOpen()).sort()).toEqual(both);
+  await expect.poll(async () => (await hostSessionsOpen()).sort(), { timeout: 30_000 }).toEqual(both);
   await settled(page);
-  expect(await made(t0)).toEqual([RES.termA.id, ...both, ...(await again(t0))].sort());
-  // A page that restores the pane lets it go first, and makes none of its own to that machine.
-  const t1 = Date.now();
+  const all = [...both, ...(await again(t0))];
+  expect(await made(t0)).toEqual([RES.termA.id, ...all].sort());
+  expect(await asked(t0)).toEqual([RES.termA.machine, ...all].sort());
+});
+
+test('a page that restores a pane makes no other connection to its machine', async ({ page }) => {
+  for (const r of [RES.termA, RES.termB]) await hostSessions(r, [row({ terminal: r.id })]);
+  await home(page, false);
+  await open(page, RES.termA);
+  await setHooks(page, ['agent-view']);
+  const t0 = Date.now();
   await page.reload();
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
   await expect.poll(async () => (await hostSessionsOpen()).sort(), { timeout: 30_000 }).toEqual(both);
   await settled(page);
-  expect(await made(t1)).toEqual([RES.termA.id, RES.termB.machine, ...(await again(t1))].sort());
+  expect(await made(t0)).toEqual([RES.termA.id, RES.termB.machine, ...(await again(t0))].sort());
+  const over = (await asks(t0)).map((l) => String(l['cid']));
+  expect(over, 'a connection was asked twice').toEqual([...new Set(over)]);
+  expect([...new Set(await asked(t0))]).toEqual(both);
   expect(hidden(page)).toBe(1);
 });
 
