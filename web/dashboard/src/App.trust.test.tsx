@@ -772,6 +772,48 @@ describe('a browser that is not trusted', () => {
     fireEvent.click(stop);
     expect(trustNow(USER, { is: 'trusted', session: s.id, asked: 0 }).is).toBe('short');
     expect(untrustedUser(localStorage)).toBe(USER);
+    expect(screen.queryByText('You trust this browser.')).toBeNull();
+    expect(
+      screen.getByText('You stopped trusting this browser. Waiting for that to be confirmed.'),
+    ).toBeTruthy();
+  });
+
+  it('Stop trusting is not undone by an answer asked for before the press', async () => {
+    const s = server({ short: false });
+    load('/settings/security');
+    const stop = await onItsRow('Stop trusting');
+    const was = globalThis.fetch;
+    let answer = () => {};
+    vi.stubGlobal('fetch', async (i: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(i).endsWith('/v1/me')) return new Promise(() => {});
+      const said = await was(i, init);
+      await new Promise<void>((r) => (answer = r));
+      return said;
+    });
+    const looks = s.seen.length;
+    const other = new BroadcastChannel(SESSION_CHANNEL);
+    other.postMessage('trust');
+    await waitFor(() => expect(s.seen.length).toBeGreaterThan(looks));
+    const soon = Date.now();
+    await waitFor(() => expect(Date.now()).toBeGreaterThan(soon));
+    fireEvent.click(stop);
+    await act(async () => answer());
+    await act(() => new Promise((r) => setTimeout(r, 50))); // wait-ok: proves an absence
+    expect(trustNow(USER, { is: 'trusted', session: s.id, asked: 0 }).is).toBe('short');
+    expect(screen.queryByText('You trust this browser.')).toBeNull();
+    other.close();
+  });
+
+  it('Stop trusting ends the unlock itself, before anything goes by the press', async () => {
+    const s = server({ short: false });
+    const ends = vi
+      .spyOn(LockKeeper.prototype, 'endPass')
+      .mockImplementation(() => void was.push(trustNow(USER, { is: 'trusted', session: s.id, asked: 0 }).is));
+    const was: string[] = [];
+    load('/settings/security');
+    fireEvent.click(await onItsRow('Stop trusting'));
+    expect(was).toEqual(['trusted']);
+    ends.mockRestore();
   });
 
   it('Stop trusting that was refused says so, and the page goes by the answer', async () => {

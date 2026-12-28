@@ -397,7 +397,7 @@ export class MachineChannels {
       if (!line.making) this.lines.delete(line.machineId);
       return 'change';
     }
-    // Before all else: a page asleep keeps what was said, and an open pane goes on after its unlock is over.
+    // Before all else: a page asleep keeps what was said.
     if (this.isShut(line)) {
       this.drop(line);
       startAnew(line.tries);

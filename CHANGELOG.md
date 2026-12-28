@@ -46,6 +46,11 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   it opens Lem.
 - With Lock on, **Stop trusting** takes the agent sessions of locked machines off the screen at once, in
   every tab of that browser. Before, their titles and folders stayed until each tab was loaded again.
+- With Lock on, **Stop trusting** also closes the open terminals and apps of locked machines at once, in
+  every tab of that browser that shows Lem, until you unlock again. Before, one that was open could go
+  on being used.
+- **Stop trusting** also ends an unlock made while the browser was not trusted, which could last up to 12
+  hours more, and Settings no longer says that you trust a browser before the answer to your press is in.
 
 ## [0.3.1] - 2026-12-26
 

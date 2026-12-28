@@ -396,7 +396,9 @@ export class ResourceConnection {
             if ((m === null || m === d.machineId) && this.initPosted && !this.closed) this.postCopy();
           })
         : () => {};
+    const offShut = d.lock?.shut?.(() => this.shut());
     this.offEvents = () => {
+      offShut?.();
       offOpen();
       offClose();
       offLimit();
@@ -1040,6 +1042,16 @@ export class ResourceConnection {
     if (this.again()) await this.connect(true, false, true);
   }
 
+  // The machine ends a connection with its pass. A person's word ends it here, and no machine hears that.
+  private shut(): void {
+    const loading = !this.initPosted && !this.noFrame;
+    // A frame still loading shows nothing yet, and asks before it connects.
+    if (this.closed || loading || this.snap.lock !== undefined) return;
+    this.leaveQueue();
+    this.stopWaitTimer();
+    this.stopForLock('unlock');
+  }
+
   // Nothing of the resource stays in reach behind the card: a frame that has shown it is emptied.
   private stopForLock(what: Stop): void {
     this.endAttempt('error');
@@ -1049,6 +1061,7 @@ export class ResourceConnection {
       this.initPosted = false;
       this.ready = false;
       this.noFrame = true;
+      this.fpWaiter?.('');
       this.d.host.blank();
     }
     this.set({ status: 'failed', path: null, detail: STOP_TEXT[what], lock: what });

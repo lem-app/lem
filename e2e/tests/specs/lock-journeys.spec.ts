@@ -1868,6 +1868,98 @@ test.describe('a browser the person does not trust', () => {
     await unlock(next);
     for (const p of [page, other]) await expect(listed(p)).toBeVisible({ timeout: 90_000 });
   });
+
+  // The attack: a terminal left open takes what is typed from whoever sits down next.
+  test('no longer trusted: its open terminals are gone at once in each of its tabs, though nothing answers, and again', async ({
+    seat,
+  }) => {
+    test.setTimeout(400_000);
+    const me = await seat();
+    await turnOn(me);
+    const t = await createTerminal(me.page, await machineId(me.page, 'a'));
+
+    const next = await seat();
+    const { context, page } = next;
+    await me.device.syncTo(next.device);
+    await unlockAnew(next, t);
+    await open(page, t);
+    const title = uniq('agent');
+    await startAgent(page, t, title);
+    const other = await context.newPage();
+    await next.device.ready(other);
+    await other.goto(`${D}/`);
+    await open(other, t);
+    await typeIn(other, await resourceFrame(other, t), 'typed there\r', 'typed there');
+    const origin = await originOf(page, t);
+    const inFrames = (p: Page) => p.frames().filter((f) => f.url().startsWith(origin)).length;
+
+    await context.route('**/v1/session/untrust', () => {});
+    const engine = door('a');
+    const press = async (p: Page) => {
+      await openSettings(p, 'Security');
+      for (const each of [page, other]) expect(inFrames(each), 'frames of the terminal').toBeGreaterThan(0);
+      await context.route(/\/v1\//, () => {});
+      await p.getByRole('button', { name: 'Stop trusting' }).click();
+      for (const each of [page, other]) await expect.poll(() => inFrames(each), { timeout: 5_000 }).toBe(0);
+      for (const each of [page, other]) {
+        await go(each, '/workspace');
+        await expect(each.getByTestId('pane-locked').getByTestId('unlock-card')).toBeVisible();
+      }
+      // wait-ok: that none of them comes back has no event to wait for.
+      await page.waitForTimeout(5_000);
+      for (const each of [page, other]) expect(inFrames(each), 'frames of the terminal').toBe(0);
+      await context.unroute(/\/v1\//);
+    };
+    await press(page);
+    await picture(page, 'pane-untrusted');
+    engine.letNobodyIn();
+
+    await unlock(next);
+    for (const p of [page, other]) await open(p, t);
+    // None has heard an answer to the first, so it is offered still.
+    await press(other);
+    await unlock(next);
+    await open(page, t);
+    await typeIn(page, await resourceFrame(page, t), 'typed after\r', 'typed after');
+  });
+
+  test('trusted again after an unlock, then no longer: that unlock is over too, in each of its tabs', async ({ owner, seat }) => {
+    test.setTimeout(400_000);
+    const me = await seat();
+    const { context, page } = me;
+    await turnOn(me);
+    const t = await createTerminal(page, await machineId(page, 'a'));
+    await stopTrusting(page);
+    await unlock(me);
+    await open(page, t);
+    const title = uniq('agent');
+    await startAgent(page, t, title);
+
+    await openSettings(page, 'Security');
+    await page.getByRole('button', { name: 'Trust this browser' }).click();
+    await page.locator(`button[data-sub="${owner}"]`).click();
+    await expect(page.getByText('You trust this browser.')).toBeVisible({ timeout: 30_000 });
+    await open(page, t);
+    const other = await context.newPage();
+    await me.device.ready(other);
+    await other.goto(`${D}/`);
+    await open(other, t);
+    const listed = (p: Page) =>
+      p.getByRole('list', { name: 'Sessions' }).getByRole('listitem').filter({ hasText: title });
+    for (const p of [page, other]) await expect(listed(p).first()).toBeVisible({ timeout: 90_000 });
+    const origin = await originOf(page, t);
+
+    await stopTrusting(page);
+    await go(page, '/workspace');
+    for (const p of [page, other]) {
+      await expect(p.getByTestId('pane-locked').getByTestId('unlock-card')).toBeVisible();
+      await expect(listed(p)).toHaveCount(0);
+      expect(p.frames().filter((f) => f.url().startsWith(origin)), 'frames of the terminal').toEqual([]);
+    }
+    expect(await passes(page), 'passes kept').toBe(0);
+    await unlock(me);
+    for (const p of [page, other]) await open(p, t);
+  });
 });
 
 test.describe('a machine added from a browser that never met the lock', () => {
