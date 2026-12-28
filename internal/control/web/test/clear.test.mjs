@@ -33,6 +33,7 @@ async function clear({
     let unregistered = false;
     const wipes = [];
     const told = [];
+    const said = [];
     const as = (state, does) => does && {
         postMessage(msg, [port]) {
             if (does === 'throws') throw new Error('InvalidStateError');
@@ -64,13 +65,13 @@ async function clear({
                 constructor(on) { if (!channels) throw new Error('SecurityError'); this.on = on; }
                 postMessage() { told.push({ on: this.on, left: [...stored] }); }
                 close() {}
-            }, setTimeout: (fn) => setTimeout(fn, 20), console,
+            }, setTimeout: (fn) => setTimeout(fn, 20), console: { error: (line) => said.push(line) },
             acceptFrameEvent: (e) => e.data.t, WireError: class extends Error {}, frameParents: () => [D],
             CP_ORIGIN: D, ORIGIN_PORT: '', ORIGIN_SUFFIX: 'u.lem.test', OWN_TAB: '',
         }));
     });
     void listeners.message({ origin: D, data: { t: 'clear' } });
-    return { answer: await answer, unregistered, wipes, told };
+    return { answer: await answer, unregistered, wipes, told, said };
 }
 
 const verdict = async (o) => { const { answer, unregistered, wipes } = await clear(o); return { answer, unregistered, wipes }; };
@@ -139,4 +140,12 @@ test('workers that cannot be told leave the origin uncleared', async () => {
 test('workers the browser does not name are told once the caches are gone', async () => {
     assert.deepEqual((await clear({ worker: 'answers' })).told, [{ on: 'lem-wipe', left: [] }]);
     assert.deepEqual((await clear({ refused: true })).told, [{ on: 'lem-wipe', left: [] }]);
+});
+
+test('a clear that failed says what was not done, and one that did not says nothing', async () => {
+    const said = async (o) => (await clear(o)).said;
+    assert.deepEqual(await said({ worker: 'answers' }), []);
+    assert.deepEqual(await said({ worker: 'silent' }), ['clear: a worker did not answer']);
+    assert.deepEqual(await said({ worker: 'answers', refused: true }), ['clear: the workers were not named']);
+    assert.deepEqual(await said({ worker: 'answers', leftover: ['late'] }), ['clear: the origin did not read back empty']);
 });

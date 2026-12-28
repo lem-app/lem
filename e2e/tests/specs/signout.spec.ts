@@ -28,9 +28,6 @@ test('sign-out: the live terminal is closed by its host within seconds, and the 
   expect((await page.request.get(`${D}/v1/machines`)).status()).toBe(401);
 });
 
-// After the blip the CP has forgotten the connection, so neither it nor the
-// host is told of the logout: only the dashboard's own session check (at most
-// 8 s, +20 %) can end the terminal.
 test('a signaling blip, then the session ends elsewhere: the kept terminal ends within seconds, and nothing reconnects', async ({ page }) => {
   const sig = await holdSignaling(page);
   await signIn(page);
