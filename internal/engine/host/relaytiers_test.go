@@ -124,6 +124,28 @@ func TestRelayOnlyAllocatesOverUDPAlone(t *testing.T) {
 	}
 }
 
+func TestSessionKnowsWhetherItIsRelayed(t *testing.T) {
+	parallel(t)
+	url, _ := countingTURN(t, false)
+	h := newHarness(t, harnessOpts{})
+	relayed := func(o browserOpts) bool {
+		b := h.establish(o)
+		h.engine.mu.Lock()
+		hc := h.engine.conns[b.cid]
+		h.engine.mu.Unlock()
+		hc.mu.Lock()
+		defer hc.mu.Unlock()
+		return hc.sess.Relayed()
+	}
+	if relayed(browserOpts{res: trmA}) {
+		t.Error("a direct connection's session says it is relayed")
+	}
+	ice := []wire.ICEServer{{URLs: []string{url}, Username: "lem", Credential: "lempass"}}
+	if !relayed(browserOpts{res: trmA, transport: "relay", ice: ice, permitMut: relayPermit}) {
+		t.Error("a relayed connection's session does not say so")
+	}
+}
+
 func TestRelayOnlyFallsBackToTCPWhenUDPIsBlocked(t *testing.T) {
 	parallel(t)
 	tcpURL, tcpAllocs := countingTURN(t, true)

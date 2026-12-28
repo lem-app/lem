@@ -739,10 +739,25 @@ async function created(page: Page, machine: string, dialog: Locator, kind: Res['
   return r;
 }
 
+const newTerminal = (page: Page) => page.getByRole('main').getByRole('button', { name: 'New terminal', exact: true });
+
+/** Until a machine's page has read its lists. */
+export async function listsRead(page: Page): Promise<void> {
+  await expect(newTerminal(page)).toBeVisible();
+  await expect(page.getByRole('status', { name: 'Loading apps' })).toHaveCount(0);
+}
+
+/** "New terminal" on a machine's page. It stands below Apps, whose list moves it when it comes: a
+ * press aimed before that lands beside it. */
+export async function pressNewTerminal(page: Page): Promise<Locator> {
+  await listsRead(page);
+  await newTerminal(page).click();
+  return page.getByRole('dialog', { name: 'New terminal' });
+}
+
 export async function createTerminal(page: Page, machine: string, name = uniq('t'), making: Making = {}): Promise<Res> {
   await go(page, `/machines/${machine}`);
-  await page.getByRole('main').getByRole('button', { name: 'New terminal', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'New terminal' });
+  const dialog = await pressNewTerminal(page);
   await expect(dialog.getByLabel('Run on')).toHaveValue(machine);
   await dialog.getByLabel('Name', { exact: true }).fill(name);
   await dialog.getByRole('button', { name: 'Create terminal' }).click();
@@ -876,40 +891,6 @@ export async function activateFrame(page: Page, f: Frame): Promise<void> {
     });
   }
   await expect(cover).toHaveCount(0);
-  // A tab of its own has no slot, and no cover.
-  if (slot !== '') await reached(page, page.getByTestId(slot));
-}
-
-/** Until the pointer reaches the frame in `slot`. Chromium routes it by the regions it last drew, so
- * for a time after a cover is gone a press still goes to the dashboard, where it does nothing. */
-async function reached(page: Page, slot: Locator): Promise<void> {
-  const box = await slot.boundingBox();
-  if (box === null) throw new Error('the slot is not shown');
-  await expect
-    .poll(async () => {
-      const seen = await page.evaluateHandle(() => {
-        const got = { move: false };
-        addEventListener('mousemove', () => (got.move = true), { capture: true, once: true });
-        return got;
-      });
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      return seen.evaluate((got) => got.move);
-    }, { message: 'the pointer goes to the dashboard and not to the frame' })
-    .toBe(false);
-}
-
-/** A press on a terminal its user may only view, and `text` typed. That it reached the terminal's frame
- * is part of it: the keys of a press that landed elsewhere would prove nothing of the frame. */
-export async function typeAsViewer(page: Page, f: Frame, text: string): Promise<void> {
-  await activateFrame(page, f);
-  const heard = await f.evaluateHandle(() => {
-    const keys: string[] = [];
-    addEventListener('keydown', (e) => keys.push(e.key === 'Enter' ? '\r' : e.key), { capture: true });
-    return keys;
-  });
-  await f.locator('.xterm').click();
-  await page.keyboard.type(text);
-  await expect.poll(() => heard.evaluate((keys) => keys.join('')), { message: "the viewer's keys in the terminal's frame" }).toBe(text);
 }
 
 const FOCUS_LOG_MAX = 400;

@@ -2,6 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { createHash } from 'node:crypto';
+import type { Page } from '@playwright/test';
 import { test, expect } from '../lib/fixtures.ts';
 import { xorshiftSha256 } from '../lib/xorshift.ts';
 import {
@@ -242,12 +243,52 @@ test('the test app: an SSE stream runs past 60 s', async ({ page }) => {
   expect(last).toBe('tick 65');
 });
 
+/** Must match RelayRate in internal/engine/session/flow.go. */
+const RELAY_RATE = 500_000;
+type Watched = Window & { connection?: RTCPeerConnection; disconnects?: number };
+
+async function watchConnections(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    if (window === window.top) return;
+    const w = window as Watched;
+    const PC = window.RTCPeerConnection;
+    window.RTCPeerConnection = class extends PC {
+      constructor(c?: RTCConfiguration) {
+        super(c);
+        w.connection = this;
+        w.disconnects = 0;
+        this.addEventListener('iceconnectionstatechange', () => {
+          if (this.iceConnectionState === 'disconnected') w.disconnects!++;
+        });
+      }
+    };
+  });
+}
+
+/** Of the page's latest connections: the bytes sent, and how often ICE lost one. */
+async function watched(page: Page): Promise<{ sent: number; disconnects: number }> {
+  const all = await Promise.all(
+    page.frames().map((f) =>
+      f.evaluate(async () => {
+        const w = window as Watched;
+        let sent = 0;
+        (await w.connection?.getStats())?.forEach((r) => {
+          if (r.type === 'candidate-pair') sent += r.bytesSent ?? 0;
+        });
+        return { sent, disconnects: w.disconnects ?? 0 };
+      }),
+    ),
+  );
+  return { sent: all.reduce((n, w) => n + w.sent, 0), disconnects: all.reduce((n, w) => n + w.disconnects, 0) };
+}
+
 for (const transport of ['direct', 'relay'] as const) {
   test(`the test app (${transport}): bulk upload and download, byte-exact, then the app is deleted`, async ({ page }) => {
     const MB = mbOver(transport);
     // Over the relay 100 MB takes about 200 s each way (coturn's bandwidth
     // cap and the runner's CPU).
     test.setTimeout(MB === 100 && transport === 'relay' ? 600_000 : 240_000);
+    await watchConnections(page);
     await signIn(page);
     // The relay quota is per user: clear what earlier specs left.
     if (transport === 'relay') await relayIdle(page);
@@ -260,6 +301,7 @@ for (const transport of ['direct', 'relay'] as const) {
     await expect(tab(page, app)).toHaveAttribute('data-path', transport, { timeout: 30_000 });
     const f = await contentFrame(page, app);
     const size = MB * 1024 * 1024;
+    const before = await watched(page);
     let t0 = Date.now();
     const up = await f.evaluate(
       async ({ size, seed }) => {
@@ -281,7 +323,8 @@ for (const transport of ['direct', 'relay'] as const) {
       },
       { size, seed: SEED },
     );
-    console.log(`${transport}: ${MB} MB up in ${Math.round((Date.now() - t0) / 1000)} s`);
+    const rate = Math.round((((await watched(page)).sent - before.sent) / (Date.now() - t0)) * 1000);
+    console.log(`${transport}: ${MB} MB up in ${Math.round((Date.now() - t0) / 1000)} s, ${rate} bytes sent a second`);
     expect(up.bytes).toBe(size);
     expect(up.first_bad, 'the app saw a byte that differs from what was sent').toBe(-1);
     expect(up.sha256).toBe(xorshiftSha256(SEED, size));
@@ -290,6 +333,14 @@ for (const transport of ['direct', 'relay'] as const) {
     console.log(`${transport}: ${MB} MB down in ${Math.round((Date.now() - t0) / 1000)} s`);
     expect(down.bytes).toBe(size);
     expect(down.firstBad, 'a downloaded byte differs from what the app sent').toBe(-1);
+    if (transport === 'relay') {
+      const { disconnects } = await watched(page);
+      console.log(`relay: ${disconnects} disconnects`);
+      expect(disconnects, 'the connection lasts through both').toBe(0);
+      expect(rate, 'the watch saw the upload').toBeGreaterThan(100_000);
+      // Packet headers and acks add 5 to 10 % to what is paced.
+      expect(rate, 'the upload is paced').toBeLessThan(RELAY_RATE * 1.15);
+    }
     await page.goto(`${D}/machines/${app.machine}`);
     await deleteApp(page, app);
     await expect(openButton(page, app)).toHaveCount(0, { timeout: 30_000 });

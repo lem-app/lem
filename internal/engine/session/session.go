@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/pion/webrtc/v4"
+	"golang.org/x/time/rate"
 
 	"github.com/lem-app/lem/internal/engine/protocol"
 	"github.com/lem-app/lem/internal/engine/streamtype"
@@ -45,6 +46,10 @@ type Session struct {
 	video        VideoBridge
 	videoStarted bool
 
+	// Relayed says whether the connection goes through a relay now; its path can change.
+	Relayed   func() bool
+	relayPace *rate.Limiter
+
 	sendFrame func(streamID uint32, flags uint16, payload []byte) error
 }
 
@@ -56,6 +61,8 @@ func New(dc *webrtc.DataChannel, verbose bool, handlers ...streamtype.StreamHand
 		streams:  make(map[uint32]*streamState),
 		done:     make(chan struct{}),
 		budget:   NewBudget(MaxStreams, MaxQueuedBytes),
+
+		relayPace: rate.NewLimiter(RelayRate, RelayBurst),
 	}
 	s.sendFrame = s.dcSend
 	for _, h := range handlers {
