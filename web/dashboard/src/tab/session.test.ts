@@ -124,6 +124,20 @@ describe('the pending opens', () => {
       Array.from({ length: 16 }, (_, i) => String(19 - i)),
     );
     expect(keepPending([p(1, 0)], PENDING_MS)).toEqual([]);
+    expect(keepPending([p(1, PENDING_MS)], 0)).toEqual([]);
+  });
+
+  it('two windows opening at once: the one that began first, kept last, leaves the other its open', async () => {
+    const w = world();
+    const start = (now: number) =>
+      startOpen(w.store, { cpOrigin: CP, label: cfg.label, path: null, w: null, now });
+    const later = fragmentOf(await start(1001));
+    const first = fragmentOf(await start(1000));
+    for (const f of [first, later]) {
+      const code = w.cp.mint(f.b ?? '');
+      const r = await land({ origin: ORIGIN, core: cfg.core, ...w, now: 2000 }, f.i ?? null, code);
+      expect(r.state).toBe('live');
+    }
   });
 });
 
