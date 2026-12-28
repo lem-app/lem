@@ -558,7 +558,7 @@ test('a wipe answers once a cookie being written has landed, and leaves nothing 
 // The worker reads the jar as it starts, and a wipe can be what starts it.
 const JAR = '/__bitbang__/cookie-jar';
 const keptJar = () => new Map([['bitbang-cookies', new Map([[JAR, new Response(JSON.stringify({
-    device: [{ name: 'sid', value: 'old', path: '/', expires: null, httpOnly: true }],
+    device: [{ name: 'sid', value: 'old', path: '/', expires: Date.now() + 3_600_000, httpOnly: true }],
 }))]])]]);
 
 test('a wipe that comes while the jar is read leaves no cookie in memory', async () => {
@@ -774,7 +774,6 @@ for (const [what, breaks] of [
 
 test('a sweep the disk did not take is not noted as done, and the next start page writes it', async () => {
     const r = restarted();
-    await settled();
     r.w.disk.held = Promise.reject(new Error('full'));
     r.w.disk.held.catch(() => {});
     r.say({ type: 'started' });
@@ -788,6 +787,68 @@ test('a sweep the disk did not take is not noted as done, and the next start pag
     await settled();
     assert.equal(await r.kept('cookie-jar'), '{}');
     assert.notEqual(await r.kept('alive'), undefined);
+});
+
+// The browser stopped the idle worker: another starts with the same disk and the same pages open.
+function again(r) {
+    const next = restarted({ store: r.w.store });
+    next.w.windows.splice(0, next.w.windows.length, next.conn, ...r.w.windows.filter((c) => c.id !== 'conn'));
+    return next;
+}
+const failSweep = (r) => { r.clients.matchAll = async () => { throw new Error('gone'); }; };
+
+for (const pings of [0, 1]) {
+    test(`after a sweep that failed, a worker stopped and started ${pings ? 'by a ping ' : ''}sends none of the old cookies`, async () => {
+        const first = restarted();
+        failSweep(first);
+        first.say({ type: 'started' });
+        await settled();
+        let r = again(first);
+        if (pings) {
+            r.say({ type: 'alive' });
+            await settled();
+            r = again(r);
+        }
+        await ask(r.w, navigation('/', 'doc'));
+        assert.deepEqual(r.sent, [undefined]);
+    });
+}
+
+test('a computer that slept keeps its session cookies: the page open then is still open', async () => {
+    const first = restarted();
+    first.say({ type: 'started' });
+    first.say({ type: 'cookie_write', value: 'sid=1' });
+    await settled();
+    const cache = first.w.store.get('bitbang-cookies');
+    const { headers } = cache.get('/__bitbang__/alive');
+    cache.set('/__bitbang__/alive', new Response(String(Date.now() - 60 * 60 * 1000), { headers }));
+    const r = again(first);
+    await ask(r.w, navigation('/', 'doc'));
+    assert.deepEqual(r.sent, ['sid=1']);
+    r.w.windows.splice(r.w.windows.indexOf(r.conn), 1);
+    const later = again(r);
+    later.conn.id = 'conn-new';
+    await ask(later.w, navigation('/', 'doc'));
+    assert.deepEqual(later.sent, [undefined], 'precondition: with that page closed they are swept');
+});
+
+test('a cookie that a page writes after a sweep failed is kept', async () => {
+    const r = restarted();
+    const { matchAll } = r.clients;
+    failSweep(r);
+    r.say({ type: 'started' });
+    r.say({ type: 'cookie_write', value: 'keep=1; Max-Age=600' });
+    await settled();
+    r.clients.matchAll = matchAll;
+    r.say({ type: 'started' });
+    await ask(r.w, navigation('/', 'doc'));
+    assert.deepEqual(r.sent, ['keep=1']);
+});
+
+test('a worker that starts where nothing is kept writes nothing', async () => {
+    const w = load();
+    await settled();
+    assert.deepEqual([...w.store.keys()], []);
 });
 
 test('activation at any scope but / unregisters; claim claims', async () => {
