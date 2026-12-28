@@ -20,6 +20,7 @@ import {
   createTerminal,
   go,
   listRequests,
+  listsRead,
   log,
   machineId,
   machines,
@@ -32,6 +33,7 @@ import {
   originOf,
   paneHead,
   paneMenuItem,
+  pressNewTerminal,
   resourceFrame,
   showPane,
   signIn,
@@ -537,8 +539,7 @@ test.describe('the screens', () => {
     };
     const had = await names();
     await go(thief.page, `/machines/${id}`);
-    await thief.page.getByRole('main').getByRole('button', { name: 'New terminal', exact: true }).click();
-    const dialog = thief.page.getByRole('dialog', { name: 'New terminal' });
+    const dialog = await pressNewTerminal(thief.page);
     await dialog.getByLabel('Name', { exact: true }).fill(uniq('thief'));
     const again = door('a');
     await dialog.getByRole('button', { name: 'Create terminal' }).click();
@@ -1717,6 +1718,8 @@ test.describe('a browser the person does not trust', () => {
     await me.device.ready(deaf);
     await deaf.goto(`${D}/`);
     await allOnline(deaf);
+    await go(deaf, `/machines/${machine}`);
+    await listsRead(deaf);
     // The secret it asks for makes a key to the names only once it reads the list, after the other tab's delete.
     let read = () => {};
     const stopped = new Promise<void>((r) => (read = r));
