@@ -4,7 +4,7 @@
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Create, LockView, PasskeyView } from '@/lock/keeper';
-import { dismissed, FakeAuthenticator, fakeLock, type FakeLock } from '@/test-lock';
+import { browserCreate, dismissed, FakeAuthenticator, fakeLock, type FakeLock } from '@/test-lock';
 import {
   armedPage,
   at,
@@ -411,7 +411,7 @@ describe('adding one', () => {
     vi.stubGlobal('navigator', {
       ...navigator,
       userAgentData: {},
-      credentials: { create: (o: { publicKey: PublicKeyCredentialCreationOptions }) => create(o.publicKey) },
+      credentials: { create: (o: CredentialCreationOptions) => browserCreate(create, o) },
     });
   });
 
