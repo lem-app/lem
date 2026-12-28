@@ -855,6 +855,9 @@ func (s *cpSession) sendRaw(typ int, b []byte) {
 func (s *cpSession) close(code int) { s.closeWith(code, "") }
 
 func (s *cpSession) closeWith(code int, text string) {
+	if s.proto.Load() > 0 {
+		s.send(&wire.Disconnect{Envelope: env(), Code: code, Reason: "test"})
+	}
 	s.wmu.Lock()
 	_ = s.ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, text), time.Now().Add(time.Second))
 	s.wmu.Unlock()
