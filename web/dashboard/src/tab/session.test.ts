@@ -75,7 +75,7 @@ function fragmentOf(url: string): Record<string, string> {
 }
 
 async function opened(w: ReturnType<typeof world>, path: string | null = null) {
-  const url = await startOpen(w.store, { cpOrigin: CP, label: cfg.label, path, w: null, now: Date.now() });
+  const url = await startOpen(w.store, { cpOrigin: CP, label: cfg.label, path, w: null, now: Date.now });
   const f = fragmentOf(url);
   const code = w.cp.mint(f.b ?? '');
   const r = await land({ origin: ORIGIN, core: cfg.core, ...w, now: Date.now() }, f.i ?? null, code);
@@ -129,10 +129,27 @@ describe('the pending opens', () => {
 
   it('two windows opening at once: the one that began first, kept last, leaves the other its open', async () => {
     const w = world();
-    const start = (now: number) =>
-      startOpen(w.store, { cpOrigin: CP, label: cfg.label, path: null, w: null, now });
-    const later = fragmentOf(await start(1001));
-    const first = fragmentOf(await start(1000));
+    let t = 1000;
+    const start = () =>
+      startOpen(w.store, { cpOrigin: CP, label: cfg.label, path: null, w: null, now: () => t++ });
+    const make = crypto.subtle.generateKey.bind(crypto.subtle);
+    let go = () => {};
+    const held = new Promise<void>((resolve) => (go = resolve));
+    const slow = vi.spyOn(crypto.subtle, 'generateKey').mockImplementationOnce((async (
+      ...a: Parameters<typeof make>
+    ) => {
+      await held;
+      return make(...a);
+    }) as typeof make);
+    const beganFirst = start();
+    slow.mockRestore();
+    const later = fragmentOf(await start());
+    go();
+    const first = fragmentOf(await beganFirst);
+    expect([...w.store.pending.values()].sort((a, b) => a.time - b.time).map((p) => p.i)).toEqual([
+      later.i,
+      first.i,
+    ]);
     for (const f of [first, later]) {
       const code = w.cp.mint(f.b ?? '');
       const r = await land({ origin: ORIGIN, core: cfg.core, ...w, now: 2000 }, f.i ?? null, code);
@@ -149,7 +166,7 @@ describe('an open', () => {
       label: cfg.label,
       path: '/x',
       w: 'AAAAAAAAAAAAAAAAAAAAAA',
-      now: 1,
+      now: () => 1,
     });
     expect(url.startsWith(`${CP}/tab/${cfg.label}#`)).toBe(true);
     const f = fragmentOf(url);
@@ -172,7 +189,7 @@ describe('an open', () => {
         label: cfg.label,
         path: null,
         w: wv,
-        now: 1,
+        now: () => 1,
       });
       const hash = new URL(url).hash.slice(1);
       expect(hash.length).toBeLessThanOrEqual(160);
@@ -216,7 +233,7 @@ describe('an open', () => {
 
   it("burns a code for another open's record, and that record is not used", async () => {
     const w = world();
-    await startOpen(w.store, { cpOrigin: CP, label: cfg.label, path: null, w: null, now: Date.now() });
+    await startOpen(w.store, { cpOrigin: CP, label: cfg.label, path: null, w: null, now: Date.now });
     const mine = [...w.store.pending.keys()][0] ?? '';
     // Mallory's code, bound to her own o and key, sent to the victim's
     // window under another i.

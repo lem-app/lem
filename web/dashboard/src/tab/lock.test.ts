@@ -72,7 +72,7 @@ async function world() {
 type World = Awaited<ReturnType<typeof world>>;
 
 async function start(w: World, lock: { r: string | null } | null = { r: null }, path: string | null = null) {
-  const at = { cpOrigin: CP, label: w.cfg.label, path, w: lock === null ? null : W, now: Date.now() };
+  const at = { cpOrigin: CP, label: w.cfg.label, path, w: lock === null ? null : W, now: Date.now };
   const url = await startOpen(w.store, lock === null ? at : { ...at, lock });
   const f = Object.fromEntries(new URLSearchParams(new URL(url).hash.slice(1)));
   return { url, i: f.i ?? '', b: f.b ?? '', k: f.k ?? '', n: f.n ?? '' };

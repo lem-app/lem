@@ -42,7 +42,8 @@ export interface CurrentKey {
 }
 
 export interface TabStore {
-  putPending(p: PendingOpen, now: number): Promise<void>;
+  // Its time is read as it is written: windows write in turn, so what one finds is never ahead of it.
+  putPending(p: Omit<PendingOpen, 'time'>, clock: () => number): Promise<void>;
   takePending(i: string, now: number): Promise<PendingOpen | null>;
   newestPath(now: number): Promise<string | null>;
   current(): Promise<CurrentKey | null>;
@@ -58,10 +59,9 @@ export interface TabStore {
   dropCurrent(jkt: string): Promise<void>;
 }
 
-// Ahead of now too: another window's open may begin after this one and be kept before it.
 export function keepPending(list: readonly PendingOpen[], now: number): PendingOpen[] {
   return list
-    .filter((p) => Math.abs(now - p.time) < PENDING_MS)
+    .filter((p) => now - p.time >= 0 && now - p.time < PENDING_MS)
     .sort((a, b) => b.time - a.time)
     .slice(0, MAX_PENDING);
 }
@@ -77,8 +77,9 @@ export class MemoryTabStore implements TabStore {
   pending = new Map<string, PendingOpen>();
   cur: CurrentKey | null = null;
 
-  putPending(p: PendingOpen, now: number): Promise<void> {
-    const keep = keepPending([...this.pending.values(), p], now);
+  putPending(p: Omit<PendingOpen, 'time'>, clock: () => number): Promise<void> {
+    const now = clock();
+    const keep = keepPending([...this.pending.values(), { ...p, time: now }], now);
     this.pending = new Map(keep.map((x) => [x.i, x]));
     return Promise.resolve();
   }
@@ -161,14 +162,16 @@ export class IdbTabStore implements TabStore {
     return this.db;
   }
 
-  async putPending(p: PendingOpen, now: number): Promise<void> {
+  async putPending(p: Omit<PendingOpen, 'time'>, clock: () => number): Promise<void> {
     const db = await this.open();
     const tx = db.transaction(PENDING, 'readwrite');
     const s = tx.objectStore(PENDING);
     const all = (await req(s.getAll())) as PendingOpen[];
-    const keep = new Set(keepPending([...all, p], now).map((x) => x.i));
+    const now = clock();
+    const kept: PendingOpen = { ...p, time: now };
+    const keep = new Set(keepPending([...all, kept], now).map((x) => x.i));
     for (const x of all) if (!keep.has(x.i)) s.delete(x.i);
-    if (keep.has(p.i)) s.put(p);
+    if (keep.has(p.i)) s.put(kept);
     await done(tx);
   }
 
