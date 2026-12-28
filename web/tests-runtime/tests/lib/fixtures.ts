@@ -6,6 +6,7 @@
 // serves only logs it, where a development build throws.
 
 import { test as base, expect, type BrowserContext } from '@playwright/test';
+import { commitsNavigations } from './committed.ts';
 import { RENDERER, hookContext, type Renderer } from './term-hook.ts';
 
 export const NOT_SETTLED = 'NotSettled';
@@ -16,10 +17,12 @@ export const test = base.extend<{ termRenderer: Renderer; settled: (c: BrowserCo
   settled: [
     async ({ browser }, use) => {
       const seen: string[] = [];
-      const watch = (c: BrowserContext) =>
+      const watch = (c: BrowserContext) => {
+        commitsNavigations(c);
         c.on('console', (m) => {
           if (m.type() === 'error' && m.text().includes(NOT_SETTLED)) seen.push(m.text());
         });
+      };
       const make = browser.newContext.bind(browser);
       browser.newContext = async (o) => {
         const c = await make(o);

@@ -2,6 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { expect, type BrowserContext, type Page, type Request } from '@playwright/test';
+import { committed } from './committed.ts';
 import { D, RES, U1, coreOf, type Res } from './rt.ts';
 
 export interface TabState {
@@ -78,21 +79,8 @@ export async function confirm(p: Page): Promise<void> {
   throw new Error('the confirm page did not leave /tab/ after three armed presses');
 }
 
-/** A page of a t host. It sends COOP, and WebKit sometimes never commits a navigation that
- * changes browsing context groups: the request is answered and the page stays as it was. The
- * product asks its own bounces again; this is the test's own navigation, asked again as the
- * product would, so a stall is not taken for the page's answer. */
 export async function gotoTab(p: Page, url: string): Promise<void> {
-  const from = p.url();
-  for (let i = 0; ; i++) {
-    try {
-      await p.goto(url, { waitUntil: 'commit', timeout: 10_000 });
-      break;
-    } catch (e) {
-      if (i === 2 || !(e instanceof Error) || e.name !== 'TimeoutError' || p.url() !== from) throw e;
-    }
-  }
-  await p.waitForLoadState('load');
+  await committed(p, (by) => p.goto(url, by));
 }
 
 export async function shellAt(context: BrowserContext, r: Res, path = '/__lem/tab/start', user = U1, through = true): Promise<Page> {

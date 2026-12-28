@@ -988,8 +988,8 @@ lem_checkout_footprint() {
 }
 
 # lem_retried_record_ok COPIED DIR LOG: with LEM_RETRIED_PASS=report a test
-# that passed only on retry does not fail the run, so its retried.json record
-# is all that names it.
+# that passed only on retry does not fail the run, nor does one that asked for
+# a navigation again, so its retried.json record is all that names it.
 lem_retried_record_ok() {
   [ "${LEM_RETRIED_PASS:-}" = report ] || return 0
   local copied="$1" dir="$2" log="$3" n m j
@@ -997,7 +997,7 @@ lem_retried_record_ok() {
     echo "lem: the runner's results were not copied out: a pass only on retry would go unrecorded" >&2
     return 1
   fi
-  n="$(grep -c '^PASSED ONLY ON RETRY:' "$log" 2>/dev/null)" || n=0
+  n="$(grep -cE '^(PASSED ONLY ON RETRY|NAVIGATION ASKED AGAIN):' "$log" 2>/dev/null)" || n=0
   [ "$n" -gt 0 ] || return 0
   j="$dir/retried.json"
   m=-1
@@ -1005,7 +1005,7 @@ lem_retried_record_ok() {
     m="$(grep -o '"passed_on_retry"' "$j" | wc -l)"
   fi
   if [ "$m" != "$n" ]; then
-    echo "lem: $n test(s) passed only on retry, and $j does not record them" >&2
+    echo "lem: $n test(s) passed only on retry or asked for a navigation again, and $j does not record them" >&2
     return 1
   fi
 }
