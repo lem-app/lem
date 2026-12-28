@@ -5,6 +5,7 @@ import type { Locator, Page } from '@playwright/test';
 import { test, expect } from '../lib/people.ts';
 import {
   D,
+  activateFrame,
   asPage,
   askPermit,
   createTerminal,
@@ -19,7 +20,6 @@ import {
   startAgent,
   paneHead,
   tab,
-  typeAsViewer,
   typeIn,
   uniq,
   workspace,
@@ -155,7 +155,9 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
   const first = await viewSize(grantee);
 
   const typed = uniq('typed');
-  await typeAsViewer(grantee, theirsFrame, `echo ${typed}\r`);
+  await activateFrame(grantee, theirsFrame);
+  await theirsFrame.locator('.xterm').click();
+  await grantee.keyboard.type(`echo ${typed}\r`);
   await sleep(3000);
   const after = uniq('after');
   await typeIn(owner, mine, `echo ${after}\r`, after);
