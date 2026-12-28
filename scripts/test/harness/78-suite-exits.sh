@@ -38,6 +38,7 @@ all=" $* " S=/tmp/se/state
 ends() { [ -z "${SE_FAIL:-}" ] || ! grep -qE -- "$SE_FAIL" <<<"$1"; }
 code_of() { if [ -s "$S/$1" ] && ends "$(cat "$S/$1")"; then echo 0; else echo 1; fi; }
 echo "$all" >>/tmp/se/calls
+[[ "$all" != " run "*" -i "* ]] || cat >/dev/null
 case "$all" in
   *" run --detach "*) for ((i = 1; i < $#; i++)); do [ "${!i}" != --name ] || { i=$((i + 1)); echo "$all" >"$S/${!i}"; }; done ;;
   " compose "*" config --images "*) echo img ;;
