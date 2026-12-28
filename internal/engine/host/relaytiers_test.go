@@ -355,6 +355,27 @@ func TestRelayTierLateUDPAllocationIsReleased(t *testing.T) {
 	}
 }
 
+// The relay's answer takes 400 ms, so the connection ends with the grant on its way.
+func TestRelayGrantedAsTheConnectionEndsIsReleased(t *testing.T) {
+	parallel(t)
+	for _, c := range []struct {
+		name     string
+		fallback time.Duration
+	}{{"waiting for UDP", time.Minute}, {"gathering over TCP by then", time.Second}} {
+		t.Run(c.name, func(t *testing.T) {
+			udpAddr, granted, ended := countingUDPTURN(t)
+			tcpURL, _ := countingTURN(t, true)
+			late := delayUDP(t, udpAddr, 400*time.Millisecond)
+			h := newHarness(t, harnessOpts{hooks: hooks{relayFallbackAfter: c.fallback, retireGrace: time.Minute}})
+			ice := []wire.ICEServer{{URLs: []string{"turn:" + late + "?transport=udp", tcpURL}, Username: "lem", Credential: "lempass"}}
+			b := h.newBrowser(browserOpts{res: trmA, transport: "relay", ice: ice, permitMut: relayPermit, noAnswer: true})
+			waitFor(t, func() bool { return granted.Load() == 1 }, "the relay granted an allocation")
+			h.engine.conn(b.cid).close(closePeer)
+			waitFor(t, func() bool { return ended.Load() == 1 }, "the allocation is given back")
+		})
+	}
+}
+
 func TestRestartChoosesTheTierAgain(t *testing.T) {
 	parallel(t)
 	udpURL, _ := countingTURN(t, false)
