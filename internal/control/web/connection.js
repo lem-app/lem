@@ -431,7 +431,9 @@ export class SwspChannel {
         try { this.dc?.close(); } catch (e) {  }
     }
 
-    get open() { return this.dc?.readyState === 'open'; }
+    // The channel opens before the session is agreed (session.hello, connect, ready), and the engine
+    // takes no stream before that.
+    get open() { return this.version > 0 && this.dc?.readyState === 'open'; }
     get state() { return this.dc ? this.dc.readyState : 'missing'; }
     get bufferedAmount() { return this.dc ? this.dc.bufferedAmount : 0; }
     get flowControl() { return this.version >= 4; }
