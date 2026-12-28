@@ -793,13 +793,12 @@ function signalingSocket(s, ws) {
         const msg = parseStrictJSON(text);
         log.signaling_in.push({ at: now(), user: s.user, type, cid: msg.cid ?? null, code: msg.code ?? null });
         if (type === 'heartbeat') return;
-        if (type === 'connection.restart') return restartConnection(s, ws, msg.cid);
+        if (type === 'connection.restart') return restartConnection(s, ws, msg.cid, conns.get(msg.cid));
+        if (s.revoked) return;
         const c = conns.get(msg.cid);
-        if (!c || c.session !== s || s.revoked) return;
-        if (type === 'connection.open') {
-            c.socket = ws;
-            later(hookNum('signal-'), () => toHost(c.machine, { type: 'connection.request', cid: c.cid, permit: c.permit, transport: c.transport, ice_servers: c.ice_servers }));
-        } else if (type === 'connection.answer') {
+        if (type === 'connection.open') return openConnection(c?.session === s ? c : undefined, ws, msg.cid);
+        if (!c || c.session !== s) return;
+        if (type === 'connection.answer') {
             toHost(c.machine, { type: 'connection.answer', cid: c.cid, sdp: msg.sdp });
         } else if (type === 'connection.ice') {
             toHost(c.machine, { type: 'connection.ice', cid: c.cid, candidate: msg.candidate });
@@ -809,10 +808,20 @@ function signalingSocket(s, ws) {
     };
 }
 
+// As the CP: whatever cannot be opened is answered, and the answer never says why.
+function openConnection(c, ws, cid) {
+    if (!c || c.socket !== null || !hosts[c.machine]) {
+        if (c && c.socket === null) conns.delete(cid);
+        toBrowser(ws, { type: 'connection.error', cid, code: 'rejected' });
+        return;
+    }
+    c.socket = ws;
+    later(hookNum('signal-'), () => toHost(c.machine, { type: 'connection.request', cid: c.cid, permit: c.permit, transport: c.transport, ice_servers: c.ice_servers }));
+}
+
 // The CP also checks the tab; the fake has one page per session. Refusals are
 // uniform, an unknown cid's included, so a probe learns nothing.
-function restartConnection(s, ws, cid) {
-    const c = conns.get(cid);
+function restartConnection(s, ws, cid, c) {
     const refuse = (why) => {
         log.restarts.push({ at: now(), cid, user: s.user, outcome: 'refused', why });
         toBrowser(ws, { type: 'connection.error', cid, code: 'rejected' });
@@ -833,7 +842,15 @@ function restartConnection(s, ws, cid) {
 
 function hostSocket(machine, ws) {
     hosts[machine] = ws;
-    ws.onclose = () => { if (hosts[machine] === ws) delete hosts[machine]; };
+    ws.onclose = () => {
+        if (hosts[machine] !== ws) return;
+        delete hosts[machine];
+        for (const c of [...conns.values()]) {
+            if (c.machine !== machine || c.socket === null || c.established) continue;
+            conns.delete(c.cid);
+            toBrowser(c.socket, { type: 'connection.error', cid: c.cid, code: 'rejected' });
+        }
+    };
     ws.onmessage = (text) => {
         let type;
         try { type = validateText(SCHEMA, 'control', null, text); } catch (e) { console.warn('host message refused', e.message); return; }
@@ -1091,7 +1108,7 @@ async function testApi(req, res, url) {
 // Lem's real tab shell on t hosts, instead of the fixture.
 const lemShell = () => ownTab() && globalHooks.has('lem-shell');
 const tabs = ownTabs({ CP, SUFFIX, DASH, SCHEMA, USERS, MACHINES, SHARES, sessions, conns, hosts, hostKeys, TURN, log, TYPES,
-    send, problem, json, readBody, refuse, splice, toBrowser, toHost, validate, validateText, parseStrictJSON, WireError,
+    send, problem, json, readBody, refuse, splice, toBrowser, toHost, openConnection, restartConnection, validate, validateText, parseStrictJSON, WireError,
     originCore, encodeBase64Url, decodeBase64Url, on: lemShell });
 
 async function handle(req, res) {
