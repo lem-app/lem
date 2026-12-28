@@ -272,6 +272,19 @@ check "record: on, the results not copied out: fails" not rec report 1 ok flaky.
 check "record: on, no record where the output names retried tests: fails" not rec report 0 none flaky.log
 check "record: on, a record cut short: fails" not rec report 0 cut flaky.log
 check "record: on, a record missing a test: fails" not rec report 0 short flaky.log
+# A navigation asked for again is one line and one row too.
+AGAIN='NAVIGATION ASKED AGAIN: [webkit] › c.spec.ts › c (answered, never committed)'
+AGAIN_ROW='{"test":"c.spec.ts › c","engine":"webkit","runs":1,"passed_on_retry":0,"failed":0,"failures":0}'
+mkdir -p "$RL/again" "$RL/both"
+printf '%s\n' 'Running 3 tests' "$AGAIN" >"$RL/again.log"
+{ cat "$RL/flaky.log"; echo "$AGAIN"; } >"$RL/both.log"
+echo "[$AGAIN_ROW]" >"$RL/again/retried.json"
+jq --argjson r "$AGAIN_ROW" '. + [$r]' "$RL/ok/retried.json" >"$RL/both/retried.json"
+check "record: on, a navigation asked for again, recorded: ok" rec report 0 again again.log
+check "record: on, retried tests and a navigation asked for again, all recorded: ok" rec report 0 both both.log
+check "record: on, a navigation asked for again and no record: fails" not rec report 0 none again.log
+check "record: on, ... nor one beside the retried tests that are: fails" not rec report 0 ok both.log
+check "record: on, ... nor the retried tests beside it: fails" not rec report 0 again both.log
 check "record: strict, the results not copied out: unchanged (the run already fails for a retry)" rec '' 1 none flaky.log
 check "record: any other value, no record: unchanged" rec Report 0 none flaky.log
 # The lanes call it on their copies.

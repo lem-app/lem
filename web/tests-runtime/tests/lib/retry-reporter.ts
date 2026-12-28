@@ -105,9 +105,9 @@ export default class RetryReporter implements Reporter {
           test: rest.join(' › '),
           engine,
           runs: 1,
-          passed_on_retry: 1,
+          passed_on_retry: result.retry > 0 ? 1 : 0,
           failed: 0,
-          failures: 1,
+          failures: result.retry > 0 ? 1 : 0,
           first_error: first.error,
           kept: keep(first.files, this.rows.length + 1),
         });

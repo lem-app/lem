@@ -76,7 +76,7 @@ for v in unset report; do
   printf '%s\n' "$out" | grep -q '^NAVIGATION ASKED AGAIN: .*plant: navigation (answered, never committed)' || no "LEM_RETRIED_PASS=$v: the navigation asked for again is not named"
   [ ! -e results/retried.txt ] || no "LEM_RETRIED_PASS=$v: a navigation asked for again is in retried.txt"
   tr -d ' \n' <results/retried.json 2>/dev/null |
-    grep -qF '[{"test":"plant.spec.ts›plant:navigation","engine":"","runs":1,"passed_on_retry":1,"failed":0,"failures":1,"first_error":"answered,nevercommitted","kept":[]}]' ||
+    grep -qF '[{"test":"plant.spec.ts›plant:navigation","engine":"","runs":1,"passed_on_retry":0,"failed":0,"failures":0,"first_error":"answered,nevercommitted","kept":[]}]' ||
     no "LEM_RETRIED_PASS=$v: results/retried.json is not the navigation's row"
 done
 

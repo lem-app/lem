@@ -27,6 +27,23 @@ mkdir -p "$TG/runs/202/retried-tests-a-2" && cp "$TG/runs/202/retried-tests-a-1/
 check "retried-report --told: a told run's second attempt, retried again: red" not told "[$ta,$tb]"
 rm -r "$TG/runs/202/retried-tests-a-2"
 check "retried-report --told: another test of a told run: red" not told "[$ta]"
+mkdir -p "$TG/runs/303/retried-tests-a-1"
+echo '[{"test":"a","engine":"webkit","runs":1,"passed_on_retry":0,"failed":0,"failures":0,"first_error":"never committed"}]' >"$TG/runs/303/retried-tests-a-1/retried.json"
+tagain='{"test":"a","engine":"webkit","run_ids":["303"],"records":["303/retried-tests-a-1"]}'
+tparts() { # the report's part on retries, and its part on navigations
+  sed '/^### Passed, with a navigation asked for again$/,$d' "$TG/md" >"$TG/md.retried"
+  sed -n '/^### Passed, with a navigation asked for again$/,$p' "$TG/md" >"$TG/md.again"
+}
+check "retried-report: a navigation asked for again is news: red" not told "[$ta,$tb]"
+tparts
+check "retried-report: ... under its own heading, with what it said" \
+  eval 'grep -qxF "| a | webkit | 1 | 303 |" "$TG/md.again" && grep -qxF "a (webkit), run 303:" "$TG/md.again" && grep -qx "never committed" "$TG/md.again"'
+check "retried-report: ... and not as a pass on retry of the same test" \
+  eval 'grep -qxF "| a | webkit | 2 | 101 202 |" "$TG/md.retried" && ! grep -q 303 "$TG/md.retried" && ! grep -q "only on" "$TG/md.again"'
+check "retried-report: ... and once told, green and still listed there" \
+  eval 'told "[$ta,$tb,$tagain]" && tparts && grep -qxF "| a | webkit | 1 | 303 |" "$TG/md.again"'
+rm -r "$TG/runs/303"
+check "retried-report: no navigation asked for again: no heading for it" eval 'told "[$ta,$tb]" && ! grep -q navigation "$TG/md"'
 for bad in '' '{}' '[{"test":"a"}]' 'x'; do
   check "retried-report --told: '$bad' is no list: exits 2, not a green" eval 'told "$bad"; [ $? = 2 ]'
 done
