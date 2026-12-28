@@ -25,7 +25,7 @@ import { createdPasskey, decodeSigned } from './passkey';
 import { MAX_LIFE } from './state';
 import { passIn, SHORT_LIFE, type Pass } from './statements';
 import { flagOf, forgetPasses, keepAnswer, type KeptChain, type Me } from './store';
-import { noteClear, noteTrust, trustNow, type BrowserTrust } from './trust';
+import { noteClear, noteTrust, oweUntrust, trustNow, untrustHeard, type BrowserTrust } from './trust';
 
 const START = 1_800_000_000;
 const BACK = 300;
@@ -474,6 +474,44 @@ describe('an unlock of 30 days in a page that no one told', () => {
     expect(other.lock.view.state).toBe('locked');
     expect(await lock.unlock(phone)).toBe('done');
     expect(await shows(lock)).toBe(true);
+  });
+
+  it('a press ends it by itself, and takes the secrets, whoever else hears of the press', async () => {
+    const untrusted = vi.fn(async () => true);
+    const { lock, trust } = await unlocked(trusted('sd_1'), { untrusted });
+    trust.say(short('sd_1'));
+    await quiet();
+    await lock.unlock(phone);
+    untrusted.mockClear();
+    lock.endPass();
+    expect(lock.view.state).toBe('locked');
+    await quiet();
+    expect(untrusted.mock.calls).toEqual([['mch_1']]);
+  });
+
+  it('a press in a page from before a sign-out leaves the pass of the sign-in since', async () => {
+    const { lock } = await unlocked(trusted('sd_1'));
+    localStorage.setItem('lem.lock-outs.v1', '1');
+    await unlocked(trusted('sd_2'));
+    const since = await store.me('u_1');
+    expect(since?.outs).toBe('1');
+    lock.endPass();
+    await quiet();
+    expect(await store.me('u_1')).toEqual(since);
+  });
+
+  it('a press the control plane has not taken stands against its answers, in that sign-in alone', () => {
+    noteTrust('u_1', short('sd_1'));
+    oweUntrust('sd_1');
+    noteTrust('u_1', { ...trusted('sd_1'), asked: 9e15 });
+    expect(trustNow('u_1', trusted('sd_1')).is).toBe('short');
+    untrustHeard('sd_1');
+    noteTrust('u_1', { ...trusted('sd_1'), asked: 9e15 });
+    expect(trustNow('u_1', trusted('sd_1')).is).toBe('trusted');
+    noteTrust('u_1', short('sd_1'));
+    oweUntrust('sd_1');
+    noteTrust('u_1', { ...trusted('sd_2'), asked: 9e15 });
+    expect(trustNow('u_1', trusted('sd_2')).is).toBe('trusted');
   });
 
   it('nor does a short one, once the browser has another sign-in', async () => {

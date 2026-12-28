@@ -48,6 +48,34 @@ describe('a first connection takes its turn', () => {
     expect(c.conn.snapshot.wait).toBeUndefined();
   });
 
+  it('waiting its turn as this browser has to unlock again: says that, and leaves its turn to the next', async () => {
+    const queue = new StartQueue(new AbortController().signal);
+    let shut = () => {};
+    let righted = () => {};
+    const lock = {
+      check: async () => {},
+      answer: async () => undefined,
+      refused: async () => {},
+      changed: (_: unknown, fn: () => void) => ((righted = fn), () => {}),
+      shut: (fn: () => void) => ((shut = fn), () => {}),
+    };
+    queued(queue);
+    queued(queue);
+    const c = queued(queue, undefined, { lock });
+    const d = queued(queue);
+    await flush();
+    expect(c.conn.snapshot.wait).toBe(1);
+    shut();
+    expect(c.conn.snapshot).toMatchObject({ status: 'failed', lock: 'unlock' });
+    expect(c.conn.snapshot.wait).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(2 * START_GAP_MS);
+    expect(d.creates).toHaveLength(1);
+    expect(c.creates).toHaveLength(0);
+    righted();
+    await vi.advanceTimersByTimeAsync(START_GAP_MS);
+    expect(c.creates).toHaveLength(1);
+  });
+
   it('rate-limited by the control plane, it goes back in the queue, spends nothing, and connects later', async () => {
     const queue = new StartQueue(new AbortController().signal);
     const a = queued(queue);

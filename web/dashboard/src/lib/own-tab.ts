@@ -424,19 +424,21 @@ function delegatedUntil(store: Storage | null): number | null {
   return Number.isSafeInteger(at) && at > 0 && at <= 8_640_000_000_000 ? at : null;
 }
 
-// What sign-out leaves in the tabs opened from this browser; null when none was.
-export function signOutLine(store: Storage | null, now = Date.now()): string | null {
+// Null once no tab can be let in any more by what it was given.
+export function delegatedLine(store: Storage | null, now = Date.now()): string | null {
   try {
     const until = delegatedUntil(store);
-    if (until !== null && until * 1000 > now) {
-      const day = new Date(until * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'long' });
-      return `Apps and terminals you opened in their own tab can stay unlocked in this browser until ${day}.`;
-    }
+    if (until === null || until * 1000 <= now) return null;
+    const day = new Date(until * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'long' });
+    return `Apps and terminals you opened in their own tab can stay unlocked in this browser until ${day}.`;
   } catch {
-    // Said without the date.
+    return null;
   }
-  return hasOpened(store) ? SIGN_OUT_LINE : null;
 }
+
+// What sign-out leaves in the tabs opened from this browser; null when none was.
+export const signOutLine = (store: Storage | null, now = Date.now()): string | null =>
+  delegatedLine(store, now) ?? (hasOpened(store) ? SIGN_OUT_LINE : null);
 
 export function isWebKit(ua: string = typeof navigator === 'undefined' ? '' : navigator.userAgent): boolean {
   return /AppleWebKit\//.test(ua) && !/(?:Chrome|Chromium|HeadlessChrome|Edg|OPR)\//.test(ua);

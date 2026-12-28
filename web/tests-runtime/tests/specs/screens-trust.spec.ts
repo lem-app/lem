@@ -126,6 +126,11 @@ test('a browser that is trusted', async ({ page }) => {
   await expect(accountMenu(page)).toBeVisible();
   await shots(page, 'back-trusted');
   await settings(page, 'trusted');
+  await page.route(`${D}/v1/session/untrust`, () => {});
+  await page.goto(`${D}/settings/security`);
+  await page.getByRole('button', { name: 'Stop trusting' }).click();
+  await expect(page.getByText(/^You stopped trusting this browser\./)).toBeVisible();
+  await shots(page, 'settings-stopping');
 });
 
 test('the last ten minutes, and the end', async ({ page }) => {

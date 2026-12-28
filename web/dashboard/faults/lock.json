@@ -3194,8 +3194,8 @@
     {
       "id": "note-removed-by-an-answer-from-before",
       "file": "lock/trust.ts",
-      "find": "else if (t.asked === asked) mustWrite",
-      "put": "else mustWrite",
+      "find": "else if (t.asked === asked && !owesUntrust(t.session)) mustWrite",
+      "put": "else if (!owesUntrust(t.session)) mustWrite",
       "test": {
         "file": "lock/trust.test.ts",
         "name": "an unlock of 30 days in a page that no one told > comes up as not trusted, and leaves it noted, where its own answer is from before"

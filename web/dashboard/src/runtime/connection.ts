@@ -1060,7 +1060,6 @@ export class ResourceConnection {
     // A frame still loading shows nothing yet, and asks before it connects.
     if (this.closed || loading || this.snap.lock !== undefined) return;
     this.leaveQueue();
-    this.stopWaitTimer();
     this.stopForLock('unlock');
   }
 

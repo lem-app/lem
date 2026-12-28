@@ -29,7 +29,7 @@ export interface Lem {
   signOutTo: (path: string) => void;
   signOutEverywhere: () => Promise<void>;
   // This browser goes by the press at once, whatever becomes of the request, and so do its other tabs.
-  stopTrusting: () => Promise<void>;
+  stopTrusting: () => void;
   signInAgain: () => void;
   // What the person goes on with, now that they came back from trusting this browser for it. Once.
   takePressedFor: () => PressedFor | null;
