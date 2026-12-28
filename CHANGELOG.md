@@ -10,6 +10,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-28
+
 ### Added
 
 - `lem uninstall` ends by saying that your account still lists the machine, and where to remove it.
