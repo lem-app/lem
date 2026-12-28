@@ -77,8 +77,8 @@ license-headers
 - name: What the documents name is there (scripts/check-docs.sh)
   run: ./scripts/check-docs.sh
 license-headers
-- name: The two retry-reporter.ts copies are identical
-  run: cmp e2e/tests/lib/retry-reporter.ts web/tests-runtime/tests/lib/retry-reporter.ts
+- name: The copies of retry-reporter.ts and committed.ts are identical
+  run: cmp e2e/tests/lib/retry-reporter.ts web/tests-runtime/tests/lib/retry-reporter.ts && cmp e2e/tests/lib/committed.ts web/tests-runtime/tests/lib/committed.ts
 == dashboard.yml
 dashboard:     defaults:
       run:

@@ -6,10 +6,11 @@
 // script of the next one has run. The test's own navigation is asked for again, as a person would press
 // reload, but only where the control plane has answered it: one that got no answer is Lem's to explain.
 // The run's record of retried tests lists each (retry-reporter.ts).
+// Kept identical in e2e/tests/lib and web/tests-runtime/tests/lib.
 
 import { test, type BrowserContext, type Page, type Request, type Response } from '@playwright/test';
+import { cpAnswered } from './answered.ts';
 import { ASKED_AGAIN } from './retry-reporter.ts';
-import { cpAnswered } from './rt.ts';
 
 const COMMIT_MS = 10_000;
 const ASKS = 3;

@@ -25,6 +25,10 @@ map $http_origin $e2e_frame_origin {
     default "";
 }
 
+# Whether an address was answered, and wholly (tests/lib/answered.ts). Not in the deployment's nginx.
+log_format e2e_answered '$msec $request_completion $scheme://$host$request_uri';
+access_log /logs/edge.log e2e_answered;
+
 server {
     listen 443 ssl;
     # The resource origins in both layouts: *.lemhost.test, cross-site with the
