@@ -209,6 +209,20 @@ describe('MenuButton', () => {
     expect(shield.textContent).toBe('false');
   });
 
+  it('the shield: a press on a frame, whose lift the frame may keep, does not hold it', async () => {
+    render(
+      <>
+        <Harness />
+        <iframe title="app" />
+      </>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    fireEvent.pointerDown(screen.getByTitle('app'));
+    await wait(MENU_SETTLE_MS + 100);
+    expect(screen.getByTestId('shield').textContent).toBe('false');
+  });
+
   it('without the top layer, in the fullscreen element: the portal is inside it, taken once at the open', () => {
     const tree = (
       <section data-testid="fs">
