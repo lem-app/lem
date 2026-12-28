@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { mock, test } from 'node:test';
-import { ADAPT, FLAG_DAT, FLAG_FIN, FLAG_MORE, FLAG_SYN, PROXY_MAX_STREAMS, ProxyRequests, StreamCredit, SWSP_CHUNK_SIZE, SocketBridge, SwspChannel, startLabelWorker } from '../connection.js';
+import { ADAPT, FLAG_DAT, FLAG_FIN, FLAG_MORE, FLAG_SYN, PROXY_MAX_STREAMS, ProxyRequests, RELAY_BURST, RELAY_RATE, RelayPace, StreamCredit, SWSP_CHUNK_SIZE, SocketBridge, SwspChannel, startLabelWorker } from '../connection.js';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -817,4 +817,43 @@ test('a registration with no worker in it and none pending holds nobody up', asy
     void startLabelWorker().catch(() => {});
     await b.pass(100);
     assert.equal(b.asked.length, 2);
+});
+
+// The engine's test holds these two numbers to the relay's rate.
+test('a relayed connection sends its burst and then its rate, whether or not the tab is shown', () => {
+    for (const hidden of [false, true]) {
+        let now = 5000;
+        const pace = new RelayPace(() => now, () => hidden);
+        const sent = [];
+        while (sent.length < 200) {
+            const wait = pace.take(SWSP_CHUNK_SIZE);
+            // A hidden tab's timer fires at the next whole second.
+            if (wait > 0) now = hidden ? Math.ceil((now + wait) / 1000) * 1000 : now + wait;
+            sent.push(now);
+        }
+        const most = Math.max(...sent.map((at) => sent.filter((x) => x >= at && x < at + 1000).length)) * SWSP_CHUNK_SIZE;
+        const rate = sent.length * SWSP_CHUNK_SIZE / (sent.at(-1) - 5000) * 1000;
+        assert.ok(most <= RELAY_RATE + RELAY_BURST, `hidden ${hidden}: ${most} bytes in one second`);
+        assert.ok(rate > 0.9 * RELAY_RATE, `hidden ${hidden}: ${rate} bytes a second`);
+    }
+});
+
+test('only a relayed connection paces what it sends, and a stream ended meanwhile sends nothing', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const c = channel();
+    c.swsp.relayPace = new RelayPace(() => 1000, () => false);
+    c.swsp.openCredit(1);
+    const half = new Uint8Array(RELAY_BURST / 2);
+    for (let i = 0; i < 4; i++) assert.equal(await c.swsp.sendOnStream(1, FLAG_DAT, half), true);
+    assert.equal(c.sent.length, 4);
+
+    c.swsp.relayed = true;
+    assert.equal(await c.swsp.sendOnStream(1, FLAG_DAT, half), true);
+    const waits = c.swsp.sendOnStream(1, FLAG_DAT, new Uint8Array(3 * SWSP_CHUNK_SIZE));
+    for (let i = 0; i < 5; i++) await null;
+    assert.equal(c.sent.length, 5);
+    c.swsp.dropCredit(1);
+    t.mock.timers.tick(1000);
+    assert.equal(await waits, false);
+    assert.equal(c.sent.length, 5);
 });

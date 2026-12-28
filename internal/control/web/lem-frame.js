@@ -614,7 +614,9 @@ export class ResourceFrame {
     // Not while ICE is down: open would call the connection back before it is.
     async saySelected(pc) {
         const path = await selectedPath(pc);
-        if (pc !== this.pc || this.session === null || this.iceDown) return;
+        if (pc !== this.pc || this.session === null) return;
+        this.swsp.relayed = path === 'relay';
+        if (this.iceDown) return;
         this.post(path ? { v: 1, t: 'state', cid: this.cid, s: 'open', path } : { v: 1, t: 'state', cid: this.cid, s: 'open' });
     }
 
@@ -803,6 +805,7 @@ export class ResourceFrame {
         this.followSelected(pc);
         const path = await selectedPath(pc);
         if (pc !== this.pc) return;
+        this.swsp.relayed = path === 'relay';
         // Chromium can take the channel back to connecting for good after the hello's answer went:
         // messages still come in, and nothing can go out.
         if (!this.swsp.open) return this.teardown('closed');

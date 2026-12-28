@@ -803,11 +803,19 @@ func (hc *hostConn) attach() {
 	}
 }
 
+func pathIsRelayed(pc *webrtc.PeerConnection) bool {
+	pair, err := pc.SCTP().Transport().ICETransport().GetSelectedCandidatePair()
+	return err == nil && pair != nil &&
+		(pair.Local.Typ == webrtc.ICECandidateTypeRelay || pair.Remote.Typ == webrtc.ICECandidateTypeRelay)
+}
+
 // A terminal connection is outside the engine-wide budget, so app traffic never refuses
 // a terminal's stream or input.
 func (hc *hostConn) newSession() *session.Session {
 	s := session.New(hc.dc, false)
 	s.Admit = hc.admit
+	pc := hc.pc
+	s.Relayed = func() bool { return pathIsRelayed(pc) }
 	if hc.lists {
 		s.LimitStreams(1)
 	}

@@ -745,6 +745,17 @@ export interface TiledSlot {
   held: { w: number; h: number } | null;
 }
 
+// Not pointer-events: none on the slot: WebKit scrolls nothing by wheel in a frame laid out under it,
+// long after it is gone. Painted, though not to be seen: Chromium can go on handing the pointer to a
+// frame in another process under an element that paints nothing.
+const SHIELD = { backgroundColor: 'rgb(0 0 0 / 0.004)' };
+
+function Shield() {
+  return (
+    <div aria-hidden="true" className="absolute inset-0 z-10" style={SHIELD} data-testid="pointer-shield" />
+  );
+}
+
 export function FrameSlot({
   tab,
   place,
@@ -788,8 +799,6 @@ export function FrameSlot({
         t !== undefined &&
           !t.edge &&
           (t.active ? 'border-secondary-foreground' : t.share ? 'border-sky-500' : 'border-border'),
-        t?.off === true && 'pointer-events-none',
-        menuShield && 'pointer-events-none',
         place,
       )}
       style={t === undefined ? area : { ...t.style, backgroundColor: backdrop }}
@@ -821,6 +830,7 @@ export function FrameSlot({
       {tab.ref.kind === 'terminal' && tab.guest === undefined && !locked && <CopyAsk tab={tab} />}
       {/* It refuses a guest's links itself: a share of a terminal shares no ports. */}
       {tab.ref.kind === 'terminal' && !locked && <LinkAsk tab={tab} />}
+      {(t?.off === true || menuShield) && <Shield />}
     </div>
   );
 }

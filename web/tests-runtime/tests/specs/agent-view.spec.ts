@@ -577,9 +577,7 @@ test('made narrow and wide again, a wheel goes as far as it is turned', async ({
   await expect.poll(() => scroller(f).evaluate((s) => s.clientWidth)).toBeLessThan(wide);
   await page.setViewportSize({ width: 1280, height: 720 });
   await expect.poll(() => scroller(f).evaluate((s) => s.clientWidth)).toBe(wide);
-  // In WebKit a wheel after a resize now and then scrolls nothing until the pointer has moved. Why is not known.
-  await page.mouse.move(0, 0);
-  await scroller(f).hover();
+  await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
   await wheeled(f, 2000, () => page.mouse.wheel(0, -2000));
 });
 

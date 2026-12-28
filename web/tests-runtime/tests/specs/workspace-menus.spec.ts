@@ -6,7 +6,7 @@
 // bring an item into view, which would let a click on a clipped item pass.
 
 import type { Frame, Locator, Page, Route } from '@playwright/test';
-import { expect, test } from '../lib/fixtures.ts';
+import { expect, framesApart, test } from '../lib/fixtures.ts';
 import {
   accountItem,
   accountMenu,
@@ -36,6 +36,8 @@ import {
 import { STORY, agent, terminal } from '../lib/agent.ts';
 
 const SETTLE_MS = 300;
+
+test.use(framesApart);
 
 /** r's pane header (by resource: termA and termB are both "shell"). */
 const head = (page: Page, r: Res) =>
