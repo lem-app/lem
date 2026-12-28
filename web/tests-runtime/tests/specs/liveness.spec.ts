@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { expect, framesApart, test } from '../lib/fixtures.ts';
-import { RES, cpState, open, resourceFrame, signIn, since } from '../lib/rt.ts';
+import { expect, test } from '../lib/fixtures.ts';
+import { RES, SUFFIX, cpState, open, resourceFrame, signIn, since } from '../lib/rt.ts';
 
 // A terminal: only Lem's own frame is loaded again for its silence, an app's never.
 const TERM = RES.termA;
@@ -14,7 +14,11 @@ test.skip(({ browserName }) => browserName !== 'chromium', "only Chromium can be
 
 // Labels in processes of their own, as where they are on another site than the dashboard's: only
 // then can one frame's process be killed and the dashboard live on.
-test.use(framesApart);
+test.use({
+  launchOptions: {
+    args: ['--disable-features=WebRtcHideLocalIpsWithMdns', `--isolate-origins=https://[*.]${SUFFIX}`],
+  },
+});
 
 interface Seen {
   quiet: number | null;

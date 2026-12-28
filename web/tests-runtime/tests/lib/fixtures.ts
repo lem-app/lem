@@ -5,9 +5,8 @@
 // Every test fails if a page logged NotSettled: the release build the harness
 // serves only logs it, where a development build throws.
 
-import { test as base, expect, type BrowserContext, type LaunchOptions, type PlaywrightWorkerOptions } from '@playwright/test';
+import { test as base, expect, type BrowserContext } from '@playwright/test';
 import { commitsNavigations } from './committed.ts';
-import { SUFFIX } from './rt.ts';
 import { RENDERER, hookContext, type Renderer } from './term-hook.ts';
 
 export const NOT_SETTLED = 'NotSettled';
@@ -45,17 +44,5 @@ export const test = base.extend<{ termRenderer: Renderer; settled: (c: BrowserCo
     await use(context);
   },
 });
-
-/** For test.use: on Chromium, frames in processes of their own, as where they are on another site than
- *  the dashboard's. The pointer is handed to them another way then. */
-export const framesApart = {
-  launchOptions: async (
-    { launchOptions, browserName }: Pick<PlaywrightWorkerOptions, 'launchOptions' | 'browserName'>,
-    use: (o: LaunchOptions) => Promise<void>,
-  ) => {
-    if (browserName !== 'chromium') return use(launchOptions);
-    await use({ ...launchOptions, args: [...(launchOptions.args ?? []), `--isolate-origins=https://[*.]${SUFFIX}`] });
-  },
-};
 
 export { expect };

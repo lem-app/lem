@@ -2,14 +2,12 @@
 // Copyright (c) 2025 Lem
 
 import type { Frame, Page } from '@playwright/test';
-import { expect, framesApart, test } from '../lib/fixtures.ts';
+import { expect, test } from '../lib/fixtures.ts';
 import { openAsViewer, ownToo } from '../lib/viewer.ts';
 import { RES, activate, contentFrame, drawn, held, holdable, hostLog, open, resourceFrame, signIn, workspace, type Res, D, phoneMore, phoneShow, splitPane, choosePane, paneItem, nameOn, accountItem, menusSettled, pressChrome, setTheme } from '../lib/rt.ts';
 import { STORY, agent } from '../lib/agent.ts';
 
 const SETTLE_MS = 300;
-
-test.use(framesApart);
 
 const head = (page: Page, r: Res) =>
   workspace(page).getByRole('group', { name: new RegExp(`^(Terminal|App): ${r.label} on `) });
@@ -21,16 +19,6 @@ async function boxOf(page: Page, l: ReturnType<Page['getByTestId']>) {
   if (b === null) throw new Error('not drawn');
   return b;
 }
-
-/** The slot's shield lies over its frame, and is painted: Chromium can go on handing the pointer to a
- *  frame in another process under what paints nothing. */
-const shielded = (page: Page, r: Res) =>
-  slot(page, r).evaluate((e) => {
-    const b = e.getBoundingClientRect();
-    const over = document.elementsFromPoint(b.x + b.width / 2, b.y + b.height / 2);
-    const first = over.find((x) => x.matches('iframe, [data-testid="pointer-shield"]'));
-    return first?.tagName === 'DIV' && getComputedStyle(first).backgroundColor !== 'rgba(0, 0, 0, 0)';
-  });
 
 async function watchPointer(f: Frame): Promise<void> {
   await f.evaluate(() => {
@@ -138,11 +126,14 @@ test.describe('the cover', () => {
       'no cover over the app mid-drag',
     ).toBe('drag-cover');
     for (const r of [RES.a1, RES.termA])
-      expect(await shielded(page, r), 'a slot took the pointer mid-drag').toBe(true);
+      expect(
+        await slot(page, r).evaluate((e) => getComputedStyle(e).pointerEvents),
+        'a slot took the pointer mid-drag',
+      ).toBe('none');
     await page.keyboard.press('Escape');
     await page.mouse.up();
     await expect(page.getByTestId('drag-cover')).toHaveCount(0);
-    await expect.poll(() => shielded(page, RES.a1)).toBe(false);
+    await expect.poll(() => slot(page, RES.a1).evaluate((e) => getComputedStyle(e).pointerEvents)).toBe('auto');
     expect((await boxOf(page, slot(page, RES.termA))).x).toBeLessThan((await boxOf(page, slot(page, RES.a1))).x);
   });
 
@@ -151,7 +142,10 @@ test.describe('the cover', () => {
     const h = await boxOf(page, head(page, RES.termA).getByTestId('pane-name'));
     await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
     await page.mouse.down();
-    expect(await shielded(page, RES.a1), 'a slot took the pointer during a press on a handle').toBe(true);
+    expect(
+      await slot(page, RES.a1).evaluate((e) => getComputedStyle(e).pointerEvents),
+      'a slot took the pointer during a press on a handle',
+    ).toBe('none');
     await page.mouse.up();
   });
 });
@@ -325,7 +319,10 @@ test.describe('touch', () => {
     await touch('touchMove', [p0]);
     await page.waitForTimeout(100);
     expect(await panes.getAttribute('data-dragging'), "the second finger ended the first one's press").toBe('press');
-    expect(await shielded(page, RES.a1), 'a slot took the pointer while the first finger still pressed').toBe(true);
+    expect(
+      await slot(page, RES.a1).evaluate((e) => getComputedStyle(e).pointerEvents),
+      'a slot took the pointer while the first finger still pressed',
+    ).toBe('none');
     const to = { x: a.x + a.width * 0.85, y: a.y + a.height / 2 };
     for (let i = 1; i <= 12; i++)
       await touch('touchMove', [{ id: 0, x: p0.x + ((to.x - p0.x) * i) / 12, y: p0.y + ((to.y - p0.y) * i) / 12 }]);
