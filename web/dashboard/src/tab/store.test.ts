@@ -5,7 +5,7 @@
 
 import { afterEach, expect, it, vi } from 'vitest';
 import { FakeIdb } from '@/test-idb';
-import { DB_NAME, IdbTabStore, type Held } from './store';
+import { DB_NAME, IdbTabStore, type Held, type PendingOpen } from './store';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -23,4 +23,37 @@ it('a tab that lets go keeps neither its name nor its key in the browser, only w
   expect(idb.value(DB_NAME, 'current', 'name')).toBeUndefined();
   expect(await new IdbTabStore().name()).toBeNull();
   expect((await store.held())?.key).toBeNull();
+});
+
+it('an open is given its time in the transaction that writes it, once it has read the others', async () => {
+  const idb = new FakeIdb();
+  const factory = idb.asFactory();
+  const steps: string[] = [];
+  vi.stubGlobal('indexedDB', {
+    open: (name: string, version: number) => {
+      const r = factory.open(name, version);
+      const begin = r.result.transaction.bind(r.result);
+      r.result.transaction = (...a) => {
+        const tx = begin(...a);
+        const storeOf = tx.objectStore.bind(tx);
+        tx.objectStore = (n) => {
+          const s = storeOf(n);
+          const all = s.getAll.bind(s);
+          s.getAll = () => {
+            steps.push('read');
+            return all();
+          };
+          return s;
+        };
+        return tx;
+      };
+      return r;
+    },
+  });
+  await new IdbTabStore().putPending({ i: 'i' } as PendingOpen, () => {
+    steps.push('time');
+    return 7;
+  });
+  expect(steps).toEqual(['read', 'time']);
+  expect([...(idb.dbs.get(DB_NAME)?.get('pending')?.values() ?? [])]).toEqual([{ i: 'i', time: 7 }]);
 });
