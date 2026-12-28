@@ -115,6 +115,31 @@ test('a machine with an older engine is listed once a pane of it is open, and is
   await expect(sidebar.getByText(`On ${RES.termA.machine}`)).toBeVisible();
 });
 
+// Planted: the first connection lost as soon as it is made, as Chromium loses one at times.
+test('a machine whose first connection is lost is listed seconds later', async ({ page }) => {
+  for (const r of [RES.termA, RES.termB]) await hostSessions(r, [row({ terminal: r.id, title: `On ${r.machine}` })]);
+  await signIn(page);
+  await setHooks(page, ['agent-view']);
+  let lost: string | null = null;
+  await page.routeWebSocket(/\/v1\/signaling(\?user=[^&]*)?$/, (ws) => {
+    const cp = ws.connectToServer();
+    cp.onMessage((raw) => {
+      const m = JSON.parse(String(raw)) as { type: string; cid?: string };
+      ws.send(raw);
+      if (m.type !== 'connection.established' || m.cid === undefined || lost !== null) return;
+      lost = m.cid;
+      ws.send(JSON.stringify({ ...m, type: 'connection.closed', reason: 'peer' }));
+    });
+  });
+  const t0 = Date.now();
+  await page.goto(D);
+  const sidebar = page.getByRole('complementary');
+  await expect.poll(() => lost, { timeout: 30_000 }).not.toBeNull();
+  await expect.poll(async () => (await made(t0)).length, { timeout: 15_000 }).toBe(3);
+  await expect.poll(async () => (await hostSessionsOpen()).sort(), { timeout: 15_000 }).toEqual(both);
+  for (const r of [RES.termA, RES.termB]) await expect(sidebar.getByText(`On ${r.machine}`)).toBeVisible();
+});
+
 // Planted: no list is ever given, as past the control plane's limits, by an older engine, for a machine
 // that is gone, and by a control plane that does not answer.
 for (const [status, code, wait] of [
