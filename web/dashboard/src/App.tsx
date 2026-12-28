@@ -41,7 +41,7 @@ import type { SyncHandle } from '@/runtime/workspace-sync';
 import { SignInEnd } from '@/session/end';
 import { assertOwnOrigin } from '@/session/me';
 import { PageSignIn, pageTeardown } from '@/session/page';
-import { CLEAR_KEY, pendingClears, readOrigins } from '@/session/origins';
+import { CLEAR_KEY, pendingClears } from '@/session/origins';
 import { trustNow } from '@/lock/trust';
 import { ToldTrust } from '@/session/told';
 import { clearUntrusted } from '@/session/lock-left';
@@ -50,11 +50,12 @@ import {
   SESSION_CHANNEL,
   clearOriginInFrame,
   clearOnLoad,
-  clearRecorded,
+  clearOthers,
   forgetEnded,
   forgetHere,
   hasPendingLogout,
   keepClearing,
+  keepClearingOthers,
   resumeSignOut,
   sendLogout,
   sendPendingLogout,
@@ -512,9 +513,7 @@ export function App({
       void new AccountStore({ cpOrigin: cfg.cpOrigin, id: session.user.id }).load();
       // Another user's app origins in this profile are cleared before this user's inventory
       // renders.
-      if (readOrigins(localStorage).some((o) => o.user_id !== session.user.id)) {
-        await clearRecorded(deps(channel), (o) => o.user_id !== session.user.id);
-      }
+      await clearOthers(deps(channel), session.user.id);
       const before = untrustedUser(localStorage);
       if (before !== null && before !== session.user.id) {
         pendOrigins(localStorage);
@@ -578,6 +577,7 @@ export function App({
           names: p.names,
         });
       clearInBackground(session.user.id);
+      keepClearingOthers(deps(channel), session.user.id, p.workspace.signal);
     };
     start().catch(
       (e: unknown) =>

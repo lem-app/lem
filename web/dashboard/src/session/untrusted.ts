@@ -8,11 +8,12 @@ import { DELEGATED_KEY, OPENED_KEY } from '@/lib/own-tab';
 import {
   BACKOFF_KEY,
   CLEAR_KEY,
-  FRAMED_KEY,
+  forgetFramed,
   LOGOUT_KEY,
   pendingClears,
   readOrigins,
   writeOrigins,
+  type OriginEntry,
 } from './origins';
 
 const UNTRUSTED_KEY = 'lem.untrusted.v1';
@@ -41,14 +42,19 @@ export function untrustedUser(storage: Storage): string | null {
   }
 }
 
-// Every app opened here is still to be cleared.
-export function pendOrigins(storage: Storage): void {
+// Every app opened here, or those of `which`, is still to be cleared.
+export function pendOrigins(storage: Storage, which: (e: OriginEntry) => boolean = () => true): void {
   const pending = pendingClears(storage);
-  for (const e of readOrigins(storage))
+  const recorded = readOrigins(storage);
+  const moving = recorded.filter(which);
+  for (const e of moving)
     if (!pending.some((p) => p.user_id === e.user_id && p.core === e.core)) pending.push(e);
   writeOrigins(storage, pending, CLEAR_KEY);
-  writeOrigins(storage, []);
-  storage.removeItem(FRAMED_KEY);
+  writeOrigins(
+    storage,
+    recorded.filter((e) => !which(e)),
+  );
+  forgetFramed(storage, moving);
 }
 
 // All that is not named above goes, so that what a later version keeps goes too.

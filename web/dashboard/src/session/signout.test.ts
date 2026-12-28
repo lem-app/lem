@@ -27,11 +27,12 @@ import {
   CLEAR_PARALLEL,
   MAX_LOGOUT_ATTEMPTS,
   clearPending,
-  clearRecorded,
+  clearOthers,
   clearOnLoad,
   forgetEnded,
   hasPendingLogout,
   keepClearing,
+  keepClearingOthers,
   resumeSignOut,
   signOut,
   unpend,
@@ -616,29 +617,74 @@ describe('sign-out', () => {
     expect(localStorage.getItem(BACKOFF_KEY), 'a skipped batch was not tried, so no backoff').toBeNull();
   });
 
-  it("a load clears another user's entries whatever the frames, its own user's only without frames", async () => {
+  it("another user's entries are cleared before this user is let in: put off or not, recorded or pending, and this user's stay", async () => {
     recordOrigin(localStorage, { user_id: 'u1', core: A });
+    await signOut(deps([], { clearable: () => false }), 's1');
+    expect(localStorage.getItem(BACKOFF_KEY), 'precondition: the next try is put off').not.toBeNull();
+    recordOrigin(localStorage, { user_id: 'u3', core: B });
+    recordOrigin(localStorage, { user_id: 'u2', core: C });
+    const log: string[] = [];
+    await clearOthers(deps(log), 'u2');
+    expect(log.sort()).toEqual(['clear:a', 'clear:b']);
+    expect(pendingClears(localStorage)).toEqual([]);
+    expect(readOrigins(localStorage)).toEqual([{ user_id: 'u2', core: C }]);
+  });
+
+  it("another user's origin that will not clear is tried again while this user's page is there, and this user's own is not", async () => {
+    vi.useFakeTimers();
+    try {
+      recordOrigin(localStorage, { user_id: 'u1', core: A });
+      recordOrigin(localStorage, { user_id: 'u2', core: B });
+      await signOut(deps([], { clearable: () => false }), 's1');
+      const log: string[] = [];
+      let held = true;
+      const page = new AbortController();
+      const d = deps(log, { clearable: () => !held });
+      await clearOthers(d, 'u2');
+      keepClearingOthers(d, 'u2', page.signal);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(log).toEqual(['clear:a', 'clear:a']);
+      held = false;
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(pendingClears(localStorage)).toEqual([{ user_id: 'u2', core: B }]);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(log, 'nothing left of another user: it stops').toEqual(['clear:a', 'clear:a', 'clear:a']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("no try for another user outlives this user's page", async () => {
+    vi.useFakeTimers();
+    try {
+      recordOrigin(localStorage, { user_id: 'u1', core: A });
+      await signOut(deps([], { clearable: () => false }), 's1');
+      const log: string[] = [];
+      const page = new AbortController();
+      keepClearingOthers(deps(log), 'u2', page.signal);
+      page.abort();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(log).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a load clears its own user's entries, and a signed-out one anybody's, only without frames", async () => {
     recordOrigin(localStorage, { user_id: 'u2', core: B });
     await signOut(deps([], { clearable: () => false }), 's1');
-    localStorage.removeItem(BACKOFF_KEY);
-    const log: string[] = [];
-    const framesHeld = async () => false; // a tab holds frames
-    await clearOnLoad(deps(log), 'u2', framesHeld);
-    expect(log, 'u1 (another user) cleared; u2 (this user) left while frames are held').toEqual(['clear:a']);
-    expect(pendingClears(localStorage)).toEqual([{ user_id: 'u2', core: B }]);
-    const log2: string[] = [];
-    await clearOnLoad(deps(log2), 'u2', async (run) => {
-      await run();
-      return true;
-    });
-    expect(log2).toEqual(['clear:b']);
-    // Signed out: nobody's entries while frames are held.
-    recordOrigin(localStorage, { user_id: 'u3', core: C });
-    await signOut(deps([], { clearable: () => false }), 's3');
-    localStorage.removeItem(BACKOFF_KEY);
-    const log3: string[] = [];
-    await clearOnLoad(deps(log3), null, framesHeld);
-    expect(log3).toEqual([]);
+    const framesHeld = async () => false;
+    for (const user of ['u2', null]) {
+      localStorage.removeItem(BACKOFF_KEY);
+      const log: string[] = [];
+      await clearOnLoad(deps(log, { clearable: () => false }), user, framesHeld);
+      expect(log).toEqual([]);
+      await clearOnLoad(deps(log, { clearable: () => false }), user, async (run) => {
+        await run();
+        return true;
+      });
+      expect(log).toEqual(['clear:b']);
+    }
   });
 
   it('the same user opening a pending origin again takes it off the list', async () => {
@@ -654,15 +700,6 @@ describe('sign-out', () => {
     const log: string[] = [];
     expect(await resumeSignOut(deps(log))).toEqual({ signedOut: false, outcome: { kind: 'none' } });
     expect(log).toEqual([]);
-  });
-
-  it('another user: only their recorded origins are cleared', async () => {
-    recordOrigin(localStorage, { user_id: 'u1', core: A });
-    recordOrigin(localStorage, { user_id: 'u2', core: B });
-    const log: string[] = [];
-    await clearRecorded(deps(log), (e) => e.user_id !== 'u2');
-    expect(log).toEqual(['clear:a']);
-    expect(readOrigins(localStorage)).toEqual([{ user_id: 'u2', core: B }]);
   });
 
   it('a corrupt bookkeeping entry is ignored, never trusted', () => {

@@ -82,6 +82,27 @@ test('a different user on the same profile: the first user apps are cleared befo
   expect(left.every((e) => e.user_id === U2)).toBe(true);
 });
 
+test("another user signs in after a sign-out whose clear failed: the first user's app cookies are gone before the inventory renders", async ({ page, context }) => {
+  await signIn(page);
+  await open(page, RES.a1);
+  const app = await contentFrame(page, RES.a1);
+  await plant(app, 'put-off');
+  expect(await app.evaluate(async () => (await fetch('/login', { method: 'POST' })).status)).toBe(200);
+  await setGlobalHooks(['clear-refuse']);
+  try {
+    await signOut(page);
+    await expect(page.getByText('is still in this browser')).toBeVisible({ timeout: 15_000 });
+    expect(await page.evaluate(() => localStorage.getItem('lem.clear-backoff.v1')), 'precondition: the next try is put off').not.toBeNull();
+    // Away from the signed-out page, which would try again.
+    await page.goto('about:blank');
+  } finally {
+    await setGlobalHooks([]);
+  }
+  await page.goto(`${D}/auth/login?as=u2&return_to=%2F`);
+  await expect(page.getByRole('list', { name: 'Machines' })).toContainText('gamma');
+  expect(await storageOf(await probe(context, RES.a1))).toEqual(empty);
+});
+
 test('a failed logout POST keeps its marker, is retried, and the old session ends revoked', async ({ page, context }) => {
   await signIn(page);
   await open(page, RES.a1);

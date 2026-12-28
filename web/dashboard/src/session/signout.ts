@@ -20,7 +20,6 @@ import {
   CLEAR_KEY,
   LOGOUT_KEY,
   pendingClears,
-  readOrigins,
   writeOrigins,
   type OriginEntry,
 } from './origins';
@@ -277,15 +276,40 @@ export async function clearPending(
   }
 }
 
-// Another user's entries are cleared whatever the frames: every signed-in tab of this profile is
-// this user's (one cookie),
-// so none can be framing them.
+const notOf = (userId: string) => (e: OriginEntry) => e.user_id !== userId;
+
+// What another user's apps left in this profile goes before this user is let in, whatever an earlier
+// try put off, and whatever the frames: every signed-in tab of this profile is this user's (one
+// cookie), so none can be framing them.
+export async function clearOthers(
+  deps: Pick<SignOutDeps, 'storage' | 'clearOrigin' | 'now'>,
+  userId: string,
+): Promise<void> {
+  const only = notOf(userId);
+  pendOrigins(deps.storage, only);
+  await clearPending(deps, { force: true, backoff: false, only });
+}
+
+// What could not be cleared then is tried again for as long as this user's page is there.
+export function keepClearingOthers(
+  deps: Pick<SignOutDeps, 'storage' | 'clearOrigin' | 'now'>,
+  userId: string,
+  ended: AbortSignal,
+): void {
+  const whatever = async (pass: () => Promise<void>) => {
+    await pass();
+    return true;
+  };
+  const { stop } = keepClearing({ ...deps, whenNoFrames: whatever }, () => {}, notOf(userId));
+  if (ended.aborted) stop();
+  else ended.addEventListener('abort', stop, { once: true });
+}
+
 export async function clearOnLoad(
   deps: Pick<SignOutDeps, 'storage' | 'clearOrigin' | 'now'>,
   userId: string | null,
   gate: (run: () => Promise<void>) => Promise<boolean> = whenNoFrames,
 ): Promise<void> {
-  if (userId !== null) await clearPending(deps, { only: (e) => e.user_id !== userId });
   await clearPending(deps, { only: userId === null ? undefined : (e) => e.user_id === userId, gate });
 }
 
@@ -312,6 +336,7 @@ export interface ClearingLoop {
 export function keepClearing(
   deps: Pick<SignOutDeps, 'storage' | 'clearOrigin' | 'now'> & { whenNoFrames?: typeof whenNoFrames },
   onPending: (n: number) => void,
+  only: (e: OriginEntry) => boolean = () => true,
 ): ClearingLoop {
   const gate = deps.whenNoFrames ?? whenNoFrames;
   let stopped = false;
@@ -320,7 +345,7 @@ export function keepClearing(
   let wait = RETRY_FIRST_MS;
   const left = () => {
     try {
-      return pendingClears(deps.storage).length;
+      return pendingClears(deps.storage).filter(only).length;
     } catch {
       return 1; // storage unreadable: never claim it is done
     }
@@ -330,7 +355,7 @@ export function keepClearing(
     busy = true;
     let n: number;
     try {
-      await clearPending(deps, { force: true, backoff: false, gate });
+      await clearPending(deps, { force: true, backoff: false, only, gate });
     } catch {
       // One failing pass (storage, locks) must not end the loop.
     } finally {
@@ -358,32 +383,6 @@ export function keepClearing(
       start();
     },
   };
-}
-
-export async function clearRecorded(
-  deps: Pick<SignOutDeps, 'storage' | 'clearOrigin'>,
-  which: (e: OriginEntry) => boolean,
-): Promise<void> {
-  const todo = readOrigins(deps.storage).filter(which);
-  let i = 0;
-  const worker = async () => {
-    while (i < todo.length) {
-      const e = todo[i++];
-      if (e === undefined) return;
-      let ok: boolean;
-      try {
-        ok = await deps.clearOrigin(e);
-      } catch {
-        ok = false;
-      }
-      if (ok)
-        writeOrigins(
-          deps.storage,
-          readOrigins(deps.storage).filter((x) => !same(x, e)),
-        );
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(CLEAR_PARALLEL, todo.length) }, worker));
 }
 
 export interface Resumed {
