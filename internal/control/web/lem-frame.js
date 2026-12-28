@@ -121,11 +121,11 @@ export const MAX_ICE_PER_CID = 100;
 export const RELAY_FALLBACK_MS = 2000;
 
 /**
- * How long a PeerConnection of a tier given up on stays open: an Allocate
- * over UDP granted after the wait still gets its relay candidate and is
- * released when the PeerConnection closes, rather than holding the user's
- * relay quota until coturn's lifetime ends (up to 600 s). As the engine's
- * retireGrace.
+ * How long at most a PeerConnection of a tier given up on stays open for
+ * its gathering to end: an Allocate over UDP granted after the wait still
+ * gets its relay candidate and is released when the PeerConnection closes,
+ * rather than holding the user's relay quota until coturn's lifetime ends
+ * (up to 600 s). As the engine's retireGrace.
  */
 export const RETIRE_GRACE_MS = 10000;
 
@@ -651,14 +651,18 @@ export class ResourceFrame {
         return pc;
     }
 
-    // Keeps pc, given up on, open for retireGraceMs, then closes it: a late
+    // Closed once its gathering has ended, or after retireGraceMs: a late
     // allocation is then released, not left to expire (RETIRE_GRACE_MS).
     retire(pc) {
-        this.retired.add(pc);
-        setTimeout(() => {
+        const close = () => {
+            clearTimeout(timer);
             if (!this.retired.delete(pc)) return;
             try { pc.close(); } catch (e) { /* already closed */ }
-        }, this.retireGraceMs);
+        };
+        const timer = setTimeout(close, this.retireGraceMs);
+        this.retired.add(pc);
+        pc.onicecandidate = (e) => { if (!e.candidate) close(); };
+        if (pc.iceGatheringState === 'complete') close();
     }
 
     // The offer applied and the answer made on pc, with every remote

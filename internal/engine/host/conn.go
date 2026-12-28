@@ -267,8 +267,8 @@ func (hc *hostConn) start(cert webrtc.Certificate, fp protocol.Fingerprint, serv
 	return hc.sendOffer(sdp)
 }
 
-// Closed at once, an allocation granted late would hold the user's relay quota until
-// coturn's lifetime ends (up to 600 s).
+// How long at most a retired PeerConnection waits for its gathering to end. Closed at once, an
+// allocation granted late would hold the user's relay quota until coturn's lifetime ends (up to 600 s).
 const retireGrace = 10 * time.Second
 
 func (hc *hostConn) retire(pc *webrtc.PeerConnection) {
@@ -279,7 +279,14 @@ func (hc *hostConn) retire(pc *webrtc.PeerConnection) {
 	if d := hc.a.cfg.hooks.retireGrace; d > 0 {
 		grace = d
 	}
-	time.AfterFunc(grace, func() { hc.closeRetired(pc) })
+	gathered := webrtc.GatheringCompletePromise(pc)
+	go func() {
+		select {
+		case <-gathered:
+		case <-time.After(grace):
+		}
+		hc.closeRetired(pc)
+	}()
 }
 
 func (hc *hostConn) closeRetired(pc *webrtc.PeerConnection) {
