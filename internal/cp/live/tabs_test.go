@@ -1245,22 +1245,46 @@ func TestTabRekey(t *testing.T) {
 	}
 }
 
-// The shell connects again on the socket's close, and stops for good on a connection.closed "revoked".
-func TestTabRekeyDoesNotSayRevoked(t *testing.T) {
+// The key is in the database and the teardown has yet to run: what a lease round finds in between.
+func TestLeaseRoundDuringTabRekey(t *testing.T) {
 	parallel(t)
-	w := tabWorld(t)
-	c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
-	for range 12 {
-		s := c.socket()
-		_, jti := tabConnect(t, w, c, s)
-		c = land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
-		if code := s.CloseCode(wait); code != wire.SignalingReconnect {
-			t.Fatalf("the old key's socket close %d", code)
-		}
-		if m := s.Recv(0); m != nil {
-			t.Fatalf("before the close it was sent %T %+v", m, m)
-		}
-		revokedPermit(t, w.ctl, jti)
+	const rekeyed = `UPDATE tab_sessions SET jkt = 'the next key'`
+	for _, tc := range []struct {
+		name  string
+		stmts []string
+		told  string
+	}{
+		{"a re-key alone", []string{rekeyed}, ""},
+		{"and the sign-in ended", []string{rekeyed, `UPDATE sessions SET revoked_at = 1`}, "revoked"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := tabWorld(t)
+			c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
+			s := c.socket()
+			cr, jti := tabConnect(t, w, c, s)
+			tx, err := w.h.Core.DB.SQL().Begin()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, stmt := range tc.stmts {
+				if _, err := tx.Exec(stmt); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			w.h.Core.Hub.ExtendLeases()
+			revokedPermit(t, w.ctl, jti)
+			if tc.told != "" {
+				if m := cptest.Expect[wire.ConnectionClosed](t, s, wait); m.Reason != tc.told {
+					t.Fatalf("told %q", m.Reason)
+				}
+			}
+			// Answered after whatever the round sent.
+			s.Send(&wire.ConnectionOpen{Envelope: cptest.Env(), CID: cr.CID})
+			cptest.Expect[wire.BrowserConnectionError](t, s, wait)
+		})
 	}
 }
 
