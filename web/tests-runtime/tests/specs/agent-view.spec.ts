@@ -67,6 +67,7 @@ test('the switch is there with a session only, one press each way, and the termi
   await page.keyboard.type('rm');
   await page.keyboard.press('Enter');
   await layoutButton(f, 'Terminal').click();
+  await expect(f.locator('.xterm-helper-textarea')).toBeFocused();
   await page.keyboard.type('z');
   await expect.poll(() => typed(t0)).toBe('z');
   expect(await resizes(t0), 'looking at the conversation resized the terminal').toEqual([]);
