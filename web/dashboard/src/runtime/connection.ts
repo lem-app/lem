@@ -979,7 +979,7 @@ export class ResourceConnection {
         }
         if (this.d.api.superseded !== undefined && a.viewEnd === null) {
           const gen = this.generation;
-          const again = await this.d.api.superseded(a.cid);
+          const again = await this.d.api.superseded(a.cid).catch(() => false);
           if (gen !== this.generation || this.closed) return;
           if (again) {
             if (this.again()) await this.connect(true, false, true);

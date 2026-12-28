@@ -85,6 +85,18 @@ describe('ResourceConnection: a relay-only reconnect its host refuses (10)', () 
     });
   });
 
+  it('refused, and which key is current cannot be read: it says it was refused', async () => {
+    const s = await connected(base);
+    s.deps.api.superseded = () => Promise.reject(new Error('IndexedDB request failed'));
+    refuse(s);
+    await flush();
+    expect(s.creates.length).toBe(1);
+    expect(s.conn.snapshot).toMatchObject({
+      status: 'failed',
+      detail: 'The machine refused the connection.',
+    });
+  });
+
   it('a frame state of failed never causes the retry', async () => {
     const s = await connected(base);
     vi.useFakeTimers();
