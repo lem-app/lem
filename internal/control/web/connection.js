@@ -614,10 +614,8 @@ export class ProxyRequests {
 
         const entry = { data, responsePort, fullPath, early: [], queued: false };
         this.wait(entry);
-        // The channel can read as not open with the session open (seen on Chromium, just after it
-        // opened): a refusal then was the content frame's first load, an error page for good. The
-        // request waits for resume() instead, sending nothing meanwhile, and is refused only if
-        // the channel does not read open in time.
+        // Between two connections a request waits for the next session's resume(), sending nothing
+        // meanwhile: refused, it would be an error page for good.
         if (!this.swsp.open) {
             entry.held = setTimeout(() => {
                 const i = this.held.indexOf(entry);

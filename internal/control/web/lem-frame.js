@@ -803,6 +803,9 @@ export class ResourceFrame {
         this.followSelected(pc);
         const path = await selectedPath(pc);
         if (pc !== this.pc) return;
+        // Chromium can take the channel back to connecting for good after the hello's answer went:
+        // messages still come in, and nothing can go out.
+        if (!this.swsp.open) return this.teardown('closed');
         this.session = { cid: this.cid, swsp: this.swsp, mode: this.mode };
         this.post(path ? { v: 1, t: 'state', cid: this.cid, s: 'open', path } : { v: 1, t: 'state', cid: this.cid, s: 'open' });
         if (this.hooks.onSession) this.hooks.onSession(this.session);
