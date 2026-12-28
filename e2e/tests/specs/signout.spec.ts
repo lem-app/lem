@@ -75,16 +75,39 @@ async function twoTabs(context: import('@playwright/test').BrowserContext, tag: 
   return { t1, t2, app, c2: await contentFrame(t2, app) };
 }
 
-async function signOutTearsDown(t1: Page, t2: Page): Promise<void> {
+// What each clear that T1 frames answers, and null for one that has not.
+async function clearsOf(t1: Page): Promise<() => Promise<(string | null)[]>> {
+  let framed = 0;
+  t1.on('request', (q) => {
+    if (new URL(q.url()).pathname === '/__bb/clear') framed++;
+  });
+  await t1.evaluate(() => {
+    const answers: string[] = [];
+    (window as unknown as { __clears: string[] }).__clears = answers;
+    window.addEventListener('message', (e) => {
+      const t = (e.data as { t?: string } | null)?.t;
+      if (t === 'cleared' || t === 'clear_failed') answers.push(t);
+    });
+  });
+  return async () => {
+    const answers = await t1.evaluate(() => (window as unknown as { __clears: string[] }).__clears);
+    return Array.from({ length: Math.max(framed, answers.length) }, (_, i) => answers[i] ?? null);
+  };
+}
+
+async function signOutTearsDown(t1: Page, t2: Page): Promise<() => Promise<(string | null)[]>> {
+  const clears = await clearsOf(t1);
   await signOut(t1);
   await expect(t2.getByRole('link', { name: 'Sign in with Test IdP' }), 'the second tab was not torn down').toBeVisible({ timeout: 5000 });
   expect(t2.frames().filter((f) => onSuffix(f.url())), 'the second tab kept its frames').toEqual([]);
   await expect(t1.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible({ timeout: 10_000 });
+  return clears;
 }
 
-// Checked before any retry (which waits 1 s) could run: the sign-out's own
-// clear must have done it, with T2 still open.
-async function expectClearedAtSignOut(t1: Page, t2: Page, p: Frame): Promise<void> {
+// The sign-out's own clear must have done it, with T2 still open: a retry comes 1 s after one that
+// failed, and would leave the same empty storage.
+async function expectClearedAtSignOut(t1: Page, t2: Page, p: Frame, clears: () => Promise<(string | null)[]>): Promise<void> {
+  expect(await clears(), "the sign-out's own clear, and no other").toEqual(['cleared']);
   expect(await keysOf(t1), "the sign-out's own clear left the app origin pending").toEqual([null, null, null]);
   expect(await keptWorkspaces(t1), 'the sign-out left the workspace').toEqual([]);
   await expect.poll(() => storageOf(p), { timeout: 5000, message: 'the app origin still holds data' }).toEqual(empty);
@@ -114,8 +137,8 @@ test('sign out in one tab tears the other down first, then the app origin holds 
   const seer = await probeSignedOut(context, app);
   expect((await storageOf(seer)).idb, 'precondition: the probe sees the held database').toContain('canary-loop');
   await seer.page().close();
-  await signOutTearsDown(t1, t2);
-  await expectClearedAtSignOut(t1, t2, await probeSignedOut(context, app));
+  const clears = await signOutTearsDown(t1, t2);
+  await expectClearedAtSignOut(t1, t2, await probeSignedOut(context, app), clears);
 });
 
 // Firefox (measured): a frame removed mid indexedDB.open blocks deleting that
@@ -135,10 +158,10 @@ test('an app with IndexedDB opens in flight at sign-out', async ({ context, brow
     for (let i = 0; i < 8; i++) again();
     setInterval(() => localStorage.setItem('canary-loop', String(Date.now())), 50);
   });
-  await signOutTearsDown(t1, t2);
+  const clears = await signOutTearsDown(t1, t2);
   const p = await probeSignedOut(context, app);
   if (browserName !== 'firefox') {
-    await expectClearedAtSignOut(t1, t2, p);
+    await expectClearedAtSignOut(t1, t2, p, clears);
     return;
   }
   const told = t1.getByText('is still in this browser');
