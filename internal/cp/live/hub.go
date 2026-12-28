@@ -518,12 +518,12 @@ func (h *Hub) extendLeases(ctx context.Context, machineID string) {
 			// No extension: the host ends it at its lease end unless a restart takes it back.
 			// Still checked, since every revocation finds it.
 			if !h.stillAllowed(ctx, c, a) {
-				h.revokeConns(ctx, []*conn{c}, "revoked")
+				h.endUnallowed(ctx, c, a)
 			}
 			continue
 		}
 		if !h.stillAllowed(ctx, c, a) {
-			h.revokeConns(ctx, []*conn{c}, "revoked")
+			h.endUnallowed(ctx, c, a)
 			continue
 		}
 		if f := h.leaseChecked.Load(); f != nil {
@@ -546,7 +546,23 @@ func (h *Hub) extendLeases(ctx context.Context, machineID string) {
 	}
 }
 
+// A re-key is in the database before its teardown runs: a round between the two ends the connection as
+// that would.
+func (h *Hub) endUnallowed(ctx context.Context, c *conn, a *engineSession) {
+	if c.tabID != "" {
+		if st, err := h.db.TabByID(ctx, c.tabID); err == nil && st.JKT != c.jkt && h.allowedUnder(ctx, c, st.JKT, a) {
+			h.endRekeyed([]*conn{c})
+			return
+		}
+	}
+	h.revokeConns(ctx, []*conn{c}, "revoked")
+}
+
 func (h *Hub) stillAllowed(ctx context.Context, c *conn, a *engineSession) bool {
+	return h.allowedUnder(ctx, c, c.jkt, a)
+}
+
+func (h *Hub) allowedUnder(ctx context.Context, c *conn, jkt string, a *engineSession) bool {
 	now := h.now()
 	sess, err := h.db.LiveSessionBySID(ctx, c.sid, now)
 	if err != nil || sess.UserID != c.userID {
@@ -567,7 +583,7 @@ func (h *Hub) stillAllowed(ctx context.Context, c *conn, a *engineSession) bool 
 		}
 		owner = c.ownerID
 	}
-	if !h.tabStillAllowed(ctx, c.tabID, c.jkt) {
+	if !h.tabStillAllowed(ctx, c.tabID, jkt) {
 		return false
 	}
 	role, err := h.db.Role(ctx, m.TenantID, owner)
@@ -604,13 +620,27 @@ func (h *Hub) take(n *int, limit int) bool {
 
 // Nothing here blocks on a socket.
 func (h *Hub) revokeConns(_ context.Context, cs []*conn, reason string) {
-	byMachine := map[string][]string{}
 	for _, c := range cs {
 		h.forget(c.cid)
-		byMachine[c.machineID] = append(byMachine[c.machineID], c.jti)
 		if b := c.holder(); b != nil {
 			b.p.send(&wire.ConnectionClosed{Envelope: env(), CID: c.cid, Reason: reason})
 		}
+	}
+	h.revokeAtMachines(cs)
+}
+
+// Nobody's access ended: the socket's close has the window connect again, and "revoked" would stop it.
+func (h *Hub) endRekeyed(cs []*conn) {
+	for _, c := range cs {
+		h.forget(c.cid)
+	}
+	h.revokeAtMachines(cs)
+}
+
+func (h *Hub) revokeAtMachines(cs []*conn) {
+	byMachine := map[string][]string{}
+	for _, c := range cs {
+		byMachine[c.machineID] = append(byMachine[c.machineID], c.jti)
 	}
 	for m, ids := range byMachine {
 		h.revokePermits(m, ids)

@@ -1407,7 +1407,11 @@ func (h *Hub) tabTeardown(match func(tabID, jkt string) bool, code int, reason s
 		}
 	}
 	h.mu.Unlock()
-	h.revokeConns(context.Background(), cs, "revoked")
+	if code == wire.SignalingReconnect {
+		h.endRekeyed(cs)
+	} else {
+		h.revokeConns(context.Background(), cs, "revoked")
+	}
 	for _, b := range socks {
 		b.p.close(code, reason)
 	}
