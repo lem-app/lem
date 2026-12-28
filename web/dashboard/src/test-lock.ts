@@ -26,7 +26,15 @@ import { extend, newLock, openChain, type Chain, type History } from '@/lock/cha
 import { changeIn } from '@/lock/changes';
 import { concat, same, sha256, text, u32 } from '@/lock/codec';
 import { LockKeeper } from '@/lock/core';
-import { OFF, type KeeperDeps, type Lock, type LockView, type Offer, type Passkeys } from '@/lock/keeper';
+import {
+  OFF,
+  type Create,
+  type KeeperDeps,
+  type Lock,
+  type LockView,
+  type Offer,
+  type Passkeys,
+} from '@/lock/keeper';
 import { createdPasskey, decodeSigned } from '@/lock/passkey';
 import { namesKeyId } from '@/lock/label';
 import {
@@ -71,6 +79,15 @@ function der(raw: Uint8Array): Uint8Array {
 
 /** Closing the dialog, and letting it run out, look the same to a page. */
 export const dismissed = () => new DOMException('not allowed', 'NotAllowedError');
+
+/** navigator.credentials.create over an authenticator's create: as in a browser, the page's signal ends it. */
+export const browserCreate = (create: Create, { publicKey, signal }: CredentialCreationOptions) =>
+  Promise.race([
+    create(publicKey as PublicKeyCredentialCreationOptions),
+    new Promise<never>((_, reject) =>
+      signal?.addEventListener('abort', () => reject(signal.reason as Error)),
+    ),
+  ]);
 
 /**
  * An authenticator with one passkey, made by create() and used by touch(). Give the same one to two

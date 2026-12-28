@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HomePage } from '@/components/pages/HomePage';
 import type { Create, LockView, PasskeyView } from '@/lock/keeper';
-import { dismissed, FakeAuthenticator, fakeLock, type FakeLock } from '@/test-lock';
+import { browserCreate, dismissed, FakeAuthenticator, fakeLock, type FakeLock } from '@/test-lock';
 import { armedPage, at, button, count, flush, known, press, showLocked, wait } from '@/test-lock-screens';
 import { ADD_TEXT } from './AddPasskey';
 import { LockSection } from './LockSection';
@@ -51,7 +51,7 @@ beforeEach(() => {
     ...navigator,
     credentials: {
       get,
-      create: (o: { publicKey: PublicKeyCredentialCreationOptions }) => create(o.publicKey),
+      create: (o: CredentialCreationOptions) => browserCreate(create, o),
     },
   });
 });
