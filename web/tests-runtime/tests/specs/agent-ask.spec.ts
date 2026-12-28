@@ -205,8 +205,10 @@ test('once the yes is sent the dialog stays for the answer', async ({ page }) =>
 test('a connection that drops on the way says so, and shows what is there once it is back', async ({ page }) => {
   await setup({ ...FRESH, install: { ...FRESH.install, wait: 60000 } });
   const f = await shell(page);
+  const t0 = Date.now();
   await openAsk(page, f);
   await yes(page, f, 'Add');
+  await expect.poll(() => asked(t0)).toContain('install a');
   await setup({ ...FRESH, state: { state: 'installed', wait: 1000 } });
   expect((await fetch(`${HOST_API}/restart?do=cut`)).status).toBe(204);
   await expect(box(f)).toContainText('the change may have been made', { timeout: 60000 });
