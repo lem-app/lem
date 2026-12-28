@@ -75,11 +75,6 @@ export async function cpWire(since = 0): Promise<{ at: number; kind: string; tex
   return (await r.json()) as { at: number; kind: string; text: string }[];
 }
 
-/** The addresses it has answered in full since `since` (ms). */
-export async function cpAnswered(since: number): Promise<string[]> {
-  return (await (await fetch(`${D}/__rt/answered?since=${since}`)).json()) as string[];
-}
-
 /**
  * A token for one test to put in an app's address and look for in what the control plane was
  * told: 20 random characters, so no signature, id or other test's traffic carries it by chance.
