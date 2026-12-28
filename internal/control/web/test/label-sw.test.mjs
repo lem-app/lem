@@ -160,6 +160,59 @@ test('a tab too busy to answer the worker keeps its own requests', async () => {
     assert.deepEqual([t1.carried, t2.carried], [['/d1'], []]);
 });
 
+test('a page opened while its tab is busy and another still starts goes over the tab that is connected', async () => {
+    const w = load();
+    const t1 = tabFrame(w, 'conn-1'), t2 = tabFrame(w, 'conn-2');
+    t2.silent = true;
+    const answer = t1.postMessage;
+    t1.postMessage = (msg, ports) => (msg.type === 'connection_state' ? setTimeout(answer, 500, msg, ports) : answer(msg, ports));
+    await ask(w, navigation('/', 'doc-1'));
+    assert.deepEqual([t1.carried, t2.carried], [['/'], []]);
+});
+
+test('with no tab connected, a request waits for no word once each has given its own', async () => {
+    const w = load();
+    const t1 = tabFrame(w, 'conn-1'), t2 = tabFrame(w, 'conn-2');
+    t1.connected = t2.connected = false;
+    const answer = t1.postMessage;
+    t1.postMessage = (msg, ports) => (msg.type === 'connection_state' ? setTimeout(answer, 500, msg, ports) : answer(msg, ports));
+    const began = Date.now();
+    await ask(w, navigation('/', 'doc-1'));
+    assert.ok(Date.now() - began < 5000, 'waited on after the last word');
+    assert.deepEqual([t1.carried, t2.carried], [[], ['/']]);
+});
+
+test('a tab that reconnects while the other is silent holds its own requests', async () => {
+    const w = load();
+    const [t1, t2] = twoTabs(w);
+    t1.connected = false;
+    t2.silent = true;
+    const began = Date.now();
+    await ask(w, { path: '/d1', clientId: 'doc-1' });
+    assert.ok(Date.now() - began < 1000, 'waited for the silent tab');
+    assert.deepEqual([t1.carried, t2.carried], [['/d1'], []]);
+});
+
+test('a page opened while its tab reconnects and the other is silent goes over the tab once it is back', async () => {
+    const w = load();
+    const [t1, t2] = twoTabs(w);
+    t1.connected = false;
+    t2.silent = true;
+    setTimeout(() => { t1.connected = true; }, 1000);
+    const began = Date.now();
+    await ask(w, navigation('/', 'doc-1b'));
+    assert.ok(Date.now() - began < 2000, 'did not notice the tab that came back');
+    assert.deepEqual([t1.carried, t2.carried], [['/'], []]);
+});
+
+test('a frame the worker cannot ask stops no request of another tab', async () => {
+    const w = load();
+    const t1 = tabFrame(w, 'conn-1'), t2 = tabFrame(w, 'conn-2');
+    t2.postMessage = () => { throw new Error('gone'); };
+    await ask(w, navigation('/', 'doc-1'));
+    assert.deepEqual([t1.carried, t2.carried], [['/'], []]);
+});
+
 test('a tab whose connection is down has its requests carried by the other, and its own again once it is back', async () => {
     const w = load();
     const [t1, t2] = twoTabs(w);
