@@ -74,6 +74,26 @@ func (p *slotsPage) take(f swsp.Frame) {
 	}
 }
 
+// painted waits for the shell on stream id to say in done that it has drawn everything. How long the
+// drawing takes is the machine's: what may take no longer than waitLong is the next of it to come.
+func (p *slotsPage) painted(id uint32, done string) {
+	p.b.h.t.Helper()
+	last, at := uint64(0), time.Now()
+	for {
+		if _, err := os.Stat(done); err == nil {
+			return
+		}
+		_, ended, got := p.state(id)
+		if got != last {
+			last, at = got, time.Now()
+		}
+		if ended != "" || time.Since(at) > waitLong {
+			p.b.h.t.Fatalf("not all drawn: the page has %d bytes, the last %v ago, and its stream ended with %q", got, time.Since(at), ended)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func (p *slotsPage) refused(code string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -144,7 +164,7 @@ func slotsHarness(t *testing.T, role protocol.Role, budgets bool) (h *harness, i
 	// the terminal but what the line to it still holds, far less than that quarter.
 	done := filepath.Join(t.TempDir(), "painted")
 	start.b.send(1, swsp.FlagDAT, stdin(`yes "$(printf '%079d' 0)" | head -n 16000; touch `+done+"\n"))
-	waitUntil(t, "the terminal to be painted", func() bool { _, err := os.Stat(done); return err == nil })
+	start.painted(1, done)
 	start.b.send(1, swsp.FlagFIN, nil)
 	waitUntil(t, "the owner's first stream to end", func() bool { _, ended, _ := start.state(1); return ended != "" })
 	return h, id, owner
@@ -435,7 +455,7 @@ func TestStalledSnapshotGivesTheSlotBack(t *testing.T) {
 	// asked for again and again while it is drawn, is itself the load that slows the holder.
 	done := filepath.Join(t.TempDir(), "painted")
 	o.b.send(1, swsp.FlagDAT, stdin(`yes "$(printf '\033[38;2;1;2;3mx\033[38;2;200;100;50my')" | head -n 40000 | tr -d '\n'; touch `+done+"\n"))
-	waitUntil(t, "the screen to be painted", func() bool { _, err := os.Stat(done); return err == nil })
+	o.painted(1, done)
 	o.b.send(1, swsp.FlagFIN, nil)
 	heldIs(t, held, 0)
 	g := newSlotsPage(h.establish(browserOpts{res: id, permitMut: guestPermit(protocol.ActTerminalView)}), false)
