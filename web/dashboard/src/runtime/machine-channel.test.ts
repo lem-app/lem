@@ -190,14 +190,13 @@ describe('MachineChannels', () => {
     expect(b.states).toEqual(['waiting', 'open']);
   });
 
-  it('tries a machine that fails again, later and later', async () => {
+  it('tries a machine that fails again in seconds, then later and later', async () => {
     const x = channels([[A, [aTerminal('1')]]]);
     x.c.ask(A.machine_id, 'sessions', asker().a);
     await later(START_MS);
-    for (let wait = RETRY_MS; wait < RETRY_MAX_MS * 2; wait *= 2) {
+    for (const ms of [5_000, 10_000, 20_000, 40_000, 80_000, 120_000, 120_000]) {
       const n = x.made.length;
       x.made.at(-1)?.set('failed');
-      const ms = Math.min(wait, RETRY_MAX_MS);
       await later(ms - 1);
       expect(x.made).toHaveLength(n);
       await later(1);
@@ -205,13 +204,50 @@ describe('MachineChannels', () => {
     }
   });
 
+  // Planted: a no of the control plane's taken for a connection that failed.
+  it.each(['not_found', 'unavailable'] as const)('refused with %s, does not ask again soon', async (code) => {
+    const x = channels([[A, [aTerminal('1')]]], false);
+    x.c.ask(A.machine_id, 'sessions', asker().a);
+    await later(0);
+    x.made[0]?.set('failed', { refused: { code, retryAfter: null } });
+    await later(RETRY_MAX_MS - 1);
+    expect(x.made).toHaveLength(1);
+    await later(1);
+    expect(x.made).toHaveLength(2);
+  });
+
+  // Planted: a machine that neither path reaches, or that fails at once, for an hour.
+  it.each([
+    ['at once', 0, 1],
+    ['on the relay too', 10_000, 2],
+  ])('a machine that fails %s is asked at most six times in any minute', async (_, after, requests) => {
+    const x = channels([[A, [aTerminal('1')]]], false);
+    x.c.ask(A.machine_id, 'sessions', asker().a);
+    const asks: number[] = [];
+    while (asks.length < 60) {
+      await later(0);
+      const link = x.live()[0];
+      if (link === undefined) {
+        await later(1000);
+        continue;
+      }
+      asks.push(Date.now());
+      await later(after);
+      if (requests === 2) asks.push(Date.now());
+      link.set('failed');
+    }
+    expect(
+      Math.max(...asks.map((t) => asks.filter((u) => u >= t && u < t + 60_000).length)),
+    ).toBeLessThanOrEqual(6);
+  });
+
   // Planted: a machine whose link to the control plane comes and goes, for an hour. The list stops
   // asking for a machine that is offline, and asks anew once it is back.
   it.each([
-    ['cannot be reached', {}, 7],
-    ['does not answer', null, 7],
+    ['cannot be reached', {}, 35],
+    ['does not answer', null, 35],
     ['is called too old', OUTDATED, 1],
-    ['is past its limit', limited(null), 7],
+    ['is past its limit', limited(null), 31],
   ] as const)('one that comes and goes and %s is asked no more often for it', async (_, why, most) => {
     const x = channels([[A, [aTerminal('1')]]], false);
     let stop = x.c.ask(A.machine_id, 'sessions', asker().a);
@@ -255,7 +291,7 @@ describe('MachineChannels', () => {
       await later(60_000);
       x.made[0]?.set(last);
       x.made[0]?.set('failed');
-      await later(10_000);
+      await later(RETRY_MS - 1);
       expect(x.made).toHaveLength(1);
       x.setMachines([[{ ...A, online: false }, [aTerminal('1')]]]);
       x.setMachines([[A, [aTerminal('1')]]]);
@@ -320,7 +356,9 @@ describe('MachineChannels', () => {
     await later(START_MS);
     x.made[0]?.set('closed', { revoked: true });
     expect(a.states).toEqual(['waiting', 'stopped', 'failed']);
-    await later(RETRY_MS);
+    await later(RETRY_MAX_MS - 1);
+    expect(x.live()).toEqual([]);
+    await later(1);
     expect(x.live()).toHaveLength(1);
   });
 
@@ -576,7 +614,7 @@ describe('MachineChannels', () => {
   });
 
   // Planted: a control plane past its limit for ever, and what else has a machine asked at once.
-  it('past the limit, asks no sooner than it was told to, then later and later, and says nothing is wrong', async () => {
+  it('past the limit, asks when it was told to, however often it is refused, and says nothing is wrong', async () => {
     const x = channels([[A, [aTerminal('1')]]], false);
     const a = asker();
     const stop = x.c.ask(A.machine_id, 'sessions', a.a);
@@ -594,19 +632,18 @@ describe('MachineChannels', () => {
     expect(x.made).toHaveLength(1);
     await later(12_001);
     expect(x.made).toHaveLength(2);
-    for (let wait = RETRY_MS; wait < RETRY_MAX_MS * 2; wait *= 2) {
+    for (const said of [53, 56, 60]) {
       const n = x.made.length;
-      x.made.at(-1)?.set('failed', limited(60));
-      const ms = Math.min(wait, RETRY_MAX_MS);
-      await later(ms - 1);
+      x.made.at(-1)?.set('failed', limited(said));
+      await later(said * 1000 - 1);
       expect(x.made).toHaveLength(n);
-      await later(1);
+      await later(said * 200 + 1);
       expect(x.made).toHaveLength(n + 1);
     }
     expect([...new Set(again.states)]).toEqual(['waiting']);
     x.made.at(-1)?.set('failed', limited(null));
     const n = x.made.length;
-    await later(RETRY_MS - 1);
+    await later(RETRY_MAX_MS - 1);
     expect(x.made).toHaveLength(n);
   });
 

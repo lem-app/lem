@@ -29,8 +29,10 @@ export const MOST = 4;
 // opened by whoever made it, and its pane goes first too.
 export const START_MS = 3_000;
 export const HIDDEN_MS = 5 * 60_000;
-export const RETRY_MS = 2 * 60_000;
-export const RETRY_MAX_MS = 15 * 60_000;
+// A try is one request, and one more for the relay ten seconds later: never more than the six a
+// minute the control plane gives a machine.
+export const RETRY_MS = 5_000;
+export const RETRY_MAX_MS = 2 * 60_000;
 // A connection open this long was a good one: the next failure is a first.
 const GOOD_MS = 60_000;
 
@@ -127,9 +129,9 @@ export class MachineChannels {
   private readonly never = new Set<string>();
   // The machines Lock keeps this from, each with what ends the wait for that to be put right.
   private readonly held = new Map<string, { was: Stop; off: () => void }>();
-  // The machines the control plane gave no permit for past its limits, until when none is asked for,
-  // and how long that was; kept as those above are, for nothing here makes the limit end sooner.
-  private readonly limited = new Map<string, { until: number; ms: number }>();
+  // The machines the control plane gave no permit for past its limits, until when none is asked for;
+  // kept as those above are, for nothing here makes the limit end sooner.
+  private readonly limited = new Map<string, number>();
   // The machines it called too old, by the engine they had then.
   private readonly old = new Map<string, string | undefined>();
   // Kept over a machine that goes away and comes back, or one that does so all the time would be
@@ -275,9 +277,11 @@ export class MachineChannels {
     tries.lost = true;
   }
 
-  private fail(line: Line, state: ChannelState): void {
+  // Only a connection that failed is tried again soon, not one refused or whose access has ended.
+  private fail(line: Line, state: ChannelState, refused = false): void {
     const { tries } = line;
     this.wasGood(line);
+    if (state !== 'failed' || refused) tries.ms = RETRY_MAX_MS;
     tries.at = Date.now() + tries.ms;
     tries.ms = Math.min(tries.ms * 2, RETRY_MAX_MS);
     tries.failed = true;
@@ -521,18 +525,15 @@ export class MachineChannels {
     const never = NEVER_AGAIN.has(status);
     if (never) this.never.add(line.machineId);
     if (lock !== undefined && !PASSING.has(lock)) this.hold(line.machineId, lock, c);
-    this.fail(line, stopOf(c.conn.snapshot) ?? (never ? 'stopped' : 'failed'));
+    this.fail(line, stopOf(c.conn.snapshot) ?? (never ? 'stopped' : 'failed'), refused !== undefined);
     return line.tries.at;
   }
 
-  // As long as it said, and a little more so that pages refused together do not ask together. Refused
-  // again after that, it is asked later and later, as a machine that fails is.
+  // As long as it said, and a little more so that pages refused together do not ask together.
   private limit(machineId: string, retryAfter: number | null): number {
-    const before = this.limited.get(machineId);
-    const ms = before === undefined ? 0 : Math.min(Math.max(before.ms * 2, RETRY_MS), RETRY_MAX_MS);
-    const said = retryAfter === null ? RETRY_MS : retryAfter * 1000 * (1 + 0.2 * Math.random());
-    const until = Date.now() + Math.max(ms, said);
-    this.limited.set(machineId, { until, ms });
+    const ms = retryAfter === null ? RETRY_MAX_MS : retryAfter * 1000 * (1 + 0.2 * Math.random());
+    const until = Date.now() + ms;
+    this.limited.set(machineId, until);
     return until;
   }
 
@@ -557,7 +558,7 @@ export class MachineChannels {
     if (held !== undefined || this.never.has(line.machineId)) return ['stopped', 'change'];
     const notYet = line.tries.failed ? 'failed' : 'waiting';
     if (line.making) return [notYet, 'change'];
-    const from = Math.max(this.startAt, line.tries.at, this.limited.get(line.machineId)?.until ?? 0);
+    const from = Math.max(this.startAt, line.tries.at, this.limited.get(line.machineId) ?? 0);
     if (now < from) return [notYet, from];
     const terminal = this.terminalOf(line, now);
     if (typeof terminal !== 'object') return ['waiting', terminal];
@@ -571,7 +572,7 @@ export class MachineChannels {
         line.making = false;
         if (made === null) {
           line.tries.failed = true;
-          line.tries.at = Date.now() + line.tries.ms;
+          line.tries.at = Date.now() + RETRY_MAX_MS;
         } else if (
           this.over ||
           this.asleep ||
