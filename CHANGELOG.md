@@ -132,6 +132,8 @@ rollback is a restore.
 
 ### Fixed
 
+- On Chromium, a press on a pane just as it began to take presses could leave every pane deaf to the
+  mouse and its wheel, after the next change of size, until the next click.
 - Signing in with GitHub could end on a "Bad request" error.
 - A Cmd- or Ctrl-click on a link inside a program that reads the mouse opened it twice.
 - A link printed under a resting mouse could fail to open, or open the address that was there
