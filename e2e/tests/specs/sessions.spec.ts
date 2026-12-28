@@ -11,7 +11,7 @@ import {
   MACHINES,
   admissions,
   ask,
-  askPermit,
+  asPage,
   createTerminal,
   go,
   listRequests,
@@ -180,18 +180,24 @@ test('a list the control plane refuses is not asked for again before its time, a
   await page.reload();
   await expect.poll(() => of(lists, a).length, { timeout: LIST_MS }).toBeGreaterThan(0);
   const body = of(lists, a)[0]?.request.postDataJSON() as object;
-  const useUp = () => expect.poll(() => askPermit(page, body), { intervals: [100], message: 'the lists of this minute are used up' }).toBe(429);
-  let before = 0;
+  const headers = { ...(await asPage(page)), Origin: D };
+  const post = () => page.request.post(`${D}/v1/connections`, { headers, data: body });
+  /** Takes every list still to be had: the seconds until the next, as the control plane says. */
+  const left = async () => {
+    let r = await post();
+    for (let given = 1; r.status() === 201 && given <= 6; given++) r = await post();
+    return r.status() === 429 ? Number(r.headers()['retry-after']) : 0;
+  };
+  // Each comes free a minute after it was given: 20 s are more than a page takes to load and ask.
+  // Taken one by one as they come free they would stay spread over the minute, and never leave that.
+  const useUp = () =>
+    expect.poll(left, { intervals: [35_000], timeout: 90_000, message: 'the lists of this minute are used up' }).toBeGreaterThan(20);
+  await page.goto('about:blank');
+  await useUp();
+  const before = lists.length;
+  await page.goto(D);
   const asked = () => of(lists.slice(before), a);
-  // One that an earlier test was given a minute ago may come free again before the page asks.
-  await expect(async () => {
-    await useUp();
-    await page.goto('about:blank');
-    before = lists.length;
-    await page.goto(D);
-    await expect.poll(() => asked()[0]?.status, { timeout: 30_000 }).toBeDefined();
-    expect(asked()[0]?.status).toBe(429);
-  }).toPass({ timeout: 90_000 });
+  await expect.poll(() => asked()[0]?.status, { timeout: 30_000 }).toBe(429);
   await expect.poll(() => asked().at(-1)?.status, { timeout: LIST_MS, message: 'asked again, and given' }).toBe(201);
   for (const [i, { notBefore }] of asked().entries()) {
     if (asked()[i]?.status !== 429) continue;
