@@ -36,6 +36,7 @@ import {
   signIn,
   showPane,
   tab,
+  typeAsViewer,
   typeIn,
   uniq,
   workspace,
@@ -327,8 +328,7 @@ test.describe('own tabs on (cross-site lanes)', () => {
     await typeIn(owner, mine, `echo ${shown}\r`, shown);
     await expect(theirs.locator('.lem-test-rows'), "the owner's output in the guest's tab").toContainText(shown, { timeout: 20_000 });
     const typed = uniq('typed');
-    await theirs.locator('.xterm').click();
-    await p.keyboard.type(`echo ${typed}\r`);
+    await typeAsViewer(p, theirs, `echo ${typed}\r`);
     await sleep(3000);
     const after = uniq('after');
     await typeIn(owner, mine, `echo ${after}\r`, after);
