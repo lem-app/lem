@@ -11,6 +11,7 @@ import { placeholder } from '@/machine/names';
 
 export const CONCURRENCY = 4;
 export const REFOCUS_MS = 15_000;
+export const LOOK_MS = 30_000;
 
 export interface InventoryEntry<T extends InventoryItem = InventoryItem> {
   machine: MachineSummary;
@@ -112,7 +113,7 @@ export class InventoryStore {
   private readonly readGen = new Map<string, number>();
   private readonly hides = new Map<string, number>();
   private lastLoad = 0;
-  private lastLook = 0;
+  private readonly reading = new Map<string, number>();
   private readonly again = new Set<string>();
   private readers = 0;
 
@@ -157,18 +158,19 @@ export class InventoryStore {
     await pool(this.snap.active, this.concurrency, (m) => this.read(m.machine_id));
   };
 
-  reloadMachines = async (): Promise<void> => {
+  reloadMachines = (): Promise<void> => this.readMachines();
+
+  private async readMachines(signal?: AbortSignal): Promise<void> {
     const gen = ++this.machinesGen;
     const at = stamp();
-    this.lastLook = Date.now();
-    const list = (await this.api.machines()).machines;
+    const list = (await this.api.machines({ signal })).machines;
     if (gen !== this.machinesGen) return;
     const active = list.filter((m) => m.status === 'active');
     const resources: Record<string, Loaded<ResourceListResponse>> = {};
     for (const m of active)
       resources[m.machine_id] = this.snap.resources[m.machine_id] ?? { state: 'loading' };
     this.set({ state: 'ok', value: list }, resources, at);
-  };
+  }
 
   reloadMachine = async (machineId: string): Promise<ResourceListResponse | null> => {
     const m = this.machine(machineId);
@@ -212,6 +214,7 @@ export class InventoryStore {
     this.readGen.set(machineId, gen);
     const at = stamp();
     const hides = this.hides.get(machineId);
+    this.reading.set(machineId, gen);
     let next: Loaded<ResourceListResponse>;
     try {
       const list = await this.api.resources(machineId);
@@ -219,6 +222,7 @@ export class InventoryStore {
     } catch (e) {
       next = { state: 'error', message: message(e) };
     }
+    if (this.reading.get(machineId) === gen) this.reading.delete(machineId);
     const value = next.state === 'ok' ? next.value : null;
     // A newer read of this machine, or the machine left the list meanwhile.
     if (this.readGen.get(machineId) !== gen || !(machineId in this.snap.resources)) return value;
@@ -233,17 +237,23 @@ export class InventoryStore {
     if (Date.now() - this.lastLoad >= minMs) void this.reload();
   };
 
-  // The machines alone, and what is on those that came online since or were not read yet.
-  lookAgain = async (minMs: number): Promise<void> => {
-    if (Date.now() - this.lastLook < minMs) return;
+  // The machines alone, and what is on those that came online since or were not read yet. What does
+  // not answer is given up, or not asked again, so requests never pile up.
+  lookAgain = async (): Promise<void> => {
     const up = new Set(this.snap.active.filter((m) => m.online).map((m) => m.machine_id));
+    const given = new AbortController();
+    const timer = setTimeout(() => given.abort(), LOOK_MS);
     try {
-      await this.reloadMachines();
+      await this.readMachines(given.signal);
     } catch {
       return;
+    } finally {
+      clearTimeout(timer);
     }
     const unread = this.snap.active.filter(
-      (m) => this.snap.resources[m.machine_id]?.state === 'loading' || (m.online && !up.has(m.machine_id)),
+      (m) =>
+        !this.reading.has(m.machine_id) &&
+        (this.snap.resources[m.machine_id]?.state === 'loading' || (m.online && !up.has(m.machine_id))),
     );
     await pool(unread, this.concurrency, (m) => this.read(m.machine_id));
   };

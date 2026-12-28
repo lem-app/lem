@@ -11,7 +11,8 @@ import { AWAIT_MS, MachinesAwaited } from './MachinesAwaited';
 
 afterEach(() => void vi.useRealTimers());
 
-const fake = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+const fake = () =>
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
 const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
 describe('while a machine is waited for', () => {
@@ -40,26 +41,47 @@ describe('while a machine is waited for', () => {
     expect(reads.n).toBe(2);
   });
 
-  it('it is read less and less often for one that never returns, until the person is there again', async () => {
+  it('it is read at the same times whatever the person does', async () => {
     const { lock, reads } = setup();
     await pass(0);
     act(() => lock.show({ awaits: true }));
     reads.n = 0;
-    await pass(5 * 60_000);
-    expect(reads.n).toBe(15);
-    await pass(55 * 60_000);
-    expect(reads.n).toBeLessThanOrEqual(30);
-    const hour = reads.n;
+    await pass(AWAIT_MS / 2);
+    for (const e of ['focus', 'pointerdown', 'keydown']) window.dispatchEvent(new Event(e));
+    const pressed = reads.n;
+    await pass(AWAIT_MS / 2 - 1);
+    expect(reads.n).toBe(pressed);
+    await pass(1);
+    expect(reads.n).toBe(pressed + 1);
     await pass(3_600_000);
-    expect(reads.n - hour).toBeLessThanOrEqual(12);
-    // Pressing on and on does not put the next reading off.
-    const was = reads.n;
-    for (let i = 0; i < 12; i++) {
-      window.dispatchEvent(new Event('pointerdown'));
-      await pass(5_000);
-    }
-    expect(reads.n - was).toBe(3);
+    expect(reads.n).toBe(pressed + 61);
   });
+});
+
+it('what never answers is asked once at a time', async () => {
+  fake();
+  let open = 0;
+  let most = 0;
+  let mute = false;
+  const machines = ({ signal }: { signal?: AbortSignal } = {}) =>
+    !mute
+      ? Promise.resolve({ machines: [machine('m_1', 'alpha'), machine('m_2', 'beta', { online: false })] })
+      : new Promise<never>((_, no) => {
+          most = Math.max(most, ++open);
+          signal?.addEventListener('abort', () => {
+            open--;
+            no(new Error('given up'));
+          });
+        });
+  const resources = vi.fn(() => new Promise<never>(() => {}));
+  renderSignedIn(<MachinesAwaited />, { api: { machines, resources }, lem: { lock: fakeLock() } });
+  await pass(0);
+  expect(resources).toHaveBeenCalledTimes(2);
+  await pass(5 * AWAIT_MS);
+  expect(resources).toHaveBeenCalledTimes(2);
+  mute = true;
+  await pass(5 * AWAIT_MS);
+  expect(most).toBe(1);
 });
 
 it('a machine that comes back is shown online, with what is on it, with no focus and no press', async () => {

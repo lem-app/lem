@@ -38,7 +38,8 @@ it('tells the lock of each reading of the machine list, once', async () => {
   expect(told).toHaveLength(2);
 });
 
-const fake = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+const fake = () =>
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
 const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
 it('has a machine asked that comes online, with no focus and no press', async () => {
