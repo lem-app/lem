@@ -382,7 +382,8 @@ func (m *Machine) Connect(t testing.TB, h *Harness) *Socket {
 	return s
 }
 
-// keepAlive pings as an engine does: one that is silent for Timing.Idle is dropped as gone.
+// keepAlive says that the other end is there, as an engine and a page do: one that is silent for
+// Timing.Idle is dropped as gone.
 func (s *Socket) keepAlive(every time.Duration) {
 	tick := time.NewTicker(every)
 	defer tick.Stop()
@@ -495,7 +496,11 @@ func (b *Browser) DialSignalPath(path string, hdr http.Header) (*Socket, *http.R
 	if len(cookies) > 0 {
 		hdr.Set("Cookie", strings.Join(cookies, "; "))
 	}
-	return b.H.dial(path, hdr, wire.ChanSignaling, true)
+	s, resp, err := b.H.dial(path, hdr, wire.ChanSignaling, true)
+	if err == nil {
+		go s.keepAlive(FastTiming.Idle / 3)
+	}
+	return s, resp, err
 }
 
 func (b *Browser) Connections(machineID, resource, transport string) *Response {
