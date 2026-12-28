@@ -720,10 +720,25 @@ async function created(page: Page, machine: string, dialog: Locator, kind: Res['
   return r;
 }
 
+const newTerminal = (page: Page) => page.getByRole('main').getByRole('button', { name: 'New terminal', exact: true });
+
+/** Until a machine's page has read its lists. */
+export async function listsRead(page: Page): Promise<void> {
+  await expect(newTerminal(page)).toBeVisible();
+  await expect(page.getByRole('status', { name: 'Loading apps' })).toHaveCount(0);
+}
+
+/** "New terminal" on a machine's page. It stands below Apps, whose list moves it when it comes: a
+ * press aimed before that lands beside it. */
+export async function pressNewTerminal(page: Page): Promise<Locator> {
+  await listsRead(page);
+  await newTerminal(page).click();
+  return page.getByRole('dialog', { name: 'New terminal' });
+}
+
 export async function createTerminal(page: Page, machine: string, name = uniq('t'), making: Making = {}): Promise<Res> {
   await go(page, `/machines/${machine}`);
-  await page.getByRole('main').getByRole('button', { name: 'New terminal', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'New terminal' });
+  const dialog = await pressNewTerminal(page);
   await expect(dialog.getByLabel('Run on')).toHaveValue(machine);
   await dialog.getByLabel('Name', { exact: true }).fill(name);
   await dialog.getByRole('button', { name: 'Create terminal' }).click();
