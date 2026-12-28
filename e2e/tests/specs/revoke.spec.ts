@@ -73,6 +73,7 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   const after = log('b-engine.log').slice(engineLog);
   expect(after).toContain('this machine was removed by its owner');
   expect(after).toContain('not restarting');
+  expect(after, 'told on the session it had, not at a later dial').not.toMatch(/control: (close|dial)/);
   await page.waitForTimeout(3000);
   expect(log('b-engine.log').slice(engineLog).match(/starting \/usr\/local\/bin\/lem engine run/g) ?? [], 'the engine was restarted').toEqual([]);
   const listed = (await machines(page)).find((m) => m.machine_id === old);

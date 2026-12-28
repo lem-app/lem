@@ -104,6 +104,7 @@ func (h *Harness) dialHost(host, path string, hdr http.Header, channel string, r
 func (s *Socket) readLoop() {
 	<-s.paused
 	defer close(s.closed)
+	negotiated := 0
 	for {
 		_, b, err := s.ws.ReadMessage()
 		if err != nil {
@@ -121,6 +122,15 @@ func (s *Socket) readLoop() {
 		if err != nil {
 			s.t.Errorf("the control plane sent a message the contract refuses: %v: %s", err, b)
 			continue
+		}
+		if s.channel == wire.ChanControl {
+			if err := wire.CheckVersion(v, negotiated); err != nil {
+				s.t.Errorf("the control plane sent a message an engine refuses, and ends its session on: %v: %s", err, b)
+				continue
+			}
+			if ack, ok := v.(*wire.HelloAck); ok {
+				negotiated = ack.Proto
+			}
 		}
 		if _, hb := v.(*wire.Heartbeat); hb {
 			continue

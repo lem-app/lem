@@ -175,7 +175,7 @@ func (p *peer) close(code int, reason string) {
 
 func (p *peer) shut(code int, reason string) {
 	if p.channel == wire.ChanControl {
-		if b, err := wire.Encode(p.channel, &wire.Disconnect{Envelope: wire.Envelope{ID: ulidNow()}, Code: code, Reason: reason}); err == nil {
+		if b, err := p.encode(&wire.Disconnect{Envelope: wire.Envelope{ID: ulidNow()}, Code: code, Reason: reason}); err == nil {
 			_ = p.ws.SetWriteDeadline(time.Now().Add(writeTimeout))
 			_ = p.ws.WriteMessage(websocket.TextMessage, b)
 		}

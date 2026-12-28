@@ -223,6 +223,19 @@ func TestRevoked4010StopsRetrying(t *testing.T) {
 	}
 }
 
+func TestRemovedWhileOnlineStopsAtOnce(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{backoffMin: time.Hour, backoffMax: time.Hour})
+	b := h.establish(browserOpts{res: trmA})
+	h.session().close(wire.CloseRevoked)
+	if ok, err := h.runReturned(waitLong); !ok || !errors.Is(err, ErrRevoked) {
+		t.Fatalf("Run after a removal: returned %v, err %v; want ErrRevoked", ok, err)
+	}
+	if h.engine.conn(b.cid) != nil {
+		t.Fatal("a connection outlived the removal")
+	}
+}
+
 func TestAuthFailure4001IsRetried(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{noSession: true, cp: func(cp *fakeCP) { cp.authClose = wire.CloseAuthFailed }})
