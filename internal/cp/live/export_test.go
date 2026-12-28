@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"sync/atomic"
 	"syscall"
+	"testing"
 	"time"
 	"weak"
 
@@ -413,10 +414,20 @@ func (q *Forwards) AddHeld(cid string, pool turn.Pool, n int) func() bool {
 	return func() bool { runtime.GC(); return w.Value() != nil }
 }
 
+func (h *Hub) sessionOf(t testing.TB, machineID string) *engineSession {
+	t.Helper()
+	a := h.engine(machineID)
+	if a == nil {
+		t.Fatalf("machine %s has no session", machineID)
+	}
+	return a
+}
+
 // EngineHeld returns how many bytes of its owner's and its guests' wait for the machine's session, and whether the
 // session itself is still in memory, also once it has ended.
-func (h *Hub) EngineHeld(machineID string) (waiting func() (own, shared int), held func() bool) {
-	a := h.engine(machineID)
+func (h *Hub) EngineHeld(t testing.TB, machineID string) (waiting func() (own, shared int), held func() bool) {
+	t.Helper()
+	a := h.sessionOf(t, machineID)
 	w, p := weak.Make(a), a.p
 	return func() (own, shared int) {
 			p.forwards.mu.Lock()
@@ -438,8 +449,9 @@ func (h *Hub) EngineHeld(machineID string) (waiting func() (own, shared int), he
 		}
 }
 
-func (h *Hub) EngineSendBuffer(machineID string) (n int, err error) {
-	raw, err := h.engine(machineID).p.ws.NetConn().(*net.TCPConn).SyscallConn()
+func (h *Hub) EngineSendBuffer(t testing.TB, machineID string) (n int, err error) {
+	t.Helper()
+	raw, err := h.sessionOf(t, machineID).p.ws.NetConn().(*net.TCPConn).SyscallConn()
 	if err != nil {
 		return 0, err
 	}
@@ -450,8 +462,9 @@ func (h *Hub) EngineSendBuffer(machineID string) (n int, err error) {
 }
 
 // TellEngine sends the machine n messages of the control plane's own.
-func (h *Hub) TellEngine(machineID string, n int) {
-	a := h.engine(machineID)
+func (h *Hub) TellEngine(t testing.TB, machineID string, n int) {
+	t.Helper()
+	a := h.sessionOf(t, machineID)
 	for range n {
 		a.p.send(&wire.InventoryAck{Envelope: env(), Seq: 1})
 	}
