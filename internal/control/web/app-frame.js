@@ -78,8 +78,9 @@ function isStartPage(iframe) {
 
 // What the content frame holds now: null while its document has not
 // committed (the initial about:blank, or still parsing), 'start' for this
-// start page, 'app' for any other document, or for one this frame cannot read
-// (the app's own CSP sandbox without allow-same-origin).
+// start page, 'unsent' for the worker's word that it asked the app for nothing
+// (label-sw.js), 'app' for any other document, or for one this frame cannot
+// read (the app's own CSP sandbox without allow-same-origin).
 function contentState(iframe) {
     try {
         const w = iframe.contentWindow;
@@ -87,7 +88,8 @@ function contentState(iframe) {
         const doc = iframe.contentDocument;
         if (doc === null) return 'app';
         if (doc.readyState === 'loading') return null;
-        return isStartPage(iframe) ? 'start' : 'app';
+        if (isStartPage(iframe)) return 'start';
+        return doc.querySelector('meta[name="lem-not-sent"]') === null ? 'app' : 'unsent';
     } catch {
         return 'app';
     }
@@ -207,7 +209,7 @@ function main() {
             watchAt();
             return;
         }
-        if (renavigated) {
+        if (now === 'unsent' || renavigated) {
             stopWatching();
             say('failed');
             return;

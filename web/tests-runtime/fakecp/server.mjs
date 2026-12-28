@@ -206,8 +206,16 @@ const SW_NEXT = {
     'sw-next-starting': "self.addEventListener('install', () => self.skipWaiting());",
 };
 const SW_STARTING = "\nnew BroadcastChannel('rt-next').postMessage('starting');\nfor (const until = Date.now() + 8000; Date.now() < until;);\n";
+// `sw-sweep-fails` serves a worker whose sweep of session cookies fails while the origin's cache
+// `bitbang-cookies` holds this.
+const SWEEP_FAILS = '/__rt/sweep-fails';
 const swNext = () => Object.keys(SW_NEXT).find((h) => globalHooks.has(h));
 function workerAsHooked(body) {
+    if (globalHooks.has('sw-sweep-fails')) {
+        const sweep = 'async function sweepDue(clientId) {\n';
+        if (body.split(sweep).length !== 2) throw new Error('sw-sweep-fails: the sweep is not in label-sw.js once');
+        body = body.replace(sweep, () => `${sweep}    if (await caches.match('${SWEEP_FAILS}')) throw new Error('as asked');\n`);
+    }
     const next = swNext();
     if (next !== undefined) {
         const install = "self.addEventListener('install', () => self.skipWaiting());";

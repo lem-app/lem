@@ -55,15 +55,15 @@ function forget() {
 // heard late, when the user has signed in again.
 new BroadcastChannel('lem-wipe').onmessage = forget;
 
-// Every write to Cache Storage goes through here. None begins after a wipe, and the wipe waits for
-// those begun before it: opening a cache makes it anew, and the app's cookies would stay in the
-// browser after a sign-out.
+// Every write to Cache Storage goes through here, and resolves to whether it was made. None begins
+// after a wipe, and the wipe waits for those begun before it: opening a cache makes it anew, and the
+// app's cookies would stay in the browser after a sign-out.
 const writing = new Set();
 function store(cacheName, key, body, options) {
-    if (wiped) return Promise.resolve();
+    if (wiped) return Promise.resolve(false);
     const write = caches.open(cacheName)
         .then((cache) => cache.put(key, new Response(body(), options)))
-        .catch(() => {})
+        .then(() => true, () => false)
         .finally(() => writing.delete(write));
     writing.add(write);
     return write;
@@ -154,7 +154,7 @@ self.addEventListener('message', async (event) => {
     if (type === 'started') {
         // Only after the connection frame accepted an init, never on the navigation to /__bb/start.
         const id = event.source?.id;
-        if (typeof id === 'string') keepAlive(event, sweepSessionCookies(id));
+        if (typeof id === 'string') keepAlive(event, startSweep(id).then(noteAlive));
         return;
     }
     if (type === 'documents') {
@@ -162,20 +162,20 @@ self.addEventListener('message', async (event) => {
         return;
     }
     if (type === 'alive') {
-        keepAlive(event, noteAlive());
+        keepAlive(event, sweepKept.then(noteAlive));
         return;
     }
     if (type === 'get_cookies') {
         const port = event.ports?.[0];
         if (!port) return;
-        await cookieJarReady;
+        const settled = await swept;
         const path = String(event.data.path || '/').split('?')[0];
-        port.postMessage({ cookies: config.noCookieJar ? '' : (getCookieHeader(path) || '') });
+        port.postMessage({ cookies: config.noCookieJar || !settled ? '' : (getCookieHeader(path) || '') });
         return;
     }
     if (type === 'cookie_write') {
         if (typeof event.data.value !== 'string') return;
-        await cookieJarReady;
+        await swept;
         keepAlive(event, storeCookies(event.data.value));
     }
 });
@@ -186,7 +186,6 @@ self.addEventListener('message', async (event) => {
 const CONSUMED_REPORT_BYTES = 64 * 1024;
 const BUFFERED_BODY_PIECE = 256 * 1024;
 
-// cookieJarReady is awaited before a request is sent, so the first one carries its cookies.
 // HttpOnly keeps a cookie out of the mirror, not out of app script's reach; what reaches a page
 // goes through jsonForScript.
 const {
@@ -195,6 +194,20 @@ const {
     revive: reviveCookies,
     forSave: unexpiredCookies,
 });
+
+// Whether the jar holds what it should: read, and rid of the last browser session's cookies. Awaited
+// before a request is sent, so that none carries a cookie the sweep is about to drop, and the sweep
+// drops none that an answer sets. False when a sweep failed or took too long: nothing of the app is
+// sent then, until a start page's sweep works.
+let swept;
+// Whether what the last sweep dropped is gone from the disk too. Until it is, the browser is not
+// noted as alive, and the next start page sweeps again.
+let sweepKept;
+let sweeps = Promise.resolve();
+// Until a sweep of this worker's works: the browser stops an idle worker, and the one before it may
+// have failed to.
+let sweepOwed = true;
+let unsaved = false;
 
 // A session cookie never expires, so without a bound the jar only grows. The oldest go first.
 const MAX_JAR_COOKIES = 500;
@@ -206,7 +219,7 @@ function pruneCookieJar() {
     return true;
 }
 
-// Only when a frame starts and none has been alive for a while, never on a page going away:
+// Only when a frame or this worker starts and none has been alive for a while, never on a page going away:
 // a reload would otherwise log people out.
 function dropSessionCookies() {
     let changed = false;
@@ -496,30 +509,60 @@ function rememberSandboxed(event, url) {
 const SESSION_GAP_MS = 5 * 60 * 1000;
 const ALIVE_CACHE = 'bitbang-cookies';
 const ALIVE_KEY = '/__bitbang__/alive';
+const ALIVE_FRAMES = 'Lem-Frames';
 
-function noteAlive() {
-    return store(ALIVE_CACHE, ALIVE_KEY, () => String(Date.now()));
+async function startPages() {
+    const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    return all.filter((c) => new URL(c.url).pathname === START_PATH).map((c) => c.id);
+}
+
+// With the start pages open then: one of them still open is the same browser session, however long
+// the computer slept.
+async function noteAlive(kept) {
+    if (!kept) return;
+    const frames = await startPages();
+    await store(ALIVE_CACHE, ALIVE_KEY, () => String(Date.now()), { headers: { [ALIVE_FRAMES]: frames.join(' ') } });
 }
 
 async function lastAlive() {
     try {
         const r = await caches.match(ALIVE_KEY, { cacheName: ALIVE_CACHE });
-        return r ? Number(await r.text()) || 0 : 0;
-    } catch {
-        return 0;
-    }
+        if (r) return { at: Number(await r.text()) || 0, frames: (r.headers.get(ALIVE_FRAMES) ?? '').split(' ') };
+    } catch {}
+    return { at: 0, frames: [] };
 }
 
-async function sweepSessionCookies(clientId) {
-    const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    const others = all.filter(c => c.id !== clientId
-        && new URL(c.url).pathname === START_PATH);
-    if (others.length === 0 && Date.now() - await lastAlive() > SESSION_GAP_MS) {
-        await cookieJarReady;
-        if (dropSessionCookies()) await saveCookieJar();
-    }
-    await noteAlive();
+const SWEEP_WAIT_MS = 10_000;
+
+function startSweep(clientId) {
+    swept = sweeps.then(async () => {
+        let timer;
+        const slow = new Promise((resolve) => { timer = setTimeout(resolve, SWEEP_WAIT_MS, null); });
+        const due = await Promise.race([sweepDue(clientId).catch(() => null), slow]);
+        clearTimeout(timer);
+        if (due) unsaved = dropSessionCookies() || unsaved;
+        sweepOwed = due === null;
+        return !sweepOwed;
+    });
+    sweeps = swept;
+    sweepKept = swept.then(async (ok) => {
+        if (!unsaved) return ok;
+        unsaved = !(await saveCookieJar());
+        sweepOwed ||= unsaved;
+        return ok && !unsaved;
+    });
+    return sweepKept;
 }
+
+async function sweepDue(clientId) {
+    await cookieJarReady;
+    const others = (await startPages()).filter((id) => id !== clientId);
+    const { at, frames } = await lastAlive();
+    if (Date.now() - at <= SESSION_GAP_MS) return false;
+    return others.length === 0 || (sweepOwed && !others.some((id) => frames.includes(id)));
+}
+
+startSweep(null);
 
 // The documents in each connection frame, by client ID, as the frame last said: each takes its ID
 // from the preamble, and the frame reads it there. A page can give itself another document's ID, but only a frame of this origin is
@@ -727,14 +770,16 @@ function newTabPage(target) {
             link = `<p><a href="${escapeHTML(u.href)}" target="_blank" rel="noopener noreferrer">Open ${escapeHTML(u.origin)} in a new tab</a></p>`;
         }
     } catch {  }
-    const body = '<!DOCTYPE html><meta charset="utf-8"><title>Leaving the app</title>'
-        + '<p>The app sent you to another site, which cannot open inside Lem:</p>'
-        + `<p><code>${escapeHTML(target)}</code></p>` + link;
-    return new Response(body, {
-        status: 200,
+    return ownPage('Leaving the app', '<p>The app sent you to another site, which cannot open inside Lem:</p>'
+        + `<p><code>${escapeHTML(target)}</code></p>` + link);
+}
+
+function ownPage(title, html, { status = 200, style = '' } = {}) {
+    return new Response(`<!DOCTYPE html><meta charset="utf-8"><title>${title}</title>${style && `<style>${style}</style>`}${html}`, {
+        status,
         headers: {
             'Content-Type': 'text/html; charset=utf-8',
-            'Content-Security-Policy': `default-src 'none'; ${FRAME_ANCESTORS}`,
+            'Content-Security-Policy': `default-src 'none'; ${style && "style-src 'unsafe-inline'; "}${FRAME_ANCESTORS}`,
             'Referrer-Policy': 'no-referrer',
             'Origin-Agent-Cluster': '?1',
         },
@@ -759,6 +804,16 @@ async function proxyToDevice(event, attributed) {
     if (!connection) {
         console.warn('[label-sw] no connection frame');
         return new Response('Lem: no connection', { status: 503 });
+    }
+
+    if (attributed && !(await swept)) {
+        return ownPage('Not sent', '<meta name="lem-not-sent">'
+            + '<p>The cookies of the last browser session could not be cleared, so nothing was sent to the app.</p>'
+            + '<p>Press Reload to try again.</p>', {
+            status: 503,
+            // Below the pane's own Reload.
+            style: 'body{margin:8rem auto 0;max-width:26rem;padding:0 1rem;font:1rem system-ui;text-align:center}',
+        });
     }
 
     const channel = new MessageChannel();
@@ -914,7 +969,6 @@ async function deviceRequestHeaders(request, devicePath, attributed) {
     if (Object.keys(headers).some((k) => k.toLowerCase() === 'range')) headers['accept-encoding'] = 'identity';
     else if (typeof DecompressionStream === 'function') headers['accept-encoding'] = DECODED_ENCODINGS.join(', ');
     if (!config.noCookieJar && attributed) {
-        await cookieJarReady;
         const cookies = getCookieHeader(devicePath);
         if (cookies) headers['cookie'] = cookies;
     }
