@@ -968,6 +968,20 @@ test('a channel taken back to connecting once the hello is answered opens no ses
     assert.equal(s.sessions.length, 0);
 });
 
+test('a channel lost while the way it took is asked for opens no session', async () => {
+    const { s, pc, dc } = await withChannel();
+    const letGo = hold(pc, 'getStats');
+    dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'session.hello', cid: CID }) });
+    dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'ready', negotiated_version: 4 }) });
+    await settle();
+    dc.readyState = 'connecting';
+    letGo();
+    await settle();
+    assert.ok(pc.closed);
+    assert.deepEqual(states(s), ['closed']);
+    assert.equal(s.sessions.length, 0);
+});
+
 test('a send the open channel refuses ends no session: the frame is not told, and the connection stays', async () => {
     let swsp;
     const s = await ready({ hooks: { onSession: (session) => { swsp = session.swsp; }, onSessionEnd: () => { throw new Error('ended'); } } });

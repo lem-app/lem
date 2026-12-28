@@ -133,18 +133,20 @@ test("a terminal's frame has no content word: one posted from it shows nothing",
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open');
 });
 
-test('a channel the browser takes back to connecting once the hello is answered: the pane asks for another, and the app shows', async ({ page, context }) => {
+for (const when of ['the hello is answered', 'the session is opening', 'the app asks for its page']) test(`a channel the browser takes back to connecting once ${when}: the pane asks for another, and the app shows`, async ({ page, context }) => {
   // Chromium does this at times, and for good: messages still come in, and nothing can be sent.
-  await context.addInitScript(() => {
+  await context.addInitScript((when) => {
     if (location.pathname !== '/__bb/start') return;
     const proto = RTCDataChannel.prototype;
     const send = proto.send as (this: RTCDataChannel, data: string) => void;
     const real = Object.getOwnPropertyDescriptor(proto, 'readyState')?.get;
+    let first: RTCDataChannel | null = null;
     let lost: RTCDataChannel | null = null;
     proto.send = function (this: RTCDataChannel, data: string) {
       if (this === lost) throw new DOMException("RTCDataChannel.readyState is not 'open'", 'InvalidStateError');
       send.call(this, data);
-      lost ??= this;
+      first ??= this;
+      if (when === 'the hello is answered') lost = first;
     } as typeof proto.send;
     Object.defineProperty(proto, 'readyState', {
       configurable: true,
@@ -152,7 +154,20 @@ test('a channel the browser takes back to connecting once the hello is answered:
         return this === lost ? 'connecting' : (real?.call(this) as RTCDataChannelState);
       },
     });
-  });
+    if (when === 'the session is opening') {
+      const getStats = RTCPeerConnection.prototype.getStats;
+      RTCPeerConnection.prototype.getStats = function (...a) {
+        lost = first;
+        return getStats.apply(this, a);
+      };
+      // The way it took is then asked of getStats on every engine.
+      if ('RTCIceTransport' in window) Object.defineProperty(RTCIceTransport.prototype, 'getSelectedCandidatePair', { value: () => null });
+    }
+    // Before the start page's own listener.
+    navigator.serviceWorker.addEventListener('message', (e) => {
+      if (when === 'the app asks for its page' && (e.data as { type?: string } | null)?.type === 'proxy_request') lost = first;
+    });
+  }, when);
   await signIn(page);
   const t0 = Date.now();
   await open(page, RES.a1);

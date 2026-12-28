@@ -284,6 +284,8 @@ function main() {
         navigator.serviceWorker.addEventListener('message', (event) => {
             if (event.data?.type === 'proxy_request' && event.ports[0]) {
                 requests.start(event.data, event.ports[0]);
+                // It waits for the next session: this one's channel is gone, told or not.
+                if (open && !frame.swsp.open) frame.onSendFailed(frame.swsp.dc);
             } else if (event.data?.type === 'connection_state' && event.ports[0]) {
                 event.ports[0].postMessage({ type: 'connection_state', connected: open, ...below() });
             }
