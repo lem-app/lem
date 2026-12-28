@@ -16,6 +16,7 @@ import {
   dropSignaling,
   hostLog,
   open,
+  reconnectsLeft,
   relayOnly,
   resourceFrame,
   setHooks,
@@ -365,6 +366,8 @@ test('online against an engine that cannot restart (beta, as v0.1.10): nothing c
   const f = await shell(page, RES.termB);
   const [first] = await made(RES.termB);
   if (first === undefined) throw new Error('no connection');
+  // Opening may have spent one.
+  const left = await reconnectsLeft(page, RES.termB);
   await page.evaluate(() => {
     window.dispatchEvent(new Event('offline'));
     window.dispatchEvent(new Event('online'));
@@ -374,9 +377,7 @@ test('online against an engine that cannot restart (beta, as v0.1.10): nothing c
   expect((await cpState()).restarts.filter((x) => x.cid === first.cid)).toEqual([expect.objectContaining({ outcome: 'refused' })]);
   expect(await made(RES.termB), 'no new connection').toHaveLength(1);
   await expect(workspace(page).getByRole('button', { name: 'Connection: shell', exact: true })).toHaveCount(0);
-  const dialog = await openConnection(page, RES.termB);
-  await expect(dialog.getByRole('button', { name: 'Reconnect (3)' }), 'no reconnect spent').toBeVisible();
-  await page.keyboard.press('Escape');
+  expect(await reconnectsLeft(page, RES.termB), 'no reconnect spent').toBe(left);
   await activateFrame(page, f);
   await f.locator('.xterm').click();
   await page.keyboard.type('echo marker-after\r');

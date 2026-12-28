@@ -25,6 +25,7 @@ class Gate implements ConnectionLock {
   again: () => Promise<void> = async () => {};
   /** Who waits for this to be put right, and since when it was what. */
   waits: { was: Stop; fn: () => void } | null = null;
+  shuts: (() => void) | null = null;
 
   check = async (named: HostKey) => {
     this.named.push(named);
@@ -42,6 +43,12 @@ class Gate implements ConnectionLock {
     this.waits = { was, fn };
     return () => {
       this.waits = null;
+    };
+  };
+  shut = (fn: () => void) => {
+    this.shuts = fn;
+    return () => {
+      this.shuts = null;
     };
   };
 }
@@ -281,6 +288,79 @@ describe('ResourceConnection under Lock', () => {
     release('shown');
     await flush();
     expect(answers(t)).toEqual([]);
+  });
+
+  describe('once this browser has to unlock again', () => {
+    const closes = (s: Set) => s.posted.filter((m) => m.t === 'close').length;
+    const locked = { status: 'failed', lock: 'unlock' };
+
+    it('an open pane is closed and emptied at once, and comes back after the unlock', async () => {
+      const lock = new Gate();
+      const s = await opened(lock);
+      lock.shuts?.();
+      expect(closes(s)).toBe(1);
+      expect(s.blanks()).toBe(1);
+      expect(s.conn.snapshot).toMatchObject(locked);
+      await flush();
+      expect(s.creates).toHaveLength(1);
+      lock.waits?.fn();
+      await flush();
+      expect(s.reloads()).toBe(1);
+      s.frame({ v: 1, t: 'ready', build: '0123456789ab' });
+      await flush();
+      expect(s.creates).toHaveLength(2);
+      s.conn.close();
+      expect(lock.shuts).toBeNull();
+    });
+
+    it('what was being shown to the machine is not sent', async () => {
+      const lock = new Gate();
+      let release: (v: string) => void = () => {};
+      lock.show = () => new Promise((r) => (release = r));
+      const s = await answered(lock);
+      lock.shuts?.();
+      release('shown');
+      await flush();
+      expect(answers(s)).toEqual([]);
+      expect(s.conn.snapshot).toMatchObject(locked);
+      s.conn.close();
+    });
+
+    it('a pane that was making its next connection comes back however soon the unlock is', async () => {
+      const lock = new Gate();
+      const s = await opened(lock);
+      void s.conn.reconnect();
+      while (s.posted.filter((m) => m.t === 'prepare').length < 2) await Promise.resolve();
+      lock.shuts?.();
+      lock.waits?.fn();
+      await flush();
+      expect(s.reloads()).toBe(1);
+      expect(s.conn.snapshot.lock).toBeUndefined();
+      s.conn.close();
+    });
+
+    it('a pane whose frame still loads asks before it connects', async () => {
+      const lock = new Gate();
+      const s = setup(base, { lock });
+      void s.conn.start(document.createElement('div'));
+      lock.before = stopped('unlock');
+      lock.shuts?.();
+      expect(s.conn.snapshot.lock).toBeUndefined();
+      s.frame({ v: 1, t: 'ready', build: '0123456789ab' });
+      await flush();
+      expect(s.creates).toEqual([]);
+      expect(s.conn.snapshot).toMatchObject(locked);
+      s.conn.close();
+    });
+
+    it('a pane stopped for something else goes on saying so', async () => {
+      const lock = new Gate();
+      lock.verdict = stopped('identity');
+      const s = await connected(base, { lock });
+      lock.shuts?.();
+      expect(s.conn.snapshot).toMatchObject({ status: 'failed', lock: 'identity' });
+      s.conn.close();
+    });
   });
 
   it('a page that knows nothing of Lock takes a code for the refusal it is', async () => {

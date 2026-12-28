@@ -30,6 +30,9 @@ func TestMachineRevoke(t *testing.T) {
 	if c := cptest.Expect[wire.ConnectionClosed](t, sig, wait); c.Reason != "revoked" {
 		t.Fatalf("closed %+v", c)
 	}
+	if d := cptest.Expect[wire.Disconnect](t, w.ctl, wait); d.Code != wire.CloseRevoked {
+		t.Fatalf("the engine was told %+v, want 4010", d)
+	}
 	if code := w.ctl.CloseCode(wait); code != wire.CloseRevoked {
 		t.Fatalf("engine session closed with %d, want 4010", code)
 	}

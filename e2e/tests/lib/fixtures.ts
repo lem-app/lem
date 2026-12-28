@@ -25,14 +25,11 @@ export const test = base.extend<{ ratchet: void }>({
   // Lets specs read a terminal's screen the same way under either xterm renderer.
   context: async ({ context }, use) => {
     await hookContext(context);
-    await use(context);
-  },
-  page: async ({ page }, use) => {
-    page.on('pageerror', (e) => console.log(`[pageerror] ${e.message}`));
-    page.on('console', (m) => {
+    context.on('weberror', (e) => console.log(`[pageerror] ${e.error().message}`));
+    context.on('console', (m) => {
       if (m.type() === 'error') console.log(`[console error] ${m.location().url}: ${m.text()}`);
     });
-    await use(page);
+    await use(context);
   },
 });
 

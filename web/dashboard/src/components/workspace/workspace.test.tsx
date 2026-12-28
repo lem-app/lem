@@ -544,6 +544,16 @@ describe("A line that comes under a pane's header", () => {
     await waitFor(() => expect(line().closest('[data-inert]')).toBeNull());
   });
 
+  it('the panes settle after a press on a frame, whose lift the frame may keep', async () => {
+    const { accepted } = await pane();
+    const frame = document.createElement('iframe');
+    screen.getByTestId('panes').append(frame);
+    fireEvent.pointerDown(frame);
+    await accepted();
+    await waitFor(() => expect(screen.getByTestId('panes').getAttribute('data-settling')).toBeNull());
+    frame.remove();
+  });
+
   it('a header back from full screen takes no press until the panes settle, though its pane is where it was', async () => {
     const { ws } = await pane();
     const inert = () => screen.getByTestId('pane-head').getAttribute('data-inert');

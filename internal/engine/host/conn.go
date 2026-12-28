@@ -132,7 +132,6 @@ type hostConn struct {
 
 	tier      int
 	relayWait chan bool
-	retired   []*webrtc.PeerConnection
 	done      chan struct{}
 }
 
@@ -267,37 +266,23 @@ func (hc *hostConn) start(cert webrtc.Certificate, fp protocol.Fingerprint, serv
 	return hc.sendOffer(sdp)
 }
 
-// Closed at once, an allocation granted late would hold the user's relay quota until
-// coturn's lifetime ends (up to 600 s).
+// How long at most a retired PeerConnection waits for its gathering to end. Closed at once, an
+// allocation granted late would hold the user's relay quota until coturn's lifetime ends (up to 600 s).
 const retireGrace = 10 * time.Second
 
 func (hc *hostConn) retire(pc *webrtc.PeerConnection) {
-	hc.mu.Lock()
-	hc.retired = append(hc.retired, pc)
-	hc.mu.Unlock()
 	grace := retireGrace
 	if d := hc.a.cfg.hooks.retireGrace; d > 0 {
 		grace = d
 	}
-	time.AfterFunc(grace, func() { hc.closeRetired(pc) })
-}
-
-func (hc *hostConn) closeRetired(pc *webrtc.PeerConnection) {
-	hc.mu.Lock()
-	var out []*webrtc.PeerConnection
-	keep := hc.retired[:0]
-	for _, r := range hc.retired {
-		if pc == nil || r == pc {
-			out = append(out, r)
-		} else {
-			keep = append(keep, r)
+	gathered := webrtc.GatheringCompletePromise(pc)
+	go func() {
+		select {
+		case <-gathered:
+		case <-time.After(grace):
 		}
-	}
-	hc.retired = keep
-	hc.mu.Unlock()
-	for _, r := range out {
-		go func(r *webrtc.PeerConnection) { _ = r.Close() }(r)
-	}
+		_ = pc.Close()
+	}()
 }
 
 func (hc *hostConn) relayFallbackAfter() time.Duration {
@@ -890,6 +875,8 @@ func (hc *hostConn) close(r closeReason) {
 	hc.closed = true
 	s, pc, est, res, gk := hc.sess, hc.pc, hc.established, hc.resourceID, hc.guestKeys
 	stopRecheck, code := hc.stopRecheck, ""
+	// Established, it may be between a restart's offers.
+	reachable := est || hc.offerGoing
 	if hc.readsLock {
 		code = string(r.lock)
 	}
@@ -897,7 +884,6 @@ func (hc *hostConn) close(r closeReason) {
 		close(hc.done)
 	}
 	hc.mu.Unlock()
-	hc.closeRetired(nil)
 	if stopRecheck != nil {
 		stopRecheck()
 	}
@@ -917,7 +903,11 @@ func (hc *hostConn) close(r closeReason) {
 	} else {
 		hc.a.logf("connection %s: ended (%s)", hc.cid, r.wire)
 	}
-	if pc != nil {
+	switch {
+	case pc == nil:
+	case !reachable:
+		hc.retire(pc)
+	default:
 		go func() { // never from inside a pion callback's stack
 			hc.pcUse.Lock()
 			defer hc.pcUse.Unlock()

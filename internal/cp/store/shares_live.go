@@ -11,7 +11,7 @@ import (
 
 // Every end is final: enabling the owner again restores none.
 func (d *DB) EndSharesOfDisabledOwners(ctx context.Context, now time.Time) ([]Share, error) {
-	return d.applyAll(ctx, now, From{}, func(s Share) (change, bool) {
+	return d.applyDue(ctx, now, func(s Share) (change, bool) {
 		c, err := endChange(s, EndOwnerDisabled)
 		return c, err == nil
 	}, `SELECT `+shareCols+` FROM shares WHERE state IN ('invited', 'accepted', 'active')
@@ -19,7 +19,7 @@ func (d *DB) EndSharesOfDisabledOwners(ctx context.Context, now time.Time) ([]Sh
 }
 
 func (d *DB) RevokeSharesOfDisabledGrantees(ctx context.Context, now time.Time) ([]Share, error) {
-	return d.applyAll(ctx, now, From{}, func(s Share) (change, bool) {
+	return d.applyDue(ctx, now, func(s Share) (change, bool) {
 		c, err := revokeChange(s, "", EndGranteeDisabled)
 		return c, err == nil
 	}, `SELECT `+shareCols+` FROM shares WHERE state IN ('accepted', 'active')
@@ -28,7 +28,7 @@ func (d *DB) RevokeSharesOfDisabledGrantees(ctx context.Context, now time.Time) 
 
 // Its engine never reconnects, so nothing is pending revocation.
 func (d *DB) EndSharesOfRemovedMachines(ctx context.Context, now time.Time) ([]Share, error) {
-	return d.applyAll(ctx, now, From{}, func(s Share) (change, bool) {
+	return d.applyDue(ctx, now, func(s Share) (change, bool) {
 		c, err := endChange(s, EndMachineRemoved)
 		return c, err == nil
 	}, `SELECT `+shareCols+` FROM shares WHERE state IN ('invited', 'accepted', 'active')

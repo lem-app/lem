@@ -265,6 +265,7 @@ func (c *tabClient) socket() *cptest.Socket {
 	ch := cptest.Expect[wire.TabChallenge](c.t, s, wait)
 	s.Send(&wire.TabAuth{Envelope: cptest.Env(), JKT: c.key.jkt, Sig: c.key.sign(c.t, signed("socket", c.origin(), ch.Nonce)),
 		Run: c.run})
+	s.Beat()
 	return s
 }
 
@@ -1242,6 +1243,51 @@ func TestTabRekey(t *testing.T) {
 	if first.from != "" || second.from != first.key.jkt || third.from != "" {
 		t.Fatalf("re-keyed from %q, %q, %q: want only the second open to name a key, %q",
 			first.from, second.from, third.from, first.key.jkt)
+	}
+}
+
+// The key is in the database and the teardown has yet to run: what a lease round finds in between.
+func TestLeaseRoundDuringTabRekey(t *testing.T) {
+	parallel(t)
+	const rekeyed = `UPDATE tab_sessions SET jkt = 'the next key'`
+	for _, tc := range []struct {
+		name  string
+		stmts []string
+		told  string
+	}{
+		{"a re-key alone", []string{rekeyed}, ""},
+		{"and the sign-in ended", []string{rekeyed, `UPDATE sessions SET revoked_at = 1`}, "revoked"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The test's round is the only one.
+			w := tabWorld(t, timing(func(tm *live.Timing) { tm.LeaseExtend, tm.Lease = time.Hour, 2*time.Hour }))
+			c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
+			s := c.socket()
+			cr, jti := tabConnect(t, w, c, s)
+			tx, err := w.h.Core.DB.SQL().Begin()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, stmt := range tc.stmts {
+				if _, err := tx.Exec(stmt); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			w.h.Core.Hub.ExtendLeases()
+			revokedPermit(t, w.ctl, jti)
+			if tc.told != "" {
+				if m := cptest.Expect[wire.ConnectionClosed](t, s, wait); m.Reason != tc.told {
+					t.Fatalf("told %q", m.Reason)
+				}
+				return
+			}
+			// Answered after whatever the round sent.
+			s.Send(&wire.ConnectionOpen{Envelope: cptest.Env(), CID: cr.CID})
+			cptest.Expect[wire.BrowserConnectionError](t, s, wait)
+		})
 	}
 }
 

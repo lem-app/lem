@@ -6,7 +6,7 @@
 
 import type { BrowserContext, Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, contentFrame, open, pressChrome, resourceFrame, signIn } from '../lib/rt.ts';
+import { D, RES, contentFrame, open, pressChrome, reconnect, resourceFrame, signIn, tab } from '../lib/rt.ts';
 
 type Carries = { carried: string[] };
 
@@ -161,6 +161,50 @@ test('two tabs on one app: a request of a tab whose frame answers the worker lat
   await link(t1);
   await expect.poll(async () => (await resourceFrame(t1, RES.a1)).evaluate(() => (window as unknown as Late).late)).toBe(0);
   await outlives(await content(t1), t1, t2);
+});
+
+test('two tabs on one app: a page opened in a busy tab while the other still starts is not lost', async ({ context }) => {
+  const t1 = await openTab(context);
+  const t2 = await context.newPage();
+  await t2.addInitScript(() => {
+    if (location.pathname === '/__bb/start') window.addEventListener('message', (e) => e.stopImmediatePropagation());
+  });
+  await signIn(t2);
+  await open(t2, RES.a1, { expectOpen: false });
+  await focus(t2);
+  await answerLate(t1);
+  await link(t1);
+});
+
+test('two tabs on one app: a tab that reconnects does not wait for one frozen in the background', async ({ context }) => {
+  const t1 = await openTab(context);
+  // Not openTab: a second sign-in would leave tab 1 one of the session before, with no way to reconnect.
+  const t2 = await context.newPage();
+  await t2.goto(D);
+  await open(t2, RES.a1);
+  await contentFrame(t2, RES.a1);
+  await (await resourceFrame(t2, RES.a1)).evaluate(() => {
+    MessagePort.prototype.postMessage = () => {};
+  });
+  await t1.bringToFront();
+  const page = await content(t1);
+  type Asking = { asking: boolean };
+  const waits = page.evaluate(async () => {
+    const w = window as unknown as Asking;
+    const asked: Promise<number>[] = [];
+    for (w.asking = true; w.asking; await new Promise((r) => setTimeout(r, 50))) {
+      const at = performance.now();
+      const wait = () => Math.round(performance.now() - at);
+      asked.push(fetch('/whoami').then(wait, wait));
+    }
+    return Promise.all(asked);
+  });
+  const status = tab(t1, RES.a1);
+  await reconnect(t1, RES.a1);
+  await expect(status).not.toHaveAttribute('data-status', 'open');
+  await expect(status).toHaveAttribute('data-status', 'open');
+  await page.evaluate(() => Object.assign(window, { asking: false }));
+  expect((await waits).filter((ms) => ms > 8000), 'requests that waited, in ms').toEqual([]);
 });
 
 test('two tabs on one app: a request of a busy tab outlives the other after the browser stopped the idle worker', async ({ context, browserName }) => {

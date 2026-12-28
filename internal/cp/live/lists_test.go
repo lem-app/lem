@@ -66,13 +66,6 @@ func (w *sworld) machines(n int) []*cptest.Machine {
 	return ms
 }
 
-// Connections nobody opens stay, however slow the run is.
-func unopenedStay(s *cptest.Setup) {
-	tm := *s.Server.Timing
-	tm.Handshake = time.Hour
-	s.Server.Timing = &tm
-}
-
 func created(t *testing.T, what string, r *cptest.Response) wire.ConnectionCreateResponse {
 	t.Helper()
 	if r.Status != http.StatusCreated {
@@ -207,7 +200,7 @@ func TestListFromAnOlderEngine(t *testing.T) {
 // Planted: a list that names a terminal's attempt as the one it replaces, and the reverse.
 func TestAListReplacesOnlyAList(t *testing.T) {
 	parallel(t)
-	w := listWorld(t, unopenedStay)
+	w := listWorld(t)
 	sig := w.alice.Signal()
 	pane, paneJTI := w.opened(sig, connReq(w.alice, w.aliceID, w.m.ID, trm, "", ""), false)
 	list, listJTI := w.opened(sig, listReq(w.alice, w.aliceID, w.m.ID, "auto", map[string]any{"replaces": pane.CID}), false)
@@ -225,7 +218,7 @@ func TestAListReplacesOnlyAList(t *testing.T) {
 // one limit refuses costs nothing of the other.
 func TestListsSpendAnAllowanceOfTheirOwn(t *testing.T) {
 	parallel(t)
-	w := listWorld(t, unopenedStay)
+	w := listWorld(t)
 	ms := w.machines(5)
 	for _, m := range ms[:4] {
 		for i := range live.ListsPerMachinePerMin {
@@ -251,7 +244,7 @@ func TestListsSpendAnAllowanceOfTheirOwn(t *testing.T) {
 // Planted: a user whose terminals' allowance is used up tries to get one more by way of the lists.
 func TestListsGiveNoTerminalPermit(t *testing.T) {
 	parallel(t)
-	w := listWorld(t, unopenedStay)
+	w := listWorld(t)
 	for i := range 30 {
 		created(t, fmt.Sprintf("terminal %d", i+1), w.alice.Connections(w.m.ID, []string{trm, trm2, trm3}[i%3], "auto"))
 	}
@@ -280,7 +273,7 @@ func TestListsGiveNoTerminalPermit(t *testing.T) {
 func TestListsNobodyAnswersLeaveTheEngineRoom(t *testing.T) {
 	parallel(t)
 	const engineHolds = 16
-	w := listWorld(t, unopenedStay)
+	w := listWorld(t)
 	sig := w.alice.Signal()
 	reached := 0
 	open := func() {
@@ -364,7 +357,7 @@ func TestAListSaysWhyThereIsNoRelay(t *testing.T) {
 
 func TestRelayedListsAtOnce(t *testing.T) {
 	parallel(t)
-	w := listWorld(t, withTURN, unopenedStay)
+	w := listWorld(t, withTURN)
 	ms := w.machines(live.RelayedLists)
 	var last wire.ConnectionCreateResponse
 	for _, m := range ms[1:] {
@@ -405,7 +398,7 @@ func TestRelayedListsAtOnce(t *testing.T) {
 // A fifth relayed list costs neither the allowance of lists nor one of the user's relay credentials.
 func TestARefusedRelayedListCostsNothing(t *testing.T) {
 	parallel(t)
-	w := listWorld(t, withTURN, unopenedStay)
+	w := listWorld(t, withTURN)
 	ms := w.machines(live.RelayedLists + 1)
 	for _, m := range ms[1:] {
 		created(t, "a relayed list", w.list(m.ID, "relay"))
@@ -425,7 +418,7 @@ func TestARefusedRelayedListCostsNothing(t *testing.T) {
 // Planted: many more at the same moment than may be given, all past the first look at the limits.
 func TestListsAskedAtOnceStayInTheAllowance(t *testing.T) {
 	parallel(t)
-	w := listWorld(t, unopenedStay)
+	w := listWorld(t)
 	const asked = 10 * live.ListsPerMachinePerMin
 	for range 3 {
 		var all sync.WaitGroup

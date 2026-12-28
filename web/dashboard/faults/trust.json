@@ -1496,6 +1496,116 @@
         "file": "components/dialogs/AddMachineDialog.test.tsx",
         "name": "AddMachineDialog > says where the added machine stands, as the list behind it does"
       }
+    },
+    {
+      "id": "pane-open-once-locked",
+      "file": "runtime/connection.ts",
+      "find": "d.lock?.shut?.(() => this.shut())",
+      "put": "undefined as (() => void) | undefined",
+      "test": {
+        "file": "runtime/connection-lock.test.ts",
+        "name": "ResourceConnection under Lock > once this browser has to unlock again > an open pane is closed and emptied at once, and comes back after the unlock"
+      }
+    },
+    {
+      "id": "pane-stuck-on-a-certificate",
+      "file": "runtime/connection.ts",
+      "find": "      this.fpWaiter?.('');\n",
+      "put": "",
+      "test": {
+        "file": "runtime/connection-lock.test.ts",
+        "name": "ResourceConnection under Lock > once this browser has to unlock again > a pane that was making its next connection comes back however soon the unlock is"
+      }
+    },
+    {
+      "id": "pane-locked-while-it-loads",
+      "file": "runtime/connection.ts",
+      "find": "this.closed || loading || this.snap",
+      "put": "this.closed || this.snap",
+      "test": {
+        "file": "runtime/connection-lock.test.ts",
+        "name": "ResourceConnection under Lock > once this browser has to unlock again > a pane whose frame still loads asks before it connects"
+      }
+    },
+    {
+      "id": "pane-forgets-why-it-stopped",
+      "file": "runtime/connection.ts",
+      "find": "loading || this.snap.lock !== undefined) return;\n    this.leaveQueue",
+      "put": "loading) return;\n    this.leaveQueue",
+      "test": {
+        "file": "runtime/connection-lock.test.ts",
+        "name": "ResourceConnection under Lock > once this browser has to unlock again > a pane stopped for something else goes on saying so"
+      }
+    },
+    {
+      "id": "pane-told-more-than-once",
+      "file": "lock/keeper.ts",
+      "find": "is && !was",
+      "put": "is",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a pane > hears each time that the unlock is over, for a machine of the owner’s own that is locked"
+      }
+    },
+    {
+      "id": "share-closed-with-the-unlock",
+      "file": "lock/keeper.ts",
+      "find": "    if (guest) return () => {};\n",
+      "put": "",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "a pane > hears each time that the unlock is over, for a machine of the owner’s own that is locked"
+      }
+    },
+    {
+      "id": "short-pass-outlives-a-second-press",
+      "file": "App.tsx",
+      "find": "        p.lock.endPass();\n",
+      "put": "",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "a browser that is not trusted > Stop trusting ends the unlock itself, before anything goes by the press"
+      }
+    },
+    {
+      "id": "short-pass-kept-on-disk",
+      "file": "lock/core.ts",
+      "find": "if (kept?.outs === this.outs) await store.dropMe(accountId, kept);",
+      "put": "void kept;",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock of 30 days in a page that no one told > a short one is over too when they say so again, in each tab and with the secrets, and never open between"
+      }
+    },
+    {
+      "id": "secrets-outlive-a-second-press",
+      "file": "lock/core.ts",
+      "find": "    this.me = null;\n    this.secretsToGo = true;\n",
+      "put": "    this.me = null;\n",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock of 30 days in a page that no one told > a short one is over too when they say so again, in each tab and with the secrets, and never open between"
+      }
+    },
+    {
+      "id": "press-dated-long-ago",
+      "file": "App.tsx",
+      "find": "short_session }, at, false);",
+      "put": "short_session }, 0, false);",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "a browser that is not trusted > Stop trusting is not undone by an answer asked for before the press"
+      }
+    },
+    {
+      "id": "trusted-until-the-answer",
+      "file": "components/settings/ThisBrowser.tsx",
+      "find": "          : trusted\n",
+      "put": "          : true\n",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "a browser that is not trusted > Stop trusting counts from the press, though the control plane never answers"
+      }
     }
   ]
 }

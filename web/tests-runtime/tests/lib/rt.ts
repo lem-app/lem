@@ -75,6 +75,11 @@ export async function cpWire(since = 0): Promise<{ at: number; kind: string; tex
   return (await r.json()) as { at: number; kind: string; text: string }[];
 }
 
+/** The addresses it has answered in full since `since` (ms). */
+export async function cpAnswered(since: number): Promise<string[]> {
+  return (await (await fetch(`${D}/__rt/answered?since=${since}`)).json()) as string[];
+}
+
 /**
  * A token for one test to put in an app's address and look for in what the control plane was
  * told: 20 random characters, so no signature, id or other test's traffic carries it by chance.
@@ -311,6 +316,25 @@ export async function activate(page: Page, r: Res): Promise<void> {
   const cover = page.getByTestId(`cover-${r.id}`);
   if ((await cover.count()) > 0) await cover.click();
   await expect(cover).toHaveCount(0);
+  await reached(page, page.getByTestId(`slot-${r.id}`));
+}
+
+/** Until the pointer reaches the frame in `slot`. Chromium routes it by the regions it last drew, so
+ * for a time after a cover is gone a press still goes to the dashboard, where it does nothing. */
+async function reached(page: Page, slot: Locator): Promise<void> {
+  const box = await slot.boundingBox();
+  if (box === null) throw new Error('the slot is not shown');
+  await expect
+    .poll(async () => {
+      const seen = await page.evaluateHandle(() => {
+        const got = { move: false };
+        addEventListener('mousemove', () => (got.move = true), { capture: true, once: true });
+        return got;
+      });
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      return seen.evaluate((got) => got.move);
+    }, { message: 'the pointer goes to the dashboard and not to the frame' })
+    .toBe(false);
 }
 
 /** activate() for the pane holding frame f; `tap` presses as a touch. */
@@ -328,9 +352,8 @@ export async function activateFrame(page: Page, f: Frame, { tap = false } = {}):
     });
   }
   await expect(cover).toHaveCount(0);
-  // The frame gets the keys a moment after the cover goes; a touch begun in
-  // between was lost on Chromium.
   await expect.poll(() => top.evaluate(() => document.hasFocus()), { timeout: 5000 }).toBe(true);
+  await reached(page, page.getByTestId(slot));
 }
 
 /** A press on the sidebar's edge, where nothing is focusable, takes the keys off every frame. */
@@ -367,6 +390,14 @@ export async function reconnect(page: Page, r: Res): Promise<void> {
   const dialog = await openConnection(page, r);
   await dialog.getByRole('button', { name: /^Reconnect \(\d+\)$/ }).click();
   await expect(dialog).toBeHidden();
+}
+
+export async function reconnectsLeft(page: Page, r: Res): Promise<string> {
+  const dialog = await openConnection(page, r);
+  const text = await dialog.getByRole('button', { name: /^Reconnect \(\d+\)$/ }).innerText();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  return text;
 }
 
 /** By resource ID: two terminals can both be labelled "shell". */

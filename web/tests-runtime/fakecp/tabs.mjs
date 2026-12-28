@@ -19,7 +19,7 @@ const AUTH_MS = 5_000;
 
 export function ownTabs(x) {
     const { CP, SUFFIX, DASH, USERS, MACHINES, SHARES, sessions, conns, hostKeys, TURN, log, send, problem, json, readBody,
-        refuse, splice, toBrowser, toHost, validate, validateText, parseStrictJSON, WireError, originCore,
+        refuse, splice, toBrowser, toHost, openConnection, restartConnection, validate, validateText, parseStrictJSON, WireError, originCore,
         encodeBase64Url, decodeBase64Url, TYPES, on } = x;
     const b64 = (n) => encodeBase64Url(randomBytes(n));
     const sha = (b) => createHash('sha256').update(b).digest();
@@ -148,12 +148,18 @@ export function ownTabs(x) {
         return body;
     }
 
+    // As the CP: a connection whose key or tab session ended is forgotten, so nothing opens it.
+    function dropConns(row, old) {
+        const gone = [...conns.values()].filter((c) => c.tab === row && old(c));
+        for (const c of gone) conns.delete(c.cid);
+        if (gone.length > 0) toHost(row.target.machine, { type: 'policy.revoke', epoch: 0, permit_ids: gone.map((c) => c.jti) });
+    }
+
     function endRow(row, state) {
         if (row.state !== 'live') return;
         row.state = state;
         for (const [k, t] of tokens) if (t.row === row) tokens.delete(k);
-        const ids = [...conns.values()].filter((c) => c.tab === row).map((c) => c.jti);
-        if (ids.length > 0) toHost(row.target.machine, { type: 'policy.revoke', epoch: 0, permit_ids: ids });
+        dropConns(row, () => true);
         for (const ws of [...row.sockets]) ws.close(4001, 'tab session ended');
     }
 
@@ -198,8 +204,7 @@ export function ownTabs(x) {
                     rows.push(row);
                 } else {
                     // Re-keyed: the earlier key's sockets close 4000 and its connections are revoked.
-                    const ids = [...conns.values()].filter((y) => y.tab === row && y.jkt !== jkt).map((y) => y.jti);
-                    if (ids.length > 0) toHost(row.target.machine, { type: 'policy.revoke', epoch: 0, permit_ids: ids });
+                    dropConns(row, (y) => y.jkt !== jkt);
                     for (const ws of [...row.sockets]) if (ws.jkt !== jkt) ws.close(4000, 're-keyed');
                 }
                 row.keys.set(jkt, pub);
@@ -376,13 +381,14 @@ export function ownTabs(x) {
             }
             if (type === 'heartbeat') return;
             const c = conns.get(msg.cid);
+            if (row.state !== 'live') return;
             // Only this tab session's connections, made with this socket's key.
-            if (!c || c.tab !== row || c.jkt !== ws.jkt || row.state !== 'live') return;
-            log.signaling_in.push({ at: now(), user: row.target.user, type, cid: c.cid, code: msg.code ?? null });
-            if (type === 'connection.open') {
-                c.socket = ws;
-                toHost(c.machine, { type: 'connection.request', cid: c.cid, permit: c.permit, transport: c.transport, ice_servers: c.ice_servers });
-            } else if (type === 'connection.answer') toHost(c.machine, { type: 'connection.answer', cid: c.cid, sdp: msg.sdp });
+            const mine = c?.tab === row && c.jkt === ws.jkt;
+            if (type === 'connection.restart') return restartConnection(row.s, ws, msg.cid, mine ? c : undefined);
+            if (!mine && type !== 'connection.open') return;
+            log.signaling_in.push({ at: now(), user: row.target.user, type, cid: msg.cid, code: msg.code ?? null });
+            if (type === 'connection.open') openConnection(mine ? c : undefined, ws, msg.cid);
+            else if (type === 'connection.answer') toHost(c.machine, { type: 'connection.answer', cid: c.cid, sdp: msg.sdp });
             else if (type === 'connection.ice') toHost(c.machine, { type: 'connection.ice', cid: c.cid, candidate: msg.candidate });
         };
     }

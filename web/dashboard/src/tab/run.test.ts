@@ -42,7 +42,7 @@ async function opened(short: boolean, locks?: FakeLocks): Promise<World> {
     label: 'tabcdefghijklmnopqrst',
     path: null,
     w: null,
-    now: Date.now(),
+    now: Date.now,
   });
   const f = new URLSearchParams(new URL(url).hash.slice(1));
   const code = w.cp.mint(f.get('b') ?? '');
@@ -135,7 +135,7 @@ describe('the run of the browser', () => {
     const jwk = await publicJwk(pair.publicKey);
     const jkt = encodeBase64Url(await thumbprint(jwk));
     const o = FP;
-    await w.store.putPending({ i: 'i', key: pair.privateKey, jwk, jkt, o, path: null, time: 1 }, 1);
+    await w.store.putPending({ i: 'i', key: pair.privateKey, jwk, jkt, o, path: null }, () => 1);
     vi.spyOn(w.cp, 'session').mockImplementationOnce(async (q) => {
       expect(document.cookie).toContain((q as { run?: string }).run ?? 'none');
       throw new Error('offline');

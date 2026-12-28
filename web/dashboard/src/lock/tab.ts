@@ -34,6 +34,8 @@ export interface ConnectionLock {
   refused(code: LockCode): Promise<void>;
   // Calls once, when what kept it from connecting has been put right. What it returns ends that.
   changed?(was: Stop, fn: () => void): () => void;
+  // Calls each time this browser stops being unlocked for the machine. What it returns ends that.
+  shut?(fn: () => void): () => void;
 }
 
 // The parts of a connection that the proof names. Resource and action are what the page asked for and

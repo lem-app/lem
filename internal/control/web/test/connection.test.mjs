@@ -216,6 +216,18 @@ const get = (over = {}) => ({ method: 'GET', url: 'https://a.example/x', headers
 // Each header value may be 8192 bytes; together they pass one frame.
 const manyHeaders = (bytes) => Object.fromEntries(Array.from({ length: Math.ceil(bytes / 8000) }, (_, i) => [`x-h${i}`, 'v'.repeat(8000)]));
 
+test('a request that comes before the new session is agreed is held, and goes out once it is', () => {
+    const sent = [];
+    const swsp = new SwspChannel();
+    swsp.attach({ readyState: 'open', bufferedAmount: 0, send: (f) => sent.push(f) });
+    const r = requests(swsp);
+    r.start(get(), port());
+    assert.equal(sent.length, 0, 'sent before the session was agreed');
+    swsp.version = 4;
+    r.resume();
+    assert.equal(sent.length, 1);
+});
+
 test('an HTTP request whose SYN is more than one frame holds is refused, and nothing of it is sent or kept', () => {
     for (const hasBody of [false, true]) {
         const c = fillable();

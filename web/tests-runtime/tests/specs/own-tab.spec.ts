@@ -7,6 +7,7 @@
 // the frame's own parent check alone.
 
 import type { BrowserContext, Frame, Page } from '@playwright/test';
+import { lostChannels } from '../lib/channels.ts';
 import { expect, test } from '../lib/fixtures.ts';
 import { RES, U1, contentFrame, coreOf, hostLog, open, originOf, plant, probe, setGlobalHooks, signIn, storageOf, type Res } from '../lib/rt.ts';
 import { Finger, cellOf } from '../lib/touch.ts';
@@ -40,12 +41,31 @@ function initOf(r: Res, extra: Record<string, unknown> = {}): Record<string, unk
   return kindOf(r) === 'app' ? { ...base, upstream: { port: 8080, family: 'v4' }, ...extra } : { ...base, ...extra };
 }
 
+const lost = new WeakMap<Page, (r: Res) => Promise<number>>();
+
 /** The fixture is / on a t or x host, /tab-shell.html on evil.test. */
 async function shellWith(context: BrowserContext, shellOrigin: string, src: string, kind: 'app' | 'terminal'): Promise<Page> {
   const p = await context.newPage();
+  lost.set(p, await lostChannels(p));
   await p.goto(shellOrigin.endsWith('evil.test') ? `${shellOrigin}/tab-shell.html` : `${shellOrigin}/`);
   await p.evaluate(({ src, kind }) => window.__rt.frame(src, kind), { src, kind });
   return p;
+}
+
+/** As the dashboard does, asks for another connection where the browser lost the channel of one. */
+async function connect(p: Page, r: Res, extra: Record<string, unknown> = {}): Promise<void> {
+  const target = await originOf(r);
+  const losses = async () => (await lost.get(p)?.(r)) ?? 0;
+  for (;;) {
+    const before = await losses();
+    try {
+      await p.evaluate(({ target, init }) => window.__rt.connect({ target, init }), { target, init: initOf(r, extra) });
+      return;
+    } catch (e) {
+      if (!String(e).includes('the frame ended its connection')) throw e;
+      await expect.poll(losses, { message: `${String(e)}, and the browser had not lost its channel` }).toBeGreaterThan(before);
+    }
+  }
 }
 
 const seen = (p: Page) => p.evaluate(() => window.__rt.seen);
@@ -86,7 +106,7 @@ test('own tabs on, the frame admits its own tab shell: ready to it, then init, f
   const p = await shellWith(context, tab, await entryOf(RES.a1), 'app');
   await expect.poll(() => types(p), { timeout: 15_000 }).toContain('ready');
   const t0 = Date.now();
-  await p.evaluate(({ target, init }) => window.__rt.connect({ target, init }), { target: a1, init: initOf(RES.a1, { path: '/whoami?ot20a=1' }) });
+  await connect(p, RES.a1, { path: '/whoami?ot20a=1' });
   expect((await seen(p)).every((m) => m.origin === a1)).toBe(true);
   expect(await types(p)).toEqual(expect.arrayContaining(['ready', 'fp', 'answer', 'state']));
   await expect.poll(async () => (await hostLog('upstream')).filter((l) => l.at >= t0 && l.app === RES.a1.id).map((l) => l.path), { timeout: 20_000 }).toContain('/whoami?ot20a=1');
@@ -154,7 +174,7 @@ test('the documents the worker builds name t<own core> too, and no other', async
   // (on WebKit a partition of its own).
   const own = await shellWith(context, await tabOf(RES.a1), await entryOf(RES.a1), 'app');
   await expect.poll(() => types(own), { timeout: 15_000 }).toContain('ready');
-  await own.evaluate(({ target, init }) => window.__rt.connect({ target, init }), { target: a1, init: initOf(RES.a1, { path: '/landed?ot21b-own' }) });
+  await connect(own, RES.a1, { path: '/landed?ot21b-own' });
   await expect
     .poll(() => rendered(own, `${a1}/landed?ot21b-own`, 'Landed'), { timeout: 20_000, message: 'the app document under its own tab shell' })
     .toBe(true);
@@ -292,7 +312,7 @@ async function terminalUnderTab(context: BrowserContext, suffix = '', extra: Rec
   const src = `${to}/__bb/term${suffix}`;
   const p = await shellWith(context, await tabOf(RES.termA), src, 'terminal');
   await expect.poll(() => types(p), { timeout: 15_000 }).toContain('ready');
-  await p.evaluate(({ target, init }) => window.__rt.connect({ target, init }), { target: to, init: initOf(RES.termA, extra) });
+  await connect(p, RES.termA, extra);
   const f = p.frames().find((x) => x.url().startsWith(`${to}/__bb/term`));
   if (!f) throw new Error('no terminal frame');
   await expect(f.locator('.lem-test-rows')).toContainText('$', { timeout: 15_000 });

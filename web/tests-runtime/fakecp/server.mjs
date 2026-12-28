@@ -206,8 +206,16 @@ const SW_NEXT = {
     'sw-next-starting': "self.addEventListener('install', () => self.skipWaiting());",
 };
 const SW_STARTING = "\nnew BroadcastChannel('rt-next').postMessage('starting');\nfor (const until = Date.now() + 8000; Date.now() < until;);\n";
+// `sw-sweep-fails` serves a worker whose sweep of session cookies fails while the origin's cache
+// `bitbang-cookies` holds this.
+const SWEEP_FAILS = '/__rt/sweep-fails';
 const swNext = () => Object.keys(SW_NEXT).find((h) => globalHooks.has(h));
 function workerAsHooked(body) {
+    if (globalHooks.has('sw-sweep-fails')) {
+        const sweep = 'async function sweepDue(clientId) {\n';
+        if (body.split(sweep).length !== 2) throw new Error('sw-sweep-fails: the sweep is not in label-sw.js once');
+        body = body.replace(sweep, () => `${sweep}    if (await caches.match('${SWEEP_FAILS}')) throw new Error('as asked');\n`);
+    }
     const next = swNext();
     if (next !== undefined) {
         const install = "self.addEventListener('install', () => self.skipWaiting());";
@@ -242,6 +250,8 @@ globalThis.rtWire = (kind, text) => {
     wire.push({ at: now(), kind, text });
     if (wire.length > WIRE_MAX) wire.splice(0, wire.length - WIRE_MAX);
 };
+// The requests whose answer went out in full, apart from what this control plane was told.
+const finished = [];
 const EMPTY_WORKSPACE = { v: 1, tabs: [], layout: 'single', panes: ['', ''], focus: 0 };
 const workspaces = new Map(); // user -> { revision, state }
 // The link ceremony's meeting points, by rid: in memory, as the CP keeps them.
@@ -793,13 +803,12 @@ function signalingSocket(s, ws) {
         const msg = parseStrictJSON(text);
         log.signaling_in.push({ at: now(), user: s.user, type, cid: msg.cid ?? null, code: msg.code ?? null });
         if (type === 'heartbeat') return;
-        if (type === 'connection.restart') return restartConnection(s, ws, msg.cid);
+        if (type === 'connection.restart') return restartConnection(s, ws, msg.cid, conns.get(msg.cid));
+        if (s.revoked) return;
         const c = conns.get(msg.cid);
-        if (!c || c.session !== s || s.revoked) return;
-        if (type === 'connection.open') {
-            c.socket = ws;
-            later(hookNum('signal-'), () => toHost(c.machine, { type: 'connection.request', cid: c.cid, permit: c.permit, transport: c.transport, ice_servers: c.ice_servers }));
-        } else if (type === 'connection.answer') {
+        if (type === 'connection.open') return openConnection(c?.session === s ? c : undefined, ws, msg.cid);
+        if (!c || c.session !== s) return;
+        if (type === 'connection.answer') {
             toHost(c.machine, { type: 'connection.answer', cid: c.cid, sdp: msg.sdp });
         } else if (type === 'connection.ice') {
             toHost(c.machine, { type: 'connection.ice', cid: c.cid, candidate: msg.candidate });
@@ -809,10 +818,20 @@ function signalingSocket(s, ws) {
     };
 }
 
+// As the CP: whatever cannot be opened is answered, and the answer never says why.
+function openConnection(c, ws, cid) {
+    if (!c || c.socket !== null || !hosts[c.machine]) {
+        if (c && c.socket === null) conns.delete(cid);
+        toBrowser(ws, { type: 'connection.error', cid, code: 'rejected' });
+        return;
+    }
+    c.socket = ws;
+    later(hookNum('signal-'), () => toHost(c.machine, { type: 'connection.request', cid: c.cid, permit: c.permit, transport: c.transport, ice_servers: c.ice_servers }));
+}
+
 // The CP also checks the tab; the fake has one page per session. Refusals are
 // uniform, an unknown cid's included, so a probe learns nothing.
-function restartConnection(s, ws, cid) {
-    const c = conns.get(cid);
+function restartConnection(s, ws, cid, c) {
     const refuse = (why) => {
         log.restarts.push({ at: now(), cid, user: s.user, outcome: 'refused', why });
         toBrowser(ws, { type: 'connection.error', cid, code: 'rejected' });
@@ -833,7 +852,15 @@ function restartConnection(s, ws, cid) {
 
 function hostSocket(machine, ws) {
     hosts[machine] = ws;
-    ws.onclose = () => { if (hosts[machine] === ws) delete hosts[machine]; };
+    ws.onclose = () => {
+        if (hosts[machine] !== ws) return;
+        delete hosts[machine];
+        for (const c of [...conns.values()]) {
+            if (c.machine !== machine || c.socket === null || c.established) continue;
+            conns.delete(c.cid);
+            toBrowser(c.socket, { type: 'connection.error', cid: c.cid, code: 'rejected' });
+        }
+    };
     ws.onmessage = (text) => {
         let type;
         try { type = validateText(SCHEMA, 'control', null, text); } catch (e) { console.warn('host message refused', e.message); return; }
@@ -979,6 +1006,10 @@ async function testApi(req, res, url) {
         const done = await tabs.testApi(req, res, url);
         return done === null ? send(res, 404, 'not found') : done;
     }
+    if (url.pathname === '/__rt/answered') {
+        const since = Number(url.searchParams.get('since'));
+        return send(res, 200, JSON.stringify(finished.filter((a) => a.at >= since).map((a) => a.url)), { 'Content-Type': 'application/json' });
+    }
     if (url.pathname === '/__rt/wire') {
         const since = Number(url.searchParams.get('since') ?? 0);
         return send(res, 200, JSON.stringify(wire.filter((w) => w.at >= since)), { 'Content-Type': 'application/json' });
@@ -1091,13 +1122,19 @@ async function testApi(req, res, url) {
 // Lem's real tab shell on t hosts, instead of the fixture.
 const lemShell = () => ownTab() && globalHooks.has('lem-shell');
 const tabs = ownTabs({ CP, SUFFIX, DASH, SCHEMA, USERS, MACHINES, SHARES, sessions, conns, hosts, hostKeys, TURN, log, TYPES,
-    send, problem, json, readBody, refuse, splice, toBrowser, toHost, validate, validateText, parseStrictJSON, WireError,
+    send, problem, json, readBody, refuse, splice, toBrowser, toHost, openConnection, restartConnection, validate, validateText, parseStrictJSON, WireError,
     originCore, encodeBase64Url, decodeBase64Url, on: lemShell });
 
 async function handle(req, res) {
     const host = (req.headers.host ?? '').toLowerCase().replace(/:443$/, '');
     const url = new URL(req.url, `https://${host}`);
-    if (!url.pathname.startsWith('/__rt/')) globalThis.rtWire('request', `${req.method} https://${host}${req.url} referer=${req.headers.referer ?? ''}`);
+    if (!url.pathname.startsWith('/__rt/')) {
+        globalThis.rtWire('request', `${req.method} https://${host}${req.url} referer=${req.headers.referer ?? ''}`);
+        res.on('finish', () => {
+            finished.push({ at: now(), url: `https://${host}${req.url}` });
+            if (finished.length > WIRE_MAX) finished.shift();
+        });
+    }
     try {
         if (host === D_HOST) {
             // What reaches the control plane, for the specs that check what a page sends it.

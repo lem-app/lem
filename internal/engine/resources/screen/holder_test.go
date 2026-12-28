@@ -374,7 +374,8 @@ func TestEmulatorFailureLosesTheTerminalAndSaysSo(t *testing.T) {
 			if n := after(); n != 0 {
 				t.Errorf("%d snapshots were made after the failure", n)
 			}
-			if log := h.logged(); !strings.Contains(log, "the terminal is lost") || strings.Contains(log, "CANARY") || strings.Contains(log, "0123456789abcdef") {
+			h.soon("the log to say that the terminal is lost", func() bool { return strings.Contains(h.logged(), "the terminal is lost") })
+			if log := h.logged(); strings.Contains(log, "CANARY") || strings.Contains(log, "0123456789abcdef") {
 				t.Errorf("the holder's log: %q", log)
 			}
 		})

@@ -146,7 +146,10 @@ export function offerMode(
 const isCells = (n: unknown): n is number =>
   Number.isInteger(n) && (n as number) >= 2 && (n as number) <= 1000;
 
-export type ConnectionApi = Pick<Api, 'createConnection' | 'machines' | 'sharedPresence'>;
+export type ConnectionApi = Pick<Api, 'createConnection' | 'machines' | 'sharedPresence'> & {
+  // Whether the key the connection was made with is no longer the one this page signs with.
+  superseded?(cid: string): Promise<boolean>;
+};
 
 export interface ConnectionDeps {
   cpOrigin: string;
@@ -396,7 +399,9 @@ export class ResourceConnection {
             if ((m === null || m === d.machineId) && this.initPosted && !this.closed) this.postCopy();
           })
         : () => {};
+    const offShut = d.lock?.shut?.(() => this.shut());
     this.offEvents = () => {
+      offShut?.();
       offOpen();
       offClose();
       offLimit();
@@ -974,6 +979,15 @@ export class ResourceConnection {
           await this.refusedForLock(m.lock);
           return;
         }
+        if (this.d.api.superseded !== undefined && a.viewEnd === null) {
+          const gen = this.generation;
+          const again = await this.d.api.superseded(a.cid).catch(() => false);
+          if (gen !== this.generation || this.closed) return;
+          if (again) {
+            if (this.again()) await this.connect(true, false, true);
+            return;
+          }
+        }
         if (a.retry && !this.closed && a.viewEnd === null) {
           this.set({ status: 'connecting', path: null, detail: 'Trying again.' });
           const gen = this.generation;
@@ -1040,6 +1054,16 @@ export class ResourceConnection {
     if (this.again()) await this.connect(true, false, true);
   }
 
+  // The machine ends a connection with its pass. A person's word ends it here, and no machine hears that.
+  private shut(): void {
+    const loading = !this.initPosted && !this.noFrame;
+    // A frame still loading shows nothing yet, and asks before it connects.
+    if (this.closed || loading || this.snap.lock !== undefined) return;
+    this.leaveQueue();
+    this.stopWaitTimer();
+    this.stopForLock('unlock');
+  }
+
   // Nothing of the resource stays in reach behind the card: a frame that has shown it is emptied.
   private stopForLock(what: Stop): void {
     this.endAttempt('error');
@@ -1049,6 +1073,7 @@ export class ResourceConnection {
       this.initPosted = false;
       this.ready = false;
       this.noFrame = true;
+      this.fpWaiter?.('');
       this.d.host.blank();
     }
     this.set({ status: 'failed', path: null, detail: STOP_TEXT[what], lock: what });

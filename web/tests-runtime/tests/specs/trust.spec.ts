@@ -437,3 +437,36 @@ test('not trusted: one address landing in two windows at once stays open in both
     await setGlobalHooks([]);
   }
 });
+
+test('two windows opening at once: the one that began first and is kept last leaves the other its open', async ({ page, context }) => {
+  await setGlobalHooks(['own-tab', 'lem-shell']);
+  try {
+    await tabRt('reset');
+    await signIn(page);
+    const a = await context.newPage();
+    const b = await context.newPage();
+    await a.addInitScript(() => {
+      if (location.pathname !== '/__lem/tab/start') return;
+      const make = crypto.subtle.generateKey.bind(crypto.subtle);
+      const go = new Promise<void>((resolve) => ((window as unknown as { __go: () => void }).__go = resolve));
+      crypto.subtle.generateKey = (async (...x: Parameters<typeof make>) => {
+        await go;
+        return make(...x);
+      }) as typeof make;
+    });
+    const url = `${await tabOf(RES.termA)}/__lem/tab/start`;
+    await gotoTab(a, url);
+    await a.waitForFunction(() => '__go' in window);
+    await gotoTab(b, url);
+    await expect(b.getByTestId('own-tab-confirm')).toBeVisible();
+    await a.evaluate(() => (window as unknown as { __go: () => void }).__go());
+    await expect(a.getByTestId('own-tab-confirm')).toBeVisible();
+    for (const p of [a, b]) {
+      await p.bringToFront();
+      await confirm(p);
+      await live(p);
+    }
+  } finally {
+    await setGlobalHooks([]);
+  }
+});

@@ -12,7 +12,9 @@
 # and if it is not, its next retried pass is a record not told of. A record is
 # one attempt's: a run's second attempt is news again. --json holds
 # them all. Under the news, what each first attempt failed with, and the
-# artifact that has its trace.
+# artifact that has its trace. A test that passed on its first attempt, but
+# asked for a navigation again, has 0 for passed_on_retry and is listed under
+# a heading of its own.
 #
 # Exits 1 if any test is news, 0 if none, 2 if a record cannot be read.
 
@@ -49,7 +51,7 @@ while IFS= read -r -d '' f; do
   rows="$(jq -c --arg run "$run" --arg record "$record" --argjson acc "$rows" '$acc + map(. + {run: $run, record: $record})' "$f")"
 done < <(find "$dir" -name retried.json -type f -print0 | sort -z)
 
-rows="$(jq -c 'group_by([.test, .engine])
+rows="$(jq -c 'group_by([.test, .engine, .passed_on_retry == 0])
   | map({test: .[0].test, engine: .[0].engine,
       runs: (map(.runs) | add), passed_on_retry: (map(.passed_on_retry) | add),
       failed: (map(.failed) | add), failures: (map(.failures) | add),
@@ -60,30 +62,38 @@ rows="$(jq -c 'group_by([.test, .engine])
 
 split="$(jq -c --argjson before "$before" '
   map(. as $r | . + {news: (.records - [$before[] | select(.test == $r.test and .engine == $r.engine) | .records[]?] != [])})
-  | {news: map(select(.news)), old: map(select(.news | not))}' <<<"$rows")"
-table() { # news or old
-  echo "| test | engine | passed only on retry | runs |"
+  | {retried: map(select(.passed_on_retry != 0)), again: map(select(.passed_on_retry == 0))} | map_values({news: map(select(.news)), old: map(select(.news | not))})' <<<"$rows")"
+table() { # KIND, news or old
+  local column="passed only on retry"
+  [ "$1" = retried ] || column="asked again"
+  echo "| test | engine | $column | runs |"
   echo "| --- | --- | --- | --- |"
-  jq -r --arg k "$1" '.[$k][] | "| \(.test | gsub("\\|"; "\\|")) | \(.engine) | \(.passed_on_retry) | \(.run_ids | join(" ")) |"' <<<"$split"
+  jq -r --arg kind "$1" --arg k "$2" '.[$kind][$k][] | "| \(.test | gsub("\\|"; "\\|")) | \(.engine) | \(if $kind == "again" then .runs else .passed_on_retry end) | \(.run_ids | join(" ")) |"' <<<"$split"
 }
-n="$(jq '.news | length' <<<"$split")" old="$(jq '.old | length' <<<"$split")"
-{
-  echo "### $title"
+section() { # KIND, heading, what did not happen
+  local n old
+  n="$(jq --arg kind "$1" '.[$kind].news | length' <<<"$split")" old="$(jq --arg kind "$1" '.[$kind].old | length' <<<"$split")"
+  echo "### $2"
   echo
   if [ "$n" != 0 ]; then
-    table news
+    table "$1" news
     # In a code block without a backquote of its own: a page under test can put any text in an error.
-    jq -r '.news[] | . as $r | .first[:3][] |
-      "", "\($r.test | gsub("`"; "")) (\($r.engine)), first attempt, run \(.record | split("/")[0])\(if .kept > 0 then ", its trace in the artifact \(.record | split("/")[1] | sub("^retried-tests-"; "retried-traces-"))" else "" end):", "",
+    jq -r --arg kind "$1" '.[$kind].news[] | . as $r | .first[:3][] |
+      "", "\($r.test | gsub("`"; "")) (\($r.engine)), \(if $kind == "retried" then "first attempt, " else "" end)run \(.record | split("/")[0])\(if .kept > 0 then ", its trace in the artifact \(.record | split("/")[1] | sub("^retried-tests-"; "retried-traces-"))" else "" end):", "",
       "```text", (.error | gsub("`"; "") | gsub("\r"; "") | split("\n") | .[:25] | map(.[:300]) | join("\n")), "```"' <<<"$split"
-  elif [ "$old" = 0 ]; then echo "No test passed only on its retry there."
-  else echo "No test passed only on its retry there since the last report."
+  elif [ "$old" = 0 ]; then echo "$3 there."
+  else echo "$3 there since the last report."
   fi
   if [ "$old" != 0 ]; then
     echo
     echo "In the last report already:"
     echo
-    table old
+    table "$1" old
   fi
 }
-[ "$n" = 0 ]
+section retried "$title" "No test passed only on its retry"
+if jq -e '.again | .news + .old != []' <<<"$split" >/dev/null; then
+  echo
+  section again "Passed, with a navigation asked for again" "No test asked for a navigation again"
+fi
+jq -e '[.[].news[]] == []' <<<"$split" >/dev/null

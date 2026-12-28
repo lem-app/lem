@@ -3,7 +3,7 @@
 
 import { expect, test, type Frame, type Page, type Request } from '@playwright/test';
 import { D, RES, U1, cpState, originOf, plant, setGlobalHooks, signIn, type Res } from '../lib/rt.ts';
-import { confirm, gotoTab, hostOf, live, shellAt, tabRt as rt, tabState, watchRequests } from '../lib/tab-shell.ts';
+import { confirm, gotoTab, hostOf, live, shellAt, tabOf, tabRt as rt, tabState, watchRequests } from '../lib/tab-shell.ts';
 
 test.beforeEach(async () => {
   await setGlobalHooks(['own-tab', 'lem-shell']);
@@ -142,6 +142,28 @@ test('an open in another window re-keys the tab session; a superseded key opens 
   expect((await tabState()).rows[0]?.keys).toBe(3);
   expect(clearsOf(reqs), 'a re-key cleared the app').toEqual([]);
   expect(await canaries(await appContent(p1, RES.a1)), "a re-key lost the app's data").toContain('canary-ts07');
+});
+
+test('a connection made just before another window opens, and opened just after, connects under the new key', async ({ page, context }) => {
+  await signIn(page);
+  const p1 = await context.newPage();
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await p1.routeWebSocket(/\/__lem\/tab\/signaling$/, async (ws) => {
+    await held;
+    ws.connectToServer();
+  });
+  const before = (await cpState()).connections.length;
+  await gotoTab(p1, `${await tabOf(RES.a1)}/__lem/tab/start`);
+  await confirm(p1);
+  await expect.poll(async () => (await cpState()).connections.length).toBe(before + 1);
+  const cid = (await cpState()).connections.at(-1)?.cid;
+  const p2 = await shellAt(context, RES.a1);
+  await live(p2);
+  release();
+  await live(p1);
+  const { signaling_in } = await cpState();
+  expect(signaling_in.filter((m) => m.cid === cid).map((m) => m.type), 'the first connection was not opened late').toEqual(['connection.open']);
 });
 
 test('signed out, the tab clears the app before it says so; expired keeps it', async ({ page, context }) => {

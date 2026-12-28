@@ -678,6 +678,38 @@ test('relay only, UDP blocked: after the wait a new PC gathers over TCP/TLS, and
     assert.match(ice[0].msg.candidate, /6001/);
 });
 
+test('an allocation granted after the wait is given back as the gathering ends, not after the grace', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const s = await ready({ relayFallbackMs: 20, retireGraceMs: 10_000 });
+    s.send(offer({ transport: 'relay', ice_servers: PRODUCTION_ICE }));
+    await settle();
+    t.mock.timers.tick(20);
+    await settle();
+    const [, udp, tls] = FakePC.instances;
+    udp.onicecandidate({ candidate: { candidate: RELAY } });
+    assert.ok(!udp.closed, 'others may still be granted');
+    udp.onicecandidate({ candidate: null });
+    assert.ok(udp.closed);
+    assert.ok(!tls.closed);
+    assert.equal(s.frame.retired.size, 0);
+    tls.onicecandidate({ candidate: { candidate: RELAY } });
+    assert.equal(s.posted.filter((p) => p.msg.t === 'ice').length, 1, 'the retired PC\'s own went nowhere');
+});
+
+test('a tier whose gathering ended with no relay candidate is closed as it is given up on', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const s = await ready({ relayFallbackMs: 10_000, retireGraceMs: 10_000 });
+    s.send(offer({ transport: 'relay', ice_servers: PRODUCTION_ICE }));
+    await settle();
+    const udp = FakePC.instances[1];
+    udp.iceGatheringState = 'complete';
+    udp.onicecandidate({ candidate: null });
+    await settle();
+    assert.equal(FakePC.instances.length, 3);
+    assert.ok(udp.closed);
+    assert.equal(s.frame.retired.size, 0);
+});
+
 test('relay only, on the fallback tier: no non-relay candidate leaves, and the PC gathers relay only', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const s = await ready({ relayFallbackMs: 20, retireGraceMs: 20 });
@@ -955,6 +987,31 @@ test('a channel the browser takes back to connecting ends the connection at the 
     await settle();
     assert.equal(s.frame.pc, null);
     assert.deepEqual(states(s), ['closed']);
+});
+
+test('a channel taken back to connecting once the hello is answered opens no session', async () => {
+    const { s, pc, dc } = await withChannel();
+    dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'session.hello', cid: CID }) });
+    dc.readyState = 'connecting';
+    dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'ready', negotiated_version: 4 }) });
+    await settle();
+    assert.ok(pc.closed);
+    assert.deepEqual(states(s), ['closed']);
+    assert.equal(s.sessions.length, 0);
+});
+
+test('a channel lost while the way it took is asked for opens no session', async () => {
+    const { s, pc, dc } = await withChannel();
+    const letGo = hold(pc, 'getStats');
+    dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'session.hello', cid: CID }) });
+    dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'ready', negotiated_version: 4 }) });
+    await settle();
+    dc.readyState = 'connecting';
+    letGo();
+    await settle();
+    assert.ok(pc.closed);
+    assert.deepEqual(states(s), ['closed']);
+    assert.equal(s.sessions.length, 0);
 });
 
 test('a send the open channel refuses ends no session: the frame is not told, and the connection stays', async () => {

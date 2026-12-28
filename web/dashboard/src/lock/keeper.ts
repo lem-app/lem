@@ -411,6 +411,16 @@ export const forMachine = (lock: Lock, machineId: string, guest = false): Connec
     });
     return off;
   },
+  shut: (fn) => {
+    if (guest) return () => {};
+    let was = isShut(lock.view, machineId);
+    return lock.subscribe(() => {
+      const is = isShut(lock.view, machineId);
+      const now = is && !was;
+      was = is;
+      if (now) fn();
+    });
+  },
 });
 
 // A browser that has none of this answers null, or has nobody to ask.

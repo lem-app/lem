@@ -23,12 +23,13 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
+// A connection nobody opens is kept, and counts, until a test ages it (Hub.AgeConns), however slow the run is.
 var FastTiming = live.Timing{
-	Challenge: 2 * time.Second, AckDeadline: 400 * time.Millisecond, Handshake: 2 * time.Second,
+	Challenge: 2 * time.Second, AckDeadline: 400 * time.Millisecond, Handshake: 3 * time.Hour,
 	Idle: 10 * time.Second, SessionMax: time.Hour, DuplicatePing: 400 * time.Millisecond,
 	LeaseExtend: 150 * time.Millisecond, Lease: time.Second, Hello: 400 * time.Millisecond,
 	AuthTotal: 3 * time.Second, ShareGrant: 1500 * time.Millisecond, ShareSweep: 100 * time.Millisecond,
-	GuestOpenGrace: 300 * time.Millisecond, ConfirmHold: 600 * time.Millisecond,
+	GuestOpenGrace: time.Hour, ConfirmHold: 600 * time.Millisecond,
 	RestartProbe: 400 * time.Millisecond,
 }
 
@@ -43,6 +44,7 @@ type Socket struct {
 	channel    string
 	in         chan any
 	paused     chan struct{}
+	wmu        sync.Mutex
 	mu         sync.Mutex
 	code       int
 	closed     chan struct{}
@@ -103,6 +105,7 @@ func (h *Harness) dialHost(host, path string, hdr http.Header, channel string, r
 func (s *Socket) readLoop() {
 	<-s.paused
 	defer close(s.closed)
+	negotiated := 0
 	for {
 		_, b, err := s.ws.ReadMessage()
 		if err != nil {
@@ -120,6 +123,15 @@ func (s *Socket) readLoop() {
 		if err != nil {
 			s.t.Errorf("the control plane sent a message the contract refuses: %v: %s", err, b)
 			continue
+		}
+		if s.channel == wire.ChanControl {
+			if err := wire.CheckVersion(v, negotiated); err != nil {
+				s.t.Errorf("the control plane sent a message an engine refuses, and ends its session on: %v: %s", err, b)
+				continue
+			}
+			if ack, ok := v.(*wire.HelloAck); ok {
+				negotiated = ack.Proto
+			}
 		}
 		if _, hb := v.(*wire.Heartbeat); hb {
 			continue
@@ -150,6 +162,8 @@ func (s *Socket) Send(msg any) {
 }
 
 func (s *Socket) SendRaw(b []byte) {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
 	_ = s.ws.WriteMessage(websocket.TextMessage, b)
 }
 
@@ -378,12 +392,15 @@ func (m *Machine) Connect(t testing.TB, h *Harness) *Socket {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the control plane never registered the session")
 	}
-	go s.keepAlive(FastTiming.Idle / 3)
+	go s.keepAlive(FastTiming.Idle/3, func() {
+		_ = s.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(time.Second))
+	})
 	return s
 }
 
-// keepAlive pings as an engine does: one that is silent for Timing.Idle is dropped as gone.
-func (s *Socket) keepAlive(every time.Duration) {
+// keepAlive says that the other end is there, as an engine and a page do: one that is silent for
+// Timing.Idle is dropped as gone.
+func (s *Socket) keepAlive(every time.Duration, say func()) {
 	tick := time.NewTicker(every)
 	defer tick.Stop()
 	for {
@@ -392,10 +409,19 @@ func (s *Socket) keepAlive(every time.Duration) {
 			return
 		case <-tick.C:
 			if !s.frozen.Load() {
-				_ = s.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(time.Second))
+				say()
 			}
 		}
 	}
+}
+
+// Beat sends the heartbeat of an open page, as often for Timing.Idle as the dashboard's 25 s are for the product's.
+func (s *Socket) Beat() {
+	go s.keepAlive(FastTiming.Idle*25/90, func() {
+		if b, err := wire.Encode(s.channel, &wire.Heartbeat{Envelope: Env(), TS: time.Now().UnixMilli()}); err == nil {
+			s.SendRaw(b)
+		}
+	})
 }
 
 // Greet returns at hello_ack, for a test that holds the registration.
@@ -495,7 +521,11 @@ func (b *Browser) DialSignalPath(path string, hdr http.Header) (*Socket, *http.R
 	if len(cookies) > 0 {
 		hdr.Set("Cookie", strings.Join(cookies, "; "))
 	}
-	return b.H.dial(path, hdr, wire.ChanSignaling, true)
+	s, resp, err := b.H.dial(path, hdr, wire.ChanSignaling, true)
+	if err == nil {
+		s.Beat()
+	}
+	return s, resp, err
 }
 
 func (b *Browser) Connections(machineID, resource, transport string) *Response {

@@ -46,6 +46,11 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   it opens Lem.
 - With Lock on, **Stop trusting** takes the agent sessions of locked machines off the screen at once, in
   every tab of that browser. Before, their titles and folders stayed until each tab was loaded again.
+- With Lock on, **Stop trusting** also closes the open terminals and apps of locked machines at once, in
+  every tab of that browser that shows Lem, until you unlock again. Before, one that was open could go
+  on being used.
+- **Stop trusting** also ends an unlock made while the browser was not trusted, which could last up to 12
+  hours more, and Settings no longer says that you trust a browser before the answer to your press is in.
 
 ## [0.3.1] - 2026-12-26
 
@@ -127,6 +132,8 @@ rollback is a restore.
 
 ### Fixed
 
+- On Chromium, a press on a pane just as it began to take presses could leave every pane deaf to the
+  mouse and its wheel, after the next change of size, until the next click.
 - Signing in with GitHub could end on a "Bad request" error.
 - A Cmd- or Ctrl-click on a link inside a program that reads the mouse opened it twice.
 - A link printed under a resting mouse could fail to open, or open the address that was there

@@ -78,8 +78,9 @@ function isStartPage(iframe) {
 
 // What the content frame holds now: null while its document has not
 // committed (the initial about:blank, or still parsing), 'start' for this
-// start page, 'app' for any other document, or for one this frame cannot read
-// (the app's own CSP sandbox without allow-same-origin).
+// start page, 'unsent' for the worker's word that it asked the app for nothing
+// (label-sw.js), 'app' for any other document, or for one this frame cannot
+// read (the app's own CSP sandbox without allow-same-origin).
 function contentState(iframe) {
     try {
         const w = iframe.contentWindow;
@@ -87,7 +88,8 @@ function contentState(iframe) {
         const doc = iframe.contentDocument;
         if (doc === null) return 'app';
         if (doc.readyState === 'loading') return null;
-        return isStartPage(iframe) ? 'start' : 'app';
+        if (isStartPage(iframe)) return 'start';
+        return doc.querySelector('meta[name="lem-not-sent"]') === null ? 'app' : 'unsent';
     } catch {
         return 'app';
     }
@@ -207,7 +209,7 @@ function main() {
             watchAt();
             return;
         }
-        if (renavigated) {
+        if (now === 'unsent' || renavigated) {
             stopWatching();
             say('failed');
             return;
@@ -284,6 +286,8 @@ function main() {
         navigator.serviceWorker.addEventListener('message', (event) => {
             if (event.data?.type === 'proxy_request' && event.ports[0]) {
                 requests.start(event.data, event.ports[0]);
+                // It waits for the next session: this one's channel is gone, told or not.
+                if (open && !frame.swsp.open) frame.onSendFailed(frame.swsp.dc);
             } else if (event.data?.type === 'connection_state' && event.ports[0]) {
                 event.ports[0].postMessage({ type: 'connection_state', connected: open, ...below() });
             }
@@ -370,15 +374,9 @@ function main() {
             onFocus() {
                 if (!document.hasFocus() || document.activeElement !== content.el) content.el.contentWindow?.focus();
             },
-            async onSession(session) {
+            async onSession() {
                 open = true;
-                // Requests that came while the channel read as not open (ProxyRequests.start) go
-                // now, or at its open event, which can come after the session opened: only within
-                // this session.
                 requests?.resume();
-                session.swsp.dc?.addEventListener('open', () => {
-                    if (open && frame.session === session) requests?.resume();
-                });
                 if (making) return;
                 // The content frame's first fetch must reach the worker: on
                 // the network, an a-host answers every path with this page.
