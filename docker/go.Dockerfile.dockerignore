@@ -8,7 +8,9 @@
 # TestBundlePlans ties to lem-control's figures), and
 # deploy/turn/coturn-entrypoint.sh (whose total-quota guard internal/cp/turn's
 # TestEntrypointTotalQuota runs), and scripts/verify-served.sh (which
-# internal/cp/server's TestVerifyServedScript runs against a control plane).
+# internal/cp/server's TestVerifyServedScript runs against a control plane), and
+# deploy/coturn/turnserver.conf (whose max-bps internal/engine/session holds a relayed
+# connection's rate under).
 # Everything else in the repository (node_modules, Python venvs, .env files)
 # stays out.
 *
@@ -24,4 +26,5 @@
 !scripts/release/package.sh
 !scripts/verify-served.sh
 !deploy/bin/lem-render
+!deploy/coturn/turnserver.conf
 !deploy/turn/coturn-entrypoint.sh

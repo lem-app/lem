@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/lem-app/lem/internal/engine/protocol"
 	"github.com/lem-app/lem/internal/engine/streamtype"
@@ -393,6 +394,34 @@ func (s *Session) resetMalformedControl(payload []byte, controlErr error) {
 	}
 }
 
+// The template's relay (deploy/coturn/turnserver.conf) drops whatever passes max-bps, 625,000 bytes
+// in one second: the ICE checks that keep the connection as readily as the data. What is sent in
+// any second, RelayRate and RelayBurst together, stays under that with the packets' own headers
+// (7 %) and the acks of as much coming the other way (3 %). Must match connection.js.
+const (
+	RelayRate  = 500_000
+	RelayBurst = 64 << 10
+)
+
+func (s *Session) pace(st *streamState, bytes int) error {
+	if bytes == 0 || s.Relayed == nil || !s.Relayed() {
+		return nil
+	}
+	r := s.relayPace.ReserveN(time.Now(), bytes)
+	wait := time.NewTimer(r.Delay())
+	defer wait.Stop()
+	select {
+	case <-wait.C:
+		return nil
+	case <-st.done:
+		r.Cancel()
+		return errStreamClosed
+	case <-s.done:
+		r.Cancel()
+		return errStreamClosed
+	}
+}
+
 func (s *Session) sendStreamFrame(streamID uint32, flags uint16, payload []byte) error {
 	if err := protocol.ValidateFramePayload(payload); err != nil {
 		return err
@@ -418,6 +447,9 @@ func (s *Session) sendStreamFrame(streamID uint32, flags uint16, payload []byte)
 		if errors.Is(err, errNoCredit) {
 			s.failStream(st, EndedCode, EndedMessage, true)
 		}
+		return err
+	}
+	if err := s.pace(st, len(payload)); err != nil {
 		return err
 	}
 	if err := s.sendFrame(streamID, flags, payload); err != nil {

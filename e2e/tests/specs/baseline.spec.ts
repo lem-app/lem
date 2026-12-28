@@ -2,6 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { createHash } from 'node:crypto';
+import type { Page } from '@playwright/test';
 import { test, expect } from '../lib/fixtures.ts';
 import { xorshiftSha256 } from '../lib/xorshift.ts';
 import {
@@ -242,12 +243,53 @@ test('the test app: an SSE stream runs past 60 s', async ({ page }) => {
   expect(last).toBe('tick 65');
 });
 
+/** Must match max-bps in deploy/coturn/turnserver.conf. */
+const RELAY_BPS = 625_000;
+type Watched = Window & { watched?: { peak: number; disconnects: number } };
+
+async function watchConnections(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    if (window === window.top) return;
+    const PC = window.RTCPeerConnection;
+    window.RTCPeerConnection = class extends PC {
+      constructor(c?: RTCConfiguration) {
+        super(c);
+        const w = { peak: 0, disconnects: 0 };
+        (window as Watched).watched = w;
+        this.addEventListener('iceconnectionstatechange', () => {
+          if (this.iceConnectionState === 'disconnected') w.disconnects++;
+        });
+        let last = { at: performance.now(), sent: 0 };
+        const timer = setInterval(async () => {
+          if (this.connectionState === 'closed') return clearInterval(timer);
+          let sent = 0;
+          (await this.getStats()).forEach((r) => {
+            if (r.type === 'candidate-pair') sent += r.bytesSent ?? 0;
+          });
+          const at = performance.now();
+          if (at - last.at < 1000) return;
+          w.peak = Math.max(w.peak, ((sent - last.sent) / (at - last.at)) * 1000);
+          last = { at, sent };
+        }, 250);
+      }
+    };
+  });
+}
+
+/** Of the page's latest connections: the most bytes one sent in a second, and how often ICE lost
+ * one. */
+async function watched(page: Page): Promise<{ peak: number; disconnects: number }> {
+  const all = await Promise.all(page.frames().map((f) => f.evaluate(() => (window as Watched).watched ?? { peak: 0, disconnects: 0 })));
+  return { peak: Math.round(Math.max(...all.map((w) => w.peak))), disconnects: all.reduce((n, w) => n + w.disconnects, 0) };
+}
+
 for (const transport of ['direct', 'relay'] as const) {
   test(`the test app (${transport}): bulk upload and download, byte-exact, then the app is deleted`, async ({ page }) => {
     const MB = mbOver(transport);
     // Over the relay 100 MB takes about 200 s each way (coturn's bandwidth
     // cap and the runner's CPU).
     test.setTimeout(MB === 100 && transport === 'relay' ? 600_000 : 240_000);
+    await watchConnections(page);
     await signIn(page);
     // The relay quota is per user: clear what earlier specs left.
     if (transport === 'relay') await relayIdle(page);
@@ -290,6 +332,11 @@ for (const transport of ['direct', 'relay'] as const) {
     console.log(`${transport}: ${MB} MB down in ${Math.round((Date.now() - t0) / 1000)} s`);
     expect(down.bytes).toBe(size);
     expect(down.firstBad, 'a downloaded byte differs from what the app sent').toBe(-1);
+    const { peak, disconnects } = await watched(page);
+    console.log(`${transport}: ${peak} bytes sent in the fullest second, ${disconnects} disconnects`);
+    expect(disconnects, 'the connection lasts through both').toBe(0);
+    expect(peak, 'the watch saw the upload').toBeGreaterThan(100_000);
+    if (transport === 'relay') expect(peak, 'the page offers the relay no more than it takes').toBeLessThan(RELAY_BPS);
     await page.goto(`${D}/machines/${app.machine}`);
     await deleteApp(page, app);
     await expect(openButton(page, app)).toHaveCount(0, { timeout: 30_000 });

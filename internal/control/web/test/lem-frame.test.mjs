@@ -1410,6 +1410,7 @@ test('state: open again with the path when the browser selects another pair, eit
         ice.select(then);
         await settle();
         assert.deepEqual(paths(s), said);
+        assert.equal(s.frame.swsp.relayed, then === 'relay');
         assert.equal(s.sessions.length, 1);
     }
 });
