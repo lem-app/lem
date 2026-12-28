@@ -369,6 +369,14 @@ export async function reconnect(page: Page, r: Res): Promise<void> {
   await expect(dialog).toBeHidden();
 }
 
+export async function reconnectsLeft(page: Page, r: Res): Promise<string> {
+  const dialog = await openConnection(page, r);
+  const text = await dialog.getByRole('button', { name: /^Reconnect \(\d+\)$/ }).innerText();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  return text;
+}
+
 /** By resource ID: two terminals can both be labelled "shell". */
 export function paneHead(page: Page, r: Res): Locator {
   return workspace(page).getByTestId('pane-head').filter({ has: page.getByTestId(`tab-${r.id}`) });
