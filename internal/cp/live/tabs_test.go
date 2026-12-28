@@ -1258,7 +1258,8 @@ func TestLeaseRoundDuringTabRekey(t *testing.T) {
 		{"and the sign-in ended", []string{rekeyed, `UPDATE sessions SET revoked_at = 1`}, "revoked"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			w := tabWorld(t)
+			// The test's round is the only one.
+			w := tabWorld(t, timing(func(tm *live.Timing) { tm.LeaseExtend, tm.Lease = time.Hour, 2*time.Hour }))
 			c := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 			s := c.socket()
 			cr, jti := tabConnect(t, w, c, s)
@@ -1280,6 +1281,7 @@ func TestLeaseRoundDuringTabRekey(t *testing.T) {
 				if m := cptest.Expect[wire.ConnectionClosed](t, s, wait); m.Reason != tc.told {
 					t.Fatalf("told %q", m.Reason)
 				}
+				return
 			}
 			// Answered after whatever the round sent.
 			s.Send(&wire.ConnectionOpen{Envelope: cptest.Env(), CID: cr.CID})
