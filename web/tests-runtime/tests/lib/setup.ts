@@ -6,7 +6,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect } from './fixtures.ts';
-import { HOST_API, RES, drawn, hostLog, menusSettled, paneHead, paneMenu } from './rt.ts';
+import { HOST_API, RES, hostLog, menusSettled, paneHead, paneMenu } from './rt.ts';
 
 export const FOLDER = '/home/rt/.local/lib/lem/agent/claude';
 export const SETTINGS = '/home/rt/.claude/settings.json';
@@ -60,8 +60,7 @@ export async function menu(page: Page) {
   return page.getByRole('menuitem', { name: 'Agent view' });
 }
 
-/** Returns once a press can reach the question: until the menu's shield is off the frames and
- * Chromium has drawn them so, a press there goes to the Workspace behind them. */
+/** Returns once a press can reach the question. */
 export async function openAsk(page: Page, f: Frame): Promise<void> {
   // With a session the menu has the views in its place, and Details has it.
   const session = (await paneHead(page, RES.termA).getByTestId('agent-state').count()) > 0;
@@ -73,7 +72,6 @@ export async function openAsk(page: Page, f: Frame): Promise<void> {
   } else await item.click();
   await expect(box(f)).toBeVisible();
   await menusSettled(page);
-  await drawn(page);
 }
 
 /** The question has been on the screen for its half second, which runs from when it is drawn. */

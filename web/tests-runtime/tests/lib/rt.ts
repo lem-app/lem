@@ -599,9 +599,10 @@ export async function held<T>(page: Page, fn: () => Promise<T>): Promise<T> {
   return out;
 }
 
-/** Until no menu's settle shields a frame. */
+/** Until no menu's settle shields a frame and a press reaches it. */
 export async function menusSettled(page: Page): Promise<void> {
   await expect(page.locator('[data-menu-off]')).toHaveCount(0);
+  await drawn(page);
 }
 
 /** In the same-site layout a top-level page on the resource's origin shares
