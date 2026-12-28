@@ -41,6 +41,7 @@ import { useWorkspaceAddress } from '@/components/workspace/address';
 import { ActivitySources } from '@/components/dialogs/ActivityDialog';
 import { MachineChannels } from '@/runtime/machine-channel';
 import { SessionsContext, SessionsStore } from '@/runtime/sessions';
+import { MachinesAwaited } from './MachinesAwaited';
 import { Sidebar, SidebarRail } from './Sidebar';
 import { TopBar } from './TopBar';
 
@@ -319,6 +320,7 @@ export function AppShell({ lem }: { lem: Lem }) {
                   <GuestOriginTidy />
                   <OwnTabCopySync />
                   <LockDelivery />
+                  <MachinesAwaited />
                   <Layout />
                   <Toasts />
                 </DialogsProvider>

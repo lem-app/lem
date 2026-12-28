@@ -1184,9 +1184,10 @@ test.describe('the passkeys', () => {
     await addPasskey(me, first);
     await me.page.goto('about:blank');
     for (const m of ['a', 'c'] as const) await ask(`stop ${m}-engine`);
-    await ask('start b-engine');
     await other.page.goto(`${D}/`);
     await openSettings(other.page, 'Lock');
+    await expect(lockRow(other.page, 'b')).toContainText('Offline', { timeout: 30_000 });
+    await ask('start b-engine');
     await expect(lockRow(other.page, 'b')).toContainText('Locked', { timeout: 90_000 });
     await addPasskey(other, first);
     for (const m of ['a', 'c'] as const) await ask(`start ${m}-engine`);
