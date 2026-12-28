@@ -857,6 +857,40 @@ export async function activateFrame(page: Page, f: Frame): Promise<void> {
     });
   }
   await expect(cover).toHaveCount(0);
+  // A tab of its own has no slot, and no cover.
+  if (slot !== '') await reached(page, page.getByTestId(slot));
+}
+
+/** Until the pointer reaches the frame in `slot`. Chromium routes it by the regions it last drew, so
+ * for a time after a cover is gone a press still goes to the dashboard, where it does nothing. */
+async function reached(page: Page, slot: Locator): Promise<void> {
+  const box = await slot.boundingBox();
+  if (box === null) throw new Error('the slot is not shown');
+  await expect
+    .poll(async () => {
+      const seen = await page.evaluateHandle(() => {
+        const got = { move: false };
+        addEventListener('mousemove', () => (got.move = true), { capture: true, once: true });
+        return got;
+      });
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      return seen.evaluate((got) => got.move);
+    }, { message: 'the pointer goes to the dashboard and not to the frame' })
+    .toBe(false);
+}
+
+/** A press on a terminal its user may only view, and `text` typed. That it reached the terminal's frame
+ * is part of it: the keys of a press that landed elsewhere would prove nothing of the frame. */
+export async function typeAsViewer(page: Page, f: Frame, text: string): Promise<void> {
+  await activateFrame(page, f);
+  const heard = await f.evaluateHandle(() => {
+    const keys: string[] = [];
+    addEventListener('keydown', (e) => keys.push(e.key === 'Enter' ? '\r' : e.key), { capture: true });
+    return keys;
+  });
+  await f.locator('.xterm').click();
+  await page.keyboard.type(text);
+  await expect.poll(() => heard.evaluate((keys) => keys.join('')), { message: "the viewer's keys in the terminal's frame" }).toBe(text);
 }
 
 const FOCUS_LOG_MAX = 400;
