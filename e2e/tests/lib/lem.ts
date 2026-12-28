@@ -233,14 +233,18 @@ export interface Signal {
   candidate?: string;
 }
 
-/** Install before the page loads. */
-export async function watchSignaling(page: Page): Promise<Signal[]> {
-  return (await tapSignaling(page)).seen;
+export interface Tap {
+  seen: Signal[];
+  drop(): void;
+  release(): void;
+  /** Keeps what comes in of this type from the page, until the function returned is called. */
+  hold(type: string): () => void;
 }
 
-export async function tapSignaling(page: Page): Promise<{ seen: Signal[]; drop(): void; release(): void }> {
+/** Install before the page loads. */
+export async function tapSignaling(page: Page): Promise<Tap> {
   const seen: Signal[] = [];
-  const note = (dir: Signal['dir'], m: string | Buffer) => {
+  const note = (dir: Signal['dir'], m: string | Buffer): string | undefined => {
     if (typeof m !== 'string') return;
     try {
       const j = JSON.parse(m) as { type?: unknown; cid?: unknown; candidate?: unknown };
@@ -252,10 +256,12 @@ export async function tapSignaling(page: Page): Promise<{ seen: Signal[]; drop()
         cid: typeof j.cid === 'string' ? j.cid : undefined,
         candidate: typeof j.candidate === 'string' ? j.candidate : undefined,
       });
+      return j.type;
     } catch {
       // not JSON: not a message of the wire contract
     }
   };
+  const held = new Map<string, (() => void)[]>();
   const live = new Set<{ page: WebSocketRoute; server: WebSocketRoute }>();
   let gate: Promise<void> | null = null;
   let open = () => {};
@@ -269,8 +275,9 @@ export async function tapSignaling(page: Page): Promise<{ seen: Signal[]; drop()
       server.send(m);
     });
     server.onMessage((m) => {
-      note('in', m);
-      ws.send(m);
+      const kept = held.get(note('in', m) ?? '');
+      if (kept === undefined) ws.send(m);
+      else kept.push(() => ws.send(m));
     });
   });
   return {
@@ -286,6 +293,14 @@ export async function tapSignaling(page: Page): Promise<{ seen: Signal[]; drop()
     release() {
       gate = null;
       open();
+    },
+    hold(type) {
+      const kept: (() => void)[] = [];
+      held.set(type, kept);
+      return () => {
+        held.delete(type);
+        for (const send of kept) send();
+      };
     },
   };
 }
@@ -328,6 +343,8 @@ export interface ListAsk {
   /** Refused: when it may be asked again, as the control plane said. */
   notBefore?: number;
   cid?: string;
+  /** Once the answer is read here, or never will be. */
+  read: Promise<void>;
 }
 
 /** The permits the page asked for to list the agent sessions of a machine. */
@@ -336,15 +353,17 @@ export function listRequests(page: Page): ListAsk[] {
   page.on('request', (r) => {
     const body = permitBody(r);
     if (body === null || body.resource !== undefined) return;
-    asks.push({ machine: body.machine_id, transport: body.transport, replaces: body.replaces, request: r, at: Date.now() });
-  });
-  page.on('response', async (r) => {
-    const ask = asks.find((a) => a.request === r.request());
-    if (ask === undefined) return;
-    ask.status = r.status();
-    if (ask.status === 429) ask.notBefore = Date.now() + Number(r.headers()['retry-after']) * 1000;
-    // The body goes with a page that is left.
-    if (r.ok()) ask.cid = ((await r.json().catch(() => null)) as { cid: string } | null)?.cid;
+    const ask: ListAsk = { machine: body.machine_id, transport: body.transport, replaces: body.replaces, request: r, at: Date.now(), read: Promise.resolve() };
+    const read = async () => {
+      const res = await r.response();
+      if (res === null) return;
+      ask.status = res.status();
+      if (ask.status === 429) ask.notBefore = Date.now() + Number(res.headers()['retry-after']) * 1000;
+      if (res.ok()) ask.cid = ((await res.json()) as { cid: string }).cid;
+    };
+    // The answer goes with a page that is left.
+    ask.read = read().catch(() => {});
+    asks.push(ask);
   });
   return asks;
 }
