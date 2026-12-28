@@ -321,6 +321,7 @@ export class ResourceConnection {
     busy: boolean;
   } | null = null;
   private signalingOpen = true;
+  private opens = 0;
   private relayed = false;
   private abandoned: string | null = null;
   private firstSign: number | null = null;
@@ -1348,6 +1349,9 @@ export class ResourceConnection {
 
   private onSignalingOpen(): void {
     this.signalingOpen = true;
+    // A removal while signaling was down reached nobody here, and a list read before now may not show it.
+    this.opens++;
+    lists.delete(this.d.api);
     const a = this.attempt;
     if (this.lost !== null && a !== null && this.tryRestart(a)) return;
     this.recheckIn(Math.random() * OPEN_JITTER_MS);
@@ -1387,6 +1391,7 @@ export class ResourceConnection {
       return;
     }
     l.busy = true;
+    const opens = this.opens;
     let machine: Pick<MachineSummary, 'status' | 'online'> | undefined;
     try {
       machine =
@@ -1406,6 +1411,10 @@ export class ResourceConnection {
     if (this.lost !== l || this.closed) return;
     if (machine?.status === 'active' && this.attempt?.restart != null) {
       this.recheckLater();
+      return;
+    }
+    if (machine?.status === 'active' && opens !== this.opens) {
+      this.recheckIn(Math.random() * OPEN_JITTER_MS);
       return;
     }
     if (machine?.status !== 'active') {
