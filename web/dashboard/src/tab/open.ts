@@ -37,7 +37,7 @@ export async function startOpen(
     label: string;
     path: string | null;
     w: string | null;
-    now: () => number;
+    now: number;
     // The dashboard asked for a key, for the open w names; r: an earlier open here, whose page is kept.
     lock?: { r: string | null };
     // The machine turned this tab away for a lock.
@@ -49,13 +49,13 @@ export async function startOpen(
   const jkt = encodeBase64Url(await thumbprint(jwk));
   const i = randomB64(16);
   const secret = randomB64(32);
-  const rec: Omit<PendingOpen, 'time'> = { i, key: pair.privateKey, jwk, jkt, o: secret, path: o.path };
+  const rec: PendingOpen = { i, key: pair.privateKey, jwk, jkt, o: secret, path: o.path, time: o.now };
   let more = o.refused === true && o.w === null ? '&l=1' : '';
   if (o.lock !== undefined && o.w !== null) {
     const { key, pub } = await newTabKey();
     rec.lock = { key, pub, n: randomB64(16) };
     more = `&k=${encodeBase64Url(pub)}&n=${rec.lock.n}`;
-    if (o.lock.r !== null) rec.path = (await store.takePending(o.lock.r, o.now()))?.path ?? rec.path;
+    if (o.lock.r !== null) rec.path = (await store.takePending(o.lock.r, o.now))?.path ?? rec.path;
   }
   await store.putPending(rec, o.now);
   return dashboardTabUrl(o.cpOrigin, o.label, i, await binding(secret, jkt), o.w, more);

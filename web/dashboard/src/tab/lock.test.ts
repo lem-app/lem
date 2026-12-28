@@ -72,7 +72,7 @@ async function world() {
 type World = Awaited<ReturnType<typeof world>>;
 
 async function start(w: World, lock: { r: string | null } | null = { r: null }, path: string | null = null) {
-  const at = { cpOrigin: CP, label: w.cfg.label, path, w: lock === null ? null : W, now: Date.now };
+  const at = { cpOrigin: CP, label: w.cfg.label, path, w: lock === null ? null : W, now: Date.now() };
   const url = await startOpen(w.store, lock === null ? at : { ...at, lock });
   const f = Object.fromEntries(new URLSearchParams(new URL(url).hash.slice(1)));
   return { url, i: f.i ?? '', b: f.b ?? '', k: f.k ?? '', n: f.n ?? '' };
@@ -506,7 +506,7 @@ describe('with Lock off', () => {
     const url = String(go.mock.calls[0]?.[0]);
     expect(url).toMatch(/\/tab\/t[a-z2-7]{20}#i=[\w-]{22}&b=[\w-]{43}&w=[\w-]{22}$/);
     const [rec] = [...w.store.pending.values()];
-    expect(Object.keys(rec ?? {}).sort()).toEqual(['i', 'jkt', 'jwk', 'key', 'o', 'path', 'time']);
+    expect(Object.keys(rec ?? {}).sort()).toEqual(['i', 'jkt', 'jwk', 'key', 'o', 'path', 'seq', 'time']);
     const f = new URLSearchParams(new URL(url).hash.slice(1));
     const setCurrent = vi.spyOn(w.store, 'setCurrent');
     const live = await landing(w, { i: f.get('i') ?? '', b: f.get('b') ?? '' });

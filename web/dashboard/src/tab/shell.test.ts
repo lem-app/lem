@@ -82,7 +82,7 @@ async function opened(w: World): Promise<void> {
     label: w.cfg.label,
     path: null,
     w: null,
-    now: Date.now,
+    now: Date.now(),
   });
   const f = Object.fromEntries(
     new URL(url).hash
@@ -346,7 +346,7 @@ describe('no unbounded wait under the lock', () => {
       label: w.cfg.label,
       path: null,
       w: null,
-      now: Date.now,
+      now: Date.now(),
     });
     const f = Object.fromEntries(
       new URL(url).hash

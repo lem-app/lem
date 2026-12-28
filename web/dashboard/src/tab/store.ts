@@ -19,6 +19,8 @@ export interface PendingOpen {
   o: string;
   path: string | null;
   time: number;
+  // The order they were kept in: a clock can be set back. An older page kept one without it.
+  seq?: number;
   // Set when the dashboard asked for a key of this tab's own: the open then goes live only with the
   // dashboard's answer to it, which n tells from anyone else's.
   lock?: { key: CryptoKey; pub: Uint8Array; n: string };
@@ -42,8 +44,7 @@ export interface CurrentKey {
 }
 
 export interface TabStore {
-  // Its time is read as it is written: windows write in turn, so what one finds is never ahead of it.
-  putPending(p: Omit<PendingOpen, 'time'>, clock: () => number): Promise<void>;
+  putPending(p: Omit<PendingOpen, 'seq'>, now: number): Promise<void>;
   takePending(i: string, now: number): Promise<PendingOpen | null>;
   newestPath(now: number): Promise<string | null>;
   current(): Promise<CurrentKey | null>;
@@ -61,9 +62,14 @@ export interface TabStore {
 
 export function keepPending(list: readonly PendingOpen[], now: number): PendingOpen[] {
   return list
-    .filter((p) => now - p.time >= 0 && now - p.time < PENDING_MS)
-    .sort((a, b) => b.time - a.time)
+    .filter((p) => now - p.time < PENDING_MS)
+    .sort((a, b) => (b.seq ?? 0) - (a.seq ?? 0))
     .slice(0, MAX_PENDING);
+}
+
+function addPending(list: readonly PendingOpen[], p: Omit<PendingOpen, 'seq'>, now: number): PendingOpen[] {
+  const seq = Math.max(0, ...list.map((x) => x.seq ?? 0)) + 1;
+  return keepPending([...list, { ...p, seq }], now);
 }
 
 const withoutKey = (h: Held): Held => ({
@@ -77,9 +83,8 @@ export class MemoryTabStore implements TabStore {
   pending = new Map<string, PendingOpen>();
   cur: CurrentKey | null = null;
 
-  putPending(p: Omit<PendingOpen, 'time'>, clock: () => number): Promise<void> {
-    const now = clock();
-    const keep = keepPending([...this.pending.values(), { ...p, time: now }], now);
+  putPending(p: Omit<PendingOpen, 'seq'>, now: number): Promise<void> {
+    const keep = addPending([...this.pending.values()], p, now);
     this.pending = new Map(keep.map((x) => [x.i, x]));
     return Promise.resolve();
   }
@@ -162,16 +167,14 @@ export class IdbTabStore implements TabStore {
     return this.db;
   }
 
-  async putPending(p: Omit<PendingOpen, 'time'>, clock: () => number): Promise<void> {
+  async putPending(p: Omit<PendingOpen, 'seq'>, now: number): Promise<void> {
     const db = await this.open();
     const tx = db.transaction(PENDING, 'readwrite');
     const s = tx.objectStore(PENDING);
     const all = (await req(s.getAll())) as PendingOpen[];
-    const now = clock();
-    const kept: PendingOpen = { ...p, time: now };
-    const keep = new Set(keepPending([...all, kept], now).map((x) => x.i));
-    for (const x of all) if (!keep.has(x.i)) s.delete(x.i);
-    if (keep.has(p.i)) s.put(kept);
+    const keep = addPending(all, p, now);
+    for (const x of all) if (!keep.some((k) => k.i === x.i)) s.delete(x.i);
+    for (const k of keep) if (k.i === p.i) s.put(k);
     await done(tx);
   }
 

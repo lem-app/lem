@@ -15,6 +15,7 @@ export class FakeIdb {
   stuck = false;
   private readonly connections = new Map<string, Set<{ onversionchange: Handler }>>();
   private readonly waiting: (() => void)[] = [];
+  private readonly keyPaths = new WeakMap<Map<unknown, unknown>, string>();
 
   private request(result: unknown, after?: () => void) {
     const r = { result, error: null, onsuccess: null as Handler, onerror: null as Handler };
@@ -31,7 +32,11 @@ export class FakeIdb {
     this.connections.set(name, conns);
     const db = {
       onversionchange: null as Handler,
-      createObjectStore: (s: string) => stores.set(s, new Map()),
+      createObjectStore: (s: string, o?: { keyPath: string }) => {
+        const data = new Map<unknown, unknown>();
+        stores.set(s, data);
+        if (o !== undefined) this.keyPaths.set(data, o.keyPath);
+      },
       close: () => {
         conns.delete(db);
         for (const f of this.waiting.splice(0)) f();
@@ -62,7 +67,9 @@ export class FakeIdb {
               get: (k: unknown) => ask(data.get(at(k))),
               getAll: () => ask([...data.values()]),
               getAllKeys: () => ask([...data.keys()]),
-              put: (v: unknown, k: unknown) => {
+              put: (v: unknown, given?: unknown) => {
+                const path = this.keyPaths.get(data);
+                const k = path === undefined ? given : (v as Record<string, unknown>)[path];
                 data.set(at(k), v);
                 return ask(k);
               },

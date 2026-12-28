@@ -5,7 +5,7 @@
 
 import { afterEach, expect, it, vi } from 'vitest';
 import { FakeIdb } from '@/test-idb';
-import { DB_NAME, IdbTabStore, type Held, type PendingOpen } from './store';
+import { DB_NAME, IdbTabStore, MAX_PENDING, type Held, type PendingOpen } from './store';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -25,35 +25,14 @@ it('a tab that lets go keeps neither its name nor its key in the browser, only w
   expect((await store.held())?.key).toBeNull();
 });
 
-it('an open is given its time in the transaction that writes it, once it has read the others', async () => {
+it('with the clock set back between opens, the newest is still the last kept, and the cap drops the first', async () => {
   const idb = new FakeIdb();
-  const factory = idb.asFactory();
-  const steps: string[] = [];
-  vi.stubGlobal('indexedDB', {
-    open: (name: string, version: number) => {
-      const r = factory.open(name, version);
-      const begin = r.result.transaction.bind(r.result);
-      r.result.transaction = (...a) => {
-        const tx = begin(...a);
-        const storeOf = tx.objectStore.bind(tx);
-        tx.objectStore = (n) => {
-          const s = storeOf(n);
-          const all = s.getAll.bind(s);
-          s.getAll = () => {
-            steps.push('read');
-            return all();
-          };
-          return s;
-        };
-        return tx;
-      };
-      return r;
-    },
-  });
-  await new IdbTabStore().putPending({ i: 'i' } as PendingOpen, () => {
-    steps.push('time');
-    return 7;
-  });
-  expect(steps).toEqual(['read', 'time']);
-  expect([...(idb.dbs.get(DB_NAME)?.get('pending')?.values() ?? [])]).toEqual([{ i: 'i', time: 7 }]);
+  vi.stubGlobal('indexedDB', idb.asFactory());
+  const store = new IdbTabStore();
+  for (let i = 0; i <= MAX_PENDING; i++) {
+    await store.putPending({ i: String(i), path: `/${i}`, time: 9000 - i } as PendingOpen, 9000 - i);
+  }
+  expect(await store.newestPath(1000)).toBe(`/${MAX_PENDING}`);
+  expect(await store.takePending('0', 1000)).toBeNull();
+  expect((await store.takePending('1', 1000))?.path).toBe('/1');
 });

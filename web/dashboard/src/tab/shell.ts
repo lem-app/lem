@@ -343,7 +343,7 @@ export class TabShell {
       label: this.d.cfg.label,
       path,
       w,
-      now: this.now,
+      now: this.now(),
       ...more,
     });
     const stuck = () => this.set({ s: 'failed', text: FAILED_TEXT.stuck, openAgain: true });
