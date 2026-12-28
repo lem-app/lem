@@ -242,6 +242,8 @@ globalThis.rtWire = (kind, text) => {
     wire.push({ at: now(), kind, text });
     if (wire.length > WIRE_MAX) wire.splice(0, wire.length - WIRE_MAX);
 };
+// The requests whose answer went out in full, apart from what this control plane was told.
+const finished = [];
 const EMPTY_WORKSPACE = { v: 1, tabs: [], layout: 'single', panes: ['', ''], focus: 0 };
 const workspaces = new Map(); // user -> { revision, state }
 // The link ceremony's meeting points, by rid: in memory, as the CP keeps them.
@@ -979,6 +981,10 @@ async function testApi(req, res, url) {
         const done = await tabs.testApi(req, res, url);
         return done === null ? send(res, 404, 'not found') : done;
     }
+    if (url.pathname === '/__rt/answered') {
+        const since = Number(url.searchParams.get('since'));
+        return send(res, 200, JSON.stringify(finished.filter((a) => a.at >= since).map((a) => a.url)), { 'Content-Type': 'application/json' });
+    }
     if (url.pathname === '/__rt/wire') {
         const since = Number(url.searchParams.get('since') ?? 0);
         return send(res, 200, JSON.stringify(wire.filter((w) => w.at >= since)), { 'Content-Type': 'application/json' });
@@ -1097,7 +1103,13 @@ const tabs = ownTabs({ CP, SUFFIX, DASH, SCHEMA, USERS, MACHINES, SHARES, sessio
 async function handle(req, res) {
     const host = (req.headers.host ?? '').toLowerCase().replace(/:443$/, '');
     const url = new URL(req.url, `https://${host}`);
-    if (!url.pathname.startsWith('/__rt/')) globalThis.rtWire('request', `${req.method} https://${host}${req.url} referer=${req.headers.referer ?? ''}`);
+    if (!url.pathname.startsWith('/__rt/')) {
+        globalThis.rtWire('request', `${req.method} https://${host}${req.url} referer=${req.headers.referer ?? ''}`);
+        res.on('finish', () => {
+            finished.push({ at: now(), url: `https://${host}${req.url}` });
+            if (finished.length > WIRE_MAX) finished.shift();
+        });
+    }
     try {
         if (host === D_HOST) {
             // What reaches the control plane, for the specs that check what a page sends it.

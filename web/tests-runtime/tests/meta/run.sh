@@ -69,6 +69,17 @@ run 'plant: steady'
 printf '%s\n' "$out" | grep -q '^PASSED ONLY ON RETRY:' && no "a test that passed on its first attempt is named PASSED ONLY ON RETRY"
 [ ! -e results/retried.txt ] && [ ! -e results/retried.json ] && [ ! -e results/retried ] || no "a record written for a run with no retry"
 
+# A navigation asked for again: recorded and named, and under neither rule does the run fail for it.
+for v in unset report; do
+  if [ "$v" = unset ]; then run 'plant: navigation'; else run 'plant: navigation' "$v"; fi
+  [ "$rc" = 0 ] || no "LEM_RETRIED_PASS=$v: a navigation asked for again failed the run (exit $rc)"
+  printf '%s\n' "$out" | grep -q '^NAVIGATION ASKED AGAIN: .*plant: navigation (answered, never committed)' || no "LEM_RETRIED_PASS=$v: the navigation asked for again is not named"
+  [ ! -e results/retried.txt ] || no "LEM_RETRIED_PASS=$v: a navigation asked for again is in retried.txt"
+  tr -d ' \n' <results/retried.json 2>/dev/null |
+    grep -qF '[{"test":"plant.spec.ts›plant:navigation","engine":"","runs":1,"passed_on_retry":1,"failed":0,"failures":1,"first_error":"answered,nevercommitted","kept":[]}]' ||
+    no "LEM_RETRIED_PASS=$v: results/retried.json is not the navigation's row"
+done
+
 # Nothing of this run may reach a real run's results (the job summary).
 run 'plant: not settled'
 [ "$rc" != 0 ] || no "a page that logged NotSettled passed (lib/fixtures.ts does not watch the console)"

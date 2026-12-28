@@ -8,6 +8,8 @@
 // what the first attempt failed with. Its trace, screenshots and page are kept
 // in results/retried/<n>: a run that passes keeps nothing else, and a flake
 // seen once cannot be explained later from its name.
+// A navigation the harness asked for a second time inside a test that passed (ASKED_AGAIN) has a row there
+// too, so that it is watched as a flake is; the run does not fail for it.
 // Kept identical in e2e/tests/lib and web/tests-runtime/tests/lib.
 
 import { copyFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
@@ -19,6 +21,9 @@ const DIR = fileURLToPath(new URL('../results', import.meta.url));
 const OUT = fileURLToPath(new URL('../results/retried.txt', import.meta.url));
 const ROWS = fileURLToPath(new URL('../results/retried.json', import.meta.url));
 const KEPT = fileURLToPath(new URL('../results/retried', import.meta.url));
+
+/** The type of the annotation a test leaves for each such navigation. */
+export const ASKED_AGAIN = 'asked again';
 
 const MAX_ERROR = 4000;
 const MAX_FILE = 50 * 1024 * 1024;
@@ -80,6 +85,7 @@ function keep(files: string[], n: number): string[] {
 export default class RetryReporter implements Reporter {
   private readonly firstFailure = new Map<string, First>();
   private readonly retried: string[] = [];
+  private readonly again: string[] = [];
   private readonly rows: Row[] = [];
 
   printsToStdio(): boolean {
@@ -88,9 +94,11 @@ export default class RetryReporter implements Reporter {
 
   onTestEnd(test: TestCase, result: TestResult): void {
     if (result.status === test.expectedStatus || result.status === 'skipped' || result.status === 'interrupted') {
-      if (result.status === 'passed' && result.retry > 0) {
-        const first = this.firstFailure.get(test.id) ?? { line: 'failed', error: 'failed', files: [] };
-        this.retried.push(`${keyOf(test)} (attempt 1: ${first.line})`);
+      const again = result.annotations.filter((a) => a.type === ASKED_AGAIN).map((a) => a.description ?? '');
+      if (result.status === 'passed' && (result.retry > 0 || again.length > 0)) {
+        const first = this.firstFailure.get(test.id) ?? { line: 'failed', error: again.join('\n') || 'failed', files: [] };
+        if (result.retry > 0) this.retried.push(`${keyOf(test)} (attempt 1: ${first.line})`);
+        else this.again.push(`${keyOf(test)} (${again.join('; ')})`);
         // As flake-report.sh names a test: the file, its describes, its title.
         const [, engine = '', ...rest] = test.titlePath();
         this.rows.push({
@@ -110,19 +118,21 @@ export default class RetryReporter implements Reporter {
   }
 
   async onEnd(): Promise<{ status?: FullResult['status'] } | undefined> {
-    if (this.retried.length === 0) return undefined;
+    if (this.rows.length === 0) return undefined;
     const lines = this.retried.map((r) => `PASSED ONLY ON RETRY: ${r}`);
     const verdict = REPORT_ONLY ? 'reported, the run does not fail for it (the merge queue, main)' : 'the run fails';
-    process.stdout.write(['', `── ${lines.length} test(s) passed only on retry: ${verdict} ──`, ...lines].join('\n') + '\n');
+    if (lines.length > 0) process.stdout.write(['', `── ${lines.length} test(s) passed only on retry: ${verdict} ──`, ...lines].join('\n') + '\n');
+    for (const a of this.again) process.stdout.write(`NAVIGATION ASKED AGAIN: ${a}\n`);
     try {
       mkdirSync(DIR, { recursive: true });
-      writeFileSync(OUT, lines.join('\n') + '\n');
+      if (lines.length > 0) writeFileSync(OUT, lines.join('\n') + '\n');
       writeFileSync(ROWS, JSON.stringify(this.rows, null, 1) + '\n');
     } catch (e) {
       process.stdout.write(`retry-reporter: cannot write ${OUT}: ${String(e)}\n`);
       // The record is what makes a lenient run's flake listed: without it, fail.
       return { status: 'failed' };
     }
+    if (this.retried.length === 0) return undefined;
     // Leaves the run's own status: a test that failed every attempt still fails it.
     return REPORT_ONLY ? undefined : { status: 'failed' };
   }

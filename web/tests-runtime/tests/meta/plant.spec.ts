@@ -7,6 +7,7 @@
 import { writeFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
 import { NOT_SETTLED, test as ft } from '../lib/fixtures.ts';
+import { ASKED_AGAIN } from '../lib/retry-reporter.ts';
 
 test('plant: flake', async ({}, info) => {
   const f = info.outputPath('evidence.txt');
@@ -17,6 +18,10 @@ test('plant: flake', async ({}, info) => {
 
 test('plant: broken', async ({}, info) => {
   expect(info.retry, 'no attempt passes').toBe(-1);
+});
+
+test('plant: navigation', async ({}, info) => {
+  info.annotations.push({ type: ASKED_AGAIN, description: 'answered, never committed' });
 });
 
 test('plant: steady', async () => {
