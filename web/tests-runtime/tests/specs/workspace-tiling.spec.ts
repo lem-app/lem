@@ -4,7 +4,7 @@
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { openAsViewer, ownToo } from '../lib/viewer.ts';
-import { RES, activate, activateFrame, contentFrame, drawn, held, holdable, hostLog, open, resourceFrame, signIn, workspace, type Res, D, phoneMore, phoneShow, splitPane, choosePane, paneItem, nameOn, accountItem, menusSettled, pressChrome, setTheme } from '../lib/rt.ts';
+import { RES, activate, contentFrame, drawn, held, holdable, hostLog, open, resourceFrame, signIn, workspace, type Res, D, phoneMore, phoneShow, splitPane, choosePane, paneItem, nameOn, accountItem, menusSettled, pressChrome, setTheme } from '../lib/rt.ts';
 import { STORY, agent } from '../lib/agent.ts';
 
 const SETTLE_MS = 300;
@@ -60,8 +60,11 @@ async function setup(page: Page, size = { width: 1440, height: 900 }) {
   const app = await contentFrame(page, RES.a1);
   const conn = await resourceFrame(page, RES.a1);
   // Until the frame has the keys: a new tab's give comes once its frame is
-  // up, and one landing mid-drag blurs this window, which ends the drag.
-  await activateFrame(page, conn);
+  // up, and one landing mid-drag blurs this window, which ends the drag. By a key: resized, Chromium
+  // tells the app again of a pointer that has been over it.
+  await workspace(page).getByRole('button', { name: 'Type in app one on alpha' }).press('Enter');
+  await expect.poll(() => conn.evaluate(() => document.hasFocus())).toBe(true);
+  await expect(page.getByTestId(`cover-${RES.a1.id}`)).toHaveCount(0);
   await page.waitForTimeout(SETTLE_MS + 100);
   await watchPointer(app);
   await watchPointer(conn);
