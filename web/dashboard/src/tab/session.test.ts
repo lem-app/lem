@@ -308,6 +308,27 @@ describe('the tab session', () => {
   });
 });
 
+describe('a connection made before another window opened', () => {
+  it('is superseded once that window has its key, and only then', async () => {
+    const w = world();
+    await opened(w);
+    let n = 0;
+    w.cp.connect = async () => ({
+      cid: `cid-${++n}`,
+      permit: '',
+      host_key: { pub: '', key_version: 1 },
+      ice_servers: [],
+    });
+    const ask = { user_id: 'u', machine_id: 'm', resource: 'r', fp_b: 'fp', transport: 'auto' } as const;
+    await w.session.createConnection(ask);
+    expect(await w.session.superseded('cid-1')).toBe(false);
+    await opened(w);
+    expect(await w.session.superseded('cid-1')).toBe(true);
+    await w.session.createConnection(ask);
+    expect(await w.session.superseded('cid-2')).toBe(false);
+  });
+});
+
 describe('the end of a tab session', () => {
   async function ended(
     state: 'signed_out' | 'expired' | 'share_ended' | 'gone' | 'replaced' | 'unknown',

@@ -87,6 +87,7 @@ export class TabSession {
   private token: { value: string; until: number } | null = null;
   private refreshing: Promise<Outcome> | null = null;
   private over: End | null = null;
+  private made: { cid: string; jkt: string } | null = null;
   private readonly ends = new Set<(e: End) => void>();
   private readonly now: () => number;
 
@@ -237,10 +238,22 @@ export class TabSession {
             }),
           ),
       );
+      this.made = { cid: r.value.cid, jkt: r.jkt };
       return r.value;
     } catch (e) {
       return this.refused(e);
     }
+  }
+
+  // Another window's open made its own key current, and the control plane dropped what was made
+  // under the one before.
+  async superseded(cid: string): Promise<boolean> {
+    const made = this.made;
+    if (made?.cid !== cid) return false;
+    return locked(this.d.locks, 'shared', async () => {
+      const cur = await this.d.store.current();
+      return cur !== null && cur.jkt !== made.jkt;
+    });
   }
 
   async revoke(shareId: string): Promise<void> {
@@ -264,6 +277,7 @@ export class TabSession {
   connectionApi(machineId: string): ConnectionApi {
     return {
       createConnection: (req) => this.createConnection(req),
+      superseded: (cid) => this.superseded(cid),
       machines: async (): Promise<MachineListResponse> => {
         const p = await this.presence();
         return {

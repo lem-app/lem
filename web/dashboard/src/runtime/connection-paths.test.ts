@@ -67,6 +67,24 @@ describe('ResourceConnection: a relay-only reconnect its host refuses (10)', () 
     expect(auto.conn.snapshot.status).toBe('failed');
   });
 
+  it('a first connection whose key another window replaced is asked for again, spending nothing', async () => {
+    const s = await connected(base);
+    let current = false;
+    s.deps.api.superseded = async () => !current;
+    refuse(s);
+    await flush();
+    expect(s.creates.length).toBe(2);
+    expect(s.conn.snapshot).toMatchObject({ status: 'connecting', reconnectsLeft: 3 });
+    current = true;
+    refuse(s);
+    await flush();
+    expect(s.creates.length, 'refused under the current key').toBe(2);
+    expect(s.conn.snapshot).toMatchObject({
+      status: 'failed',
+      detail: 'The machine refused the connection.',
+    });
+  });
+
   it('a frame state of failed never causes the retry', async () => {
     const s = await connected(base);
     vi.useFakeTimers();

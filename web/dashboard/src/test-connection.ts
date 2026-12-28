@@ -9,11 +9,11 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { vi } from 'vitest';
-import { ProblemError, type Api } from '@/api/client';
+import { ProblemError } from '@/api/client';
 import type { CidMessage, Signaling } from '@/api/signaling';
 import type { AppItem, FrameIn, FrameOut, ProblemCode, SignalingOut, TerminalItem } from '@/api/types';
 import type { ConnectionLock } from '@/lock/tab';
-import { ResourceConnection } from '@/runtime/connection';
+import { ResourceConnection, type ConnectionApi } from '@/runtime/connection';
 import type { FrameHostLike } from '@/runtime/frame-host';
 import { ProgramCopy } from '@/runtime/program-copy';
 import { ReconnectLimiter, resourceKey } from '@/runtime/reconnect';
@@ -182,7 +182,7 @@ export function setup(
   const refuseCreate: Error[] = [];
   let n = 0;
   let meCalls = 0;
-  const api = {
+  const api: ConnectionApi = {
     createConnection: async (req: { user_id: string; fp_b: string; transport: string }) => {
       creates.push(req);
       const refused = refuseCreate.shift();
@@ -233,7 +233,7 @@ export function setup(
       meCalls++;
       return { user: { id: 'u_2' } };
     },
-  } as unknown as Api;
+  } as unknown as ConnectionApi;
   const limiter = new ReconnectLimiter();
   const deps = {
     cpOrigin: v.cp_origin,

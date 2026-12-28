@@ -146,7 +146,10 @@ export function offerMode(
 const isCells = (n: unknown): n is number =>
   Number.isInteger(n) && (n as number) >= 2 && (n as number) <= 1000;
 
-export type ConnectionApi = Pick<Api, 'createConnection' | 'machines' | 'sharedPresence'>;
+export type ConnectionApi = Pick<Api, 'createConnection' | 'machines' | 'sharedPresence'> & {
+  // Whether the key the connection was made with is no longer the one this page signs with.
+  superseded?(cid: string): Promise<boolean>;
+};
 
 export interface ConnectionDeps {
   cpOrigin: string;
@@ -973,6 +976,15 @@ export class ResourceConnection {
         if (m.lock !== undefined && this.d.lock !== undefined && !this.closed) {
           await this.refusedForLock(m.lock);
           return;
+        }
+        if (this.d.api.superseded !== undefined && a.viewEnd === null) {
+          const gen = this.generation;
+          const again = await this.d.api.superseded(a.cid);
+          if (gen !== this.generation || this.closed) return;
+          if (again) {
+            if (this.again()) await this.connect(true, false, true);
+            return;
+          }
         }
         if (a.retry && !this.closed && a.viewEnd === null) {
           this.set({ status: 'connecting', path: null, detail: 'Trying again.' });
