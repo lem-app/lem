@@ -94,7 +94,8 @@
       window.__rt.ws = ws;
       window.__rt.relay = relay;
       send({ type: 'connection.open', cid: conn.cid });
-      await waitFor((m) => m.data && m.data.t === 'state' && m.data.cid === conn.cid && m.data.s === 'open', 30000);
+      const state = await waitFor((m) => m.data && m.data.t === 'state' && m.data.cid === conn.cid, 30000);
+      if (state.data.s !== 'open') throw new Error(`the frame ended its connection: ${state.data.s}`);
       return conn.cid;
     },
   };
