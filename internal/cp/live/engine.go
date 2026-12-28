@@ -413,8 +413,16 @@ func (h *Hub) detach(a *engineSession) {
 }
 
 func (h *Hub) serveEngine(ctx context.Context, a *engineSession) {
-	end := time.AfterFunc(h.t.SessionMax, func() { a.p.close(wire.CloseReauth, "session limit") })
-	defer end.Stop()
+	// Not time.AfterFunc: the runtime may keep a stopped timer until it was due, and the session with its function.
+	limit := time.NewTimer(h.t.SessionMax)
+	defer limit.Stop()
+	go func(p *peer) {
+		select {
+		case <-limit.C:
+			p.close(wire.CloseReauth, "session limit")
+		case <-p.done:
+		}
+	}(a.p)
 	for {
 		v, err := a.p.read(h.t.Idle)
 		if err != nil {
