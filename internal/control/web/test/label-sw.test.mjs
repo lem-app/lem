@@ -22,7 +22,7 @@ class UnrefChannel extends MessageChannel {
 }
 after(() => { for (const c of channels) { c.port1.close(); c.port2.close(); } });
 
-function load({ scope = `${ORIGIN}/`, ownTab = null, origin = ORIGIN, timers = { setTimeout, clearTimeout }, store = new Map() } = {}) {
+function load({ scope = `${ORIGIN}/`, ownTab = null, origin = ORIGIN, timers = { setTimeout, clearTimeout }, store = new Map(), unread = null } = {}) {
     const listeners = {};
     const key = (k) => (typeof k === 'string' ? k : k.url);
     // Set to a promise, it holds back every cache opened from then on, as a busy disk does.
@@ -34,7 +34,7 @@ function load({ scope = `${ORIGIN}/`, ownTab = null, origin = ORIGIN, timers = {
             const m = store.get(n);
             return { match: async (k) => m.get(key(k))?.clone(), put: async (k, r) => { m.set(key(k), r); } };
         },
-        match: async (k, { cacheName }) => { reads++; return store.get(cacheName)?.get(key(k))?.clone(); },
+        match: async (k, { cacheName }) => { reads++; if (k === unread) await new Promise(() => {}); return store.get(cacheName)?.get(key(k))?.clone(); },
         keys: async () => [...store.keys()],
         delete: async (n) => store.delete(n),
     };
@@ -665,29 +665,129 @@ test("an app's answer that sets a cookie after the wipe writes nothing", async (
     assert.deepEqual([got.get('set-cookie'), got.get('x-bb-set-cookie')], [null, null], 'the page was given the cookie');
 });
 
-test('an app opened as the sweep of session cookies still runs sends none of the old ones, and keeps those it is given', async () => {
-    const jar = JSON.stringify({ device: [{ name: 'old', value: '1', path: '/', expires: null, httpOnly: true }] });
-    const w = load({ store: new Map([['bitbang-cookies', new Map([['/__bitbang__/cookie-jar', new Response(jar)]])]]) });
+// A browser started again: a session cookie of its last session is on the disk.
+function restarted(o) {
+    const jar = JSON.stringify({ device: [{ name: 'old', value: '1', path: '/', expires: null, httpOnly: false }] });
+    const w = load({ store: new Map([['bitbang-cookies', new Map([['/__bitbang__/cookie-jar', new Response(jar)]])]]), ...o });
     const conn = tabFrame(w, 'conn');
-    conn.headers['set-cookie'] = 'sid=new; Path=/; HttpOnly';
     const sent = [];
     const { postMessage } = conn;
     conn.postMessage = (msg, ports) => {
         if (msg.type === 'proxy_request') sent.push(msg.headers.cookie);
         postMessage(msg, ports);
     };
-    const caches = w.get('caches');
+    const kept = (key) => w.store.get('bitbang-cookies').get(`/__bitbang__/${key}`)?.clone().text();
+    const say = (data, ports) => w.listeners.message({ data, ports, source: { id: 'conn' }, waitUntil() {} });
+    return { w, conn, sent, kept, say, clients: w.get('self').clients, caches: w.get('caches') };
+}
+const settled = () => new Promise((resolve) => setTimeout(resolve, 20));
+const NOT_CLEARED = /cookies of the last browser session could not be cleared/;
+
+// Holds back what the sweep reads, until it is let go.
+function slowSweep({ caches }) {
     const { match } = caches;
-    let release;
-    const slow = new Promise((resolve) => { release = resolve; });
-    caches.match = async (...a) => { await slow; return match(...a); };
-    w.listeners.message({ data: { type: 'started' }, source: { id: 'conn' }, waitUntil() {} });
-    const first = ask(w, navigation('/', 'doc'));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    release();
+    let letGo;
+    const gate = new Promise((resolve) => { letGo = resolve; });
+    caches.match = async (...a) => { await gate; return match(...a); };
+    return letGo;
+}
+
+test('an app opened as the sweep of session cookies still runs sends none of the old ones, and keeps those it is given', async () => {
+    const r = restarted();
+    r.conn.headers['set-cookie'] = 'sid=new; Path=/; HttpOnly';
+    const letGo = slowSweep(r);
+    r.say({ type: 'started' });
+    const first = ask(r.w, navigation('/', 'doc'));
+    await settled();
+    letGo();
     await first;
-    await ask(w, { path: '/me', clientId: 'doc' });
-    assert.deepEqual(sent, [undefined, 'sid=new']);
+    await ask(r.w, { path: '/me', clientId: 'doc' });
+    assert.deepEqual(r.sent, [undefined, 'sid=new']);
+});
+
+test('page script reads none of the old cookies as the sweep still runs, and the cookie it writes then is kept', async () => {
+    const r = restarted();
+    await settled();
+    const letGo = slowSweep(r);
+    r.say({ type: 'started' });
+    const { port1, port2 } = new UnrefChannel();
+    const read = new Promise((resolve) => { port1.onmessage = (e) => resolve(e.data.cookies); });
+    r.say({ type: 'get_cookies', path: '/' }, [port2]);
+    r.say({ type: 'cookie_write', value: 'js=1' });
+    await settled();
+    letGo();
+    assert.equal(await read, '');
+    await ask(r.w, navigation('/', 'doc'));
+    assert.deepEqual(r.sent, ['js=1']);
+});
+
+test('a jar that is never read holds no request for good: it is refused, and says so', { timeout: 5000 }, async () => {
+    const timers = { setTimeout: (fn, ms, ...a) => setTimeout(fn, ms === 10_000 ? 10 : ms, ...a), clearTimeout };
+    const r = restarted({ timers, unread: '/__bitbang__/cookie-jar' });
+    r.say({ type: 'started' });
+    assert.match(await ask(r.w, navigation('/', 'doc')), NOT_CLEARED);
+    assert.deepEqual(r.sent, []);
+});
+
+test('requests wait for the sweep to drop the old cookies, not for the disk to have it', { timeout: 5000 }, async () => {
+    const r = restarted();
+    await settled();
+    r.w.disk.held = new Promise(() => {});
+    r.say({ type: 'started' });
+    await ask(r.w, navigation('/', 'doc'));
+    assert.deepEqual(r.sent, [undefined]);
+});
+
+for (const [what, breaks] of [
+    ['fails', (r) => {
+        const { matchAll } = r.clients;
+        r.clients.matchAll = async () => { r.clients.matchAll = matchAll; throw new Error('gone'); };
+    }],
+    ['never ends', (r) => {
+        const { match } = r.caches;
+        r.caches.match = () => { r.caches.match = match; return new Promise(() => {}); };
+    }],
+]) {
+    test(`a sweep that ${what} sends the app nothing and says so, and the next start page's sweeps the old cookies`, { timeout: 5000 }, async () => {
+        const timers = { setTimeout: (fn, ms, ...a) => setTimeout(fn, ms === 10_000 ? 10 : ms, ...a), clearTimeout };
+        const r = restarted({ timers });
+        await settled();
+        breaks(r);
+        r.say({ type: 'started' });
+        await settled();
+        assert.match(await ask(r.w, navigation('/', 'doc')), NOT_CLEARED);
+        r.say({ type: 'alive' });
+        await settled();
+        assert.equal(await r.kept('alive'), undefined, 'noted as alive, no sweep would come for 5 min');
+        assert.deepEqual(r.sent, []);
+        // Another tab is open now, and that spares no cookie the sweep still owes.
+        tabFrame(r.w, 'conn-2', { focused: false });
+        r.w.windows.push(r.w.windows.shift());
+        r.say({ type: 'started' });
+        await ask(r.w, navigation('/', 'doc'));
+        await settled();
+        assert.deepEqual(r.sent, [undefined]);
+        assert.equal(await r.kept('cookie-jar'), '{}');
+        assert.notEqual(await r.kept('alive'), undefined);
+    });
+}
+
+test('a sweep the disk did not take is not noted as done, and the next start page writes it', async () => {
+    const r = restarted();
+    await settled();
+    r.w.disk.held = Promise.reject(new Error('full'));
+    r.w.disk.held.catch(() => {});
+    r.say({ type: 'started' });
+    await settled();
+    r.w.disk.held = null;
+    r.say({ type: 'alive' });
+    await settled();
+    assert.match(await r.kept('cookie-jar'), /old/);
+    assert.equal(await r.kept('alive'), undefined);
+    r.say({ type: 'started' });
+    await settled();
+    assert.equal(await r.kept('cookie-jar'), '{}');
+    assert.notEqual(await r.kept('alive'), undefined);
 });
 
 test('activation at any scope but / unregisters; claim claims', async () => {

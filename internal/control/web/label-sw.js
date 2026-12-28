@@ -55,15 +55,15 @@ function forget() {
 // heard late, when the user has signed in again.
 new BroadcastChannel('lem-wipe').onmessage = forget;
 
-// Every write to Cache Storage goes through here. None begins after a wipe, and the wipe waits for
-// those begun before it: opening a cache makes it anew, and the app's cookies would stay in the
-// browser after a sign-out.
+// Every write to Cache Storage goes through here, and resolves to whether it was made. None begins
+// after a wipe, and the wipe waits for those begun before it: opening a cache makes it anew, and the
+// app's cookies would stay in the browser after a sign-out.
 const writing = new Set();
 function store(cacheName, key, body, options) {
-    if (wiped) return Promise.resolve();
+    if (wiped) return Promise.resolve(false);
     const write = caches.open(cacheName)
         .then((cache) => cache.put(key, new Response(body(), options)))
-        .catch(() => {})
+        .then(() => true, () => false)
         .finally(() => writing.delete(write));
     writing.add(write);
     return write;
@@ -154,9 +154,7 @@ self.addEventListener('message', async (event) => {
     if (type === 'started') {
         // Only after the connection frame accepted an init, never on the navigation to /__bb/start.
         const id = event.source?.id;
-        if (typeof id !== 'string') return;
-        swept = swept.then(() => sweepSessionCookies(id)).catch(() => {});
-        keepAlive(event, swept.then(noteAlive));
+        if (typeof id === 'string') keepAlive(event, startSweep(id).then(noteAlive));
         return;
     }
     if (type === 'documents') {
@@ -164,21 +162,20 @@ self.addEventListener('message', async (event) => {
         return;
     }
     if (type === 'alive') {
-        keepAlive(event, noteAlive());
+        keepAlive(event, sweepKept.then(noteAlive));
         return;
     }
     if (type === 'get_cookies') {
         const port = event.ports?.[0];
         if (!port) return;
-        await jarSettled();
+        const settled = await swept;
         const path = String(event.data.path || '/').split('?')[0];
-        port.postMessage({ cookies: config.noCookieJar ? '' : (getCookieHeader(path) || '') });
+        port.postMessage({ cookies: config.noCookieJar || !settled ? '' : (getCookieHeader(path) || '') });
         return;
     }
     if (type === 'cookie_write') {
         if (typeof event.data.value !== 'string') return;
-        await jarSettled();
-        keepAlive(event, storeCookies(event.data.value));
+        if (await swept) keepAlive(event, storeCookies(event.data.value));
     }
 });
 
@@ -197,13 +194,16 @@ const {
     forSave: unexpiredCookies,
 });
 
-// Awaited before a request is sent: the first one carries the cookies that are kept, none that the
-// sweep is about to drop, and the sweep drops none that an answer sets.
-let swept = Promise.resolve();
-async function jarSettled() {
-    await cookieJarReady;
-    await swept;
-}
+// Whether the jar holds what it should: read, and rid of the last browser session's cookies. Awaited
+// before a request is sent, so that none carries a cookie the sweep is about to drop, and the sweep
+// drops none that an answer sets. False when a sweep failed or took too long: nothing of the app is
+// sent then, until a start page's sweep works.
+let swept = cookieJarReady.then(() => true);
+// Whether what the last sweep dropped is gone from the disk too. Until it is, the browser is not
+// noted as alive, and the next start page sweeps again.
+let sweepKept = swept;
+let sweeps = Promise.resolve();
+let sweepOwed = false;
 
 // A session cookie never expires, so without a bound the jar only grows. The oldest go first.
 const MAX_JAR_COOKIES = 500;
@@ -506,8 +506,8 @@ const SESSION_GAP_MS = 5 * 60 * 1000;
 const ALIVE_CACHE = 'bitbang-cookies';
 const ALIVE_KEY = '/__bitbang__/alive';
 
-function noteAlive() {
-    return store(ALIVE_CACHE, ALIVE_KEY, () => String(Date.now()));
+function noteAlive(kept) {
+    if (kept) return store(ALIVE_CACHE, ALIVE_KEY, () => String(Date.now()));
 }
 
 async function lastAlive() {
@@ -519,14 +519,34 @@ async function lastAlive() {
     }
 }
 
-async function sweepSessionCookies(clientId) {
+const SWEEP_WAIT_MS = 10_000;
+
+function startSweep(clientId) {
+    let unsaved = false;
+    swept = sweeps.then(async () => {
+        let timer;
+        const slow = new Promise((resolve) => { timer = setTimeout(resolve, SWEEP_WAIT_MS, null); });
+        const due = await Promise.race([sweepDue(clientId).catch(() => null), slow]);
+        clearTimeout(timer);
+        if (due) unsaved = dropSessionCookies() || sweepOwed;
+        sweepOwed = due === null;
+        return !sweepOwed;
+    });
+    sweeps = swept;
+    sweepKept = swept.then(async (ok) => {
+        if (!unsaved || await saveCookieJar()) return ok;
+        sweepOwed = true;
+        return false;
+    });
+    return sweepKept;
+}
+
+async function sweepDue(clientId) {
+    await cookieJarReady;
     const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     const others = all.filter(c => c.id !== clientId
         && new URL(c.url).pathname === START_PATH);
-    if (others.length === 0 && Date.now() - await lastAlive() > SESSION_GAP_MS) {
-        await cookieJarReady;
-        if (dropSessionCookies()) await saveCookieJar();
-    }
+    return (sweepOwed || others.length === 0) && Date.now() - await lastAlive() > SESSION_GAP_MS;
 }
 
 // The documents in each connection frame, by client ID, as the frame last said: each takes its ID
@@ -756,6 +776,10 @@ async function proxyToDevice(event, attributed) {
         return new Response('Lem: no connection', { status: 503 });
     }
 
+    if (attributed && !(await swept)) {
+        return new Response('Lem: the cookies of the last browser session could not be cleared, so nothing was sent to the app. Press Reload to try again.', { status: 503 });
+    }
+
     const channel = new MessageChannel();
     const port = channel.port1;
     const hasBody = request.method !== 'GET' && request.method !== 'HEAD';
@@ -909,7 +933,6 @@ async function deviceRequestHeaders(request, devicePath, attributed) {
     if (Object.keys(headers).some((k) => k.toLowerCase() === 'range')) headers['accept-encoding'] = 'identity';
     else if (typeof DecompressionStream === 'function') headers['accept-encoding'] = DECODED_ENCODINGS.join(', ');
     if (!config.noCookieJar && attributed) {
-        await jarSettled();
         const cookies = getCookieHeader(devicePath);
         if (cookies) headers['cookie'] = cookies;
     }
