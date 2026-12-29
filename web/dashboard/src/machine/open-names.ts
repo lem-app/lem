@@ -78,8 +78,9 @@ export class Names {
 
   async open(list: ResourceListResponse): Promise<ResourceListResponse> {
     const { machine_id: machineId } = list;
-    // An engine from before sealed names: its labels are the names. One whose name key is here seals
-    // them, so a label without a sealed name is the control plane's word.
+    // An engine from before sealed names: the control plane gives none of its names, only "Terminal" or
+    // "App". One whose name key is here seals them, so a label without a sealed name is the control
+    // plane's word.
     if (list.resources.every((r) => r.name === undefined) && (await this.held(machineId)) === null)
       return list;
     const key = await this.key(machineId);

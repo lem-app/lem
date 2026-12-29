@@ -82,9 +82,6 @@ func (a *engineSession) lock(shown string) string {
 // Engines at 2 and 3 accept an app's grant and guest permit without the controls sharing an app needs.
 func (a *engineSession) appSharing() bool { return a.proto >= wire.VersionAppSharing }
 
-// An engine from here on seals what the user calls things; what it sends as a label names nothing.
-func (a *engineSession) sealsNames() bool { return a.proto >= wire.VersionNames }
-
 func (a *engineSession) agentView() bool { return a.proto >= wire.VersionAgentView }
 
 func (a *engineSession) setTerminalsLack(lack []string) {

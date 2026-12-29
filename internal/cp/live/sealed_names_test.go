@@ -111,11 +111,11 @@ func TestSealedNamesFitTheAnswer(t *testing.T) {
 	}
 }
 
-// An engine from before sealed names goes on as it did, and one that seals can come back older.
+// An engine from before sealed names is served with none, and one that seals can come back older.
 func TestLabelsOfAnEngineThatDoesNotSeal(t *testing.T) {
 	parallel(t)
 	w := setup(t)
-	if got, _ := w.resources(t, "?names=1"); w.m.Negotiated != wire.VersionLock || got.Resources[0].Label != "shell" || got.Resources[0].Name != "" {
+	if got, _ := w.resources(t, "?names=1"); w.m.Negotiated != wire.VersionLock || got.Resources[0].Label != "Terminal" || got.Resources[0].Name != "" {
 		t.Fatalf("at %d: %+v", w.m.Negotiated, got.Resources)
 	}
 	sealsNames(w.m)
@@ -129,7 +129,7 @@ func TestLabelsOfAnEngineThatDoesNotSeal(t *testing.T) {
 	w.m.Proto = nil
 	w.reconnect(t)
 	w.m.Snapshot(t, w.ctl, 3, cptest.Terminal(trm))
-	if got, _ := w.resources(t, "?names=1"); got.Resources[0].Label != "shell" || got.Resources[0].Name != "" {
+	if got, _ := w.resources(t, "?names=1"); got.Resources[0].Label != "Terminal" || got.Resources[0].Name != "" {
 		t.Fatalf("older again: %+v", got.Resources)
 	}
 }
@@ -157,7 +157,7 @@ func TestUnsealedNameEndsTheSession(t *testing.T) {
 		if code := w.ctl.CloseCode(wait); code != wire.CloseProtocol {
 			t.Errorf("%s: close %d", name, code)
 		}
-		if got, _ := w.resources(t, "?names=1"); got.Seq != 1 || got.Resources[0].Label != "shell" {
+		if got, _ := w.resources(t, "?names=1"); got.Seq != 1 || got.Resources[0].Label != "Terminal" {
 			t.Errorf("%s: stored %+v", name, got)
 		}
 	}

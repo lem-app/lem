@@ -72,7 +72,7 @@ func TestInvitationPreviewNamesSharerAndThing(t *testing.T) {
 	w := sharingSetup(t, false, withPreviewDashboard(t))
 	sv, tok := w.invite(trm, "terminal.viewer", "")
 	r := preview(w, sv.ID, "198.51.100.20")
-	if got := previewTitle(t, r); got != "Alice is sharing shell with you on Lem" {
+	if got := previewTitle(t, r); got != "Alice is sharing Terminal with you on Lem" {
 		t.Fatalf("title %q", got)
 	}
 	body := string(r.Body)
@@ -194,12 +194,8 @@ func TestInvitationPreviewEscapesNames(t *testing.T) {
 		s.Mutate = func(_, claims map[string]any) { claims["name"] = nasty }
 	})
 	w.alice.Login("idp", cptest.Alice.Subject)
-	app := cptest.App(app1, 5173)
-	app.Label = "Open \"Web\" UI <img src=x>"
-	w.apps = []wire.InventoryItem{app, cptest.App(app2, 8080)}
-	w.snap()
-	sv, _ := w.invite(app1, "app.user", "")
-	r := preview(w, sv.ID, "198.51.100.40")
+	made := cptest.Body[wire.ShareCreateResponse](t, w.inviteNamed(app1, "app.user", "Open \"Web\" UI <img src=x>"), "share.create.response")
+	r := preview(w, made.Share.ID, "198.51.100.40")
 	title := previewTitle(t, r)
 	body := string(r.Body)
 	for _, bad := range []string{"<script", "<b x", "<img", "'x'"} {
@@ -228,7 +224,7 @@ func TestInvitationPreviewNeverAnEmail(t *testing.T) {
 	})
 	w.alice.Login("idp", cptest.Alice.Subject)
 	sv, _ := w.invite(trm, "terminal.viewer", "")
-	if got := previewTitle(t, preview(w, sv.ID, "198.51.100.50")); got != "Someone is sharing shell with you on Lem" {
+	if got := previewTitle(t, preview(w, sv.ID, "198.51.100.50")); got != "Someone is sharing Terminal with you on Lem" {
 		t.Fatalf("title %q", got)
 	}
 }
@@ -277,7 +273,7 @@ func TestInvitationPreviewEmailInvitationNamesOnly(t *testing.T) {
 		t.Fatalf("state %q", sv.State)
 	}
 	r := preview(w, sv.ID, "198.51.100.70")
-	if got := previewTitle(t, r); got != "Alice is sharing shell with you on Lem" {
+	if got := previewTitle(t, r); got != "Alice is sharing Terminal with you on Lem" {
 		t.Fatalf("title %q", got)
 	}
 	for _, never := range []string{cptest.Bob.Email, cptest.Alice.Email, "@", w.bobID, sv.ID} {

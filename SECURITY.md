@@ -50,8 +50,8 @@ content. Creating, renaming, stopping and updating go to a machine sealed under 
 machine makes, so what the control plane relays and stores does not say which it was. It does see
 metadata: who connects to which machine and resource, when, and from which IP addresses. It stores
 the names of your machines and workspaces and the layout of your workspaces, and can read them. The
-names of terminals and apps are stored encrypted and not read, once their machine runs Lem Engine
-0.3.0; from an older one it stores them readable. It never stores terminal titles or screen
+names of terminals and apps are stored encrypted and not read; one that an older engine sends
+unencrypted is not stored. It never stores terminal titles or screen
 contents. Something you share has a name of
 its own, which the control plane, the person you share it with and whoever opens the invitation
 link can read. It is cleared from the live database when the share ends; backups keep it until they
