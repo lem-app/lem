@@ -23,6 +23,7 @@
 !internal/install/*.go
 !internal/units/lem-engine.service
 !web/dashboard/scripts/check-rules.mjs
+!web/dashboard/faults/
 !docker/agents/
 !docker/go.Dockerfile
 !docker/go.Dockerfile.dockerignore
