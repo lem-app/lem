@@ -417,6 +417,39 @@ type BrowserLockResult struct {
 	Sig       string `json:"sig"`
 }
 
+const (
+	LockOn      = "on"
+	LockOff     = "off"
+	LockJoining = "joining"
+	LockNone    = "none"
+	LockUnknown = "unknown"
+)
+
+type LockPlace struct {
+	Envelope
+	State  string `json:"state"`
+	LockID string `json:"lock_id,omitempty"`
+	Head   string `json:"head,omitempty"`
+	Seq    int    `json:"seq,omitempty"`
+}
+
+type LockAsk struct {
+	Envelope
+	LockID string `json:"lock_id"`
+	Seq    int    `json:"seq,omitempty"`
+	Head   string `json:"head,omitempty"`
+}
+
+// The control plane reads it, so it is not a LockTake, which may have the key to the names.
+type LockChanges struct {
+	Envelope
+	LockID  string   `json:"lock_id"`
+	Head    string   `json:"head"`
+	First   string   `json:"first,omitempty"`
+	Genesis string   `json:"genesis,omitempty"`
+	Changes []string `json:"changes"`
+}
+
 // The plaintext a browser seals to a machine's lock key.
 type LockTake struct {
 	Head     string   `json:"head"`
