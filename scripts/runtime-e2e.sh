@@ -9,7 +9,7 @@
 #                                            # tests/playwright.config.ts on Firefox and WebKit
 #   RT_ALL_ENGINES=1 scripts/runtime-e2e.sh specs/keybar.spec.ts
 #                                            # those specs on every engine; every spec is the
-#                                            # merge queue's to run, or here with RT_ALL_HERE=1
+#                                            # main's to run (full.yml), or here with RT_ALL_HERE=1
 #   scripts/runtime-e2e.sh --project=chromium hostile-app
 #   RT_PROJECT=<engine> RT_SHARD=<i>/<n> RT_SPLIT=<k> scripts/runtime-e2e.sh
 #   RT_SCREENS=1 scripts/runtime-e2e.sh --project=chromium screens

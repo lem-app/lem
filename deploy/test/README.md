@@ -13,8 +13,9 @@ not here:
 
 - `deploy/host/provision.sh` itself: packages, Docker's repository and key, `daemon.json`, the
   uid, `docker.io` and `daemon.json` refusals, unattended upgrades;
-- the nftables table: its rendering, the private-range drop, the forward and output drops to the
-  metadata service (the test runs no host firewall);
+- the nftables table as `provision.sh` renders it: the private-range drop, the forward and output
+  drops to the metadata service (the test loads its own rendering, in coturn's network namespace,
+  and checks there only that the relay does not reach its own host);
 - the systemd units: the timers, `lem-gate.service`'s order before Docker and after cloud-init,
   `OnFailure=` starting `lem-selfcheck-failed.service` (the scripts these units run are tested;
   their wiring is not);

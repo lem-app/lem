@@ -56,7 +56,7 @@
 #   LEM_GO_TEST_DARWIN=0 scripts/go-test.sh   # without the darwin cross-build
 #   LEM_GO_TEST_RACE=cp scripts/go-test.sh    # only the race pass over RACE_CP (=engine: RACE_ENGINE
 #                                             # but RACE_HOLDER; =holder: RACE_HOLDER)
-#   LEM_GO_TEST_RUN=0 scripts/go-test.sh      # gofmt, build and vet, and every test linked: none runs
+#   LEM_GO_TEST_RUN=0 scripts/go-test.sh      # gofmt, build and vet, and the darwin tests linked: none runs
 #   LEM_GO_TEST_CPUS=64 LEM_GO_TEST_MEMORY=96g scripts/go-test.sh
 #                                             # a larger share of the machine for one run
 

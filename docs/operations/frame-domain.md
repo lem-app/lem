@@ -20,8 +20,9 @@ The rest of this page moves the frames to a domain of their own. The examples mo
 
 - **Every app is signed out once.** An app's cookie jar, IndexedDB, `localStorage` and service
   worker belong to its origin, and the origin's host changes (`a<core>.u.example.org` →
-  `a<core>.example-frames.net`; the core, and so which app is which, stays). Terminals keep nothing
-  there except the pinch-zoomed font size, which goes back to the default.
+  `a<core>.example-frames.net`; the core, and so which app is which, stays). Terminals keep only
+  view choices there (the pinch-zoomed font size, the Files panel's and the Agent view's), which go
+  back to the defaults, and an unsent draft in the Agent view, which is lost.
 - **Every connection drops once**, as at any `lem-up` that changes `control.json`: terminals and
   apps reconnect by themselves. Engines reconnect too and take the new suffix from the control
   plane's `hello_ack`: nothing to do on any machine.

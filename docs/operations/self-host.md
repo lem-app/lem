@@ -114,7 +114,7 @@ no permit key: [`backup-restore.md`](backup-restore.md) restores it with
 
 ## On a host that is not fresh
 
-`provision.sh` refuses, changes nothing and says what to do, rather than override what is there
+`provision.sh` refuses and says what to do, rather than override what is there
 (an account holding uid 10001, 64101 or 64534, Ubuntu's `docker.io`, an `/etc/docker/daemon.json`
 of your own). Decisions it leaves to you on the relay host:
 

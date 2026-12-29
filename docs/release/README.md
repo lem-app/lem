@@ -170,8 +170,7 @@ one, `release-build.sh` refuses the stable tag and names the promotion instead.
    `PROMOTED`. It needs `gh` and `minisign`.
 
 3. **Before signing, look at main's runs of `SHA`** (`gh run list --repo lem-app/lem --commit SHA`):
-   for a candidate they may still have been going when the check passed, and a failure there
-   stops the release here.
+   the check read `full.yml` alone, and a failure in any other stops the release here.
 
    **Sign, in a separate session** (a new terminal with nothing else running; the key is decrypted
    only here). These are the exact commands; the trusted comments are checked by the installer and
@@ -341,8 +340,8 @@ browsers and its pinned response headers, and a control plane publishes the same
 values it splices in at `/.well-known/lem-served-manifest`.
 `scripts/verify-served.sh https://app.lem.gg --release vX.Y.Z` checks the release's signature,
 fetches every listed file as a browser does, and prints each difference; its `uncovered` lines
-say what it does not check. It runs bash, curl, OpenSSL 3, sha256sum, tar, gzip, awk and
-coreutils, nothing else of the repository. A check sees only what this client was sent, when it
+say what it does not check. It runs bash, curl, OpenSSL 3, sha256sum, tar, gzip, awk,
+grep, sed, diffutils and coreutils, nothing else of the repository. A check sees only what this client was sent, when it
 asked: a server can send another browser something else. Staging runs builds of main, which no
 release signs: there is no list to compare it with.
 

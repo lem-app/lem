@@ -4,7 +4,8 @@
 #
 # The gate, locally: what gate.yml runs on a pull request for the paths this
 # checkout changes against origin/main (scripts/ci-table.txt), each check in
-# containers, at once. The suites too long for a desk are only named.
+# containers, at once. The bundle, installer and macOS suites are only named, and
+# the browser runtime runs on Chromium alone.
 #
 #   scripts/gate.sh              # what the change needs on its pull request
 #   scripts/gate.sh --all        # every check, whatever changed
