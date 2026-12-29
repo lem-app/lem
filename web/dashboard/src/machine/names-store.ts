@@ -3,10 +3,12 @@
 
 // What this browser keeps of the signed-in account until sign-out, as keys nothing can export: the
 // account's own (HeldAccount), with the newest versions seen, and the one that opens each machine's
-// names (HeldNameKey), and what opens the names of a lock's passkeys. Only a convenience: whatever fails
-// here reads as nothing kept, and a machine gives the names again.
+// names (HeldNameKey), and what opens the names of a lock's passkeys; and the last screens of its
+// terminals, sealed (runtime/saved-screens.ts). Only a convenience: whatever fails here reads as nothing
+// kept, and a machine gives it again.
 
 import { bytesEqual, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
+import type { SavedScreen } from '@/api/types';
 import type { Account, DocKind, HeldAccount, HeldNameKey, Seen } from './names';
 
 export const NAMES_DB = 'lem-names';
@@ -15,17 +17,21 @@ const ACCOUNTS = 'accounts';
 const MACHINES = 'machines';
 // By [account id, names key ID].
 const LOCKS = 'locks';
+// By [account id, machine id, terminal id].
+const SCREENS = 'screens';
+const OF_ACCOUNT = [MACHINES, LOCKS, SCREENS] as const;
 const FORGET_WAIT_MS = 3_000;
 
 const factory = (): IDBFactory | undefined => globalThis.indexedDB;
 
 function connect(idb: IDBFactory): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const r = idb.open(NAMES_DB, 3);
+    const r = idb.open(NAMES_DB, 4);
     r.onupgradeneeded = (e) => {
       if (e.oldVersion < 1) r.result.createObjectStore(ACCOUNTS);
       if (e.oldVersion < 2) r.result.createObjectStore(MACHINES);
-      r.result.createObjectStore(LOCKS);
+      if (e.oldVersion < 3) r.result.createObjectStore(LOCKS);
+      r.result.createObjectStore(SCREENS);
     };
     r.onsuccess = () => {
       r.result.onversionchange = () => r.result.close();
@@ -39,7 +45,7 @@ function connect(idb: IDBFactory): Promise<IDBDatabase> {
 // One connection per use, so sign-out's deleteDatabase never waits for this tab.
 async function withStore(
   run: (s: IDBObjectStore) => unknown,
-  store: typeof ACCOUNTS | typeof MACHINES | typeof LOCKS = ACCOUNTS,
+  store: typeof ACCOUNTS | (typeof OF_ACCOUNT)[number] = ACCOUNTS,
 ): Promise<void> {
   const idb = factory();
   if (idb === undefined) throw new Error('no IndexedDB');
@@ -85,6 +91,27 @@ function readNameKey(v: unknown, machineId: string): HeldNameKey | null {
   return whole ? (h as HeldNameKey) : null;
 }
 
+// [machine id, terminal id]
+export type ScreenPlace = [string, string];
+
+export interface KeptScreen extends SavedScreen {
+  session: string;
+  // This browser's half of the key it is sealed with.
+  half: CryptoKey;
+}
+
+function readScreen(v: unknown): KeptScreen | null {
+  const s = v as Partial<KeptScreen> | null | undefined;
+  const whole =
+    typeof s === 'object' &&
+    s !== null &&
+    typeof s.session === 'string' &&
+    typeof s.at === 'number' &&
+    typeof s.sealed === 'string' &&
+    isSecret(s.half);
+  return whole ? (s as KeptScreen) : null;
+}
+
 interface KeptLockKey {
   under: CryptoKey;
   iv: Uint8Array<ArrayBuffer>;
@@ -124,7 +151,7 @@ export class AccountStore {
           found = mine.result;
         };
       });
-      for (const store of [MACHINES, LOCKS] as const)
+      for (const store of OF_ACCOUNT)
         await withStore((s) => {
           if (this.over) return;
           const keys = s.getAllKeys();
@@ -252,6 +279,63 @@ export class AccountStore {
     }
   }
 
+  async screen(at: ScreenPlace): Promise<KeptScreen | null> {
+    if (this.over) return null;
+    let found: unknown;
+    try {
+      await withStore((s) => {
+        const r = s.get([this.a.id, ...at]);
+        r.onsuccess = () => {
+          found = r.result;
+        };
+      }, SCREENS);
+    } catch {
+      return null;
+    }
+    return this.over ? null : readScreen(found);
+  }
+
+  // Which may stay is asked once the transaction has begun, of the new one too (as in keepNameKey), and
+  // only the newest `most` do.
+  async keepScreens(
+    stays: (at: ScreenPlace, s: KeptScreen) => boolean,
+    most: number,
+    fresh?: { at: ScreenPlace; screen: KeptScreen },
+  ): Promise<void> {
+    try {
+      await withStore((s) => {
+        const keys = s.getAllKeys();
+        const values = s.getAll();
+        values.onsuccess = () => {
+          if (this.over) return;
+          const all = new Map<string, KeptScreen | null>();
+          keys.result.forEach((k, i) => all.set(JSON.stringify(k), readScreen(values.result[i])));
+          if (fresh !== undefined) {
+            const k = [this.a.id, ...fresh.at];
+            if (stays(fresh.at, fresh.screen)) s.put(fresh.screen, k);
+            all.set(JSON.stringify(k), fresh.screen);
+          }
+          let left = most;
+          for (const [k, screen] of [...all].sort(([, x], [, y]) => (y?.at ?? 0) - (x?.at ?? 0))) {
+            const key = JSON.parse(k) as [string, ...ScreenPlace];
+            const [, machineId, terminalId] = key;
+            if (screen === null || !stays([machineId, terminalId], screen) || left-- <= 0) s.delete(key);
+          }
+        };
+      }, SCREENS);
+    } catch {
+      // Not kept, or still there: it is shown only where it may be, and goes at the next load.
+    }
+  }
+
+  async dropScreen(at: ScreenPlace): Promise<void> {
+    try {
+      await withStore((s) => s.delete([this.a.id, ...at]), SCREENS);
+    } catch {
+      // As in keepScreens.
+    }
+  }
+
   end(): void {
     this.over = true;
   }
@@ -261,7 +345,7 @@ export class AccountStore {
     this.over = true;
     try {
       await withStore((s) => s.delete(this.a.id));
-      for (const store of [MACHINES, LOCKS] as const)
+      for (const store of OF_ACCOUNT)
         await withStore((s) => {
           const keys = s.getAllKeys();
           keys.onsuccess = () => {

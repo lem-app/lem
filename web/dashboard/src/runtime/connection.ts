@@ -40,9 +40,12 @@ import { Liveness } from './liveness';
 import type { StartQueue, Turn } from './pacing';
 import type { ProgramCopy } from './program-copy';
 import { ReconnectLimiter, resourceKey } from './reconnect';
+import type { FrameScreen, TerminalScreen } from './saved-screens';
 import { currentLook } from './term-look';
 
 export const MAX_ICE = 100;
+// A pane that waits for nothing more: what it shows now is its own words.
+const STOPPED: ReadonlySet<ConnStatus> = new Set(['closed', 'failed', 'identity_failed', 'limited']);
 const FP_TIMEOUT_MS = 10_000;
 const READY_TIMEOUT_MS = 15_000;
 // How often a frame that made no certificate is loaded again before the pane says so.
@@ -166,6 +169,8 @@ export interface ConnectionDeps {
   limiter: ReconnectLimiter;
   transport?: Transport;
   copy?: ProgramCopy;
+  // The user's own terminal in a pane: its last screen, kept for a page loaded again.
+  screen?: TerminalScreen;
   guest?: { shareId: string };
   // Whether this device chose the new terminal renderer, read as each frame starts.
   rows?: () => boolean;
@@ -355,6 +360,8 @@ export class ResourceConnection {
   private offLock: (() => void) | null = null;
   // This frame has shown the resource.
   private drew = false;
+  // This frame was given a screen from before the page was loaded, and has not connected yet.
+  private restored = false;
   private readonly offEvents: () => void;
 
   constructor(d: ConnectionDeps) {
@@ -474,6 +481,11 @@ export class ResourceConnection {
     if (watched) this.liveness.start();
     else this.liveness.stop();
     for (const fn of this.listeners) fn();
+    // Once the step under way is over: some of them connect again at once.
+    if (this.restored && STOPPED.has(next.status))
+      queueMicrotask(() => {
+        if (this.restored && STOPPED.has(this.snap.status)) this.emptyFrame();
+      });
   }
 
   // Two pings in a row unanswered: the frame's document is gone or stuck. It is loaded again in a
@@ -556,6 +568,7 @@ export class ResourceConnection {
 
   async start(parent: HTMLElement): Promise<void> {
     this.d.host.mount(parent);
+    const screen = this.d.screen?.open();
     let build: string | null;
     try {
       build = await this.load(() => this.d.host.load());
@@ -577,10 +590,20 @@ export class ResourceConnection {
     }
     this.d.host.post(this.initMessage());
     this.initPosted = true;
+    void this.giveScreen(screen);
     // init carries the mode; the pause must follow it before any stream opens.
     if (this.d.copy?.paused(this.d.machineId) === true && this.d.resource.ref.kind === 'terminal')
       this.postCopy();
     await this.connect(false);
+  }
+
+  private async giveScreen(opened: Promise<FrameScreen | null> | undefined): Promise<void> {
+    const screen = await opened;
+    if (screen == null || this.closed || !this.initPosted || this.d.screen?.lets() !== true) return;
+    const { key, saved } = screen;
+    const late = this.drew || STOPPED.has(this.snap.status);
+    this.restored = saved !== undefined && !late;
+    this.d.host.post({ v: 1, t: 'screen', key, ...(saved === undefined || late ? {} : { saved }) });
   }
 
   // One prepare at a time: the frame reports only its latest certificate's fp, unlabelled, so an
@@ -1074,8 +1097,9 @@ export class ResourceConnection {
 
   // Nothing of the resource stays in reach behind the pane's words: a frame that has shown it is emptied.
   private emptyFrame(): void {
-    if (!this.drew) return;
+    if (!this.drew && !this.restored) return;
     this.drew = false;
+    this.restored = false;
     this.initPosted = false;
     this.ready = false;
     this.noFrame = true;
@@ -1607,6 +1631,7 @@ export class ResourceConnection {
           // sends again.
           a.opened = true;
           this.drew = true;
+          this.restored = false;
           this.uncertified = 0;
           this.letIn(a);
           if (a.established) this.stopFallback(a);
@@ -1681,6 +1706,9 @@ export class ResourceConnection {
         // App script shares this frame's realm and can send this at will: nothing follows from it.
         if (this.d.resource.ref.kind === 'app' && this.initPosted && !this.closed) this.contentSaid(m.s);
         return;
+      case 'screen_keep':
+        if (this.initPosted && !this.closed) this.d.screen?.keep(m.at, m.sealed);
+        return;
       case 'copy_ask':
         // A question only: the frame cannot grant itself anything; only the user answers, in the
         // dashboard's chrome.
@@ -1716,6 +1744,7 @@ export class ResourceConnection {
     if (by === 'user') this.uncertified = 0;
     this.dropLockWait();
     this.drew = false;
+    this.restored = false;
     this.noFrame = false;
     if (this.freeTimer !== null) clearTimeout(this.freeTimer);
     this.freeTimer = null;
@@ -1741,6 +1770,7 @@ export class ResourceConnection {
       revoked: undefined,
       lock: undefined,
     });
+    const screen = this.d.screen?.open();
     let build: string | null;
     try {
       build = await this.load(() => this.d.host.reload(by === 'uncertified'));
@@ -1757,6 +1787,7 @@ export class ResourceConnection {
     }
     this.d.host.post(this.initMessage());
     this.initPosted = true;
+    void this.giveScreen(screen);
     // Counted above: the connect spends nothing more.
     await this.connect(false);
   }

@@ -1138,3 +1138,32 @@ describe("FrameHost: a machine's sessions", () => {
     expect(f.got.map((m) => m.t)).toEqual(['pong']);
   });
 });
+
+describe('a screen to keep', () => {
+  const keep = { v: 1, t: 'screen_keep', at: 1, sealed: 'A'.repeat(38) };
+
+  it('is taken from the user’s own terminal once it was begun, and not after it is stopped', () => {
+    const own = frame('terminal', true);
+    own.deliver(keep);
+    expect(own.got).toEqual([]);
+    own.host.post(INIT);
+    own.deliver(keep);
+    expect(own.got).toEqual([keep]);
+    own.host.blank();
+    own.deliver(keep);
+    expect(own.got).toHaveLength(1);
+  });
+
+  it('is refused from a guest’s terminal, viewing or typing, from an app, and from any other window', () => {
+    for (const f of [frame('terminal', false), frame('app', false), frame('app', true)]) {
+      f.host.post(INIT);
+      f.deliver(keep);
+      expect(f.got).toEqual([]);
+    }
+    const own = frame('terminal', true);
+    own.host.post(INIT);
+    own.deliver(keep, { origin: 'https://a-abc.u.lem.test' });
+    own.deliver(keep, { source: window });
+    expect(own.got).toEqual([]);
+  });
+});
