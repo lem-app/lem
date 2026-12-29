@@ -170,8 +170,13 @@ gone). About 30 minutes.
 
 **Self-hosted, from `lem-backup`'s tar** on a provisioned host (steps 1-4 of
 [`deploy.md`](deploy.md) "Provisioning", secrets copied in, the data directory empty), after
-decrypting it (`age -d -i ~/.age/lem.key lem-<date>.tar.age | ssh … 'sudo tee /root/lem.tar >/dev/null'`):
-`sudo /opt/lem/deploy/bin/lem-restore --from /root/lem.tar --revoke-machine m_... --yes`.
+decrypting it (`age -d -i ~/.age/lem.key lem-<date>.tar.age | ssh … 'sudo tee /root/lem.tar >/dev/null'`).
+The restore's steps read `control.json`, which only `lem-up` writes by itself:
+
+```sh
+sudo /opt/lem/deploy/bin/lem-render control-json | sudo tee /etc/lem/control/control.json >/dev/null
+sudo /opt/lem/deploy/bin/lem-restore --from /root/lem.tar --revoke-machine m_... --yes
+```
 
 ## Rebuilding the TURN instance
 
