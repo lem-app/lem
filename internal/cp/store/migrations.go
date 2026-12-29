@@ -705,6 +705,32 @@ UPDATE inventories SET resources = CASE WHEN json_valid(resources) THEN (
 		CASE json_extract(e.value, '$.ref.kind') WHEN 'app' THEN 'App' ELSE 'Terminal' END))
 	FROM json_each(inventories.resources) e WHERE e.type = 'object') ELSE '[]' END;
 `, "65823d0f749366b0563a689fae4163c5ef400c3a770aa7ac2fdba33dd1c390ba"},
+	{24, "a copy of each lock's signed statements", `
+-- What the owner's machines hold of a lock, byte for byte, for those that were
+-- off. The key has no place for a second history of one lock. head and locked
+-- are read out of the statement once it is verified.
+CREATE TABLE lock_statements (
+	owner_user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+	lock_id       BLOB NOT NULL CHECK (length(lock_id) = 32),
+	seq           INTEGER NOT NULL CHECK (seq >= 1),
+	genesis       BLOB CHECK ((genesis IS NOT NULL) = (seq = 1)),
+	signed        BLOB NOT NULL,
+	head          BLOB NOT NULL CHECK (length(head) = 32),
+	locked        INTEGER NOT NULL CHECK (locked IN (0, 1)),
+	PRIMARY KEY (owner_user_id, lock_id, seq)
+) STRICT;
+-- The statement each machine has got to. A machine on another history of the lock
+-- has no place here: it stays at the last one that both share.
+CREATE TABLE lock_machines (
+	machine_id    TEXT PRIMARY KEY REFERENCES machines (id) ON DELETE CASCADE,
+	owner_user_id TEXT NOT NULL,
+	lock_id       BLOB NOT NULL,
+	seq           INTEGER NOT NULL,
+	FOREIGN KEY (owner_user_id, lock_id, seq)
+		REFERENCES lock_statements (owner_user_id, lock_id, seq) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX lock_machines_statement ON lock_machines (owner_user_id, lock_id, seq);
+`, "f49d2994709ac6649006402a1ded668b62b341f8caf373551e2042142c720c23"},
 }
 
 // Steps whose old values must not stay in the file's free pages either. Each can run twice.

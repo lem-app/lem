@@ -45,6 +45,15 @@ func RaceOthers(f func()) (restore func()) {
 	return func() { othersRace = nil }
 }
 
+// f runs once, between the check of the first AddLockPart and its write.
+func RaceLock(f func()) (restore func()) {
+	lockRace = func() {
+		lockRace = nil
+		f()
+	}
+	return func() { lockRace = nil }
+}
+
 func ReaderSQL(r *Reader) *sql.DB { return r.db }
 
 func MachineNoticesSQL() string { return machineNoticesSQL }
