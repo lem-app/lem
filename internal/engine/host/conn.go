@@ -42,6 +42,10 @@ const (
 	// Of them those that list the machine's sessions, so that any number of pages leaves the
 	// terminals and apps the rest.
 	maxListConns = 16
+	// Of them those of the owner's other machines, and those under one grant: a second, so that a
+	// machine that dials again need not wait for the connection it lost.
+	maxMachineConns = 16
+	maxConnsOfGrant = 2
 
 	// As ICE-controlling agent the host withholds nominating a relay pair so a direct pair can
 	// win. A direct pair that works is valid within a few round trips of the browser's
@@ -84,7 +88,9 @@ type hostConn struct {
 	lease *protocol.ConnectionLease
 	relay bool
 	// Its permit lists the machine's sessions and opens nothing else.
-	lists    bool
+	lists bool
+	// The grant that lets another machine of the owner's in; empty for a person.
+	link     string
 	pc       *webrtc.PeerConnection
 	dc       *webrtc.DataChannel
 	startGen uint64
@@ -135,9 +141,10 @@ type hostConn struct {
 	done      chan struct{}
 }
 
-func (hc *hostConn) guest() bool {
+// byOwner is false for a guest and for a machine alike: what is the owner's own is neither's.
+func (hc *hostConn) byOwner() bool {
 	g, _ := hc.lease.Grant()
-	return hc.asGuest || g.Via != ""
+	return !hc.asGuest && g.Via == ""
 }
 
 // The permit is verified before any PeerConnection exists, so a refused permit gathers nothing.
@@ -164,19 +171,25 @@ func (a *Engine) onConnectionRequest(m *wire.ConnectionRequest) {
 		a.sendConnError(m.CID, reason)
 		return
 	}
-	_, scope, _ := lease.Asked()
+	_, scope, via := lease.Asked()
 	hc := &hostConn{a: a, cid: m.CID, lease: lease, relay: lease.Transport() == protocol.TransportRelay, startGen: a.policyGen.Load(),
 		lists: hasAction(scope.Actions, protocol.ActSessionsList), done: make(chan struct{})}
+	if hasAction(scope.Actions, protocol.ActServiceConnect) {
+		hc.link = via
+	}
 
 	limit := maxConns
 	if a.cfg.hooks.maxConns > 0 {
 		limit = a.cfg.hooks.maxConns
 	}
 	a.mu.Lock()
-	if n, lists := len(a.conns), a.listConns(); n >= limit || hc.lists && lists >= maxListConns || a.conns[m.CID] != nil {
+	n, lists := len(a.conns), a.listConns()
+	machines, ofGrant := a.machineConns(hc.link)
+	if n >= limit || hc.lists && lists >= maxListConns || a.conns[m.CID] != nil ||
+		hc.link != "" && (machines >= maxMachineConns || ofGrant >= maxConnsOfGrant) {
 		a.mu.Unlock()
-		a.logf("connection %s: refused: %d connections open or pending (at most %d), %d of them lists of sessions (at most %d), or the cid in use",
-			m.CID, n, limit, lists, maxListConns)
+		a.logf("connection %s: refused: %d connections open or pending (at most %d), %d of them lists of sessions (at most %d), %d machines' (at most %d) and %d under its grant (at most %d), or the cid in use",
+			m.CID, n, limit, lists, maxListConns, machines, maxMachineConns, ofGrant, maxConnsOfGrant)
 		lease.Close()
 		a.sendConnError(m.CID, protocol.ReasonLease)
 		return
@@ -203,6 +216,20 @@ func (a *Engine) listConns() (n int) {
 		}
 	}
 	return n
+}
+
+// machineConns is called with a.mu held.
+func (a *Engine) machineConns(link string) (all, ofGrant int) {
+	for _, c := range a.conns {
+		if c.link == "" {
+			continue
+		}
+		all++
+		if c.link == link {
+			ofGrant++
+		}
+	}
+	return all, ofGrant
 }
 
 // If the lease ended, watch closes it with the true reason instead.
@@ -509,8 +536,9 @@ func (hc *hostConn) watch() {
 	}
 }
 
-// The lease checks run before SetRemoteDescription.
-func (a *Engine) onAnswer(m *wire.ConnectionAnswer) {
+// The lease checks run before SetRemoteDescription. No message brings a peer yet, so whoever owes
+// one is refused.
+func (a *Engine) onAnswer(m *wire.ConnectionAnswer, peer *protocol.PeerSignature) {
 	hc := a.conn(m.CID)
 	if hc == nil {
 		a.logf("connection.answer for %s: no pending connection", m.CID)
@@ -525,11 +553,16 @@ func (a *Engine) onAnswer(m *wire.ConnectionAnswer) {
 		hc.close(closeLease)
 		return
 	}
-	accept := hc.lease.AcceptAnswer
-	if restart {
-		accept = hc.lease.AcceptRestartAnswer
+	var err error
+	switch {
+	case !restart:
+		err = hc.lease.AcceptAnswer(m.SDP, peer)
+	case peer != nil:
+		err = errors.New("a machine's proof with a restart's answer, which owes none")
+	default:
+		err = hc.lease.AcceptRestartAnswer(m.SDP)
 	}
-	if err := accept(m.SDP); err != nil {
+	if err != nil {
 		a.logf("connection %s: answer refused: %v", m.CID, err)
 		hc.close(closeLease)
 		return
@@ -827,7 +860,9 @@ func (hc *hostConn) newSession() *session.Session {
 		if app {
 			s.Engine = hc.a.streams
 		}
-		if hc.grant.Via != "" || hc.asGuest {
+		if hc.link != "" {
+			s.Guest = []*session.Budget{hc.a.machines}
+		} else if hc.grant.Via != "" || hc.asGuest {
 			// Guests also count against the guest budgets, so they never take the owner's whole
 			// budget, of an app or of a terminal. hc.grant, not the lease's Grant: hc.mu is held.
 			var keys []string

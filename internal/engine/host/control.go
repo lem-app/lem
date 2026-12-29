@@ -260,6 +260,7 @@ func (c *ctrl) handshake() error {
 		CPTime:     protocol.NewCPTime(time.UnixMilli(ack.ServerTime), mono),
 		Sharing:    ack.Proto >= wire.VersionSharing,
 		AppSharing: ack.Proto >= wire.VersionAppSharing,
+		Machines:   ack.Proto >= wire.VersionMachines,
 	}
 	return nil
 }
@@ -327,7 +328,7 @@ func (c *ctrl) dispatch(v any) error {
 	case *wire.ConnectionRequest:
 		a.onConnectionRequest(m)
 	case *wire.ConnectionAnswer:
-		a.onAnswer(m)
+		a.onAnswer(m, nil)
 	case *wire.ConnectionICE:
 		a.onRemoteICE(m)
 	case *wire.ConnectionRestart:

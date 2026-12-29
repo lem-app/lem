@@ -184,7 +184,7 @@ func runConnection(t *testing.T, h *testHost, c permitCase) {
 	if _, live := l.Grant(); live {
 		t.Errorf("%s: lease grants before the handshake", c.ID)
 	}
-	if err := l.AcceptAnswer(answerSDP(sha256.Sum256(testBrowserCert))); err != nil {
+	if err := l.AcceptAnswer(answerSDP(sha256.Sum256(testBrowserCert)), nil); err != nil {
 		t.Errorf("%s: answer: %v", c.ID, err)
 	}
 	if err := l.CheckPeerCertificate(testBrowserCert); err != nil {

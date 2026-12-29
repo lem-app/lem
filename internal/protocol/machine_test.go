@@ -6,11 +6,14 @@ package protocol
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -230,37 +233,415 @@ func TestSignerRefusesAMalformedMachinePermit(t *testing.T) {
 	}
 }
 
-// Nothing is wrong with the permit but that this engine lets no machine in: for want of the
-// service, and with the service there.
-func TestMachinePermitIsNotAdmitted(t *testing.T) {
-	g := newGuestFixture(t)
-	refused := func(name string, want RejectError) {
-		t.Helper()
-		for whose, sub := range map[string]string{"the owner's": g.base.Subject, "another's": otherSub} {
-			c := g.machineClaims()
-			c.Subject = sub
-			_, err := g.verify(t, c)
-			var re *RejectError
-			if !errors.As(err, &re) || *re != want {
-				t.Errorf("%s, %s: %+v, want %+v", name, whose, re, want)
-			}
-		}
-	}
-	refused("no such service", RejectError{Reason: ReasonResource, Detail: "no such resource"})
-	g.h.res[Ref{Kind: KindService, ID: testService}] = true
-	refused("the service exists", RejectError{Reason: ReasonPrincipal, Detail: "this engine admits no machine"})
+type fakeGrants struct {
+	mu sync.Mutex
+	m  map[string]MachineGrant
+	// Runs once, after the next read.
+	afterRead func()
 }
 
-func TestMachineIsNotItsOwner(t *testing.T) {
-	g := newGuestFixture(t)
-	c := g.machineClaims()
-	p := grantFrom(c.principal(), c.PermitClaims, Scope{}).Principal
-	if p.Machine != testRequester || p == g.h.v.Owner() {
-		t.Fatalf("a machine's principal %+v, the owner's %+v", p, g.h.v.Owner())
+func (s *fakeGrants) MachineGrant(id string) (MachineGrant, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g, ok := s.m[id]
+	if f := s.afterRead; f != nil {
+		s.afterRead = nil
+		f()
 	}
-	p.Machine = ""
-	if p != g.h.v.Owner() {
-		t.Fatalf("beside the machine, %+v is not the owner's %+v", p, g.h.v.Owner())
+	return g, ok
+}
+
+func (s *fakeGrants) put(g MachineGrant) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.m[testMachineGrant] = g
+}
+
+func (s *fakeGrants) remove() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.m, testMachineGrant)
+}
+
+// An engine that has all a machine's permit needs: the service, a session with machines and a grant.
+type machineFixture struct {
+	*guestFixture
+	grants *fakeGrants
+	grant  MachineGrant
+	peer   peerFixture
+}
+
+func newMachineFixture(t *testing.T) *machineFixture {
+	t.Helper()
+	m := &machineFixture{guestFixture: newGuestFixture(t), grants: &fakeGrants{m: map[string]MachineGrant{}}, peer: newPeerFixture(t)}
+	service := Ref{Kind: KindService, ID: testService}
+	m.h.res[service] = true
+	m.h.v.cfg.Grants = m.grants
+	m.grant = MachineGrant{ID: testMachineGrant, Machine: testRequester, KeyVersion: 2, KeyAlg: KeyAlgEd25519,
+		KeyID: m.peer.proof.RequesterKeyID, Resource: service, NotAfter: m.now.Add(time.Hour)}
+	m.grants.put(m.grant)
+	m.negotiated(true)
+	return m
+}
+
+func (m *machineFixture) negotiated(machines bool) {
+	m.h.v.mu.Lock()
+	s := *m.h.v.session
+	m.h.v.mu.Unlock()
+	s.Machines = machines
+	m.h.v.SetSession(s)
+}
+
+// What the requesting machine signs, of its own values and not the lease's.
+func (m *machineFixture) proof(l *ConnectionLease) PeerProof {
+	return PeerProof{
+		CPOrigin: m.f.Context.CPOrigin, CID: l.cid, MachineID: m.f.Context.MachineID, KeyVersion: m.f.Context.KeyVersion,
+		RequesterMachine: testRequester, RequesterKeyVersion: 2, RequesterKeyAlg: KeyAlgEd25519, RequesterKeyID: m.peer.proof.RequesterKeyID,
+		PermitHash: l.permitHash, Grant: testMachineGrant, Resource: testService, Action: ActServiceConnect,
+		RequesterFingerprint: sha256.Sum256(testBrowserCert),
+	}
+}
+
+func (m *machineFixture) signed(t *testing.T, p PeerProof) *PeerSignature {
+	t.Helper()
+	s := peerFixture{proof: p}.sign(t, m.peer.priv)
+	return &s
+}
+
+func (m *machineFixture) pending(t *testing.T) *ConnectionLease {
+	t.Helper()
+	l, err := m.verify(t, m.machineClaims())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
+func (m *machineFixture) connected(t *testing.T) *ConnectionLease {
+	t.Helper()
+	l := m.pending(t)
+	if err := l.AcceptAnswer(m.sdpB, m.signed(t, m.proof(l))); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.CheckPeerCertificate(testBrowserCert); err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
+// Of the service, a session with machines, a store of grants and the grant in it, each is needed.
+func TestMachinePermitIsNotAdmitted(t *testing.T) {
+	for name, c := range map[string]struct {
+		without func(*machineFixture)
+		want    RejectError
+	}{
+		"no such service":             {func(m *machineFixture) { delete(m.h.res, m.grant.Resource) }, RejectError{Reason: ReasonResource, Detail: "no such resource"}},
+		"a session below the version": {func(m *machineFixture) { m.negotiated(false) }, RejectError{Reason: ReasonPrincipal, Detail: "a machine's permit on a session that did not negotiate machines"}},
+		"no store of grants":          {func(m *machineFixture) { m.h.v.cfg.Grants = nil }, RejectError{Reason: ReasonPrincipal, Detail: "this engine holds no machine grants"}},
+		"no such grant":               {func(m *machineFixture) { m.grants.remove() }, RejectError{Reason: ReasonPrincipal, Detail: "no such machine grant"}},
+	} {
+		m := newMachineFixture(t)
+		m.pending(t).Close()
+		c.without(m)
+		_, err := m.verify(t, m.machineClaims())
+		var re *RejectError
+		if !errors.As(err, &re) || *re != c.want {
+			t.Errorf("%s: %+v, want %+v", name, re, c.want)
+		}
+	}
+}
+
+func TestMachinePermitIsForItsGrant(t *testing.T) {
+	other := Ref{Kind: KindService, ID: "svc_01JDX5Q0Z8K3M4N5P6R7S8T9ZZ"}
+	for name, c := range map[string]struct {
+		grant  func(*MachineGrant)
+		claims func(*ConnectionClaims)
+		want   Reason
+	}{
+		"an ended grant":                {grant: func(g *MachineGrant) { g.NotAfter = g.NotAfter.Add(-time.Hour) }},
+		"a grant of another ID":         {grant: func(g *MachineGrant) { g.ID = "mgr_01JDX5Q0Z8K3M4N5P6R7S8T9ZZ" }},
+		"another machine's grant":       {grant: func(g *MachineGrant) { g.Machine = "m_other" }},
+		"another key version's":         {grant: func(g *MachineGrant) { g.KeyVersion = 3 }},
+		"another service's":             {grant: func(g *MachineGrant) { g.Resource = other }},
+		"a grant that names a terminal": {grant: func(g *MachineGrant) { g.Resource.Kind = KindTerminal }},
+		"a grant there is not":          {claims: func(c *ConnectionClaims) { c.Grant = "mgr_01JDX5Q0Z8K3M4N5P6R7S8T9ZZ" }},
+		"another machine":               {claims: func(c *ConnectionClaims) { c.RequesterMachine = "m_other" }},
+		"another key version":           {claims: func(c *ConnectionClaims) { c.RequesterKeyVersion = 1 }},
+		"another service":               {claims: func(c *ConnectionClaims) { c.Resource = other.ID }},
+		"another account's machine":     {claims: func(c *ConnectionClaims) { c.Subject = otherSub }},
+		"another tenant's":              {claims: func(c *ConnectionClaims) { c.Tenant = "t_01JDX5Q0Z8K3M4N5P6R7S8T9XX" }, want: ReasonBinding},
+	} {
+		m := newMachineFixture(t)
+		m.h.res[other] = true
+		g, cl := m.grant, m.machineClaims()
+		if c.grant != nil {
+			c.grant(&g)
+		}
+		if c.claims != nil {
+			c.claims(&cl)
+		}
+		if c.want == "" {
+			c.want = ReasonPrincipal
+		}
+		m.grants.put(g)
+		// At the first look: what only the second refuses has used the permit up.
+		_, err := m.verify(t, cl)
+		var re *RejectError
+		if !errors.As(err, &re) || re.Reason != c.want || strings.Contains(re.Detail, "during verification") {
+			t.Errorf("%s: %+v, want %s", name, re, c.want)
+		}
+	}
+
+	m := newMachineFixture(t)
+	self := m.grant
+	self.Machine = m.base.MachineID()
+	m.grants.put(self)
+	c := m.machineClaims()
+	c.RequesterMachine = self.Machine
+	if _, err := m.verify(t, c); reasonOf(err) != string(ReasonPrincipal) {
+		t.Errorf("this machine itself: %v", err)
+	}
+
+	m = newMachineFixture(t)
+	c = m.machineClaims()
+	c.CID = EncodeBase64URL(make([]byte, 16))
+	permit := m.sign(t, c)
+	if _, err := m.h.v.VerifyConnection(permit, ConnBinding{CID: c.CID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.h.v.VerifyConnection(permit, ConnBinding{CID: c.CID}); reasonOf(err) != string(ReasonReplay) {
+		t.Errorf("a permit used twice: %v", err)
+	}
+	if _, err := m.h.v.VerifyConnection(m.sign(t, c), ConnBinding{CID: c.CID}); reasonOf(err) != string(ReasonReplay) {
+		t.Errorf("a cid used twice: %v", err)
+	}
+}
+
+func TestMachineGrantAdmitsAServiceAlone(t *testing.T) {
+	now := time.Unix(1, 0)
+	for kind, act := range map[Kind]Action{KindService: ActServiceConnect, KindTerminal: ActTerminalAttach, KindApp: ActAppOpen, KindMachine: ActSessionsList} {
+		g := MachineGrant{Machine: testRequester, KeyVersion: 1, Resource: Ref{Kind: kind, ID: "x"}, NotAfter: now.Add(1)}
+		if got := g.Admits(testRequester, 1, g.Resource, ActServiceConnect, now); got != (kind == KindService) {
+			t.Errorf("%s on a %s: %t", ActServiceConnect, kind, got)
+		}
+		if g.Resource.Kind = KindService; act != ActServiceConnect && g.Admits(testRequester, 1, g.Resource, act, now) {
+			t.Errorf("%s on a service: admitted", act)
+		}
+	}
+}
+
+// The lease of a whole connection, so that whoever reads it can tell the machine from its owner.
+func TestMachineIsNotItsOwner(t *testing.T) {
+	m := newMachineFixture(t)
+	g, live := m.connected(t).Grant()
+	if !live || g.Via != testMachineGrant || len(g.Scopes) != 1 || g.Scopes[0].Resource != m.grant.Resource ||
+		!slices.Equal(g.Scopes[0].Actions, []Action{ActServiceConnect}) {
+		t.Fatalf("a machine's lease %+v, live %t", g, live)
+	}
+	want := m.h.v.Owner()
+	want.Machine = testRequester
+	if g.Principal != want {
+		t.Fatalf("a machine's principal %+v, want %+v", g.Principal, want)
+	}
+}
+
+func TestMachineOwesAProofWithItsAnswer(t *testing.T) {
+	other := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, 32))
+	resign := func(bend func(*PeerProof)) func(*testing.T, *machineFixture, PeerProof) *PeerSignature {
+		return func(t *testing.T, m *machineFixture, p PeerProof) *PeerSignature {
+			bend(&p)
+			return m.signed(t, p)
+		}
+	}
+	altered := func(bend func(*PeerSignature)) func(*testing.T, *machineFixture, PeerProof) *PeerSignature {
+		return func(t *testing.T, m *machineFixture, p PeerProof) *PeerSignature {
+			s := m.signed(t, p)
+			bend(s)
+			return s
+		}
+	}
+	for name, sent := range map[string]func(*testing.T, *machineFixture, PeerProof) *PeerSignature{
+		"none":  func(*testing.T, *machineFixture, PeerProof) *PeerSignature { return nil },
+		"empty": func(*testing.T, *machineFixture, PeerProof) *PeerSignature { return &PeerSignature{} },
+		"by another key": func(t *testing.T, _ *machineFixture, p PeerProof) *PeerSignature {
+			s := peerFixture{proof: p}.sign(t, other)
+			return &s
+		},
+		"by another key, which it names as its own": func(t *testing.T, _ *machineFixture, p PeerProof) *PeerSignature {
+			key, err := ParseMachineKey(KeyAlgEd25519, other.Public().(ed25519.PublicKey))
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.RequesterKeyID = key.ID()
+			s := peerFixture{proof: p}.sign(t, other)
+			return &s
+		},
+		"for another connection":            resign(func(p *PeerProof) { p.CID = "cid2" }),
+		"for another permit":                resign(func(p *PeerProof) { p.PermitHash[0] ^= 1 }),
+		"for another certificate of its":    resign(func(p *PeerProof) { p.RequesterFingerprint[0] ^= 1 }),
+		"for another certificate of ours":   resign(func(p *PeerProof) { p.HostFingerprint[0] ^= 1 }),
+		"for another machine":               resign(func(p *PeerProof) { p.MachineID = "m_other" }),
+		"for another key version of ours":   resign(func(p *PeerProof) { p.KeyVersion++ }),
+		"for another control plane":         resign(func(p *PeerProof) { p.CPOrigin = "https://other.lem.example" }),
+		"as another machine":                resign(func(p *PeerProof) { p.RequesterMachine = "m_other" }),
+		"as another key version":            resign(func(p *PeerProof) { p.RequesterKeyVersion++ }),
+		"under another grant":               resign(func(p *PeerProof) { p.Grant = "mgr_01JDX5Q0Z8K3M4N5P6R7S8T9ZZ" }),
+		"for another service":               resign(func(p *PeerProof) { p.Resource = "svc_01JDX5Q0Z8K3M4N5P6R7S8T9ZZ" }),
+		"for another action":                resign(func(p *PeerProof) { p.Action = ActTerminalAttach }),
+		"labelled ed25519":                  altered(func(s *PeerSignature) { s.Alg = "ed25519" }),
+		"labelled EdDSA":                    altered(func(s *PeerSignature) { s.Alg = "EdDSA" }),
+		"labelled by what is not here yet":  altered(func(s *PeerSignature) { s.Alg = "ML-DSA-65" }),
+		"with padding":                      altered(func(s *PeerSignature) { s.Key += "=" }),
+		"with a key over the bound":         altered(func(s *PeerSignature) { s.Key = EncodeBase64URL(make([]byte, maxMachineKey+1)) }),
+		"with a signature over the bound":   altered(func(s *PeerSignature) { s.Sig = EncodeBase64URL(make([]byte, maxMachineSig+1)) }),
+		"with a key that signs for anybody": altered(func(s *PeerSignature) { s.Key = EncodeBase64URL(append([]byte{1}, make([]byte, 31)...)) }),
+	} {
+		m := newMachineFixture(t)
+		l := m.pending(t)
+		if err := l.AcceptAnswer(m.sdpB, sent(t, m, m.proof(l))); reasonOf(err) != string(ReasonLease) || !isClosed(l.Done()) {
+			t.Errorf("a proof %s: %v, closed %t", name, err, isClosed(l.Done()))
+		}
+	}
+
+	m := newMachineFixture(t)
+	l := m.pending(t)
+	if err := l.AcceptAnswer(answerSDP([32]byte{1}), m.signed(t, m.proof(l))); err == nil || !isClosed(l.Done()) {
+		t.Errorf("a good proof with another certificate's answer: %v", err)
+	}
+	guest := m.claims()
+	for name, c := range map[string]ConnectionClaims{"the owner's": m.base, "a guest's": guest} {
+		l, err := m.verify(t, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := l.AcceptAnswer(m.sdpB, m.signed(t, m.proof(l))); reasonOf(err) != string(ReasonLease) || !isClosed(l.Done()) {
+			t.Errorf("%s browser's answer with a machine's proof: %v", name, err)
+		}
+	}
+}
+
+func TestMachineLeaseEndsWithItsGrant(t *testing.T) {
+	for name, c := range map[string]struct {
+		end func(*machineFixture)
+		// How long after the machine is let in it is to be out.
+		after time.Duration
+	}{
+		"it runs out":                 {func(m *machineFixture) {}, 100 * time.Second},
+		"it is removed":               {func(m *machineFixture) { m.grants.remove() }, 0},
+		"it ends sooner":              {func(m *machineFixture) { m.grant.NotAfter = m.now.Add(10 * time.Second); m.grants.put(m.grant) }, 10 * time.Second},
+		"it is another key's":         {func(m *machineFixture) { m.grant.KeyVersion++; m.grants.put(m.grant) }, 0},
+		"it is another service's":     {func(m *machineFixture) { m.grant.Resource.ID = "svc_other"; m.grants.put(m.grant) }, 0},
+		"the session has no machines": {func(m *machineFixture) { m.negotiated(false) }, 0},
+	} {
+		m := newMachineFixture(t)
+		m.grant.NotAfter = m.now.Add(100 * time.Second)
+		m.grants.put(m.grant)
+		l, owner, guest := m.connected(t), m.connectAs(t, m.base), m.connectAs(t, m.claims())
+		m.setShare(RoleTerminalViewer, time.Hour)
+		if n := m.h.clock.due(); n != 0 {
+			t.Errorf("%s: %d timers are due with nothing over", name, n)
+		}
+		c.end(m)
+		m.h.v.PolicyChanged()
+		if c.after > 0 {
+			m.h.clock.Advance(c.after - time.Second)
+			if _, live := l.Grant(); !live {
+				t.Errorf("%s: the lease ended a second early", name)
+			}
+			m.h.clock.Advance(time.Second)
+		}
+		if !isClosed(l.Done()) {
+			t.Errorf("%s: a machine's lease outlived its grant", name)
+		}
+		if isClosed(owner.Done()) || isClosed(guest.Done()) {
+			t.Errorf("%s: a person's lease ended with a machine's grant", name)
+		}
+	}
+
+	m := newMachineFixture(t)
+	l := m.connected(t)
+	m.h.clock.Advance(LeaseDuration - time.Second)
+	if _, live := l.Grant(); !live {
+		t.Fatalf("a machine's lease ended before %v", LeaseDuration)
+	}
+	m.h.clock.Advance(time.Second)
+	if !isClosed(l.Done()) {
+		t.Fatalf("a machine's lease with no extension outlived %v", LeaseDuration)
+	}
+	m = newMachineFixture(t)
+	l = m.connected(t)
+	m.grants.remove()
+	if _, live := l.Grant(); live {
+		t.Fatal("a lease grants after its grant was removed, before anyone was told")
+	}
+}
+
+func TestMachineGrantIsReadAgain(t *testing.T) {
+	m := newMachineFixture(t)
+	m.grants.afterRead = func() { delete(m.grants.m, testMachineGrant) }
+	if _, err := m.verify(t, m.machineClaims()); reasonOf(err) != string(ReasonPrincipal) {
+		t.Errorf("a grant that ended during verification: %v", err)
+	}
+
+	m = newMachineFixture(t)
+	l := m.pending(t)
+	m.grants.remove()
+	if err := l.AcceptAnswer(m.sdpB, m.signed(t, m.proof(l))); reasonOf(err) != string(ReasonLease) || !isClosed(l.Done()) {
+		t.Errorf("a grant that ended between permit and answer: %v", err)
+	}
+
+	m = newMachineFixture(t)
+	l = m.pending(t)
+	proof := m.signed(t, m.proof(l))
+	m.grants.afterRead = func() {
+		m.grant.NotAfter = m.now
+		m.grants.m[testMachineGrant] = m.grant
+	}
+	if err := l.AcceptAnswer(m.sdpB, proof); reasonOf(err) != string(ReasonLease) || !isClosed(l.Done()) {
+		t.Errorf("a grant that ended while the answer was looked at: %v", err)
+	}
+
+	next := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, 32))
+	key, err := ParseMachineKey(KeyAlgEd25519, next.Public().(ed25519.PublicKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, taken := range map[string]bool{"the key it had": false, "the key it has": true} {
+		m = newMachineFixture(t)
+		l = m.pending(t)
+		p, by := m.proof(l), m.peer.priv
+		m.grant.KeyID = key.ID()
+		m.grants.put(m.grant)
+		if taken {
+			p.RequesterKeyID, by = key.ID(), next
+		}
+		s := peerFixture{proof: p}.sign(t, by)
+		if err := l.AcceptAnswer(m.sdpB, &s); (err == nil) != taken {
+			t.Errorf("a grant given another key between permit and answer, a proof by %s: %v", name, err)
+		}
+	}
+}
+
+// A restart keeps both certificates, so it owes no new proof.
+func TestMachineRestartKeepsItsCertificate(t *testing.T) {
+	m := newMachineFixture(t)
+	restarts := func() *ConnectionLease {
+		l := m.connected(t)
+		if err := l.BeginRestart(); err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	l := restarts()
+	if err := l.AcceptRestartAnswer(m.sdpB); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.CheckRestartCertificate([]byte("another certificate")); err == nil || !isClosed(l.Done()) {
+		t.Errorf("restarted onto another certificate: %v", err)
+	}
+	l = restarts()
+	if err := l.AcceptRestartAnswer(answerSDP([32]byte{1})); err == nil || !isClosed(l.Done()) {
+		t.Errorf("a restart answered under another certificate: %v", err)
 	}
 }
 

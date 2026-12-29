@@ -26,6 +26,8 @@ const (
 	ownerElsewhere = "the owner's, in another browser"
 	oneGuest       = "a guest's view"
 	otherGuest     = "another guest's view"
+	oneMachine     = "a machine's"
+	otherMachine   = "another machine's"
 )
 
 func (r *lockRig) shareWith(id, sub string, life time.Duration) {
@@ -41,7 +43,8 @@ func viewerOf(id, sub string) browserOpts {
 
 type accessRig struct {
 	*lockRig
-	conns map[string]*browser
+	conns  map[string]*browser
+	device device
 }
 
 func (r *accessRig) guestsConnect() {
@@ -77,6 +80,11 @@ func (r *accessRig) endedOnly(ends []string) {
 		}
 		b, syn := r.conns[name], terminalSYN(trmA)
 		switch name {
+		case oneMachine, otherMachine:
+			if _, live := r.engine.conn(b.cid).lease.Grant(); !live {
+				r.t.Fatalf("%s, which nothing ended, has no lease", name)
+			}
+			continue
 		case ownerApp:
 			if status, _, _ := b.get(1, "/hello"); status != 200 {
 				r.t.Fatalf("%s, which nothing ended: %d", name, status)
@@ -103,7 +111,7 @@ func (r *accessRig) revokes(m wire.PolicyRevoke) {
 }
 
 func TestWhatEndsAccessAtTheMachineEndsThatAndNoOther(t *testing.T) {
-	everything := []string{ownerTerminal, ownerApp, ownerHandshake, oneGuest, otherGuest}
+	everything := []string{ownerTerminal, ownerApp, ownerHandshake, oneGuest, otherGuest, oneMachine, otherMachine}
 	for _, c := range []struct {
 		name  string
 		event func(*accessRig)
@@ -127,6 +135,28 @@ func TestWhatEndsAccessAtTheMachineEndsThatAndNoOther(t *testing.T) {
 			r.shareWith(shareID, guestSub, protocol.HandshakeDeadline/2)
 			r.clock.Advance(protocol.HandshakeDeadline / 2)
 		}, []string{oneGuest}},
+		{"a machine's permit is revoked", func(r *accessRig) {
+			r.revokes(wire.PolicyRevoke{PermitIDs: []string{r.conns[oneMachine].jti}})
+		}, []string{oneMachine}},
+		{"a machine's grant is gone", func(r *accessRig) {
+			r.res.unlink(linkID)
+			r.engine.verifier.PolicyChanged()
+		}, []string{oneMachine}},
+		{"a machine's grant is another key's", func(r *accessRig) {
+			g := r.device.grant(linkID, r.cp.cpNow().Add(time.Hour))
+			g.KeyVersion++
+			r.res.link(g)
+			r.engine.verifier.PolicyChanged()
+		}, []string{oneMachine}},
+		{"a machine's grant runs out", func(r *accessRig) {
+			r.res.link(r.device.grant(linkID, r.cp.cpNow().Add(protocol.HandshakeDeadline/2)))
+			r.engine.verifier.PolicyChanged()
+			r.clock.Advance(protocol.HandshakeDeadline / 2)
+		}, []string{oneMachine}},
+		{"the control plane is back, below the version for machines", func(r *accessRig) {
+			r.session().close(wire.CloseReauth)
+			r.nextSession()
+		}, []string{oneMachine, otherMachine}},
 		{"the policy epoch is raised", func(r *accessRig) { r.revokes(wire.PolicyRevoke{Epoch: 1}) }, everything},
 		{"the machine is removed", func(r *accessRig) {
 			r.session().close(wire.CloseRevoked)
@@ -137,23 +167,28 @@ func TestWhatEndsAccessAtTheMachineEndsThatAndNoOther(t *testing.T) {
 		{"one lease is not extended", func(r *accessRig) {
 			r.clock.Advance(protocol.LeaseDuration - 10*time.Second)
 			for name, b := range r.conns {
-				if name != oneGuest {
+				if name != oneGuest && name != oneMachine {
 					r.session().send(&wire.LeaseExtend{Envelope: env(), CID: b.cid})
 				}
 			}
 			r.barrier()
 			r.clock.Advance(20 * time.Second)
-		}, []string{oneGuest, ownerHandshake}},
+		}, []string{oneGuest, oneMachine, ownerHandshake}},
 		// The handshake is judged when its answer comes, and has no pass to show.
-		{"Lock is turned on", func(r *accessRig) { r.turnOn() }, []string{ownerTerminal, ownerApp, oneGuest, otherGuest}},
+		{"Lock is turned on", func(r *accessRig) { r.turnOn() }, []string{ownerTerminal, ownerApp, oneGuest, otherGuest, oneMachine, otherMachine}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			parallel(t)
-			r := &accessRig{newLockRig(t, harnessOpts{cp: sharingCP}), map[string]*browser{}}
+			r := &accessRig{lockRig: newLockRig(t, harnessOpts{cp: sharingCP}), conns: map[string]*browser{}, device: newDevice(t)}
 			r.barrier()
+			r.machinesOn()
 			r.conns[ownerTerminal] = r.establish(browserOpts{res: trmA})
 			r.conns[ownerApp] = r.establish(browserOpts{res: appA})
 			r.guestsConnect()
+			r.res.link(r.device.grant(linkID, r.cp.cpNow().Add(time.Hour)))
+			r.res.link(r.device.grant(otherLinkID, r.cp.cpNow().Add(time.Hour)))
+			r.conns[oneMachine] = r.connects(r.device.asks(linkID))
+			r.conns[otherMachine] = r.connects(r.device.asks(otherLinkID))
 			r.conns[ownerHandshake] = r.newBrowser(browserOpts{res: trmB, noAnswer: true})
 			r.find(func(v any) bool {
 				m, ok := v.(*wire.ConnectionOffer)
@@ -201,7 +236,7 @@ func TestWhatEndsAccessUnderLockEndsThatAndNoOther(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			parallel(t)
-			r := &accessRig{newLockRig(t, harnessOpts{cp: sharingCP}), map[string]*browser{}}
+			r := &accessRig{lockRig: newLockRig(t, harnessOpts{cp: sharingCP}), conns: map[string]*browser{}}
 			r.barrier()
 			r.turnOn()
 			second := locktest.NewBrowser()

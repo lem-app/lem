@@ -113,6 +113,7 @@ type Engine struct {
 	opSlots   chan struct{}
 	streams   *session.Budget
 	guests    *session.Budget
+	machines  *session.Budget
 
 	resMu     sync.Mutex
 	resources map[string]*resourceEntry
@@ -191,6 +192,7 @@ func New(cfg Config) (*Engine, error) {
 		Policy:      cfg.Policy,
 		Resources:   cfg.Resources.Exists,
 		Shares:      sharesOf(cfg.Resources),
+		Grants:      grantsOf(cfg.Resources),
 		Secret:      secret,
 		SecretEpoch: epoch,
 		Replies:     replies,
@@ -223,6 +225,7 @@ func New(cfg Config) (*Engine, error) {
 		conns:     map[string]*hostConn{},
 		streams:   engineBudget(cfg),
 		guests:    guestBudget(cfg, "engine"),
+		machines:  guestBudget(cfg, "machines"),
 		resources: map[string]*resourceEntry{},
 		opSlots:   make(chan struct{}, ops),
 	}
@@ -362,6 +365,11 @@ func (a *Engine) keepClosedLocked(m *wire.ConnectionClosed) {
 	a.closedKept = append(a.closedKept, m)
 }
 
+func grantsOf(r Resources) protocol.GrantStore {
+	gs, _ := r.(protocol.GrantStore)
+	return gs
+}
+
 func sharesOf(r Resources) protocol.ShareStore {
 	if sh, ok := r.(Sharer); ok {
 		return sh
@@ -390,6 +398,8 @@ func guestBudget(cfg Config, kind string) *session.Budget {
 	switch kind {
 	case "engine":
 		return session.NewGuestEngineBudget()
+	case "machines":
+		return session.NewMachineBudget()
 	case "app":
 		return session.NewGuestAppBudget()
 	default:
