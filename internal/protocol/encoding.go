@@ -87,6 +87,14 @@ func decodeBase64URLN(s string, n int) ([]byte, error) {
 	return b, nil
 }
 
+// Refuses a longer value before it decodes any of it.
+func decodeBase64URLMax(s string, n int) ([]byte, error) {
+	if len(s) > strictB64.EncodedLen(n) {
+		return nil, fmt.Errorf("protocol: base64url value is over %d bytes", n)
+	}
+	return DecodeBase64URL(s)
+}
+
 func EncodeBase64URL(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
 func isB64URLChar(c byte) bool {

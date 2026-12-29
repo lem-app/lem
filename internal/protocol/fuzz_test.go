@@ -164,6 +164,9 @@ func FuzzParseClaims(f *testing.F) {
 			f.Add([]byte(c.Payload))
 		}
 	}
+	for _, c := range loadMachine(f).Connection {
+		f.Add([]byte(c.Payload))
+	}
 	f.Fuzz(func(t *testing.T, payload []byte) {
 		if c, rerr := parseConnectionClaims(payload); rerr == nil {
 			if err := c.validateClaims(); err != nil {

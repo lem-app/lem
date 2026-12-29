@@ -54,6 +54,17 @@ func RaceLock(f func()) (restore func()) {
 	return func() { lockRace = nil }
 }
 
+// f runs after each check of a lock's part, before its write.
+func LockChecked(f func()) (restore func()) {
+	lockRace = f
+	return func() { lockRace = nil }
+}
+
+func SetLockTurnWait(d time.Duration) (restore func()) {
+	lockTurnWait = d
+	return func() { lockTurnWait = LockTurnWait }
+}
+
 func ReaderSQL(r *Reader) *sql.DB { return r.db }
 
 func MachineNoticesSQL() string { return machineNoticesSQL }

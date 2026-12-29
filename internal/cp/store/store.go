@@ -47,6 +47,8 @@ var (
 type DB struct {
 	db  *sql.DB
 	now func() time.Time
+
+	lockTurns turns
 }
 
 func (d *DB) SetClock(now func() time.Time) { d.now = now }

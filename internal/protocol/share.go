@@ -3,10 +3,7 @@
 
 package protocol
 
-import (
-	"strings"
-	"time"
-)
+import "time"
 
 // The control plane can end a share by itself; one is added only by a share.grant under the owner's
 // permit. The control plane signs that permit, so one that cheats could add a share too.
@@ -52,18 +49,7 @@ const MaxShareLifetime = 90 * 24 * time.Hour
 // So that a revoked share's ID can never be added again.
 const ShareTombstoneRetention = RevocationRetention
 
-func ValidShareID(id string) bool {
-	u, ok := strings.CutPrefix(id, ShareIDPrefix)
-	if !ok || len(u) != 26 || u[0] < '0' || u[0] > '7' {
-		return false
-	}
-	for i := 0; i < len(u); i++ {
-		if !strings.ContainsRune(crockford, rune(u[i])) {
-			return false
-		}
-	}
-	return true
-}
+func ValidShareID(id string) bool { return validULID(ShareIDPrefix, id) }
 
 type Share struct {
 	ID       string
