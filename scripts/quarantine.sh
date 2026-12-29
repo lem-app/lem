@@ -14,9 +14,9 @@
 # passed on a commit main has: a run of runtime-e2e.yml on main (gh workflow run
 # runtime-e2e.yml --ref main starts one) or the flake watch. It is at most 14
 # days old, and from after the test last left the list. A pull request's own run
-# shows nothing. The cause is unknown unless given, and unknown or product holds back a stable release. --fix is the
-# pull request that mends the test. Without --issue one is opened, once the
-# proof holds. Prints the pull request's number; scripts/queue.sh lands it.
+# shows nothing. The cause is unknown unless given, and unknown or product holds
+# back a stable release. --fix is the pull request that mends the test. Without
+# --issue one is opened, once the proof holds. Prints the pull request's number; scripts/queue.sh lands it.
 
 set -euo pipefail
 shopt -s inherit_errexit
