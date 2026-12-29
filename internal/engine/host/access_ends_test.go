@@ -120,8 +120,8 @@ func everyoneConnected(t *testing.T, o harnessOpts) *accessRig {
 	r.guestsConnect()
 	r.res.link(r.device.grant(linkID, r.cp.cpNow().Add(time.Hour)))
 	r.res.link(r.device.grant(otherLinkID, r.cp.cpNow().Add(time.Hour)))
-	r.conns[oneMachine] = r.connects(r.device.asks(linkID))
-	r.conns[otherMachine] = r.connects(r.device.asks(otherLinkID))
+	r.conns[oneMachine] = r.establish(r.device.asks(linkID))
+	r.conns[otherMachine] = r.establish(r.device.asks(otherLinkID))
 	r.conns[ownerHandshake] = r.newBrowser(browserOpts{res: trmB, noAnswer: true})
 	r.find(func(v any) bool {
 		m, ok := v.(*wire.ConnectionOffer)
