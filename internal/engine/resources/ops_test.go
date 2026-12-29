@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -105,11 +106,16 @@ func newVerifierWithKey(t *testing.T, e *env, old *verifierEnv) *verifierEnv {
 // The control plane's permit to relay request to this machine.
 func (ve *verifierEnv) permit(t *testing.T, jti, key string, request []byte, epoch uint64) []byte {
 	t.Helper()
+	return ve.permitFor(t, protocol.ActMachineOperate, jti, key, request, epoch)
+}
+
+func (ve *verifierEnv) permitFor(t *testing.T, act protocol.Action, jti, key string, request []byte, epoch uint64) []byte {
+	t.Helper()
 	rqh := protocol.RequestHash(request)
 	c := protocol.OperationClaims{
 		PermitClaims: protocol.PermitClaims{Issuer: owner.Issuer, Audience: protocol.AudiencePrefix + machineID,
 			Subject: owner.Subject, Tenant: owner.Tenant, PermitID: jti, IssuedAt: ve.now.Unix(), NotBefore: ve.now.Unix(),
-			Expires: ve.now.Unix() + 60, PolicyEpoch: epoch, KeyVersion: 1, Resource: machineID, Action: protocol.ActMachineOperate, Version: 1},
+			Expires: ve.now.Unix() + 60, PolicyEpoch: epoch, KeyVersion: 1, Resource: machineID, Action: act, Version: 1},
 		OpKey: key, RequestHash: protocol.EncodeBase64URL(rqh[:]),
 	}
 	p, err := protocol.SignOperationPermit(c, ve.now, ve.kid, ve.priv)
@@ -166,6 +172,39 @@ func TestVerifiedOperationRunsOnce(t *testing.T) {
 	}
 	if r := o.Reply(); r.Key != "K" || r.State != "succeeded" || r.Target == nil || r.Target.Kind != "terminal" {
 		t.Fatalf("reply %+v", r)
+	}
+}
+
+// The verifier passes the operations on a machine's grants and links. This engine runs none of
+// them: each is not found, and leaves nothing in the state.
+func TestLinkOperationsAreNotRun(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	ve := newVerifier(t, e)
+	const service = "svc_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	before := e.m.cfg.Store.Snapshot()
+	for _, c := range []struct {
+		kind, act protocol.Action
+		target    protocol.Ref
+	}{
+		{protocol.ActLinkGrant, protocol.ActMachineOperateRecent, protocol.Ref{Kind: protocol.KindService, ID: service}},
+		{protocol.ActLinkRenew, protocol.ActMachineOperate, protocol.Ref{Kind: protocol.KindService, ID: service}},
+		{protocol.ActLinkRevoke, protocol.ActMachineOperate, protocol.Ref{Kind: protocol.KindService, ID: service}},
+		{protocol.ActLinkSet, protocol.ActMachineOperate, protocol.Ref{Kind: protocol.KindMachine, ID: machineID}},
+		{protocol.ActLinkRemove, protocol.ActMachineOperate, protocol.Ref{Kind: protocol.KindMachine, ID: machineID}},
+	} {
+		req := ve.seal(t, fmt.Appendf(nil, `{"key":"K","kind":%q,"target":{"kind":%q,"id":%q},"args":{}}`, c.kind, c.target.Kind, c.target.ID))
+		vop, err := ve.v.VerifyOperationRequest(ve.permitFor(t, c.act, randomID(), "K", req, 0), req)
+		if err != nil {
+			t.Fatalf("%s: %v", c.kind, err)
+		}
+		want := Outcome{Key: "K", State: resource.OpFailed, Error: resource.NotFound()}
+		if o := e.m.ApplyOperation(context.Background(), vop, wire.MaxVersion); !reflect.DeepEqual(o, want) {
+			t.Errorf("%s: %+v, want %+v", c.kind, o, want)
+		}
+	}
+	if after := e.m.cfg.Store.Snapshot(); !reflect.DeepEqual(after, before) {
+		t.Errorf("the state changed: %+v, was %+v", after, before)
 	}
 }
 
