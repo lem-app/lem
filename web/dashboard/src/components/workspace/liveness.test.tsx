@@ -66,16 +66,24 @@ describe('A pane whose frame is silent', () => {
     expect(gone()).toBeNull();
   });
 
-  it('loaded again by the dashboard: the pane says so, as a status, while it connects and after', async () => {
+  it('loaded again by the dashboard: it says Connecting until it is live, whatever screen is up, and then that it was restarted', async () => {
     const ws = setup();
     const t = await open(ws, SHELL);
     act(() => fake(t).set({ status: 'connecting', path: null, restarted: true }));
+    const connecting = () => {
+      expect(screen.getByText(/^Connecting to/).getAttribute('role')).toBe('status');
+      expect(screen.queryByText('This pane stopped and was restarted')).toBeNull();
+    };
+    connecting();
+    act(() => fake(t).set({ kept: true }));
+    connecting();
+    act(() => fake(t).set({ status: 'open', path: 'direct' }));
+    connecting();
+    act(() => fake(t).set({ kept: undefined }));
+    expect(screen.queryByText(/^Connecting to/)).toBeNull();
     const said = screen.getByText('This pane stopped and was restarted');
     expect(said.getAttribute('role')).toBe('status');
     expect(said.closest('button')).toBeNull();
-    expect(screen.queryByText(/^Connecting to/)).toBeNull();
-    act(() => fake(t).set({ status: 'open', path: 'direct' }));
-    expect(screen.getByText('This pane stopped and was restarted').getAttribute('role')).toBe('status');
     expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull();
     act(() => fake(t).set({ restarted: undefined }));
     expect(screen.queryByText('This pane stopped and was restarted')).toBeNull();

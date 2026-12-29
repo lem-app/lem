@@ -1618,6 +1618,23 @@ test('a PeerConnection of a tier given up on never takes a restart', async (t) =
     assert.ok(!s.posted.some((p) => p.msg.t === 'state' && p.msg.s === 'disconnected'), 'the retired PC says nothing');
 });
 
+for (const screen of [{ v: 1, t: 'screen', key: 'A'.repeat(43) }, { v: 1, t: 'screen_off' }]) test(`${screen.t}: only a terminal takes it, from D, and not through a tab's shell`, async () => {
+    for (const [id, via, takes] of [['terminal', CP, 1], ['terminal', tabOf('terminal'), 0], ['base-app', CP, 0]]) {
+        const seen = [];
+        const s = setup({ kind: id === 'terminal' ? 'terminal' : 'app', host: byId(id).host, config: TAB_CONFIG, hooks: { onScreen: () => seen.push('screen'), onScreenOff: () => seen.push('screen_off') } });
+        s.send(screen, { origin: via });
+        await settle();
+        s.send(initFor(id, id === 'terminal' ? 'terminal' : 'app'), { origin: via });
+        await settle();
+        s.send(screen, { origin: 'https://evil.test' });
+        await settle();
+        assert.deepEqual(seen, [], 'before init, or from another origin');
+        s.send(screen, { origin: via });
+        await settle();
+        assert.deepEqual(seen, takes ? [screen.t] : [], `${id} ${via}`);
+    }
+});
+
 test('agent_push: only a terminal takes the browser\'s subscription, whole and from its origin; an app frame makes nothing of it', async () => {
     const sub = { endpoint: 'https://web.push.apple.com/abc', p256dh: `B${'A'.repeat(86)}`, auth: 'AAECAwQFBgcICQoLDA0ODw', key: 'AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA' };
     for (const kind of ['terminal', 'app']) {

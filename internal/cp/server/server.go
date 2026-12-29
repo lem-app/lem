@@ -177,7 +177,7 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 	a = auth.New(auth.Options{
 		Config: cfg, DB: db, HTTPClient: o.HTTPClient, ProviderTimeout: o.ProviderTimeout, Now: now, OnSessionRevoked: listener,
 		OnTabsEnded:         hub.TabsEnded,
-		LatestEngineVersion: engineRelease, AgentView: ents.AgentView, Fonts: srv.Fonts(),
+		LatestEngineVersion: engineRelease, AgentView: ents.AgentView, ScreenHalf: signer.ScreenHalf, Fonts: srv.Fonts(),
 	})
 	links := link.New(now, cfg.TrustProxyHeaders, func(p auth.Principal) bool { return a.StepUpFresh(p.Session) },
 		func(p auth.Principal) bool { return auth.VouchedFor(p.Session) })

@@ -17,6 +17,7 @@ import { LockKeeper } from '@/lock/core';
 import { makesHere, mayAsk, signalGone, signalName } from '@/lock/keeper';
 import { IdbLockStore } from '@/lock/store';
 import { Workspaces } from '@/runtime/workspace';
+import { SavedScreens } from '@/runtime/saved-screens';
 import { V2 } from '@/runtime/workspace-format';
 import { WorkspaceSync, type SyncHandle } from '@/runtime/workspace-sync';
 import { ToldTrust } from './told';
@@ -31,6 +32,7 @@ export class PageSignIn {
   readonly lock: LockKeeper;
   readonly names: Names;
   readonly told: ToldTrust;
+  private readonly screens: SavedScreens;
   private over = false;
 
   constructor(
@@ -42,6 +44,7 @@ export class PageSignIn {
     lockOffered = false,
     user?: MeResponse['user'],
     told = new ToldTrust({}, Date.now()),
+    screenHalf?: string,
   ) {
     const foreign = () => {
       // The other user's page empties the rest: only this one's own is this page's to remove.
@@ -78,7 +81,17 @@ export class PageSignIn {
       makesHere,
       renewed: (machineId) => void this.dropSecret(machineId),
     });
-    this.workspace = new Workspaces(cfg, this.api, this.signaling, userId, store, { lock: this.lock });
+    this.screens = new SavedScreens({
+      account: { cpOrigin: cfg.cpOrigin, id: userId },
+      store: this.accounts,
+      trust: told,
+      lock: this.lock,
+      half: screenHalf,
+    });
+    this.workspace = new Workspaces(cfg, this.api, this.signaling, userId, store, {
+      lock: this.lock,
+      screens: this.screens,
+    });
     this.names = new Names({
       account: { cpOrigin: cfg.cpOrigin, id: userId },
       store: this.accounts,
@@ -127,6 +140,7 @@ export class PageSignIn {
     if (this.over) return;
     this.over = true;
     this.accounts.end();
+    this.screens.close();
     this.lock.close();
     this.api.close();
     this.sync.stop();

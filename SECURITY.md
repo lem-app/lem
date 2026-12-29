@@ -141,6 +141,32 @@ the sign-in that opened the session does not count. The sign-ins page lists your
 **Sign out everywhere**. Your account is only as safe as your sign-in provider's: turn on two-factor
 authentication there.
 
+### Terminal screens kept in the browser
+
+In a browser you said you trust, the dashboard keeps the last screen of up to 8 of your own terminals
+for an hour, so that a refresh shows them at once: what was in sight, never what was above it. A
+terminal shared with you is never kept, nor is anything where Lock does not let the browser in. The
+screens are encrypted, in the storage of the dashboard's own origin, which no terminal or app can read.
+They are not sent anywhere.
+
+Half of each key is in the browser, where script cannot export it, and the control plane derives the other
+half for as long as you are signed in. It keeps neither, and is never sent a screen. Copied browser files
+alone open none once the session is over. There are three limits to that:
+
+- While you are signed in, whoever has a copy of your browser profile can open the screens in it. Where
+  Lock is on, that includes screens from after the pass ran out, if no page of the dashboard has been
+  opened since: the terminals themselves refuse that copy.
+- The hour is kept by the page, not by the key. A copy taken within it opens for as long as the sign-in
+  lasts.
+- The control plane's half can be derived again after sign-out by whoever holds the permit key and the
+  session's ID, which the control plane keeps in its records.
+
+They go from the browser, and from the page that shows one, after that hour (with no page of the
+dashboard open, at its next visit), at sign-out, when you stop trusting the browser, when Lock shuts it
+out, when another account signs in, when the machine is removed or the terminal ends, and when you turn
+them off under **Settings**, **Security**. A screen that shows after a refresh is there before the
+machine has answered: it can show briefly for a machine that then refuses. Nothing typed on it is sent.
+
 ### A lost or copied machine key
 
 A machine's key can remove that machine from your account, as `lem uninstall` does when you say yes. It

@@ -927,6 +927,7 @@ type MeResponse struct {
 	Panes        bool          `json:"panes,omitempty"`
 	ShortSession *ShortSession `json:"short_session,omitempty"`
 	CanTrust     bool          `json:"can_trust,omitempty"`
+	ScreenHalf   string        `json:"screen_half,omitempty"`
 }
 
 type ShortSession struct {
@@ -1395,6 +1396,25 @@ type FrameAgentPush struct {
 	P256DH   string `json:"p256dh"`
 	Auth     string `json:"auth"`
 	Key      string `json:"key"`
+}
+
+type SavedScreen struct {
+	At     int64  `json:"at"`
+	Sealed string `json:"sealed"`
+}
+
+type FrameScreen struct {
+	FrameEnvelope
+	Key   string       `json:"key"`
+	Saved *SavedScreen `json:"saved,omitempty"`
+}
+
+type FrameScreenOff struct{ FrameEnvelope }
+
+type FrameScreenKeep struct {
+	FrameEnvelope
+	At     int64  `json:"at"`
+	Sealed string `json:"sealed,omitempty"`
 }
 
 type FrameAgentUnpush struct {
