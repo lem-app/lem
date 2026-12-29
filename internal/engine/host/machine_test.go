@@ -113,14 +113,6 @@ func (h *harness) machinesOn() {
 	h.engine.verifier.SetSession(s)
 }
 
-func (h *harness) connects(o browserOpts) *browser {
-	h.t.Helper()
-	b := h.newBrowser(o)
-	h.expectEstablished(b.cid)
-	b.waitOpen()
-	return b
-}
-
 func machineHarness(t *testing.T, o harnessOpts) (*harness, device) {
 	t.Helper()
 	o.cp = sharingCP
@@ -172,7 +164,7 @@ func TestAProofIsForAMachinesFirstAnswerAlone(t *testing.T) {
 	if e := h.expectConnError(h.newBrowser(browsers).cid); e.Reason != string(protocol.ReasonLease) || h.srds.Load() != 0 {
 		t.Errorf("a browser's answer with a proof: %+v, %d remote descriptions", e, h.srds.Load())
 	}
-	b := h.connects(d.asks(linkID))
+	b := h.establish(d.asks(linkID))
 	h.session().send(&wire.ConnectionRestart{Envelope: env(), CID: b.cid, ICEServers: []wire.ICEServer{}})
 	if m := h.expectClosed(b.cid); m.Reason != "lease" {
 		t.Errorf("a restart's answer with a proof: %+v", m)
@@ -183,7 +175,7 @@ func TestAMachineIsGivenNoStream(t *testing.T) {
 	parallel(t)
 	h, d := machineHarness(t, harnessOpts{})
 	h.machinesOn()
-	b := h.connects(d.asks(linkID))
+	b := h.establish(d.asks(linkID))
 	hc := h.engine.conn(b.cid)
 	streams := everyStream()
 	for name, syn := range maps.Clone(streams) {
@@ -202,7 +194,6 @@ func TestAMachineIsGivenNoStream(t *testing.T) {
 	if hc.byOwner() {
 		t.Error("a machine's connection passes for its owner's")
 	}
-	b.handshake()
 	if _, reset := b.open(1, terminalSYN(trmA)); reset == nil || reset.Code != refuseNotFound.Code || reset.Message != refuseNotFound.Message {
 		t.Errorf("a machine's terminal: %+v", reset)
 	}
@@ -245,8 +236,7 @@ func TestMachinesSpendTheirOwnBudget(t *testing.T) {
 	}}})
 	h.machinesOn()
 	h.share(protocol.RoleTerminalViewer, time.Hour)
-	b := h.connects(d.asks(linkID))
-	b.handshake()
+	b := h.establish(d.asks(linkID))
 	if _, reset := b.open(1, terminalSYN(trmA)); reset == nil || reset.Code != session.BusyCode {
 		t.Errorf("a machine past the machines' budget: %+v", reset)
 	}
@@ -314,7 +304,7 @@ func TestALockedMachineLetsNoMachineIn(t *testing.T) {
 	d := newDevice(t)
 	r.res.link(d.grant(linkID, r.cp.cpNow().Add(time.Hour)))
 	r.machinesOn()
-	r.connects(d.asks(linkID))
+	r.establish(d.asks(linkID))
 	r.turnOn()
 	srds := r.srds.Load()
 	b := r.newBrowser(d.asks(linkID))
