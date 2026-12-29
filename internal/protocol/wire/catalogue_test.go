@@ -40,6 +40,7 @@ var docFacts = []docFact{
 	{dir: "internal/cp/live", name: "MessagesPerMinute", phrase: "over %s messages a minute; or"},
 	{dir: "internal/cp/live", name: "LockPlaceWait", unit: sec, phrase: "or %v s after hello_ack"},
 	{dir: "internal/cp/store", name: "MaxLockCopy", unit: miB, phrase: "%v MiB of one lock"},
+	{dir: "internal/cp/store", name: "LockTurnWait", unit: sec, phrase: "or has waited %v s for"},
 	{dir: "internal/cp/live", name: "LockPartsPerMachine", phrase: "and %v `lock.changes` a minute from a machine"},
 	{dir: "internal/cp/live", name: "LockPartsPerUser", phrase: "a minute from a machine, %v from an account's machines"},
 	{dir: "internal/cp/live", name: "MessagesPerMinute", phrase: "over %s messages a minute besides"},

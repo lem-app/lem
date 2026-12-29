@@ -479,6 +479,19 @@ func TestLockCopyKeepsTheFirstOfTwoBranches(t *testing.T) {
 	b.settled()
 }
 
+func TestAPartCostsNoOtherAccountAnything(t *testing.T) {
+	parallel(t)
+	w := copyWorldOf(t)
+	a, b, bobs := w.machine(w.alice), w.machine(w.alice), w.machine(w.bob)
+	for _, m := range []*copyMachine{a, b, bobs} {
+		m.saysOnly(wire.LockUnknown)
+		m.settled()
+	}
+	if got := w.h.Core.Hub.LockPassedTo(a.ID); !slices.Equal(got, []string{b.ID}) {
+		t.Fatalf("a part of %s is compared for %v, want %s alone", a.ID, got, b.ID)
+	}
+}
+
 func TestAnUnknownLockIsNotNone(t *testing.T) {
 	parallel(t)
 	w := copyWorldOf(t)

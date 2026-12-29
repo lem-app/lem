@@ -319,7 +319,8 @@ func Catalogue() []byte {
 	w("owner's machines alone, from v%d: docs/protocol/lock.md, \"The control plane's copy\". No engine\n", VersionLockCopy)
 	w("offers that version yet.\n\n")
 	w("- **Limits of the copy**: 4 MiB of one lock, and 30 `lock.changes` a minute from a machine, 60 from an\n")
-	w("  account's machines together. What is past them is dropped, and the session stays.\n")
+	w("  account's machines together, checked one after another. What is past them, or has waited 3 s for\n")
+	w("  the others, is dropped, and the session stays.\n")
 	w("- A machine with Lock off reads no `lock` and behaves as if it were not there.\n")
 	w("- An older browser sends no `lock` and is told no code: it gets the plain refusal at once.\n")
 

@@ -169,15 +169,7 @@ func (h *Hub) lockHanded(ctx context.Context, a *engineSession, m *wire.LockChan
 }
 
 func (h *Hub) passLockOn(ctx context.Context, from *engineSession) {
-	h.mu.Lock()
-	var others []*engineSession
-	for a := range h.placed {
-		if a != from && a.ownerID == from.ownerID {
-			others = append(others, a)
-		}
-	}
-	h.mu.Unlock()
-	for _, a := range others {
+	for _, a := range h.placedBeside(from) {
 		a.place.mu.Lock()
 		at, err := h.db.LockPoint(ctx, a.machineID, a.place.id, a.place.seq, a.place.head)
 		if err != nil {
@@ -187,6 +179,19 @@ func (h *Hub) passLockOn(ctx context.Context, from *engineSession) {
 		}
 		a.place.mu.Unlock()
 	}
+}
+
+// placedBeside is the owner's other machines alone: a part costs no other account's sessions anything.
+func (h *Hub) placedBeside(from *engineSession) []*engineSession {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var others []*engineSession
+	for a := range h.placed {
+		if a != from && a.ownerID == from.ownerID {
+			others = append(others, a)
+		}
+	}
+	return others
 }
 
 // Of a member the contract has checked, or of one that is not there.

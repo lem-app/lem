@@ -8,7 +8,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
+	"sync"
+	"time"
 
 	"github.com/lem-app/lem/internal/protocol/lock"
 )
@@ -20,6 +23,10 @@ var (
 
 // MaxLockCopy is how many bytes are kept of one lock. The machines keep the rest themselves.
 const MaxLockCopy = 4 << 20
+
+// LockTurnWait is how long a part waits for the others of its account. The machine's session reads nothing
+// meanwhile, so with the check of the part itself it stays below the 5 s in which a session answers a ping.
+const LockTurnWait = 3 * time.Second
 
 // LockPart is what a machine hands over of the lock it is on, each signed statement as it holds it,
 // and the head it is at after them. First and Genesis may be left out once the copy has them.
@@ -67,30 +74,62 @@ type lockCopy struct {
 	statements []lockStatement
 }
 
-// Set by tests only: runs between AddLockPart's check and its write.
-var lockRace func()
+// Set by tests only. lockRace runs between AddLockPart's check and its write.
+var (
+	lockRace     func()
+	lockTurnWait = LockTurnWait
+)
+
+// turns lets one at a time through for each key.
+type turns struct{ taken sync.Map }
+
+func (t *turns) take(ctx context.Context, key string) (done func(), err error) {
+	mine := make(chan struct{})
+	for {
+		theirs, busy := t.taken.LoadOrStore(key, mine)
+		if !busy {
+			return func() {
+				t.taken.Delete(key)
+				close(mine)
+			}, nil
+		}
+		select {
+		case <-theirs.(chan struct{}):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
 
 // AddLockPart keeps what the copy lacks, all or none, and records how far the machine has got. A
 // refusal of the statements themselves is a lock.Refusal; ErrNotFound is a machine that is not active.
+// An account's parts take turns: two that were checked side by side would have the later one check the
+// whole lock again.
 func (d *DB) AddLockPart(ctx context.Context, machineID, rpID string, p LockPart) error {
 	if p.size() > MaxLockCopy {
 		return ErrLockFull
 	}
+	m, err := d.MachineByID(ctx, machineID)
+	if err != nil {
+		return err
+	}
+	wait, cancel := context.WithTimeout(ctx, lockTurnWait)
+	defer cancel()
+	done, err := d.lockTurns.take(wait, m.OwnerUserID)
+	if err != nil {
+		return fmt.Errorf("store: a lock's part behind others of its account: %w", err)
+	}
+	defer done()
 	for {
-		err := d.addLockPart(ctx, machineID, rpID, p)
-		// Another machine's part was written meanwhile, so this one is judged again.
+		err := d.addLockPart(ctx, m.OwnerUserID, machineID, rpID, p)
+		// The copy was deleted meanwhile, so this one is judged again.
 		if !errors.Is(err, ErrConflict) {
 			return err
 		}
 	}
 }
 
-func (d *DB) addLockPart(ctx context.Context, machineID, rpID string, p LockPart) error {
-	m, err := d.MachineByID(ctx, machineID)
-	if err != nil {
-		return err
-	}
-	owner := m.OwnerUserID
+func (d *DB) addLockPart(ctx context.Context, owner, machineID, rpID string, p LockPart) error {
 	// Verified before the write lock is taken: a long chain has over a thousand signatures.
 	have, err := readLockCopy(ctx, d.db, owner, p.LockID)
 	if err != nil {

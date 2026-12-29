@@ -311,32 +311,51 @@ func TestLockCopyHasOneHistory(t *testing.T) {
 	w.wantPlaces(t, map[string]int64{"m_0": 2, "m_1": 1})
 }
 
-func TestLockCopyJudgesAgainWhatAnotherWriteOvertook(t *testing.T) {
+// A shorter part that was kept while a longer one is checked would have the longer one checked again.
+func TestLockPartsOfAnAccountTakeTurns(t *testing.T) {
+	w := newLockWorld(t)
+	l := w.lock
+	bobs := w.newLock(bob)
+	w.mustAdd(t, "m_0", whole(t, l))
+	first := l.Change(w.key, locktest.NewEpoch)
+	short := part(t, l, first)
+	long := part(t, l, first, l.Change(w.key, locktest.NewEpoch))
+	long.Head = l.Head()
+
+	defer store.SetLockTurnWait(20 * time.Millisecond)()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	checks := 0
+	restore := store.LockChecked(func() {
+		checks++
+		if checks > 1 {
+			return
+		}
+		if err := w.db.AddLockPart(ctx, "m_1", locktest.RPID, short); !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+			t.Errorf("a part beside another of its account: %v", err)
+		}
+		if err := w.db.AddLockPart(ctx, "m_bob", locktest.RPID, whole(t, bobs)); err != nil {
+			t.Errorf("another account's part: %v", err)
+		}
+	})
+	w.mustAdd(t, "m_0", long)
+	restore()
+	if checks != 2 {
+		t.Errorf("%d checks of a lock for two parts that were kept", checks)
+	}
+	w.mustAdd(t, "m_1", short)
+	w.wantKept(t, l)
+	w.wantPlaces(t, map[string]int64{"m_0": 3, "m_1": 2, "m_bob": 1})
+}
+
+func TestLockCopyJudgesAgainWhatADeletionOvertook(t *testing.T) {
 	w := newLockWorld(t)
 	l := w.lock
 	w.mustAdd(t, "m_0", whole(t, l))
-	rival := *l
-	theirs := rival.Change(w.other, locktest.Remove(0))
-	mine := l.Change(w.key, locktest.Remove(1))
-
-	restore := store.RaceLock(func() { w.mustAdd(t, "m_0", part(t, l, mine)) })
-	err := w.add("m_1", part(t, &rival, theirs))
-	restore()
-	if !errors.Is(err, store.ErrLockFork) {
-		t.Fatalf("a rival Change that arrived at the same time: %v", err)
-	}
-	w.wantKept(t, l)
-
-	next := l.Change(w.key, locktest.NewEpoch)
-	restore = store.RaceLock(func() { w.mustAdd(t, "m_0", part(t, l, next)) })
-	w.mustAdd(t, "m_1", part(t, l, next))
-	restore()
-	w.wantKept(t, l)
-	w.wantPlaces(t, map[string]int64{"m_0": 3, "m_1": 3})
-
+	w.mustAdd(t, "m_1", whole(t, l))
 	last := l.Change(w.key, locktest.NewEpoch)
-	restore = store.RaceLock(func() { w.remove(t, "m_0"); w.leave(t, "m_1") })
-	err = w.add("m_1", part(t, l, last))
+	restore := store.RaceLock(func() { w.remove(t, "m_0"); w.leave(t, "m_1") })
+	err := w.add("m_1", part(t, l, last))
 	restore()
 	if !errors.Is(err, lock.ErrNoState) {
 		t.Fatalf("a Change for a copy that is gone: %v", err)
