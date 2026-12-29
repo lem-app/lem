@@ -239,7 +239,7 @@ func (v *PermitVerifier) verifyConnection(evidence []byte, b ConnBinding) (*Conn
 	if b.Transport == TransportRelay {
 		transport = TransportRelay // the stricter of the two always wins
 	}
-	g := grantFrom(c.PermitClaims, scope)
+	g := grantFrom(c.principal(), c.PermitClaims, scope)
 	g.Via = c.Grant
 	l := &ConnectionLease{
 		v:          v,
@@ -475,8 +475,8 @@ func (v *PermitVerifier) VerifyOperation(sl Sealing, permit, request []byte, adm
 	if rerr := v.checkEnd(doc); rerr != nil {
 		return opened(rerr)
 	}
-	if recent != (doc.Kind == ActTerminalsRestart) {
-		return opened(reject(ReasonScope, "act: machine.operate_recent is terminals.restart's, and no other operation's"))
+	if recent != needsRecentSignIn(doc.Kind) {
+		return opened(reject(ReasonScope, "act: machine.operate_recent is for the operations that need a recent sign-in, and for no other"))
 	}
 	if doc.Kind == ActShareGrant && admit != nil {
 		if rerr := v.checkGrant(doc); rerr != nil {
@@ -541,15 +541,22 @@ func (v *PermitVerifier) checkEnd(doc OperationRequest) *RejectError {
 	return nil
 }
 
+func needsRecentSignIn(kind Action) bool {
+	return kind == ActTerminalsRestart || kind == ActLinkGrant
+}
+
 func (v *PermitVerifier) checkTarget(doc OperationRequest) *RejectError {
 	var kind Kind
 	switch doc.Kind {
-	case ActTerminalCreate, ActAppCreate, ActAppDiscover, ActMachineUpdate, ActLockStart, ActTerminalsRestart:
+	case ActTerminalCreate, ActAppCreate, ActAppDiscover, ActMachineUpdate, ActLockStart, ActTerminalsRestart,
+		ActLinkSet, ActLinkRemove:
 		kind = KindMachine
 	case ActTerminalStop, ActTerminalRename:
 		kind = KindTerminal
 	case ActAppDelete, ActAppRename:
 		kind = KindApp
+	case ActLinkGrant, ActLinkRenew, ActLinkRevoke:
+		kind = KindService
 	default:
 		return reject(ReasonOperation, "kind: not an operation a browser sends")
 	}
@@ -641,7 +648,7 @@ func (v *PermitVerifier) forOperation(evidence []byte, reqHash [32]byte) (Grant,
 		return Grant{}, "", reject(ReasonReplay, "jti already used")
 	}
 	v.used[keys[0]] = newUsedEntry(mono, now, c.Expires)
-	g := grantFrom(c.PermitClaims, scope)
+	g := grantFrom(c.principal(), c.PermitClaims, scope)
 	g.NotAfter = time.Unix(c.Expires, 0).Add(ClockTolerance)
 	return g, c.OpKey, nil
 }
@@ -718,15 +725,17 @@ func (v *PermitVerifier) checkPolicy(jti string, pev uint64) *RejectError {
 
 // Every operation stays the owner's, share.grant included.
 func (v *PermitVerifier) checkPrincipal(c PermitClaims) *RejectError {
-	if (Principal{Issuer: c.Issuer, Subject: c.Subject, Tenant: c.Tenant}) != v.cfg.Owner {
+	if c.principal() != v.cfg.Owner {
 		return reject(ReasonPrincipal, "principal is not the owner")
 	}
 	return nil
 }
 
 func (v *PermitVerifier) checkConnPrincipal(c ConnectionClaims, scope Scope, now time.Time, sess *Session) *RejectError {
-	owner := Principal{Issuer: c.Issuer, Subject: c.Subject, Tenant: c.Tenant} == v.cfg.Owner
+	owner := c.principal() == v.cfg.Owner
 	switch {
+	case c.Version == PermitVersionMachine:
+		return reject(ReasonPrincipal, "this engine admits no machine")
 	case owner && (c.Grant != "" || c.Version != PermitVersion):
 		return reject(ReasonPrincipal, "grt or pv 2 on the owner's permit")
 	case owner:
@@ -817,10 +826,10 @@ func (v *PermitVerifier) forget(cid string, l *ConnectionLease) {
 	}
 }
 
-func grantFrom(c PermitClaims, s Scope) Grant {
+func grantFrom(p Principal, c PermitClaims, s Scope) Grant {
 	return Grant{
 		PermitID:    c.PermitID,
-		Principal:   Principal{Issuer: c.Issuer, Subject: c.Subject, Tenant: c.Tenant},
+		Principal:   p,
 		Machine:     c.MachineID(),
 		Scopes:      []Scope{s},
 		PolicyEpoch: c.PolicyEpoch,
