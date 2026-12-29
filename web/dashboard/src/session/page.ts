@@ -44,6 +44,7 @@ export class PageSignIn {
     lockOffered = false,
     user?: MeResponse['user'],
     told = new ToldTrust({}, Date.now()),
+    screenHalf?: string,
   ) {
     const foreign = () => {
       // The other user's page empties the rest: only this one's own is this page's to remove.
@@ -85,6 +86,7 @@ export class PageSignIn {
       store: this.accounts,
       trust: told,
       lock: this.lock,
+      half: screenHalf,
     });
     this.workspace = new Workspaces(cfg, this.api, this.signaling, userId, store, {
       lock: this.lock,

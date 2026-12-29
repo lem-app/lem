@@ -8,7 +8,7 @@
 import type { BrowserContext, Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import {
-  D, HOST_API, RES, activateFrame, contentFrame, cpSaw, hostLog, hostPrint, needle, open, resourceFrame, signIn, signOut, tab,
+  D, HOST_API, RES, U1, activateFrame, contentFrame, cpSaw, hostLog, hostPrint, needle, open, resourceFrame, signIn, signOut, tab,
 } from '../lib/rt.ts';
 import { ROWS_ON } from '../lib/screen.ts';
 import { openAsViewer } from '../lib/viewer.ts';
@@ -202,6 +202,47 @@ test('the sign-in ended elsewhere: not shown to the page that comes back, nor af
   await signIn(page, 'u1', '/workspaces');
   await showsNothing(page, words);
   expect(await onDisk(page)).toEqual([]);
+});
+
+test('the browser’s files copied before the sign-out and put back into the next sign-in: they open for nobody', { tag: '@security' }, async ({ page, context }) => {
+  const words = await kept(page);
+  const inStore = (put: 'copy' | 'back') =>
+    page.evaluate(
+      async ([put, account, machine, terminal]) => {
+        const opened = (name: string, store: string) =>
+          new Promise<IDBDatabase>((resolve, reject) => {
+            const r = indexedDB.open(name);
+            r.onupgradeneeded = () => r.result.createObjectStore(store);
+            r.onsuccess = () => resolve(r.result);
+            r.onerror = () => reject(r.error);
+          });
+        const done = <T,>(r: IDBRequest<T>) =>
+          new Promise<T>((resolve, reject) => {
+            r.onsuccess = () => resolve(r.result);
+            r.onerror = () => reject(r.error);
+          });
+        const [names, copy] = [await opened('lem-names', 'none'), await opened('a-copy', 'screens')];
+        const at = [account, machine, terminal];
+        const [from, to] = put === 'copy' ? [names, copy] : [copy, names];
+        const record = (await done(from.transaction('screens').objectStore('screens').get(at))) as { session: string };
+        const { session_id } = (await (await fetch('/v1/me')).json()) as { session_id: string };
+        await done(to.transaction('screens', 'readwrite').objectStore('screens').put({ ...record, session: session_id }, at));
+        names.close();
+        copy.close();
+      },
+      [put, U1, T.machine, T.id] as const,
+    );
+  await inStore('copy');
+  await signOut(page);
+  await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible();
+  await cutOff(context);
+  await signIn(page, 'u1', '/workspaces');
+  await resourceFrame(page, T);
+  await expect.poll(() => page.evaluate(async () => (await indexedDB.databases()).some((d) => d.name === 'lem-names'))).toBe(true);
+  await inStore('back');
+  expect(await onDisk(page)).toHaveLength(1);
+  await page.reload();
+  await showsNothing(page, words);
 });
 
 test('another user signs in: gone from the disk', { tag: '@security' }, async ({ page }) => {

@@ -86,6 +86,8 @@ export interface MeResponse {
   agent_view?: boolean;
   // Read through session/trust.ts alone.
   short_session?: { ends_at: number };
+  // The control plane's half of the key the last screens are kept under. Only while signed in, in a trusted browser.
+  screen_half?: string;
 }
 
 export type SharingLimit =

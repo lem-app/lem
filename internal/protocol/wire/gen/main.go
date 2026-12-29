@@ -1715,6 +1715,9 @@ func examples() map[string][]example {
 			ex("short-session", wire.MeResponse{User: wire.MeUser{ID: userID, Issuer: "https://accounts.google.com", Name: "Ada"},
 				Tenant: wire.Tenant{ID: tenantID, Name: "Personal"}, StepUpFresh: true, CPOrigin: cpOrigin,
 				ShortSession: &wire.ShortSession{EndsAt: now + 43200000}, CanTrust: true}),
+			ex("screen-half", wire.MeResponse{User: wire.MeUser{ID: userID, Issuer: "https://accounts.google.com", Name: "Ada"},
+				Tenant: wire.Tenant{ID: tenantID, Name: "Personal"}, StepUpFresh: true, CPOrigin: cpOrigin, SessionID: "sd_9sKq2mVbX1rT0aYpL3nW",
+				ScreenHalf: screenKey}),
 		},
 		"http/session.list.response": {ex("ok", wire.SessionListResponse{Provider: "Google", Sessions: []wire.SessionInfo{
 			{SessionID: "sd_9sKq2mVbX1rT0aYpL3nW", SignedInAt: now, Network: "203.0.113.0/24", Agent: "Firefox on Linux", Current: true},

@@ -29,6 +29,8 @@ import { accept } from './ws.mjs';
 const sessionDiscriminator = (sid) =>
     'sd_' + createHash('sha256').update('lem-session-discriminator-v1\0' + sid).digest('base64url').slice(0, 20);
 
+const screenHalf = (sid) => createHash('sha256').update('screen-half\0' + sid).digest('base64url');
+
 const RUNTIME = process.env.RUNTIME_DIR ?? '/srv/runtime';
 const DASH = process.env.DASHBOARD_DIR ?? '/srv/dashboard';
 const SCHEMA = JSON.parse(readFileSync(process.env.SCHEMA ?? '/srv/schema.json', 'utf8'));
@@ -482,7 +484,7 @@ async function api(req, res, url) {
             // Session hook latest:<vX.Y.Z>: the release this control plane runs.
             const latest = [...s.hooks].map((h) => /^latest:(v.+)$/.exec(h)?.[1]).find((v) => v !== undefined);
             return json(res, 200, 'me.response', { user: u, tenant: { id: user.tenant_id, name: user.display_name },
-                ...(s.ends_at === undefined ? {} : { short_session: { ends_at: s.ends_at } }),
+                ...(s.ends_at === undefined ? { screen_half: screenHalf(s.sid) } : { short_session: { ends_at: s.ends_at } }),
                 step_up_fresh: fresh(s), cp_origin: CP, session_id: sessionDiscriminator(s.sid),
                 ...(ownTab() ? { own_tab: true } : {}),
                 ...(latest === undefined ? {} : { latest_engine_version: latest }),

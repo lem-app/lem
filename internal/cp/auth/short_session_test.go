@@ -638,3 +638,33 @@ func TestPageIsToldWhetherItCanTrust(t *testing.T) {
 	h.Clock.Advance(-time.Hour)
 	told("with the step-up in the future", late, false)
 }
+
+// What copied browser files lack: only the live session is told it, and only in a browser its person trusts.
+func TestScreenHalfIsToldToALiveLongSessionOnly(t *testing.T) {
+	h := cptest.New(t)
+	b, other := h.NewBrowser(), h.NewBrowser()
+	b.Login("idp", cptest.Alice.Subject)
+	other.Login("idp", cptest.Alice.Subject)
+	half := func(b *cptest.Browser) string {
+		return cptest.Body[wire.MeResponse](t, b.Do(http.MethodGet, "/v1/me", nil), "me.response").ScreenHalf
+	}
+	got := half(b)
+	if raw, err := protocol.DecodeBase64URL(got); err != nil || len(raw) != 32 || half(b) != got {
+		t.Fatalf("a long session is told %q, then %q", got, half(b))
+	}
+	if half(other) == got {
+		t.Error("two sessions of one user are told the same half")
+	}
+	if r := b.Do(http.MethodGet, "/v1/me", nil); r.Header.Get("Cache-Control") != "no-store" {
+		t.Errorf("Cache-Control %q", r.Header.Get("Cache-Control"))
+	}
+	post(t, b, "/v1/session/untrust")
+	if s := half(b); s != "" {
+		t.Errorf("once the browser is not trusted: %q", s)
+	}
+	post(t, other, "/auth/logout")
+	r := other.Do(http.MethodGet, "/v1/me", nil)
+	if r.Status != http.StatusUnauthorized || strings.Contains(string(r.Body), "screen_half") {
+		t.Errorf("after the sign-out: %d %s", r.Status, r.Body)
+	}
+}

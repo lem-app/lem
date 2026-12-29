@@ -391,3 +391,32 @@ func TestPermitsVerifyOnTheHost(t *testing.T) {
 		t.Error("issued for a signed-out session")
 	}
 }
+
+func TestScreenHalf(t *testing.T) {
+	load := func() *signing.FileSigner {
+		db, path := setup(t)
+		s, _, err := signing.Load(context.Background(), path, origin, db, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	half := func(s *signing.FileSigner, sid string) string {
+		b, err := s.ScreenHalf(sid)
+		if err != nil || len(b) != 32 {
+			t.Fatalf("%d bytes, %v", len(b), err)
+		}
+		return string(b)
+	}
+	s := load()
+	one := half(s, "sid-1")
+	if half(s, "sid-1") != one {
+		t.Error("the same session's half changed")
+	}
+	if half(s, "sid-2") == one {
+		t.Error("two sessions have one half")
+	}
+	if half(load(), "sid-1") == one {
+		t.Error("another permit key gives the same half: it follows from the session's sid alone")
+	}
+}

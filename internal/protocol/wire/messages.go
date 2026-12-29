@@ -894,6 +894,7 @@ type MeResponse struct {
 	Panes        bool          `json:"panes,omitempty"`
 	ShortSession *ShortSession `json:"short_session,omitempty"`
 	CanTrust     bool          `json:"can_trust,omitempty"`
+	ScreenHalf   string        `json:"screen_half,omitempty"`
 }
 
 type ShortSession struct {

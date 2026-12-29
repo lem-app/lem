@@ -18,6 +18,7 @@ const account = { cpOrigin: 'https://app.lem.test', id: 'u_1' };
 const M = 'm_01JDX5Q0Z8K3M4N5P6R7S8T9VA';
 const T = 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9VA';
 const T2 = 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9VB';
+const HALF = 'B'.repeat(42) + 'A';
 const SEALED = 'A'.repeat(38);
 const passEnd = () => Math.floor(Date.now() / 1000) + 600;
 const locked = (over: Partial<MachineView> = {}) =>
@@ -37,7 +38,7 @@ afterEach(() => {
 const told = (session = 's_1'): BrowserTrust => ({ session, asked: 1, is: 'trusted' });
 const isShort = (session = 's_1'): BrowserTrust => ({ session, asked: 2, is: 'short', endsAt: passEnd() });
 
-function page({ first = told(), id = account.id, lock = fakeLock() } = {}) {
+function page({ first = told(), id = account.id, lock = fakeLock(), half = HALF as string | null } = {}) {
   let trust = first;
   const watching = new Set<() => void>();
   const store = new AccountStore({ ...account, id });
@@ -45,6 +46,7 @@ function page({ first = told(), id = account.id, lock = fakeLock() } = {}) {
     account: { ...account, id },
     store,
     lock,
+    half: half ?? undefined,
     trust: {
       now: () => trust,
       watch: (fn) => {
@@ -118,6 +120,18 @@ describe('a screen kept', () => {
     const moved = await next.screens.of(M, T).open();
     expect(moved?.saved?.sealed).toBe(SEALED);
     expect(moved?.key).not.toBe(key);
+  });
+
+  it('opens for nobody without the control plane’s half, which rests nowhere here', async () => {
+    const key = await saveOn(page().screens.of(M, T));
+    const other = await page({ half: 'C'.repeat(42) + 'A' })
+      .screens.of(M, T)
+      .open();
+    expect(other?.saved?.sealed).toBe(SEALED);
+    expect(other?.key).not.toBe(key);
+    const [[, kept]] = onDisk() as [[string[], KeptScreen]];
+    expect(JSON.stringify([Object.entries(kept), { ...localStorage }])).not.toContain(HALF);
+    expect(await page({ half: null }).screens.of(M, T).open()).toBeNull();
   });
 
   it('is one of the newest', async () => {

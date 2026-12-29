@@ -2,10 +2,12 @@
 // Copyright (c) 2025 Lem
 
 // The last screens of the user's own terminals, for a page loaded again: each is sealed and opened by the
-// terminal's frame, with a key made here for that one terminal, and kept beside the account's keys. One
-// gate says whether a screen may be kept and whether it may be shown, and what it no longer lets goes.
+// terminal's frame, with a key for that one terminal, and kept beside the account's keys. Half of what the
+// key is made from rests here; the control plane gives the other for as long as the sign-in lives, so that
+// what a disk still holds after that opens for nobody. One gate says whether a screen may be kept and
+// whether it may be shown, and what it no longer lets goes.
 
-import { encodeBase64Url, encodeDomain, encodeStr16 } from '@lem/runtime/lem-protocol.js';
+import { decodeBase64Url, encodeBase64Url, encodeDomain, encodeStr16 } from '@lem/runtime/lem-protocol.js';
 import type { SavedScreen } from '@/api/types';
 import { mayAsk, type Lock, type LockView } from '@/lock/keeper';
 import { trustNow, type Trusting } from '@/lock/trust';
@@ -36,6 +38,8 @@ interface Deps {
   store: Pick<AccountStore, 'screen' | 'keepScreens' | 'dropScreen'>;
   trust: Trusting;
   lock: Pick<Lock, 'view' | 'subscribe'>;
+  // The control plane's half (MeResponse.screen_half). Without it nothing is kept.
+  half: string | undefined;
 }
 
 // Null while what this browser knows of Lock is still being read.
@@ -97,7 +101,8 @@ export class SavedScreens {
   }
 
   private lets(machineId: string): boolean | null {
-    if (trustNow(this.d.account.id, this.d.trust.now()).is !== 'trusted') return false;
+    if (this.d.half === undefined || trustNow(this.d.account.id, this.d.trust.now()).is !== 'trusted')
+      return false;
     return lockLets(this.d.lock.view, machineId);
   }
 
@@ -144,22 +149,22 @@ export class SavedScreens {
 
   private async open(at: ScreenPlace): Promise<FrameScreen | null> {
     await this.lockRead();
-    if (this.lets(at[0]) !== true) return null;
+    if (this.d.half === undefined || this.lets(at[0]) !== true) return null;
     const kept = await this.d.store.screen(at);
     const saved = kept !== null && this.stays(at, kept) ? kept : null;
     const half = saved?.half ?? this.halves.get(at.join(' ')) ?? (await newHalf());
     this.halves.set(at.join(' '), half);
-    const key = await this.keyFor(half, at);
+    const key = await this.keyFor(half, at, decodeBase64Url(this.d.half));
     return saved === null ? { key } : { key, saved: { at: saved.at, sealed: saved.sealed } };
   }
 
-  private async keyFor(half: CryptoKey, at: ScreenPlace): Promise<string> {
+  private async keyFor(half: CryptoKey, at: ScreenPlace, salt: Uint8Array): Promise<string> {
     const { cpOrigin, id } = this.d.account;
     const info = concat([
       encodeDomain('lem-screen-v1'),
       ...[cpOrigin, id, this.session, ...at].map((s) => encodeStr16(s)),
     ]);
-    const how = { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: new Uint8Array(info) };
+    const how = { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(salt), info: new Uint8Array(info) };
     return encodeBase64Url(new Uint8Array(await crypto.subtle.deriveBits(how, half, 256)));
   }
 
