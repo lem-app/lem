@@ -38,8 +38,13 @@ in the [README](./README.md#release-key).
 
 Lem has three parts: **Lem Engine** on each of your machines, the **control plane** (app.lem.gg, or
 your own), and the **dashboard** in your browser. Terminal and app traffic goes directly between
-the browser and the engine over WebRTC, encrypted end to end; a TURN relay, when one is needed,
-sees only encrypted bytes.
+the browser and the engine over WebRTC, encrypted end to end; a TURN relay, used while no direct
+path works, sees only encrypted bytes.
+
+The relay does see the addresses of both ends, and when and how much passes through it. Your browser
+can ask it for an address when it connects or restores a connection, so it can learn of a session it
+carries none of. Of a session whose direct path is slow to work it carries the first seconds, and it learns
+when that session moves to the direct path, because the traffic stops.
 
 ### The control plane
 

@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"maps"
 	"math/big"
+	"net"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -53,6 +54,17 @@ const (
 	// reach, every opening waits this out in full, so it is no longer than that needs: a
 	// port-restricted NAT on a slow link takes up to about 2 s to open.
 	relayAcceptanceMinWait = 3 * time.Second
+	// How soon after one move, or after the start, the library may take another pair. It looks for
+	// one with each of its keepalives.
+	renominationInterval = 500 * time.Millisecond
+	// How many direct paths a connection may lose before it stays on the relay. Each loss stops the
+	// output for some seconds and spends a restart, of which a connection has few.
+	directLosses = 1
+	// Two checks of one pair closer than this are of one look. The library looks every 200 ms at
+	// the most.
+	sameLook = 100 * time.Millisecond
+	// How long after the browser's last candidate the host looks for its address learnt from a check.
+	nameFor = 3 * time.Second
 	// How often, once the browser's last candidate is in, the host looks again for its address
 	// learnt from a check: a small part of the library's wait for such an address.
 	namePoll = 20 * time.Millisecond
@@ -127,6 +139,7 @@ type hostConn struct {
 	// SetConfiguration and the connection's Close, which pion does not guard against them. Taken
 	// before mu, never inside it.
 	pcUse sync.Mutex
+	path  path
 
 	asGuest bool
 
@@ -363,11 +376,16 @@ func (hc *hostConn) newPeerConnection(cert webrtc.Certificate, servers []wire.IC
 			return nil, err
 		}
 	}
-	se.SetNet(listedNet{Net: &stdnet.Net{}, ifs: ifs})
+	listed := listedNet{Net: &stdnet.Net{}, ifs: ifs}
 	if hc.relay {
+		se.SetNet(listed)
 		se.SetRelayAcceptanceMinWait(0)
 	} else {
+		se.SetNet(pathNet{listedNet: listed, path: &hc.path, onSend: a.cfg.hooks.onSend})
 		se.SetRelayAcceptanceMinWait(relayAcceptanceMinWait)
+		if err := se.SetICERenomination(webrtc.WithRenominationInterval(renominationInterval)); err != nil {
+			return nil, err
+		}
 	}
 	se.SetSrflxAcceptanceMinWait(srflxAcceptanceMinWait)
 	se.SetPrflxAcceptanceMinWait(prflxAcceptanceMinWait)
@@ -423,6 +441,10 @@ func (hc *hostConn) newPeerConnection(cert webrtc.Certificate, servers []wire.IC
 		}
 	})
 	pc.OnICECandidate(func(c *webrtc.ICECandidate) { hc.onLocalCandidate(pc, c) })
+	pc.SCTP().Transport().ICETransport().OnSelectedCandidatePairChange(func(*webrtc.ICECandidatePair) {
+		hc.path.follow(pc)
+		go hc.nameWhileRelayed()
+	})
 	return pc, nil
 }
 
@@ -459,6 +481,7 @@ func (hc *hostConn) watchStates(pc *webrtc.PeerConnection) {
 			}
 		}
 		if s == webrtc.ICEConnectionStateDisconnected {
+			hc.path.disconnected()
 			go hc.onDisconnected()
 		}
 	})
@@ -622,6 +645,9 @@ func (a *Engine) onRemoteICE(m *wire.ConnectionICE) {
 			hc.signalled = map[string]bool{}
 		}
 		hc.signalled[candidateAddress(m.Candidate)] = true
+		if candidateType(m.Candidate) == "relay" {
+			hc.path.addRelay(candidateAddrPort(m.Candidate))
+		}
 	default:
 		hc.remoteDone = true
 	}
@@ -651,7 +677,7 @@ func (a *Engine) onRemoteICE(m *wire.ConnectionICE) {
 func (hc *hostConn) nameReflexive() {
 	tick := time.NewTicker(namePoll)
 	defer tick.Stop()
-	until := time.Now().Add(relayAcceptanceMinWait)
+	until := time.Now().Add(nameFor)
 	named := map[string]bool{}
 	for hc.nameReflexiveOnce(named) && time.Now().Before(until) {
 		<-tick.C
@@ -665,11 +691,50 @@ func (hc *hostConn) nameReflexiveOnce(named map[string]bool) bool {
 	defer hc.pcUse.Unlock()
 	hc.mu.Lock()
 	pc, first := hc.pc, !hc.established && !hc.restarting && !hc.closed
-	signalled := maps.Clone(hc.signalled)
 	hc.mu.Unlock()
 	if hc.relay || !first || pc == nil {
 		return false
 	}
+	hc.nameLearnt(pc, named)
+	return true
+}
+
+// A relayed connection moves to a direct path however late one works. The library moves at once
+// to a pair of host candidates, but weighs a peer-reflexive one against the relay by round trip
+// and can stay.
+func (hc *hostConn) nameWhileRelayed() {
+	pair, moves := hc.path.moves()
+	if hc.relay || !moves {
+		return
+	}
+	tick := time.NewTicker(renominationInterval)
+	defer tick.Stop()
+	named := map[string]bool{}
+	for {
+		select {
+		case <-hc.done:
+			return
+		case <-tick.C:
+		}
+		if now, _ := hc.path.moves(); now != pair {
+			return
+		}
+		hc.pcUse.Lock()
+		hc.mu.Lock()
+		pc, ready := hc.pc, hc.remoteDone && !hc.closed
+		hc.mu.Unlock()
+		if ready {
+			hc.nameLearnt(pc, named)
+		}
+		hc.pcUse.Unlock()
+	}
+}
+
+// Under pcUse.
+func (hc *hostConn) nameLearnt(pc *webrtc.PeerConnection, named map[string]bool) {
+	hc.mu.Lock()
+	signalled := maps.Clone(hc.signalled)
+	hc.mu.Unlock()
 	for _, c := range unsignalledReflexive(pc.GetStats(), signalled) {
 		key := addressKey(c.IP, strconv.Itoa(int(c.Port)))
 		if named[key] {
@@ -682,7 +747,6 @@ func (hc *hostConn) nameReflexiveOnce(named map[string]bool) bool {
 			hc.a.logf("connection %s: candidate: %v", hc.cid, err)
 		}
 	}
-	return true
 }
 
 // The browser's peer-reflexive UDP candidates at none of the addresses it signalled.
@@ -1020,6 +1084,15 @@ func candidateAddress(candidate string) string {
 		return ""
 	}
 	return addressKey(f[4], f[5])
+}
+
+func candidateAddrPort(candidate string) netip.AddrPort {
+	f := strings.Fields(candidate)
+	if len(f) < 6 {
+		return netip.AddrPort{}
+	}
+	a, _ := netip.ParseAddrPort(net.JoinHostPort(f[4], f[5]))
+	return plain(a)
 }
 
 // One spelling for an address however it was written, as "ip port".
