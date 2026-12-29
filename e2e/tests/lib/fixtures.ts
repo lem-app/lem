@@ -5,12 +5,13 @@
 // run fails once it starts passing.
 
 import { test as base, expect } from '@playwright/test';
+import { commitsNavigations } from './committed.ts';
 import { loadKnownFailing, testKey } from './ratchet.ts';
 import { hookContext } from './term-hook.ts';
 
 const known = loadKnownFailing();
 
-export const test = base.extend<{ ratchet: void }>({
+export const test = base.extend<{ ratchet: void; navigations: void }>({
   ratchet: [
     async ({}, use, testInfo) => {
       const entry = known.get(testKey(testInfo.project.name, testInfo.titlePath.slice(1)));
@@ -19,6 +20,22 @@ export const test = base.extend<{ ratchet: void }>({
         testInfo.fail();
       }
       await use();
+    },
+    { auto: true },
+  ],
+  navigations: [
+    async ({ browser }, use) => {
+      const make = browser.newContext.bind(browser);
+      browser.newContext = async (o) => {
+        const c = await make(o);
+        commitsNavigations(c);
+        return c;
+      };
+      try {
+        await use();
+      } finally {
+        browser.newContext = make;
+      }
     },
     { auto: true },
   ],

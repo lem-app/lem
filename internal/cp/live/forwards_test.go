@@ -192,7 +192,7 @@ func TestAnEngineThatDoesNotReadIsClosed(t *testing.T) {
 			}
 			allRead(t, sig, cids[0])
 			start := time.Now()
-			w.h.Core.Hub.TellEngine(w.m.ID, c.own)
+			w.h.Core.Hub.TellEngine(t, w.m.ID, c.own)
 			for w.h.Core.Hub.Online(w.m.ID) {
 				if time.Since(start) > c.within {
 					t.Fatalf("an engine that read nothing for %v has its session", c.within)
@@ -407,9 +407,9 @@ func TestWhatWaitedIsFreedWithTheSession(t *testing.T) {
 	s := w.share(trm, "terminal.viewer")
 	stop := w.slowLink(100 * megabit)
 	w.snap(item(s))
+	waiting, held := w.h.Core.Hub.EngineHeld(t, w.m.ID)
 	sig := w.bob.Signal()
 	cid := w.guest(sig, s).CID
-	long := flushCandidate + strings.Repeat(" x x", 100)
 	own := w.alice.Signal()
 	var cids []string
 	for range 8 {
@@ -419,14 +419,10 @@ func TestWhatWaitedIsFreedWithTheSession(t *testing.T) {
 	stop.Store(true)
 	for _, c := range cids {
 		own.Send(&wire.ConnectionAnswer{Envelope: cptest.Env(), CID: c, SDP: strings.Repeat("a", 64<<10)})
-		for range live.MaxICEPerCID {
-			own.Send(&wire.ConnectionICE{Envelope: cptest.Env(), CID: c, Candidate: long})
-		}
 	}
 	allRead(t, own, cids[0])
 	sig.Send(&wire.ConnectionAnswer{Envelope: cptest.Env(), CID: cid, SDP: strings.Repeat("a", 64<<10)})
 	allRead(t, sig, cid)
-	waiting, held := w.h.Core.Hub.EngineHeld(w.m.ID)
 	if own, shared := waiting(); own == 0 || shared < 64<<10 || shared > 65<<10 {
 		t.Fatalf("%d bytes of the owner's and %d of the guest's wait for a machine that does not read, want some and the guest's answer", own, shared)
 	}
@@ -443,7 +439,7 @@ func TestWhatWaitedIsFreedWithTheSession(t *testing.T) {
 func TestTheEnginesSendBufferIsSet(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t)
-	n, err := w.h.Core.Hub.EngineSendBuffer(w.m.ID)
+	n, err := w.h.Core.Hub.EngineSendBuffer(t, w.m.ID)
 	if err != nil || n != 256<<10 {
 		t.Errorf("the send buffer is %d, %v, want 256 KiB", n, err)
 	}

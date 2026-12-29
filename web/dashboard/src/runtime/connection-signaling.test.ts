@@ -213,6 +213,31 @@ describe('ResourceConnection: signaling lost, over the cap and refused', () => {
     expect(closesPosted(s)).toEqual([{ v: 1, t: 'close', cid: base.cid, reason: 'revoked' }]);
   });
 
+  for (const read of ['answered', 'still asked for'] as const) {
+    it(`a machine removed while signaling was down is not asked for on a list ${read} before it came back`, async () => {
+      const s = await live();
+      const machines = s.deps.api.machines;
+      let answer = () => {};
+      const held = new Promise<void>((r) => (answer = r));
+      s.deps.api.machines = async (o) => {
+        const list = await machines(o);
+        if (read === 'still asked for' && s.listed() === 1) await held;
+        return list;
+      };
+      s.signalingClosed(4000, true);
+      await vi.advanceTimersByTimeAsync(RECHECK_MS + 100);
+      expect(s.listed(), 'precondition: read while signaling is down').toBe(1);
+      s.machine.status = 'revoked';
+      vi.spyOn(Math, 'random').mockReturnValue(0);
+      s.signalingOpened();
+      answer();
+      await vi.advanceTimersByTimeAsync(100);
+      await flush();
+      expect(s.creates.length, 'a permit was asked for the removed machine').toBe(1);
+      expect(s.conn.snapshot).toMatchObject({ status: 'closed', revoked: true });
+    });
+  }
+
   it('the lease bound is its own timer: it ends the wait on time, whatever the checks do', async () => {
     const s = await live();
     s.machine.hang = true;

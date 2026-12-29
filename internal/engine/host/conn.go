@@ -132,7 +132,6 @@ type hostConn struct {
 
 	tier      int
 	relayWait chan bool
-	retired   []*webrtc.PeerConnection
 	done      chan struct{}
 }
 
@@ -272,9 +271,6 @@ func (hc *hostConn) start(cert webrtc.Certificate, fp protocol.Fingerprint, serv
 const retireGrace = 10 * time.Second
 
 func (hc *hostConn) retire(pc *webrtc.PeerConnection) {
-	hc.mu.Lock()
-	hc.retired = append(hc.retired, pc)
-	hc.mu.Unlock()
 	grace := retireGrace
 	if d := hc.a.cfg.hooks.retireGrace; d > 0 {
 		grace = d
@@ -285,26 +281,8 @@ func (hc *hostConn) retire(pc *webrtc.PeerConnection) {
 		case <-gathered:
 		case <-time.After(grace):
 		}
-		hc.closeRetired(pc)
+		_ = pc.Close()
 	}()
-}
-
-func (hc *hostConn) closeRetired(pc *webrtc.PeerConnection) {
-	hc.mu.Lock()
-	var out []*webrtc.PeerConnection
-	keep := hc.retired[:0]
-	for _, r := range hc.retired {
-		if pc == nil || r == pc {
-			out = append(out, r)
-		} else {
-			keep = append(keep, r)
-		}
-	}
-	hc.retired = keep
-	hc.mu.Unlock()
-	for _, r := range out {
-		go func(r *webrtc.PeerConnection) { _ = r.Close() }(r)
-	}
 }
 
 func (hc *hostConn) relayFallbackAfter() time.Duration {
@@ -825,11 +803,19 @@ func (hc *hostConn) attach() {
 	}
 }
 
+func pathIsRelayed(pc *webrtc.PeerConnection) bool {
+	pair, err := pc.SCTP().Transport().ICETransport().GetSelectedCandidatePair()
+	return err == nil && pair != nil &&
+		(pair.Local.Typ == webrtc.ICECandidateTypeRelay || pair.Remote.Typ == webrtc.ICECandidateTypeRelay)
+}
+
 // A terminal connection is outside the engine-wide budget, so app traffic never refuses
 // a terminal's stream or input.
 func (hc *hostConn) newSession() *session.Session {
 	s := session.New(hc.dc, false)
 	s.Admit = hc.admit
+	pc := hc.pc
+	s.Relayed = func() bool { return pathIsRelayed(pc) }
 	if hc.lists {
 		s.LimitStreams(1)
 	}
@@ -889,6 +875,8 @@ func (hc *hostConn) close(r closeReason) {
 	hc.closed = true
 	s, pc, est, res, gk := hc.sess, hc.pc, hc.established, hc.resourceID, hc.guestKeys
 	stopRecheck, code := hc.stopRecheck, ""
+	// Established, it may be between a restart's offers.
+	reachable := est || hc.offerGoing
 	if hc.readsLock {
 		code = string(r.lock)
 	}
@@ -896,7 +884,6 @@ func (hc *hostConn) close(r closeReason) {
 		close(hc.done)
 	}
 	hc.mu.Unlock()
-	hc.closeRetired(nil)
 	if stopRecheck != nil {
 		stopRecheck()
 	}
@@ -916,7 +903,11 @@ func (hc *hostConn) close(r closeReason) {
 	} else {
 		hc.a.logf("connection %s: ended (%s)", hc.cid, r.wire)
 	}
-	if pc != nil {
+	switch {
+	case pc == nil:
+	case !reachable:
+		hc.retire(pc)
+	default:
 		go func() { // never from inside a pion callback's stack
 			hc.pcUse.Lock()
 			defer hc.pcUse.Unlock()

@@ -21,6 +21,7 @@ import { flushSync } from 'react-dom';
 import type { InventoryItem, MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
 import { closeMenus, menusSettled } from '@/components/ui/menu';
+import { onFrame } from '@/lib/press';
 import { cn } from '@/lib/utils';
 import { canSplit, keyOf, parentOf, type LeafAt, type Side } from '@/runtime/layout/ops';
 import { leaves } from '@/runtime/layout/model';
@@ -131,8 +132,8 @@ function usePresses(): { down: RefObject<boolean>; ended: RefObject<number> } {
   const down = useRef(false);
   const ended = useRef(0);
   useEffect(() => {
-    const on = () => {
-      down.current = true;
+    const on = (e: Event) => {
+      if (!onFrame(e)) down.current = true;
     };
     const off = () => {
       if (down.current) ended.current = performance.now();

@@ -50,7 +50,8 @@ scripts/go-test.sh        # proves the setup works: Go build, vet and tests in D
 
 ## Checks
 
-`scripts/gate.sh` runs what the pull-request gate runs for your change. Afterwards,
+`scripts/gate.sh` runs what the pull-request gate runs for your change, but for the bundle,
+installer and macOS suites and the browser runtime's Firefox and WebKit. Afterwards,
 `scripts/e2e-clean.sh --mine` removes what this checkout left in Docker.
 
 What a pull request runs is decided by its paths, in [`scripts/ci-table.txt`](scripts/ci-table.txt):

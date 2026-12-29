@@ -3,7 +3,7 @@
 # Copyright (c) 2025 Lem
 #
 # One issue for each test that passed only on its retry in the merge queue or
-# on main, or after it asked for a navigation again, its title the test, its text every time it happened: what a green
+# on main, its title the test, its text every time it happened: what a green
 # run passed over is somebody's to look at. Whoever fixes it closes it; the
 # next time opens it again. It is assigned to no one. More than MAX_NEW at once
 # are one fault, not as many tests: they get one issue between them.
@@ -34,13 +34,12 @@ scripts/retried-report.sh --json "$tmp/rows.json" "$tmp/got/runs" >/dev/null || 
 # One test in several engines is one issue.
 jq -c --arg at "$AT" '
   def plain: gsub("[`@[:cntrl:]]"; "") | .[:240] | gsub("^\\s+|\\s+$"; "");
-  map(.test |= plain | .engine |= gsub("[^A-Za-z0-9 ,-]"; "")[:40]) | group_by(.test)[] | {
+  map(select(.passed_on_retry != 0) | .test |= plain | .engine |= gsub("[^A-Za-z0-9 ,-]"; "")[:40]) | group_by(.test)[] | {
     test: .[0].test,
-    retried: any(.passed_on_retry != 0),
     error: ([.[].first[]?] | max_by(.record | split("/")[0] | tonumber) | (.error // "") | gsub("[`\r]"; "") | split("\n") | .[:25] | map(.[:300]) | join("\n")),
     times: [.[] | .engine as $e | .records[] | split("/") as [$run, $artifact] | "- \($at)\($run) (\($e), \($artifact))"] | unique | reverse
   }' "$tmp/rows.json" >"$tmp/tests"
-[ -s "$tmp/tests" ] || { echo "flake-issues: nothing passed only on its retry or asked for a navigation again"; exit 0; }
+[ -s "$tmp/tests" ] || { echo "flake-issues: nothing passed only on its retry"; exit 0; }
 
 gh api "repos/$REPO/labels/flake" >/dev/null 2>&1 ||
   gh api -X POST "repos/$REPO/labels" -f name=flake -f color=fbca04 -f description="A test that passed only on its retry" >/dev/null
@@ -74,19 +73,11 @@ while IFS= read -r row; do
   jq -r '.times[]' <<<"$row" | { grep -vxF -f <(told_in "$issue"; cat "$tmp/told"; echo none) || true; } >"$tmp/times"
   [ -s "$tmp/times" ] || continue
   {
-    if [ "$(jq .retried <<<"$row")" = true ]; then
-      echo "\`$title\` failed and then passed on its one retry, which the merge queue and main let through."
-      echo
-      echo "Find why the first attempt failed, fix that, and close this with the cause. The next time it happens opens it again."
-      echo
-      echo "The latest first attempt:"
-    else
-      echo "\`$title\` passed, but asked for a navigation again: the browser did not commit the first."
-      echo
-      echo "Find why it did not, fix that, and close this with the cause. The next time it happens opens it again."
-      echo
-      echo "The latest:"
-    fi
+    echo "\`$title\` failed and then passed on its one retry, which the merge queue and main let through."
+    echo
+    echo "Find why the first attempt failed, fix that, and close this with the cause. The next time it happens opens it again."
+    echo
+    echo "The latest first attempt:"
     echo
     echo '```text'
     jq -r .error <<<"$row"
@@ -109,7 +100,7 @@ done <"$tmp/tests"
 n="$(wc -l <"$tmp/new")"
 if [ "$n" -gt "$MAX_NEW" ]; then
   {
-    echo "$n tests passed only on their one retry, or after they asked for a navigation again, which the merge queue and main let through: more than $MAX_NEW that have no issue yet, so likely one fault of the runner, the network or what they share. Find it and close this with the cause."
+    echo "$n tests passed only on their one retry, which the merge queue and main let through: more than $MAX_NEW that have no issue yet, so likely one fault of the runner, the network or what they share. Find it and close this with the cause."
     echo
     { sed 's/.*/- `&`/' "$tmp/new"; jq -r '.body // ""' <<<"${many:-null}" | tr -d '\r' | grep '^- `' || true; } | sort -u >"$tmp/names"
     awk 'NR <= 60; END { if (NR > 60) print "- and " NR - 60 " more, in the records" }' "$tmp/names"

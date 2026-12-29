@@ -16,8 +16,8 @@
 #                  lem-release.pub beside scripts/)
 #   --no-signature trusts lem-release.txt unsigned, and the verdict says so
 #
-# It runs bash, curl, OpenSSL 3, sha256sum, tar, gzip, awk and coreutils, and
-# nothing else of the repository. The signature is checked as install.sh
+# It runs bash, curl, OpenSSL 3, sha256sum, tar, gzip, awk, grep, sed, diffutils
+# and coreutils, and nothing else of the repository. The signature is checked as install.sh
 # checks it: Ed25519 over BLAKE2b-512 (minisign's prehashed "ED"), the key ID,
 # and the trusted comment, which must be "lem-release v3 <version>".
 #

@@ -4,7 +4,8 @@
 #
 # The gate, locally: what gate.yml runs on a pull request for the paths this
 # checkout changes against origin/main (scripts/ci-table.txt), each check in
-# containers, at once. The suites too long for a desk are only named.
+# containers, at once. The bundle, installer and macOS suites are only named, and
+# the browser runtime runs on Chromium alone.
 #
 #   scripts/gate.sh              # what the change needs on its pull request
 #   scripts/gate.sh --all        # every check, whatever changed
@@ -273,12 +274,13 @@ echo "==> gate: checkout $REPO_ROOT (id $LEM_CHECKOUT_ID); logs in $LOGS"
 started=$SECONDS
 
 rc=0
-echo "==> always: licence headers, the runbooks' references, documents, migration pins, retry-reporter copies, the retry switch, the diff's files and messages, merged work undone, the tests' networks, statuses lost to a pipe or a bare !, new fixed waits in tests, the quarantined tests"
+echo "==> always: licence headers, the runbooks' references, documents, migration pins, the copies of retry-reporter.ts and committed.ts, the retry switch, the diff's files and messages, merged work undone, the tests' networks, statuses lost to a pipe or a bare !, new fixed waits in tests, the quarantined tests"
 scripts/check-license-headers.sh >"$LOGS/always.log" 2>&1 &&
   scripts/check-doc-refs.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-docs.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-migration-pins.sh >>"$LOGS/always.log" 2>&1 &&
   cmp e2e/tests/lib/retry-reporter.ts web/tests-runtime/tests/lib/retry-reporter.ts >>"$LOGS/always.log" 2>&1 &&
+  cmp e2e/tests/lib/committed.ts web/tests-runtime/tests/lib/committed.ts >>"$LOGS/always.log" 2>&1 &&
   scripts/check-retried-pass.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-pr-diff.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-undone-work.sh >>"$LOGS/always.log" 2>&1 &&

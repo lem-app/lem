@@ -3,7 +3,8 @@
 #
 # Every night, the whole browser runtime suite five times on each engine and
 # the Go tests five times on main's tip, plus the tests that passed only on retry in the last two days'
-# queue and main push runs, where that is reported, not fatal. A red run is
+# queue runs and main's full runs, by push and by night, where that is
+# reported, not fatal. A red run is
 # the signal, its summary the list: a retried pass there makes one run red, the
 # first to list it, so a flake since fixed does not. It files no issue: that would need write
 # permission, which main-red.yml has: it keeps one open while this is red.
@@ -200,7 +201,7 @@ jobs:
           mkdir -p "$OUT" "$DEST"
           { echo; bash scripts/go-flake-report.sh --rounds 5 --passes 4 --result "$GO" "$DEST"; } |
             tee -a "$OUT/report.md" >>"$GITHUB_STEP_SUMMARY"
-      # Any test the run before this one did not list, or a listing or download
+      # Any retried test the run before this one did not list, or a listing or download
       # that fails, makes this run red.
       - name: Retried in the queue and on main (scripts/retried-collect.sh, scripts/retried-report.sh)
         if: always()

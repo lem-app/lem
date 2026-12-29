@@ -61,8 +61,8 @@ No swap file: each container's memory limit keeps the hosts inside their 1 GB ea
 On the CP instance:
 
 ```sh
+sudo /opt/lem/deploy/bin/lem-up                                      # writes the control.json lem-admin reads
 sudo /opt/lem/deploy/bin/lem-admin allow google owner@example.org    # the owner, before anyone signs in
-sudo /opt/lem/deploy/bin/lem-up
 sudo /opt/lem/deploy/bin/lem-admin list                              # one entry, not yet bound
 ```
 

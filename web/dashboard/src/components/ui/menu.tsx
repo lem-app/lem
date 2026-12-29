@@ -23,6 +23,7 @@ import {
 import { createPortal } from 'react-dom';
 import { Eyebrow } from '@/components/brand';
 import { Button } from '@/components/ui/button';
+import { onFrame } from '@/lib/press';
 import { cn } from '@/lib/utils';
 import { useNarrow } from '@/lib/viewport';
 
@@ -57,8 +58,8 @@ function listen(): void {
   };
   window.addEventListener(
     'pointerdown',
-    () => {
-      pressDown = true;
+    (e) => {
+      if (!onFrame(e)) pressDown = true;
     },
     true,
   );

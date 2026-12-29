@@ -124,6 +124,28 @@ func TestRelayOnlyAllocatesOverUDPAlone(t *testing.T) {
 	}
 }
 
+func TestSessionKnowsWhetherItIsRelayed(t *testing.T) {
+	parallel(t)
+	url, _ := countingTURN(t, false)
+	h := newHarness(t, harnessOpts{})
+	relayed := func(o browserOpts) bool {
+		b := h.establish(o)
+		h.engine.mu.Lock()
+		hc := h.engine.conns[b.cid]
+		h.engine.mu.Unlock()
+		hc.mu.Lock()
+		defer hc.mu.Unlock()
+		return hc.sess.Relayed()
+	}
+	if relayed(browserOpts{res: trmA}) {
+		t.Error("a direct connection's session says it is relayed")
+	}
+	ice := []wire.ICEServer{{URLs: []string{url}, Username: "lem", Credential: "lempass"}}
+	if !relayed(browserOpts{res: trmA, transport: "relay", ice: ice, permitMut: relayPermit}) {
+		t.Error("a relayed connection's session does not say so")
+	}
+}
+
 func TestRelayOnlyFallsBackToTCPWhenUDPIsBlocked(t *testing.T) {
 	parallel(t)
 	tcpURL, tcpAllocs := countingTURN(t, true)
@@ -351,6 +373,27 @@ func TestRelayTierLateUDPAllocationIsReleased(t *testing.T) {
 			if c.grace > time.Second && (udpAllocs.Load() == 0 || udpEnded.Load() != udpAllocs.Load()) {
 				t.Fatalf("%d late UDP allocations, %d ended: want each one granted released within 15 s", udpAllocs.Load(), udpEnded.Load())
 			}
+		})
+	}
+}
+
+// The relay's answer takes 400 ms, so the connection ends with the grant on its way.
+func TestRelayGrantedAsTheConnectionEndsIsReleased(t *testing.T) {
+	parallel(t)
+	for _, c := range []struct {
+		name     string
+		fallback time.Duration
+	}{{"waiting for UDP", time.Minute}, {"gathering over TCP by then", time.Second}} {
+		t.Run(c.name, func(t *testing.T) {
+			udpAddr, granted, ended := countingUDPTURN(t)
+			tcpURL, _ := countingTURN(t, true)
+			late := delayUDP(t, udpAddr, 400*time.Millisecond)
+			h := newHarness(t, harnessOpts{hooks: hooks{relayFallbackAfter: c.fallback, retireGrace: time.Minute}})
+			ice := []wire.ICEServer{{URLs: []string{"turn:" + late + "?transport=udp", tcpURL}, Username: "lem", Credential: "lempass"}}
+			b := h.newBrowser(browserOpts{res: trmA, transport: "relay", ice: ice, permitMut: relayPermit, noAnswer: true})
+			waitFor(t, func() bool { return granted.Load() == 1 }, "the relay granted an allocation")
+			h.engine.conn(b.cid).close(closePeer)
+			waitFor(t, func() bool { return ended.Load() == 1 }, "the allocation is given back")
 		})
 	}
 }

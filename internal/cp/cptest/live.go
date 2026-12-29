@@ -44,6 +44,7 @@ type Socket struct {
 	channel    string
 	in         chan any
 	paused     chan struct{}
+	wmu        sync.Mutex
 	mu         sync.Mutex
 	code       int
 	closed     chan struct{}
@@ -161,6 +162,8 @@ func (s *Socket) Send(msg any) {
 }
 
 func (s *Socket) SendRaw(b []byte) {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
 	_ = s.ws.WriteMessage(websocket.TextMessage, b)
 }
 
@@ -389,13 +392,15 @@ func (m *Machine) Connect(t testing.TB, h *Harness) *Socket {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the control plane never registered the session")
 	}
-	go s.keepAlive(FastTiming.Idle / 3)
+	go s.keepAlive(FastTiming.Idle/3, func() {
+		_ = s.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(time.Second))
+	})
 	return s
 }
 
 // keepAlive says that the other end is there, as an engine and a page do: one that is silent for
 // Timing.Idle is dropped as gone.
-func (s *Socket) keepAlive(every time.Duration) {
+func (s *Socket) keepAlive(every time.Duration, say func()) {
 	tick := time.NewTicker(every)
 	defer tick.Stop()
 	for {
@@ -404,10 +409,19 @@ func (s *Socket) keepAlive(every time.Duration) {
 			return
 		case <-tick.C:
 			if !s.frozen.Load() {
-				_ = s.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(time.Second))
+				say()
 			}
 		}
 	}
+}
+
+// Beat sends the heartbeat of an open page, as often for Timing.Idle as the dashboard's 25 s are for the product's.
+func (s *Socket) Beat() {
+	go s.keepAlive(FastTiming.Idle*25/90, func() {
+		if b, err := wire.Encode(s.channel, &wire.Heartbeat{Envelope: Env(), TS: time.Now().UnixMilli()}); err == nil {
+			s.SendRaw(b)
+		}
+	})
 }
 
 // Greet returns at hello_ack, for a test that holds the registration.
@@ -509,7 +523,7 @@ func (b *Browser) DialSignalPath(path string, hdr http.Header) (*Socket, *http.R
 	}
 	s, resp, err := b.H.dial(path, hdr, wire.ChanSignaling, true)
 	if err == nil {
-		go s.keepAlive(FastTiming.Idle / 3)
+		s.Beat()
 	}
 	return s, resp, err
 }

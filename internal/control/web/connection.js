@@ -12,6 +12,10 @@ export const SWSP_VERSION = 4;
 const STREAM_WINDOW = 1 << 20;
 const STREAM_WINDOW_UPDATE_AT = STREAM_WINDOW / 2;
 export const SWSP_CHUNK_SIZE = 16384;
+// What a relayed connection sends in a second. Must match the engine's (internal/engine/session/flow.go),
+// which says why.
+export const RELAY_RATE = 500000;
+export const RELAY_BURST = 64 * 1024;
 // A frame is one data-channel message, and a peer may take none of 64 KiB: kept one byte under,
 // whichever way the peer counts its limit. The header is part of the message, so a payload stops
 // short of what the length field could say.
@@ -236,6 +240,23 @@ function shimMessage(m) {
     }
 }
 
+export class RelayPace {
+    constructor(now = () => performance.now(), hidden = () => document.hidden) {
+        this.now = now;
+        this.hidden = hidden;
+        this.due = 0;
+    }
+
+    // How many ms to wait before sending bytes. A hidden tab's timers fire once a second, so it
+    // sends a second's worth at each.
+    take(bytes) {
+        const now = this.now();
+        const burstMs = this.hidden() ? 1000 : RELAY_BURST / RELAY_RATE * 1000;
+        this.due = Math.max(this.due, now - burstMs) + bytes / RELAY_RATE * 1000;
+        return this.due - now;
+    }
+}
+
 // Cumulative counts, as on the wire: a duplicate or late window_update is a no-op, not extra
 // credit.
 // Must match the Go connector's stream.
@@ -368,6 +389,8 @@ export class SwspChannel {
         this.version = 0;
         this.credit = new Map();
         this.nextStreamId = 1;     // 0 is control
+        this.relayed = false;
+        this.relayPace = new RelayPace();
         // Called with the channel a frame could not be sent on. Set by the channel's owner, who
         // ends the connection: this class cannot.
         this.onSendFailed = null;
@@ -422,6 +445,7 @@ export class SwspChannel {
     detach() {
         this.close();
         this.dc = null;
+        this.relayed = false;
         for (const [, credit] of this.credit) credit.close();
         this.credit.clear();
         this.version = 0;
@@ -431,7 +455,9 @@ export class SwspChannel {
         try { this.dc?.close(); } catch (e) {  }
     }
 
-    get open() { return this.dc?.readyState === 'open'; }
+    // The channel opens before the session is agreed (session.hello, connect, ready), and the engine
+    // takes no stream before that.
+    get open() { return this.version > 0 && this.dc?.readyState === 'open'; }
     get state() { return this.dc ? this.dc.readyState : 'missing'; }
     get bufferedAmount() { return this.dc ? this.dc.bufferedAmount : 0; }
     get flowControl() { return this.version >= 4; }
@@ -476,11 +502,16 @@ export class SwspChannel {
     }
 
     async sendOnStream(streamId, flags, payload) {
+        const bytes = (flags & FLAG_SYN) ? 0 : payload.byteLength;
+        const credit = this.credit.get(streamId);
         if (this.flowControl) {
-            const credit = this.credit.get(streamId);
             if (!credit) return false;
-            const bytes = (flags & FLAG_SYN) ? 0 : payload.byteLength;
             if (bytes > 0 && !(await credit.reserve(bytes))) return false;
+        }
+        const wait = this.relayed && bytes > 0 ? this.relayPace.take(bytes) : 0;
+        if (wait > 0) {
+            await new Promise(r => setTimeout(r, wait));
+            if (credit?.closed) return false;
         }
         return this.send(streamId, flags, payload);
     }

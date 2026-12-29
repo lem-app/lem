@@ -16,7 +16,7 @@
 # asked for a navigation again, has 0 for passed_on_retry and is listed under
 # a heading of its own.
 #
-# Exits 1 if any test is news, 0 if none, 2 if a record cannot be read.
+# Exits 1 if any test that passed only on its retry is news, 0 if none, 2 if a record cannot be read.
 
 set -euo pipefail
 shopt -s inherit_errexit
@@ -96,4 +96,4 @@ if jq -e '.again | .news + .old != []' <<<"$split" >/dev/null; then
   echo
   section again "Passed, with a navigation asked for again" "No test asked for a navigation again"
 fi
-jq -e '[.[].news[]] == []' <<<"$split" >/dev/null
+jq -e '.retried.news == []' <<<"$split" >/dev/null

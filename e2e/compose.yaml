@@ -105,7 +105,7 @@ services:
     build: { <<: *image, target: nginx }
     image: lem-e2e/nginx:${E2E_TAG:?}
     environment: *net
-    volumes: [ "certs:/certs:ro" ]
+    volumes: [ "certs:/certs:ro", "logs:/logs" ]
     depends_on: { certs: { condition: service_completed_successfully } }
     networks: { e2e: { ipv4_address: "${E2E_NET}.10" } }
 
@@ -113,7 +113,7 @@ services:
     <<: *common
     image: lem-e2e/nginx:${E2E_TAG:?}
     environment: *net
-    volumes: [ "certs:/certs:ro" ]
+    volumes: [ "certs:/certs:ro", "logs:/logs" ]
     depends_on: { edge: { condition: service_started } }
     networks: { e2e: { ipv4_address: "${E2E_NET}.9" } }
 

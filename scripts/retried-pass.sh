@@ -7,10 +7,10 @@
 #
 #   EVENT=<github.event_name> REF=<github.ref> [GIVEN=<the caller's word>] scripts/retried-pass.sh
 #
-# `report` in the merge queue and on a push to main: nobody there can act on a
-# red run, and a flake would only throw out the queue's group or stall
-# staging. A suite gate.yml calls gets GIVEN from the gate; an empty or
-# missing word is strict.
+# `report` in the merge queue, on a push to main and in main's nightly run: a
+# flake there would only throw out the queue's group, stall staging or shut the
+# queue, and scripts/flake-issues.sh opens an issue for it. A suite gate.yml
+# calls gets GIVEN from the gate; an empty or missing word is strict.
 
 set -euo pipefail
 
@@ -18,5 +18,6 @@ v=strict
 case "${EVENT:-}:${REF:-}" in
   merge_group:*) if [ -z "${GIVEN+set}" ] || [ "$GIVEN" = report ]; then v=report; fi ;;
   push:refs/heads/main) v=report ;;
+  schedule:refs/heads/main) v=report ;;
 esac
 echo "retried_pass=$v"

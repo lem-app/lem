@@ -265,6 +265,7 @@ func (c *tabClient) socket() *cptest.Socket {
 	ch := cptest.Expect[wire.TabChallenge](c.t, s, wait)
 	s.Send(&wire.TabAuth{Envelope: cptest.Env(), JKT: c.key.jkt, Sig: c.key.sign(c.t, signed("socket", c.origin(), ch.Nonce)),
 		Run: c.run})
+	s.Beat()
 	return s
 }
 
