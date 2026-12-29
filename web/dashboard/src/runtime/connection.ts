@@ -362,6 +362,8 @@ export class ResourceConnection {
   private drew = false;
   // This frame was given a screen from before the page was loaded, and has not connected yet.
   private restored = false;
+  // Its last screen could not be kept as this frame was loaded.
+  private unkept = false;
   private readonly offEvents: () => void;
 
   constructor(d: ConnectionDeps) {
@@ -599,7 +601,9 @@ export class ResourceConnection {
 
   private async giveScreen(opened: Promise<FrameScreen | null> | undefined): Promise<void> {
     const screen = await opened;
-    if (screen == null || this.closed || !this.initPosted || this.d.screen?.lets() !== true) return;
+    if (this.closed || !this.initPosted) return;
+    this.unkept = screen === null || this.d.screen?.lets() === false;
+    if (screen == null || this.unkept) return;
     const { key, saved } = screen;
     const late = this.drew || STOPPED.has(this.snap.status);
     this.restored = saved !== undefined && !late;
@@ -1632,6 +1636,7 @@ export class ResourceConnection {
           a.opened = true;
           this.drew = true;
           this.restored = false;
+          if (this.unkept) void this.giveScreen(this.d.screen?.open());
           this.uncertified = 0;
           this.letIn(a);
           if (a.established) this.stopFallback(a);
@@ -1745,6 +1750,7 @@ export class ResourceConnection {
     this.dropLockWait();
     this.drew = false;
     this.restored = false;
+    this.unkept = false;
     this.noFrame = false;
     if (this.freeTimer !== null) clearTimeout(this.freeTimer);
     this.freeTimer = null;

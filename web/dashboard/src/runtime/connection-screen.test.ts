@@ -76,6 +76,14 @@ describe('the last screen of a terminal', () => {
     s.conn.close();
   });
 
+  it('is kept from the first connection on where the frame was loaded while it might not be', async () => {
+    const screen = kept({ key: KEY });
+    screen.open.mockResolvedValueOnce(null);
+    const s = await opened(screen);
+    expect(told(s)).toEqual([{ v: 1, t: 'screen', key: KEY }]);
+    s.conn.close();
+  });
+
   it('is taken off a pane whose machine refuses, and off none that showed nothing', async () => {
     for (const [given, blanks] of [
       [{ key: KEY, saved: SAVED }, 1],

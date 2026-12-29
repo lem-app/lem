@@ -238,8 +238,8 @@
     {
       "id": "screen-given-though-locked-since",
       "file": "runtime/connection.ts",
-      "find": " || this.d.screen?.lets() !== true",
-      "put": "",
+      "find": "screen === null || this.d.screen?.lets() === false",
+      "put": "screen === null",
       "test": {
         "file": "runtime/connection-screen.test.ts",
         "name": "the last screen of a terminal > is not given where it may not be, at first or by the time it was read"
