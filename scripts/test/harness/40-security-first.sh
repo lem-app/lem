@@ -37,7 +37,7 @@ engine-mac|go race-engine race-holder e2e probe cut lock macos|cmd/lem/engine.go
 engine|go race-engine race-holder e2e probe cut lock|internal/engine/host/control.go internal/engine/enroll/enroll.go internal/engine/tlstrust/a.go internal/engine/resources/agent/hub.go internal/vtfidelity/a.go
 viewer|web go page page-ffwk smoke|internal/control/web/viewer.js internal/control/web/markdown.js internal/control/web/svg.js internal/control/web/paths.js internal/control/web/folder.js internal/control/web/agent-file.js internal/control/web/agent-files.js internal/control/web/agent-diff.js internal/control/web/vendor/a.js
 terminal|web go page page-ffwk smoke|internal/control/web.go internal/control/web/term.js internal/control/web/term.html internal/control/web/keybar.js internal/control/web/dictation.js internal/control/web/agent-ask.js internal/control/web/agent-box.js internal/control/web/agent-decide.js internal/control/web/agent-panel.js internal/control/web/agent-sessions.js internal/control/web/agent-start.js internal/control/web/agent-stream.js internal/control/web/agent-view.js
-sign-in|web page page-ffwk e2e ffwk lock|web/dashboard/src/components/ProviderButtons.tsx web/dashboard/src/components/SecurityLists.tsx web/dashboard/src/components/settings/SignIns.tsx web/dashboard/src/components/settings/SignInProviders.tsx web/dashboard/src/components/settings/SecurityPage.tsx web/dashboard/src/components/settings/AccountPage.tsx web/dashboard/src/components/settings/AccountSection.tsx web/dashboard/src/components/settings/ThisBrowser.tsx web/dashboard/src/lib/router.ts web/dashboard/src/lib/arming.ts
+sign-in|web page page-ffwk e2e ffwk lock lock-net|web/dashboard/src/components/ProviderButtons.tsx web/dashboard/src/components/SecurityLists.tsx web/dashboard/src/components/settings/SignIns.tsx web/dashboard/src/components/settings/SignInProviders.tsx web/dashboard/src/components/settings/SecurityPage.tsx web/dashboard/src/components/settings/AccountPage.tsx web/dashboard/src/components/settings/AccountSection.tsx web/dashboard/src/components/settings/ThisBrowser.tsx web/dashboard/src/lib/router.ts web/dashboard/src/lib/arming.ts
 machine|web page page-ffwk e2e ffwk lock cut lock-net|web/dashboard/src/machine/link.ts web/dashboard/src/machine/operate.ts web/dashboard/src/components/AddPage.tsx web/dashboard/src/components/UpdateMachine.tsx web/dashboard/src/components/MachineNotices.tsx web/dashboard/src/components/settings/MachineChanges.tsx web/dashboard/src/components/dialogs/AddMachineDialog.tsx web/dashboard/src/lib/add-link.ts web/dashboard/src/lib/machine-update.ts
 account|web page page-ffwk e2e samesite ffwk|web/dashboard/src/components/dialogs/ActivityDialog.tsx web/dashboard/src/components/shell/AccountMenu.tsx'
 sf_table() { while read -r _ f s want name; do names+=("$f") kinds+=("$s") asks+=(",$want,") res+=("$name"); done < <(grep '^class ' "$1"); }
@@ -116,6 +116,23 @@ rm -rf "$CP/sf-mac" && cp -r .github/workflows "$CP/sf-mac" && sed -i 's#^      
 check "security first guard: ... a new one there, in a class without, is caught" eval '! cmp -s .github/workflows/macos.yml "$CP/sf-mac/macos.yml" && ! sf_mac_ok scripts/ci-table.txt "$CP/sf-mac" 2>/dev/null'
 sed '/^class engine-mac /d' scripts/ci-table.txt >"$CP/sf-mac-table"
 check "security first guard: ... and the engine's row for them taken out" eval '! cmp -s scripts/ci-table.txt "$CP/sf-mac-table" && ! sf_mac_ok "$CP/sf-mac-table" .github/workflows 2>/dev/null'
+# A planted fault finds its place by the text there, and is seen by the test it names: a change to
+# either puts the faults in again.
+sf_faults_ok() ( # the table, the faults' directory
+  local f i n=0 kinds=() names=() asks=() res=() s want name
+  sf_table "$1"
+  while read -r f; do
+    n=$((n + 1))
+    sf_row "$f" && [[ "${asks[i]}" == *,lock-net,* ]] || { echo "$f, which a planted fault names, does not run lock-net: put that suite in its row of scripts/ci-table.txt" >&2; return 1; }
+  done < <(jq -r '.faults[] | .file, (.test.file // empty) | "web/dashboard/src/" + .' "$2"/*.json | sort -u
+    jq -r '.faults[].file | "web/dashboard/src/" + .' "$2"/browser/*.json | sort -u)
+  [ "$n" -ge 70 ] || { echo "the planted faults could not be read" >&2; return 1; }
+)
+check "security first: every file a planted fault names puts the faults to the tests" sf_faults_ok scripts/ci-table.txt web/dashboard/faults
+sed -E '/^class frames .*session/s/,lock-net / /' scripts/ci-table.txt >"$CP/sf-faults-table"
+check "security first guard: ... a row without is caught" eval '! cmp -s scripts/ci-table.txt "$CP/sf-faults-table" && ! sf_faults_ok "$CP/sf-faults-table" web/dashboard/faults 2>/dev/null'
+rm -rf "$CP/sf-faults" && cp -r web/dashboard/faults "$CP/sf-faults" && jq '.faults[0].file = "components/MachineView.tsx"' web/dashboard/faults/trust.json >"$CP/sf-faults/trust.json"
+check "security first guard: ... and a new fault in a file of such a row" not sf_faults_ok scripts/ci-table.txt "$CP/sf-faults"
 check "security first: a class of every suite asks for no job a Gate run does not have" sf_in_gate
 # Firefox and WebKit before the merge are one line of the table. `no` takes
 # those two suites, and nothing else, from every class but one that runs all.
