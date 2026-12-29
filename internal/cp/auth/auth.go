@@ -816,7 +816,9 @@ func (s *Service) screenHalfFor(ctx context.Context, sess store.Session) (string
 	if s.screenHalf == nil || sess.SID == "" || shortSession(sess) != nil {
 		return "", nil
 	}
-	if given, err := s.db.TrustGiven(ctx, sess.SID); err != nil || !given {
+	// A trusted session's life counts from the step-up that let its person answer (TrustSession).
+	steppedUp := sess.AbsoluteExpireAt.Add(-s.cfg.SessionAbsolute)
+	if given, err := s.db.TrustGiven(ctx, sess.SID, steppedUp, steppedUp.Add(config.TrustWindow)); err != nil || !given {
 		return "", err
 	}
 	half, err := s.screenHalf(sess.SID)

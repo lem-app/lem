@@ -658,7 +658,14 @@ func TestScreenHalfIsToldOnlyWhereTrustWasGiven(t *testing.T) {
 		if got := half(b); got != "" {
 			t.Errorf("before Trust: %q", got)
 		}
-		post(t, b, "/v1/session/trust")
+	}
+	post(t, b, "/v1/session/trust")
+	h.Clock.Advance(config.TrustWindow - time.Second)
+	post(t, other, "/v1/session/trust")
+	h.Clock.Advance(24 * time.Hour)
+	b.StepUp(cptest.Alice.Subject)
+	if half(other) == "" {
+		t.Error("trusted at the last moment, and told nothing")
 	}
 	got := half(b)
 	if raw, err := protocol.DecodeBase64URL(got); err != nil || len(raw) != 32 || half(b) != got {

@@ -3317,11 +3317,12 @@ function terminal(frame, trip, early) {
     // The grid shows the screen of a connection that is gone, or of the page before this one, until the
     // next one's comes.
     let kept = false;
-    let keptUntil = 0;
+    let keptTimer = 0;
+    let keptTill = 0;
     const keep = (on) => {
         if (on === kept) return;
-        clearTimeout(keptUntil);
-        keptUntil = 0;
+        clearTimeout(keptTimer);
+        keptTimer = 0;
         kept = on;
         el.classList.toggle('lem-kept', on);
         frame.post({ v: 1, t: 'kept', on });
@@ -3354,16 +3355,19 @@ function terminal(frame, trip, early) {
             resetGrid();
             term.write(screenText(screen, term));
             keep(true);
-            keptUntil = setTimeout(dropKept, ms);
+            keptTill = Date.now() + ms;
+            keptTimer = setTimeout(dropKept, ms);
         },
         hide: () => {
-            if (keptUntil !== 0) dropKept();
+            if (keptTimer !== 0) dropKept();
         },
         post: (m) => frame.post(m),
     });
     term.onWriteParsed(() => lastScreen.output());
     document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'hidden') void lastScreen.save();
+        // A timer stands still while a computer sleeps.
+        else if (keptTimer !== 0 && Date.now() >= keptTill) dropKept();
     });
     const snapshot = () => stream !== null && stream.snapshot;
     const rowsMake = () => (rowsView ??= new rowsMod.RowsView({

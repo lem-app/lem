@@ -368,6 +368,79 @@ test('its hour over while it is up: it goes from sight', { tag: '@security' }, a
   await expect(terminal(f)).not.toHaveClass(/lem-kept/);
 });
 
+test('its hour over while the computer slept, with no timer run: it goes as the page is seen again', { tag: '@security' }, async ({ page, context }) => {
+  const words = await kept(page);
+  await cutOff(context);
+  const f = await loadedAgain(page);
+  await expect(rows(f)).toContainText(words);
+  const slept = (ms: number) => {
+    const { now } = Date;
+    Date.now = () => now() + ms;
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  await f.evaluate(slept, HOUR);
+  await page.evaluate(slept, HOUR);
+  await expect(rows(f)).not.toContainText(words);
+  await expect(terminal(f)).not.toHaveClass(/lem-kept/);
+  await expect.poll(() => onDisk(page)).toEqual([]);
+});
+
+test('over a saved screen a pane that waits for its turn says Connecting, and that it waits once the screen is gone', async ({ page, context }) => {
+  const words = await kept(page);
+  await context.route(`${D}/v1/connections`, (r) =>
+    r.fulfill({ status: 429, contentType: 'application/problem+json', body: JSON.stringify({ type: 'about:blank', title: 'Too many requests', status: 429, code: 'rate_limited' }) }),
+  );
+  const turnedAway = page.waitForResponse((r) => r.url() === `${D}/v1/connections` && r.status() === 429);
+  const f = await loadedAgain(page);
+  await turnedAway;
+  await expect(rows(f)).toContainText(words);
+  // wait-ok: that the status stays has no event to wait for.
+  await page.waitForTimeout(1500);
+  await expect(page.getByText('Connecting to')).toBeVisible();
+  await expect(page.getByText('Waiting to connect')).toHaveCount(0);
+  const other = await context.newPage();
+  await other.goto(`${D}/settings/security`);
+  await other.getByRole('switch', { name: 'Show the last screen after a refresh' }).click();
+  await expect(rows(f)).not.toContainText(words);
+  await expect(page.getByTestId('pane-waiting')).toBeVisible();
+});
+
+test('a pane restarted for its silence says Connecting for as long as the saved screen is up, and then that it was restarted', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  // Before the dashboard's own listener: once muted, no pong reaches it, as from a frame that is stuck.
+  await context.addInitScript((d) => {
+    if (window.top !== window || location.origin !== d) return;
+    window.addEventListener(
+      'message',
+      (e: MessageEvent<{ t?: unknown } | null>) => {
+        if ('muted' in window && e.data?.t === 'pong') e.stopImmediatePropagation();
+      },
+      true,
+    );
+  }, D);
+  const words = await kept(page);
+  let connect = () => {};
+  const held = new Promise<void>((r) => (connect = r));
+  await context.route(`${D}/v1/connections`, async (r) => {
+    await held;
+    await r.continue();
+  });
+  const RESTARTED = 'This pane stopped and was restarted';
+  await page.evaluate(() => Object.assign(window, { muted: true }));
+  await expect(page.getByText('Connecting to')).toBeVisible({ timeout: 40_000 });
+  const f = await resourceFrame(page, T);
+  await expect(rows(f)).toContainText(words);
+  await expect(terminal(f)).toHaveClass(/lem-kept/);
+  // wait-ok: that the status stays has no event to wait for.
+  await page.waitForTimeout(1500);
+  await expect(page.getByText('Connecting to')).toBeVisible();
+  await expect(page.getByText(RESTARTED)).toHaveCount(0);
+  connect();
+  await expect(page.getByText(RESTARTED)).toBeVisible({ timeout: 30_000 });
+  await expect(terminal(f)).not.toHaveClass(/lem-kept/);
+  await expect(page.getByText('Connecting to')).toHaveCount(0);
+});
+
 test('one that takes long to open is not drawn over the live screen', { tag: '@security' }, async ({ page, context }) => {
   const words = await kept(page);
   await context.addInitScript(() => {

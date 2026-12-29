@@ -300,6 +300,16 @@ describe('is gone, and not shown', () => {
     ).toEqual([T2]);
   });
 
+  it('an hour after it was taken though no timer ran, as the page is seen again', async () => {
+    await saveOn(page().screens.of(M, T));
+    const until = Date.now() + SCREEN_HOLD_MS;
+    const now = vi.spyOn(Date, 'now').mockReturnValue(until);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await settle();
+    now.mockRestore();
+    expect(onDisk()).toEqual([]);
+  });
+
   it('that says it was taken later than now', async () => {
     const s = page().screens.of(M, T);
     await s.open();

@@ -78,7 +78,17 @@ export class SavedScreens {
   constructor(d: Deps) {
     this.d = d;
     const look = () => this.look();
-    this.unwatch = [d.trust.watch(look), d.lock.subscribe(look), watchKeepsScreens(look)];
+    // A timer stands still while a computer sleeps.
+    const seen = () => {
+      if (document.visibilityState === 'visible') void this.sweep();
+    };
+    document.addEventListener('visibilitychange', seen);
+    this.unwatch = [
+      d.trust.watch(look),
+      d.lock.subscribe(look),
+      watchKeepsScreens(look),
+      () => document.removeEventListener('visibilitychange', seen),
+    ];
     void this.sweep();
   }
 

@@ -2,7 +2,9 @@
   "suite": [
     "src/runtime/saved-screens.test.ts",
     "src/runtime/connection-screen.test.ts",
-    "src/runtime/frame-host.test.ts"
+    "src/runtime/frame-host.test.ts",
+    "src/components/workspace/workspace.test.tsx",
+    "src/components/workspace/liveness.test.tsx"
   ],
   "faults": [
     {
@@ -283,6 +285,36 @@
       "test": {
         "file": "runtime/connection-screen.test.ts",
         "name": "the last screen of a terminal > goes from sight as it may no longer be kept, until the live one is drawn, and off none that shows its own"
+      }
+    },
+    {
+      "id": "screen-outlives-a-sleep",
+      "file": "runtime/saved-screens.ts",
+      "find": "if (document.visibilityState === 'visible') void this.sweep();",
+      "put": "",
+      "test": {
+        "file": "runtime/saved-screens.test.ts",
+        "name": "is gone, and not shown > an hour after it was taken though no timer ran, as the page is seen again"
+      }
+    },
+    {
+      "id": "screen-under-the-words-of-the-queue",
+      "file": "components/workspace/conn.ts",
+      "find": " && s.kept !== true;",
+      "put": ";",
+      "test": {
+        "file": "components/workspace/workspace.test.tsx",
+        "name": "A pane waiting for its turn to connect > says so in fixed words with the time left, as a status with nothing to press"
+      }
+    },
+    {
+      "id": "screen-under-the-words-of-a-restart",
+      "file": "components/workspace/Panes.tsx",
+      "find": "  if (s.status === 'open' && !connecting(s))\n",
+      "put": "  if (s.status === 'open')\n",
+      "test": {
+        "file": "components/workspace/liveness.test.tsx",
+        "name": "A pane whose frame is silent > loaded again by the dashboard: it says Connecting until it is live, whatever screen is up, and then that it was restarted"
       }
     }
   ]

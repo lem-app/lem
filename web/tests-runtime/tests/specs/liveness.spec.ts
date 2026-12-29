@@ -74,8 +74,8 @@ test('a pane whose frame process is killed says Not responding, is loaded again 
   expect(swapped - quiet, 'reloaded without a second unanswered ping').toBeGreaterThan(4_000);
   expect(swapped - killed, 'not reloaded within 10 s of the first unanswered ping').toBeLessThanOrEqual(16_000);
   expect(swapped - killed, 'one unanswered ping was enough to reload the frame').toBeGreaterThan(9_000);
-  expect(at.note, 'the pane does not say it was restarted').toBe(true);
   await expect.poll(async () => (await read()).status, { timeout: 30_000 }).toBe('open');
+  await expect.poll(async () => (await read()).note, { message: 'the pane does not say it was restarted' }).toBe(true);
   expect((await made(killed)).length, 'the reloaded frame did not connect anew').toBeGreaterThan(0);
   // The new frame answers: the note goes, and nothing is reloaded again.
   await expect.poll(async () => (await read()).note, { timeout: 30_000 }).toBe(false);
