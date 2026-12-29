@@ -295,6 +295,20 @@ func (h *Hub) BeforeReplace(f func(cid string)) { h.beforeReplace.Store(&f) }
 // Between hello_ack and attach, where a slow database write or a descheduled handler would hold it.
 func (h *Hub) BeforeAttach(f func()) { h.beforeAttach.Store(&f) }
 
+// Every socket has a message half written, as on a full send buffer, until it is closed.
+func (h *Hub) StallWritesUntilClosed() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for p := range h.live {
+		p.wmu.Lock()
+		p.send(&wire.Heartbeat{Envelope: env()})
+		go func() {
+			<-p.done
+			p.wmu.Unlock()
+		}()
+	}
+}
+
 func (h *Hub) SlowUpgrades(d time.Duration) {
 	f := func() { time.Sleep(d) }
 	h.afterUpgrade.Store(&f)

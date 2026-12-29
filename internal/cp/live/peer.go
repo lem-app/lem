@@ -91,14 +91,38 @@ func (p *peer) writeLoop() {
 			return
 		}
 		p.wmu.Lock()
-		_ = p.ws.SetWriteDeadline(time.Now().Add(writeTimeout))
-		err := p.ws.WriteMessage(websocket.TextMessage, b)
+		err := p.write(b)
 		p.wmu.Unlock()
 		if err != nil {
 			p.close(wire.CloseReauth, "write failed")
 			return
 		}
 	}
+}
+
+// The caller holds wmu.
+func (p *peer) write(b []byte) error {
+	_ = p.ws.SetWriteDeadline(time.Now().Add(writeTimeout))
+	return p.ws.WriteMessage(websocket.TextMessage, b)
+}
+
+// Written here and not queued: the engine reads the session's version from hello_ack on, so a
+// disconnect is at that version exactly when hello_ack went out before it.
+func (p *peer) acknowledge(ack *wire.HelloAck) error {
+	b, err := p.encode(ack)
+	if err != nil {
+		return err
+	}
+	p.wmu.Lock()
+	defer p.wmu.Unlock()
+	if p.closed() {
+		return errRefused
+	}
+	if err := p.write(b); err != nil {
+		return err
+	}
+	p.proto.Store(int32(ack.Proto))
+	return nil
 }
 
 // next waits for a message to write; nil once the peer is closed.
@@ -176,8 +200,7 @@ func (p *peer) close(code int, reason string) {
 func (p *peer) shut(code int, reason string) {
 	if p.channel == wire.ChanControl {
 		if b, err := p.encode(&wire.Disconnect{Envelope: wire.Envelope{ID: ulidNow()}, Code: code, Reason: reason}); err == nil {
-			_ = p.ws.SetWriteDeadline(time.Now().Add(writeTimeout))
-			_ = p.ws.WriteMessage(websocket.TextMessage, b)
+			_ = p.write(b)
 		}
 	}
 	_ = p.ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, reason), time.Now().Add(time.Second))

@@ -307,15 +307,13 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSess
 	if !ok {
 		return nil, fail(p, &closeErr{wire.CloseVersion, "no common version"}, 0)
 	}
-	if p.closed() {
-		return nil, errRefused
-	}
 	// The resource-origin configuration rides the authenticated channel: enrollment does not carry it.
 	// seq is taken with hello_ack, so the newer session is the one whose handshake completed later.
 	a.seq = h.acks.Add(1)
-	p.send(&wire.HelloAck{Envelope: env(), Proto: proto, ServerTime: h.now().UnixMilli(), PolicyEpoch: a.epoch(),
-		OriginSuffix: h.cfg.OriginSuffix, OriginPort: h.cfg.OriginPort})
-	p.proto.Store(int32(proto))
+	if err := p.acknowledge(&wire.HelloAck{Envelope: env(), Proto: proto, ServerTime: h.now().UnixMilli(), PolicyEpoch: a.epoch(),
+		OriginSuffix: h.cfg.OriginSuffix, OriginPort: h.cfg.OriginPort}); err != nil {
+		return nil, fail(p, err, wire.CloseReauth)
+	}
 	a.proto = proto
 	a.degraded = hello.Degraded != ""
 	p.keepalive = true
