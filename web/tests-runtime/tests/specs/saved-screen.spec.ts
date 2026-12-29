@@ -8,7 +8,7 @@
 import type { BrowserContext, Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import {
-  D, HOST_API, RES, U1, activateFrame, contentFrame, cpSaw, hostLog, hostPrint, needle, open, resourceFrame, signIn, signOut, tab,
+  D, HOST_API, RES, U1, activateFrame, contentFrame, cpSaw, go, hostLog, hostPrint, needle, open, resourceFrame, signIn, signOut, tab,
 } from '../lib/rt.ts';
 import { ROWS_ON } from '../lib/screen.ts';
 import { openAsViewer } from '../lib/viewer.ts';
@@ -296,20 +296,38 @@ test('an hour old: not shown, and gone', { tag: '@security' }, async ({ page, co
   expect(await onDisk(page)).toEqual([]);
 });
 
-test('the session ended, and its terminal gone from the list: nothing is left', { tag: '@security' }, async ({ page }) => {
-  await kept(page);
-  expect((await fetch(`${HOST_API}/snapshot?do=on`)).status).toBe(200);
+test('the session ended: gone from the disk', { tag: '@security' }, async ({ page }) => {
+  const host = async (q: string) => expect((await fetch(`${HOST_API}/snapshot?${q}`)).status).toBe(200);
+  await host('do=on');
   try {
-    await page.route(`${D}/v1/machines/${T.machine}/resources*`, async (r) => {
-      const res = await r.fetch();
-      const body = (await res.json()) as { resources: { ref: { id: string } }[] };
-      await r.fulfill({ response: res, json: { ...body, resources: body.resources.filter((x) => x.ref.id !== T.id) } });
-    });
-    await page.reload();
+    await kept(page);
+    await host('do=end');
+    await expect(rows(await resourceFrame(page, T))).toContainText('[session ended]');
     await expect.poll(() => onDisk(page)).toEqual([]);
   } finally {
-    await fetch(`${HOST_API}/snapshot?do=off`);
+    await host('do=off');
   }
+});
+
+test('its terminal is not on the list any more: gone from the disk', { tag: '@security' }, async ({ page }) => {
+  await kept(page);
+  await page.route(`${D}/v1/machines/${T.machine}/resources*`, async (r) => {
+    const res = await r.fetch();
+    const body = (await res.json()) as { resources: { ref: { id: string } }[] };
+    await r.fulfill({ response: res, json: { ...body, resources: body.resources.filter((x) => x.ref.id !== T.id) } });
+  });
+  await page.reload();
+  await expect.poll(() => onDisk(page)).toEqual([]);
+});
+
+test('turned off in Settings: gone, and not shown', { tag: '@security' }, async ({ page, context }) => {
+  const words = await kept(page);
+  await go(page, '/settings/security');
+  await page.getByRole('switch', { name: 'Show the last screen after a refresh' }).click();
+  await expect.poll(() => onDisk(page)).toEqual([]);
+  await cutOff(context);
+  await page.goto(`${D}/workspaces`);
+  await showsNothing(page, words);
 });
 
 for (const typist of [false, true])

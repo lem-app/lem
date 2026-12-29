@@ -1,0 +1,249 @@
+{
+  "suite": [
+    "src/runtime/saved-screens.test.ts",
+    "src/runtime/connection-screen.test.ts",
+    "src/runtime/frame-host.test.ts"
+  ],
+  "faults": [
+    {
+      "id": "screen-kept-past-the-sign-out",
+      "file": "machine/names-store.ts",
+      "find": "const OF_ACCOUNT = [MACHINES, LOCKS, SCREENS] as const;",
+      "put": "const OF_ACCOUNT = [MACHINES, LOCKS, SCREENS].slice(0, 2) as readonly (typeof MACHINES | typeof LOCKS | typeof SCREENS)[];",
+      "test": {
+        "file": "runtime/saved-screens.test.ts",
+        "name": "is gone, and not shown > as another user signs in"
+      }
+    },
+    {
+      "id": "screen-of-an-ended-sign-in",
+      "file": "runtime/saved-screens.ts",
+      "find": "s.session === this.session && ",
+      "put": "",
+      "test": {
+        "file": "runtime/saved-screens.test.ts",
+        "name": "is gone, and not shown > after a sign-out that could not delete it, in the next sign-in"
+      }
+    },
+    {
+      "id": "screen-written-once-the-sign-in-ended",
+      "file": "machine/names-store.ts",
+      "find": "        values.onsuccess = () => {\n          if (this.over) return;",
+      "put": "        values.onsuccess = () => {",
+      "test": {
+        "file": "runtime/saved-screens.test.ts",
+        "name": "is gone, and not shown > once the page’s own sign-in ended, whatever comes from its frames"
+      }
+    },
+    {
+      "id": "screen-in-a-browser-not-trusted",
+      "file": "runtime/saved-screens.ts",
+      "find": " && trustNow(account.id, trust.now()).is === 'trusted'",
+      "put": "",
+      "test": {
+        "file": "runtime/saved-screens.test.ts",
+        "name": "is gone, and not shown > in a browser that is not trusted, where none is ever kept"
+      }
+    },
+    {
+      "id": "screen-by-this-page-s-own-word-of-trust",
+      "file": "runtime/saved-screens.ts",
+      "find": "trustNow(account.id, trust.now()).is",
+      "put": "trust.now().is",
+      "test": {
+        "file": "runtime/saved-screens.test.ts",
+        "name": "is gone, and not shown > after Stop trusting, also for a page that has not heard of it"
+      }
+    },
+    {
+      "id": "screen-older-than-an-hour",
+      "file": "runtime/saved-screens.ts",
+      "find": " && now - at < SCREEN_HOLD_MS",
+      "put": "",
+      "test": {
+        "file": "runtime/saved-screens.test.ts",
+        "name": "is gone, and not shown > an hour after it was taken, with a page open and without"
+      }
+    },
+    {
+      "id": "screen-from-the-future",
+      "file": "runtime/saved-screens.ts",
+      "find": "at <= now && ",
+      "put": "",
+      "test": {
+        "file": "runtime/saved-screens.test.ts",
+        "name": "is gone, and not shown > that says it was taken later than now"
+      }
+    },
+    {
+      "id": "screen-of-a-machine-off-the-list",
+      "file": "runtime/saved-screens.ts",
+      "find": "?.status !== 'active') return true;",
+      "put": "?.status === 'revoked') return true;",
+      "test": {
+        "file": "runtime/saved-screens.test.ts",
+        "name": "is gone, and not shown > once its machine was removed"
+      }
+    },
+    {
+      "id": "screen-of-a-revoked-machine",
+      "file": "runtime/saved-screens.ts",
+      "find": "?.status !== 'active') return true;",
+      "put": " === undefined) return true;",
+      "test": {
+        "file": "runtime/saved-screens.test.ts",
+        "name": "is gone, and not shown > once its machine was revoked"
+      }
+    },
+    {
+      "id": "screen-of-an-ended-terminal",
+      "file": "runtime/saved-screens.ts",
+      "find": "return list?.state === 'ok' && !list",
+      "put": "return list?.state === undefined && !list",
+      "test": {
+        "file": "runtime/saved-screens.test.ts",
+        "name": "is gone, and not shown > once its terminal ended or was replaced"
+      }
+    },
+    {
+      "id": "screen-kept-though-its-frame-says-none",
+      "file": "runtime/saved-screens.ts",
+      "find": "if (sealed === undefined) return this.d.store.dropScreen(at);",
+      "put": "if (sealed === undefined) return;",
+      "test": {
+        "file": "runtime/saved-screens.test.ts",
+        "name": "is gone, and not shown > as its frame says that the terminal ended"
+      }
+    },
+    {
+      "id": "screen-kept-though-turned-off",
+      "file": "runtime/saved-screens.ts",
+      "find": " && keepsScreens()",
+      "put": "",
+      "test": {
+        "file": "runtime/saved-screens.test.ts",
+        "name": "is gone, and not shown > once turned off in Settings, here or in another page, and none is kept until it is on again"
+      }
+    },
+    {
+      "id": "screen-without-a-pass",
+      "file": "runtime/saved-screens.ts",
+      "find": "return v.state === 'open' && !m.other",
+      "put": "return !m.other",
+      "test": {
+        "file": "runtime/saved-screens.test.ts",
+        "name": "Lock > no pass: gone, not shown, and none is kept"
+      }
+    },
+    {
+      "id": "screen-past-the-pass",
+      "file": "runtime/saved-screens.ts",
+      "find": " && v.until * 1000 > now",
+      "put": "",
+      "test": {
+        "file": "runtime/saved-screens.test.ts",
+        "name": "Lock > a pass that ended: gone, not shown, and none is kept"
+      }
+    },
+    {
+      "id": "screen-under-another-lock",
+      "file": "runtime/saved-screens.ts",
+      "find": " && !m.other",
+      "put": "",
+      "test": {
+        "file": "runtime/saved-screens.test.ts",
+        "name": "Lock > another lock on the machine: gone, not shown, and none is kept"
+      }
+    },
+    {
+      "id": "screen-though-lock-cannot-be-read",
+      "file": "runtime/saved-screens.ts",
+      "find": "mayAsk(v, machineId)",
+      "put": "v.state !== 'locked'",
+      "test": {
+        "file": "runtime/saved-screens.test.ts",
+        "name": "Lock > what is kept of Lock unreadable: gone, not shown, and none is kept"
+      }
+    },
+    {
+      "id": "screen-before-lock-is-read",
+      "file": "runtime/saved-screens.ts",
+      "find": "if (v.kept === 'loading') return null;",
+      "put": "if (v.kept === 'loading') return true;",
+      "test": {
+        "file": "runtime/saved-screens.test.ts",
+        "name": "Lock > still being read: nothing is shown or kept, and nothing goes"
+      }
+    },
+    {
+      "id": "screen-key-for-every-terminal",
+      "file": "runtime/saved-screens.ts",
+      "find": "this.session, ...at]",
+      "put": "this.session]",
+      "test": {
+        "file": "runtime/saved-screens.test.ts",
+        "name": "a screen kept > opens under a key of its own: not another terminal’s, nor another sign-in’s"
+      }
+    },
+    {
+      "id": "screen-key-for-every-sign-in",
+      "file": "runtime/saved-screens.ts",
+      "find": "[cpOrigin, id, this.session, ...at]",
+      "put": "[cpOrigin, id, ...at]",
+      "test": {
+        "file": "runtime/saved-screens.test.ts",
+        "name": "a screen kept > opens under a key of its own: not another terminal’s, nor another sign-in’s"
+      }
+    },
+    {
+      "id": "screen-key-from-this-browser-alone",
+      "file": "runtime/saved-screens.ts",
+      "find": "salt: new Uint8Array(salt)",
+      "put": "salt: new Uint8Array(salt.length)",
+      "test": {
+        "file": "runtime/saved-screens.test.ts",
+        "name": "a screen kept > opens for nobody without the control plane’s half, which rests nowhere here"
+      }
+    },
+    {
+      "id": "screen-from-a-guest-s-frame",
+      "file": "runtime/frame-host.ts",
+      "find": "if (t === 'screen_keep' && !(this.own && this.inited)) return;",
+      "put": "if (t === 'screen_keep' && !this.inited) return;",
+      "test": {
+        "file": "runtime/frame-host.test.ts",
+        "name": "a screen to keep > is refused from a guest’s terminal, viewing or typing, from an app, and from any other window"
+      }
+    },
+    {
+      "id": "screen-over-the-live-one",
+      "file": "runtime/connection.ts",
+      "find": "const late = this.drew || STOPPED",
+      "put": "const late = STOPPED",
+      "test": {
+        "file": "runtime/connection-screen.test.ts",
+        "name": "the last screen of a terminal > read after the live one came is not shown over it"
+      }
+    },
+    {
+      "id": "screen-stays-though-refused",
+      "file": "runtime/connection.ts",
+      "find": "if (!this.drew && !this.restored) return;",
+      "put": "if (!this.drew) return;",
+      "test": {
+        "file": "runtime/connection-screen.test.ts",
+        "name": "the last screen of a terminal > is taken off a pane whose machine refuses, and off none that showed nothing"
+      }
+    },
+    {
+      "id": "screen-given-though-locked-since",
+      "file": "runtime/connection.ts",
+      "find": " || this.d.screen?.lets() !== true",
+      "put": "",
+      "test": {
+        "file": "runtime/connection-screen.test.ts",
+        "name": "the last screen of a terminal > is not given where it may not be, at first or by the time it was read"
+      }
+    }
+  ]
+}

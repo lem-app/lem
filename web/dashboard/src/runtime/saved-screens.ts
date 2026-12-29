@@ -14,6 +14,7 @@ import { trustNow, type Trusting } from '@/lock/trust';
 import { concat } from '@/machine/codec';
 import type { Account } from '@/machine/names';
 import type { AccountStore, KeptScreen, ScreenPlace } from '@/machine/names-store';
+import { keepsScreens, watchKeepsScreens } from './screens-pref';
 import type { InventoryState } from './workspace';
 
 // As saved-screen.js's SCREEN.hold.
@@ -73,7 +74,7 @@ export class SavedScreens {
   constructor(d: Deps) {
     this.d = d;
     const look = () => this.look();
-    this.unwatch = [d.trust.watch(look), d.lock.subscribe(look)];
+    this.unwatch = [d.trust.watch(look), d.lock.subscribe(look), watchKeepsScreens(look)];
     void this.sweep();
   }
 
@@ -100,10 +101,13 @@ export class SavedScreens {
     return this.d.trust.now().session;
   }
 
+  private get keeps(): boolean {
+    const { account, half, trust } = this.d;
+    return half !== undefined && keepsScreens() && trustNow(account.id, trust.now()).is === 'trusted';
+  }
+
   private lets(machineId: string): boolean | null {
-    if (this.d.half === undefined || trustNow(this.d.account.id, this.d.trust.now()).is !== 'trusted')
-      return false;
-    return lockLets(this.d.lock.view, machineId);
+    return this.keeps && lockLets(this.d.lock.view, machineId);
   }
 
   private readonly stays = (at: ScreenPlace, s: KeptScreen): boolean =>
@@ -114,7 +118,7 @@ export class SavedScreens {
     const { view } = this.d.lock;
     const machines = this.inv?.machines.state === 'ok' ? this.inv.machines.value : [];
     const said = JSON.stringify([
-      trustNow(this.d.account.id, this.d.trust.now()).is,
+      this.keeps,
       view.kept,
       view.state,
       view.account,

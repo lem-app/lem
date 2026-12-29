@@ -10,6 +10,12 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ## [Unreleased]
 
+### Added
+
+- After a refresh, a terminal shows its last screen at once, until the live one is there. In a browser you
+  trust, the last screens of your own terminals are kept for an hour, encrypted, and go when you sign out.
+  You can turn this off under Settings, Security. Self-hosters: needs the control plane of this release.
+
 ### Changed
 
 - A terminal that reconnects keeps its last screen up until the new one is there, and says that it is

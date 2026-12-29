@@ -10,6 +10,7 @@ import type { MachineView } from '@/lock/keeper';
 import { noteTrust, type BrowserTrust } from '@/lock/trust';
 import { AccountStore, forgetAccounts, NAMES_DB, type KeptScreen } from '@/machine/names-store';
 import { SCREEN_HOLD_MS, SCREENS_MAX, SavedScreens, type TerminalScreen } from '@/runtime/saved-screens';
+import { setKeepsScreens } from '@/runtime/screens-pref';
 import type { InventoryState } from '@/runtime/workspace';
 import { FakeIdb } from '@/test-idb';
 import { fakeLock } from '@/test-lock';
@@ -190,10 +191,9 @@ describe('is gone, and not shown', () => {
 
   it('as another user signs in', async () => {
     await saveOn(page().screens.of(M, T));
-    const other = page({ id: 'u_2', first: told('s_2') });
-    await other.store.load();
-    await settle();
+    await new AccountStore({ ...account, id: 'u_2' }).load();
     expect(onDisk()).toEqual([]);
+    const other = page({ id: 'u_2', first: told('s_2') });
     expect((await other.screens.of(M, T).open())?.saved).toBeUndefined();
   });
 
@@ -220,6 +220,30 @@ describe('is gone, and not shown', () => {
     p.screens.of(M, T).keep(Date.now(), SEALED);
     await settle();
     expect(onDisk()).toEqual([]);
+  });
+
+  it('once turned off in Settings, here or in another page, and none is kept until it is on again', async () => {
+    for (const off of [
+      () => setKeepsScreens(false),
+      () => {
+        localStorage.setItem('lem.saved-screens.v1', 'off');
+        window.dispatchEvent(new StorageEvent('storage'));
+      },
+    ]) {
+      const p = page();
+      const s = p.screens.of(M, T);
+      await saveOn(s);
+      off();
+      await settle();
+      expect(onDisk()).toEqual([]);
+      s.keep(Date.now(), SEALED);
+      await settle();
+      expect(onDisk(), 'a late write').toEqual([]);
+      expect(await s.open()).toBeNull();
+      setKeepsScreens(true);
+      expect(s.lets()).toBe(true);
+      p.screens.close();
+    }
   });
 
   it('an hour after it was taken, with a page open and without', async () => {
@@ -294,7 +318,7 @@ describe('Lock', () => {
   });
 
   for (const [what, view] of [
-    ['no pass', { state: 'locked', until: null }],
+    ['no pass', { state: 'locked' }],
     ['a pass that ended', { until: Date.now() / 1000 - 1 }],
     ['another lock on the machine', { machines: locked({ other: true }) }],
     ['what is kept of Lock unreadable', { kept: 'unreadable', machines: new Map() }],

@@ -11,6 +11,7 @@ import { LockKeeper } from './lock/core';
 import { IdbLockStore } from './lock/store';
 import { noteTrust, oweUntrust, trustNow } from './lock/trust';
 import { notifyKey } from './runtime/notify';
+import { keepsScreens } from './runtime/screens-pref';
 import {
   Pusher,
   forgetPush,
@@ -765,6 +766,20 @@ describe('a browser that is not trusted', () => {
     );
     await screen.findByText(/^You were signed out at /, {}, { timeout: 5000 });
   }, 15_000);
+
+  it('has the last screens of terminals to turn off, on until then, and only while it is trusted', async () => {
+    server({ short: false });
+    load('/settings/security');
+    const stop = await onItsRow('Stop trusting');
+    const label = 'Show the last screen after a refresh';
+    const sw = screen.getByRole('switch', { name: label });
+    expect(sw.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(sw);
+    expect(sw.getAttribute('aria-checked')).toBe('false');
+    expect(keepsScreens()).toBe(false);
+    fireEvent.click(stop);
+    expect(screen.queryByRole('switch', { name: label })).toBeNull();
+  });
 
   it('Stop trusting counts from the press, though the control plane never answers', async () => {
     const s = server({ short: false });
