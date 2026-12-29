@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// A terminal whose connection is replaced keeps its last screen up, dimmed and taking no input,
+// A terminal whose connection is replaced keeps its last screen up, as it looked and taking no input,
 // until the new connection's screen is there; a session that ended leaves nothing of it.
 
 import type { Frame, Page } from '@playwright/test';
@@ -50,9 +50,9 @@ async function reconnected(page: Page): Promise<void> {
 }
 
 interface Seen {
-  /** Nothing, or dimmed and not the old screen whole. */
+  /** Nothing, or kept and not the old screen whole, looking as it did. */
   blank: boolean;
-  dim: boolean;
+  kept: boolean;
   /** The old connection's last screen, as if it were live. */
   stale: boolean;
 }
@@ -63,10 +63,10 @@ async function watch(f: Frame, old: string): Promise<() => Promise<Seen[]>> {
     const w = window as unknown as { __seen: Seen[] };
     w.__seen = [];
     const look = () => {
-      const opacity = Number(getComputedStyle(document.querySelector(grid) as Element).opacity);
+      const { opacity, filter } = getComputedStyle(document.querySelector(grid) as Element);
       const text = document.querySelector('.lem-rows [role=document], .xterm:not(:has(.lem-rows)) .xterm-rows')?.textContent ?? '';
-      const dim = opacity < 1;
-      const now = { blank: opacity === 0 || text.trim() === '' || (dim && !text.includes(old)), dim, stale: !dim && text.includes('[disconnected]') };
+      const kept = document.querySelector('#terminal.lem-kept') !== null;
+      const now = { blank: opacity !== '1' || filter !== 'none' || text.trim() === '' || (kept && !text.includes(old)), kept, stale: !kept && text.includes('[disconnected]') };
       const last = w.__seen.at(-1);
       if (JSON.stringify(last) !== JSON.stringify(now)) w.__seen.push(now);
     };
@@ -84,8 +84,8 @@ async function watch(f: Frame, old: string): Promise<() => Promise<Seen[]>> {
   }, [GRID, old] as const);
   return () => f.evaluate(() => (window as unknown as { __seen: Seen[] }).__seen);
 }
-const LIVE: Seen = { blank: false, dim: false, stale: false };
-const LIVE_DIM_LIVE: Seen[] = [LIVE, { ...LIVE, dim: true }, LIVE];
+const LIVE: Seen = { blank: false, kept: false, stale: false };
+const LIVE_KEPT_LIVE: Seen[] = [LIVE, { ...LIVE, kept: true }, LIVE];
 
 test.describe('the new screen held back', () => {
   test.beforeEach(() => host('do=on'));
@@ -100,7 +100,7 @@ test.describe('the new screen held back', () => {
     return f;
   }
 
-  test('the old screen stays, dimmed, takes nothing, and gives way to the new one whole', { tag: '@security' }, async ({ page }) => {
+  test('the old screen stays as it looked, takes nothing, and gives way to the new one whole', { tag: '@security' }, async ({ page }) => {
     const f = await heldBack(page);
     const seen = await watch(f, OLD);
     await reconnected(page);
@@ -123,7 +123,7 @@ test.describe('the new screen held back', () => {
     await expect(rows(f)).toContainText('live after fresh');
     await expect(terminal(f)).not.toHaveClass(/lem-kept/);
     await expect(rows(f)).not.toContainText(OLD);
-    await expect.poll(seen).toEqual(LIVE_DIM_LIVE);
+    await expect.poll(seen).toEqual(LIVE_KEPT_LIVE);
 
     // In order: anything the old screen took would come before it.
     await page.keyboard.type('k');
@@ -161,7 +161,7 @@ for (const by of ['bytes', 'frames'])
     await expect.poll(async () => {
       const painted = (await seen()).map((s) => (by === 'frames' ? { ...s, stale: false } : s));
       return painted.filter((s, i) => JSON.stringify(s) !== JSON.stringify(painted[i - 1]));
-    }).toEqual(LIVE_DIM_LIVE);
+    }).toEqual(LIVE_KEPT_LIVE);
     await activateFrame(page, f);
     await f.locator('.xterm').click();
     await page.keyboard.type('k');

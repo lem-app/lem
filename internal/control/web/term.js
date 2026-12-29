@@ -3311,7 +3311,7 @@ function terminal(frame, trip, early) {
     });
 
     let stream = null;
-    // The grid shows the screen of a connection that is gone, dimmed, until the next one's comes.
+    // The grid shows the screen of a connection that is gone, until the next one's comes.
     let kept = false;
     const keep = (on) => {
         kept = on;
@@ -4070,7 +4070,7 @@ function terminal(frame, trip, early) {
         } catch (e) {
         }
         inserting = false;
-        if (stream !== s || !listOn() || kept) {
+        if (stream !== s || !listOn()) {
             say(listFailure('disconnected'));
             return;
         }
