@@ -6,8 +6,12 @@ package signing_test
 import (
 	"context"
 	"crypto/ecdh"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
@@ -418,5 +422,27 @@ func TestScreenHalf(t *testing.T) {
 	}
 	if half(load(), "sid-1") == one {
 		t.Error("another permit key gives the same half: it follows from the session's sid alone")
+	}
+
+	// The label keeps it apart from anything else that is ever derived from the permit key.
+	seed := make([]byte, ed25519.SeedSize)
+	for i := range seed {
+		seed[i] = byte(i)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(ed25519.NewKeyFromSeed(seed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, path := setup(t)
+	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	known, _, err := signing.Load(context.Background(), path, origin, db, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// RFC 5869's HKDF-SHA-256 of 00 01 … 1f, no salt, info "lem-screen-half-v1" 00 "sid-1".
+	if got := hex.EncodeToString([]byte(half(known, "sid-1"))); got != "8008aff14c48520a276e54e16ebed8c6617184a92f72c9b394622ad80433bb93" {
+		t.Errorf("a known key's half is %s", got)
 	}
 }

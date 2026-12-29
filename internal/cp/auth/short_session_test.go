@@ -639,24 +639,33 @@ func TestPageIsToldWhetherItCanTrust(t *testing.T) {
 	told("with the step-up in the future", late, false)
 }
 
-// What copied browser files lack: only the live session is told it, and only in a browser its person trusts.
-func TestScreenHalfIsToldToALiveLongSessionOnly(t *testing.T) {
-	h := cptest.New(t)
-	b, other := h.NewBrowser(), h.NewBrowser()
-	b.Login("idp", cptest.Alice.Subject)
-	other.Login("idp", cptest.Alice.Subject)
+// What copied browser files lack: only the live session is told it, and only once its person said that they
+// trust the browser. A session from before they were asked is long, and never said so.
+func TestScreenHalfIsToldOnlyWhereTrustWasGiven(t *testing.T) {
 	half := func(b *cptest.Browser) string {
-		return cptest.Body[wire.MeResponse](t, b.Do(http.MethodGet, "/v1/me", nil), "me.response").ScreenHalf
+		t.Helper()
+		r := b.Do(http.MethodGet, "/v1/me", nil)
+		if r.Header.Get("Cache-Control") != "no-store" {
+			t.Errorf("Cache-Control %q", r.Header.Get("Cache-Control"))
+		}
+		return cptest.Body[wire.MeResponse](t, r, "me.response").ScreenHalf
+	}
+	h := cptest.New(t, cptest.WithShortSignIns)
+	b, other := h.NewBrowser(), h.NewBrowser()
+	for _, b := range []*cptest.Browser{b, other} {
+		b.Login("idp", cptest.Alice.Subject)
+		b.StepUp(cptest.Alice.Subject)
+		if got := half(b); got != "" {
+			t.Errorf("before Trust: %q", got)
+		}
+		post(t, b, "/v1/session/trust")
 	}
 	got := half(b)
 	if raw, err := protocol.DecodeBase64URL(got); err != nil || len(raw) != 32 || half(b) != got {
-		t.Fatalf("a long session is told %q, then %q", got, half(b))
+		t.Fatalf("a trusted browser is told %q, then %q", got, half(b))
 	}
 	if half(other) == got {
 		t.Error("two sessions of one user are told the same half")
-	}
-	if r := b.Do(http.MethodGet, "/v1/me", nil); r.Header.Get("Cache-Control") != "no-store" {
-		t.Errorf("Cache-Control %q", r.Header.Get("Cache-Control"))
 	}
 	post(t, b, "/v1/session/untrust")
 	if s := half(b); s != "" {
@@ -666,5 +675,15 @@ func TestScreenHalfIsToldToALiveLongSessionOnly(t *testing.T) {
 	r := other.Do(http.MethodGet, "/v1/me", nil)
 	if r.Status != http.StatusUnauthorized || strings.Contains(string(r.Body), "screen_half") {
 		t.Errorf("after the sign-out: %d %s", r.Status, r.Body)
+	}
+
+	never := cptest.New(t).NewBrowser()
+	never.Login("idp", cptest.Alice.Subject)
+	if never.Principal().Session.Short {
+		t.Fatal("the session is short")
+	}
+	never.StepUp(cptest.Alice.Subject)
+	if s := half(never); s != "" {
+		t.Errorf("a long session whose person was never asked: %q", s)
 	}
 }

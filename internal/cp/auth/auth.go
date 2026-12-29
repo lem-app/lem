@@ -785,7 +785,7 @@ func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
 		httpx.Internal(w, r, err)
 		return
 	}
-	screenHalf, err := s.screenHalfFor(p.Session)
+	screenHalf, err := s.screenHalfFor(r.Context(), p.Session)
 	if err != nil {
 		httpx.Internal(w, r, err)
 		return
@@ -812,9 +812,12 @@ func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
 	})
 }
 
-func (s *Service) screenHalfFor(sess store.Session) (string, error) {
+func (s *Service) screenHalfFor(ctx context.Context, sess store.Session) (string, error) {
 	if s.screenHalf == nil || sess.SID == "" || shortSession(sess) != nil {
 		return "", nil
+	}
+	if given, err := s.db.TrustGiven(ctx, sess.SID); err != nil || !given {
+		return "", err
 	}
 	half, err := s.screenHalf(sess.SID)
 	if err != nil {

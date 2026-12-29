@@ -598,6 +598,15 @@ func (d *DB) TrustSession(ctx context.Context, tokenHash, newTokenHash []byte, n
 	return s, err
 }
 
+// TrustGiven is whether its person ever said that they trust the session's browser. A session from before
+// they were asked is long and never was: only the record of the answer tells it apart.
+func (d *DB) TrustGiven(ctx context.Context, sid string) (bool, error) {
+	var given bool
+	err := d.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM audit_events WHERE type = ? AND session_sid = ?)`,
+		string(audit.SessionTrusted), sid).Scan(&given)
+	return given, err
+}
+
 // UntrustSession makes the session short and ends its tabs, those still being opened included. One that
 // answers nothing is not recorded: nothing limits how often it is asked.
 func (d *DB) UntrustSession(ctx context.Context, tokenHash []byte, now time.Time, absolute time.Duration, e audit.Event) (Session, []TabSession, error) {

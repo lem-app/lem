@@ -40,7 +40,7 @@ export function ThisBrowser() {
                 .filter((line) => line !== null)
                 .join(' ')}
       </p>
-      {endsAt === null && trusted && <KeepsScreens />}
+      {endsAt === null && trusted && session.screen_half !== undefined && <KeepsScreens />}
       <div className="flex flex-wrap gap-2">
         {endsAt === null ? (
           <Button variant="outline" size="sm" onClick={stopTrusting}>
