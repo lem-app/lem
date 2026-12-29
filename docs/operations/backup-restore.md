@@ -23,7 +23,7 @@ snapshot, or delete them.
 
 **`lem-backup`'s tar** holds no permit key (a restore makes a fresh one; the key is never copied off
 the host) and no secret, but it does hold every user's email, the allowlist, audit
-events with client addresses, session and token hashes and enrollment rows. Off the host, encrypt it
+events with client addresses, session and token hashes, enrollment rows and the signed changes of users' locks. Off the host, encrypt it
 to your own `age` key, which lives on your workstation and in your password manager, never on an
 instance. Every line below runs **on the workstation**; `HOST` is the CP's address:
 

@@ -27,6 +27,9 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   database moves forward (migration 23) and is written anew once, which needs free disk
   ([upgrading](./docs/operations/upgrade.md)); the control plane cannot be rolled back by swapping the image.
   Back up with `lem-backup` first; a rollback is a restore.
+- The control plane can keep a copy of a lock's signed changes, for a machine that was off when a passkey was
+  removed. No engine hands it one yet. [SECURITY.md](./SECURITY.md#the-control-plane) says what the control
+  plane can read in it. Self-hosters: the database moves forward again (migration 24).
 
 ## [0.3.2] - 2026-12-28
 

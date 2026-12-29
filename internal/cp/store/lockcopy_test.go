@@ -457,3 +457,69 @@ func TestLockTablesRefuse(t *testing.T) {
 		}
 	}
 }
+
+func (w *lockWorld) stand(t *testing.T, machine string, l *locktest.Lock, seq int, head [32]byte) store.LockPoint {
+	t.Helper()
+	at, err := w.db.StandOnLock(context.Background(), machine, l.ID, seq, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return at
+}
+
+func TestLockPlaceIsWhereTheCopyHasTheState(t *testing.T) {
+	w := newLockWorld(t)
+	l := w.lock
+	one := l.Head()
+	if at := w.stand(t, "m_0", l, 1, one); at != (store.LockPoint{}) {
+		t.Fatalf("no copy: %+v", at)
+	}
+	l.Change(w.key, locktest.NewEpoch)
+	two := l.Head()
+	w.mustAdd(t, "m_0", whole(t, l))
+	if at := w.stand(t, "m_1", l, 1, one); at != (store.LockPoint{Seq: 2, Head: two, Has: true}) {
+		t.Fatalf("behind: %+v", at)
+	}
+	w.wantPlaces(t, map[string]int64{"m_0": 2, "m_1": 1})
+	for name, seq := range map[string]int{"another place": 1, "past the end": 3} {
+		if at := w.stand(t, "m_1", l, seq, two); at.Has {
+			t.Errorf("%s: %+v", name, at)
+		}
+	}
+	w.wantPlaces(t, map[string]int64{"m_0": 2, "m_1": 1})
+	// A machine put back from an old copy is behind again.
+	w.stand(t, "m_0", l, 1, one)
+	w.wantPlaces(t, map[string]int64{"m_0": 1, "m_1": 1})
+	w.leave(t, "m_1")
+	w.stand(t, "m_0", w.newLock(owner), 1, one)
+	w.wantNothing(t)
+}
+
+func TestLockCopyIsReadByTheOwnersActiveMachinesAlone(t *testing.T) {
+	w := newLockWorld(t)
+	l := w.lock
+	head := l.Head()
+	w.mustAdd(t, "m_0", whole(t, l))
+	w.remove(t, "m_1")
+	for m, want := range map[string]int{"m_0": 1, "m_1": 0, "m_bob": 0, "m_none": 0} {
+		at, err := w.db.LockPoint(context.Background(), m, l.ID, 1, head)
+		if err != nil || at.Seq != want || at.Has != (want > 0) {
+			t.Errorf("%s compares: %+v %v", m, at, err)
+		}
+		got, err := w.db.LockAfter(context.Background(), m, l.ID, 0)
+		if err != nil || len(got) != want {
+			t.Errorf("%s reads %d statements, %v", m, len(got), err)
+		}
+	}
+	if _, err := w.db.StandOnLock(context.Background(), "m_1", l.ID, 1, head); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("a removed machine takes a place: %v", err)
+	}
+	w.wantPlaces(t, map[string]int64{"m_0": 1})
+}
+
+func TestLockPartIsMeasuredBeforeItIsRead(t *testing.T) {
+	w := newLockWorld(t)
+	p := whole(t, w.lock)
+	p.Changes = [][]byte{make([]byte, store.MaxLockCopy)}
+	w.wantRefused(t, "m_0", p, store.ErrLockFull)
+}

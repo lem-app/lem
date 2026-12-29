@@ -717,6 +717,41 @@ aside. A machine it removes from the account is removed as from the dashboard: t
 its wraps, no other machine's lock changes, and its own files stay as they were. Once `lock.json` exists
 the installer goes back to no engine that cannot read it.
 
+## The control plane's copy
+
+The control plane keeps the First, its genesis and the signed Changes of a lock, so that a machine that was off
+gets a Change it missed as it connects, with no browser open. They travel in `lock.place`, `lock.ask` and
+`lock.changes` ([messages](messages.md)) from control version 16. No engine offers that version yet, and
+until one does nothing is kept.
+
+- **Only the owner's machines hand it anything or get anything of it**, each on the connection it keeps to the
+  control plane. A machine hands over only Changes it has taken. A browser, a guest and another account do
+  neither.
+- **It keeps what verifies**, by the code a machine checks with: what follows the newest state it has, for that
+  account and RP ID. There is one history for a lock. Of two branches it keeps the one that reached it first,
+  sends a machine on the other nothing, and repairs nothing.
+- **It compares heads.** A machine says where it stands as it connects, and again after each Change it takes. It is sent
+  what follows before the control plane counts it as online. A machine that has not said so within 5
+  seconds is online without.
+- **It decides nothing.** A machine takes a Change from the control plane as from a browser, and that none came is
+  no sign that there is none.
+- **It is bounded**: 4 MiB for one lock. The machines keep what is past that, and browsers bring it.
+
+**What the control plane can read there:** the lock ID, the account ID, the RP ID and the origins; for each state its
+number, its epoch, the head before it and whether Lock is on; each passkey's credential ID, public key and algorithm, its AAGUID,
+which names the password manager or the model of the key, whether it can be synced, its transports, and when it
+was added; which passkey signed each statement, at which origin, and the count of signatures an authenticator
+may give with one; the public key of each browser that got a pass with a statement, and when that pass starts and
+ends.
+
+**What it cannot read:** a passkey's name, which is [sealed](#names) and shows only that there is one and when it changed. The
+names key and the machines' secrets are not in the copy, nor is any private key, and nothing in it admits anybody.
+
+**When it is deleted:** once no machine is known to be on the lock. A machine is no longer on it when it says that its lock is off
+or that it has none, or when the owner removes it. One that says that it cannot read its lock still counts. The
+rows then go from the database. What they held can stay in the free space of the database file until it is written
+over, and in a backup until that expires.
+
 ## What Lock does not do
 
 - It does not keep a control plane from turning it on at a machine where it is off, with a passkey
@@ -749,11 +784,14 @@ the installer goes back to no engine that cannot read it.
 - A start counts as one of a change's three tellings even when nothing could be sent, so three restarts
   during an outage just after a change use them up and the phone is not told; the log and
   `lem lock status` still show it.
-- A machine learns of a Change from whoever brings it. The control plane can keep the removal of a
-  passkey from a machine for as long as it holds back what the browsers bring, and until then that machine
-  admits the removed passkey.
+- A machine learns of a Change from whoever brings it, a browser or [the control plane's
+  copy](#the-control-planes-copy). The control plane can keep the removal of a passkey from a machine for as
+  long as it holds back both, and until then that machine admits the removed passkey. A machine cannot tell
+  a Change that is held back from one that was never made.
+- Who holds a passkey of the lock can fill the control plane's copy. A machine that was off then
+  waits for a browser to bring what came after, the removal of that passkey included.
 - An older copy of `lock.json`, put back from a backup, is a good lock. A passkey removed since is in
-  it again, until a browser brings the Changes after it.
+  it again, until a browser or the control plane brings the Changes after it.
 - It does not undo what was done at the machine before it came on: a program left running, a key
   added to `authorized_keys`.
 - An engine from before Lock knows nothing of it and admits any browser. The installer does not go
@@ -775,8 +813,8 @@ the installer goes back to no engine that cannot read it.
 - The same two can take a machine that is behind onto a branch too: while it has not seen the Change
   that removed a passkey, it takes a new Change signed by that passkey.
 - An app page served on the dashboard's own host, or below it, could ask for a touch of its own. The
-  control plane offers no Lock where resource frames are served there. That, and that it keeps no
-  state of Lock, is what an honest control plane's code does. It binds a compromised one to nothing.
+  control plane offers no Lock where resource frames are served there. That is what an honest control
+  plane's code does. It binds a compromised one to nothing.
 - A share admits whoever the control plane names as its guest, until the end the owner proved. To end
   it sooner is a message that the control plane has to deliver, and it can keep it back. A new epoch
   ends every share for certain, on each machine that has the Change.

@@ -57,6 +57,18 @@ its own, which the control plane, the person you share it with and whoever opens
 link can read. It is cleared from the live database when the share ends; backups keep it until they
 expire.
 
+With **Lock** on, the control plane keeps a copy of the lock's signed changes, to give a machine that was
+off what it missed. Only your own machines hand it over and get it, from an engine that speaks version 16 of the
+control channel, which no release does yet. The control plane can read in it, for each passkey, its ID and public
+key, the password manager or model of key it is from, whether it can sync, how a browser reaches it, and when it
+was added and removed; for each change, which passkey signed it and at which addresses of Lem the lock works; and
+the public key of a browser that was unlocked with it, and from when until when. The names you give your passkeys
+are encrypted and not read. Nothing in the copy opens a machine. The control plane cannot make a change up or
+alter one. It can hold one back, and a machine then goes on accepting a removed passkey until a browser that has
+the change opens it. The copy is deleted once Lock is off on every machine that was on it, or those machines are
+removed. Deleted data can stay in the database file until it is written over, and backups keep it until they
+expire. The details are in [the Lock protocol](./docs/protocol/lock.md#the-control-planes-copy).
+
 An app's address opened outside its frame (pasted, or opened in a new browser tab) is never written
 down on the host, which is not the same as never sent: a Chromium or Firefox browser that has opened
 the app in its own tab before keeps the address to itself, but any other browser, and WebKit (Safari)

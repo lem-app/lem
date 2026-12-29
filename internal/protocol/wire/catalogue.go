@@ -315,7 +315,11 @@ func Catalogue() []byte {
 	w("A machine with Lock on admits a browser by a pass and a proof, `lock_shown`, and the CP's word\n")
 	w("admits nobody. What is in it, and what the machine checks, is docs/protocol/lock.md. The CP\n")
 	w("relays it, keeps none of it and learns no more from it than that it is there; a `lock_code` tells\n")
-	w("it, as it tells the browser, why a machine refused.\n\n")
+	w("it, as it tells the browser, why a machine refused. What the CP does keep of a lock comes from the\n")
+	w("owner's machines alone, from v%d: docs/protocol/lock.md, \"The control plane's copy\". No engine\n", VersionLockCopy)
+	w("offers that version yet.\n\n")
+	w("- **Limits of the copy**: 4 MiB of one lock, and 30 `lock.changes` a minute from a machine, 60 from an\n")
+	w("  account's machines together. What is past them is dropped, and the session stays.\n")
 	w("- A machine with Lock off reads no `lock` and behaves as if it were not there.\n")
 	w("- An older browser sends no `lock` and is told no code: it gets the plain refusal at once.\n")
 
@@ -1101,6 +1105,7 @@ var versionNames = map[int]string{
 	VersionLockNames:    "the names of a lock's passkeys: a browser asks for the key that opens them, as the machine sealed it",
 	VersionTerminals:    "restarting terminals left running from an older release, and what they lack",
 	VersionSessionsList: "a permit for the machine's list of agent sessions and nothing else",
+	VersionLockCopy:     "the control plane's copy of a lock's signed Changes",
 }
 
 // What a version brings that no message shows: a permit the engine admits from then on.
