@@ -22,6 +22,9 @@ import (
 
 var snapshotOn atomic.Bool
 
+// A stream opened meanwhile is answered and sent no screen: do=fresh sends it one, or /print to a stream of bytes.
+var snapshotHeld atomic.Bool
+
 type snapRef struct {
 	s  *session
 	id uint32
@@ -108,6 +111,9 @@ func (s *session) openSnapshot(id uint32, reply string) {
 	snapMu.Lock()
 	snapAll = append(snapAll, snapRef{s: s, id: id})
 	snapMu.Unlock()
+	if snapshotHeld.Load() {
+		return
+	}
 	s.sendSnapshot(id, snapshotOf{name: "snap", lines: 600, title: "snap title", status: "working"}.text())
 	s.termWrite(id, "live after the snapshot\r\n$ ")
 }
@@ -137,8 +143,12 @@ func snapshotAPI(w http.ResponseWriter, r *http.Request) {
 	switch q.Get("do") {
 	case "on":
 		snapshotOn.Store(true)
+		snapshotHeld.Store(false)
 	case "off":
 		snapshotOn.Store(false)
+		snapshotHeld.Store(false)
+	case "hold":
+		snapshotHeld.Store(true)
 	case "fresh":
 		o := snapshotOf{name: "fresh", lines: 40, title: q.Get("title"), status: q.Get("status"), paste: q.Get("paste") == "1"}
 		if n, err := strconv.Atoi(q.Get("lines")); err == nil {
@@ -206,6 +216,10 @@ func snapshotAPI(w http.ResponseWriter, r *http.Request) {
 		})
 	case "end":
 		each(func(v snapRef) { v.s.send(v.id, flagFIN, nil) })
+	case "refuse":
+		each(func(v snapRef) {
+			v.s.sendControl(map[string]any{"type": "stream_reset", "stream_id": v.id, "code": "not_found", "message": "not found"})
+		})
 	case "dat":
 		// Whole DATs as the spec wrote them, in order: the pieces of a snapshot cut where it chooses.
 		var all [][]byte

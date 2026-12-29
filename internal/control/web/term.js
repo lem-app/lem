@@ -1278,6 +1278,21 @@ export function dropMarkers(term) {
     }
 }
 
+// xterm's reset empties what its DOM renderer has drawn, and lets the selection go, which draws the
+// rows: both at once, inside synchronized output too, so a snapshot that takes more than a frame to
+// parse showed blank or half drawn. Until what this returns is called, the drawn screen stays. Not
+// public: read from the pinned file's fields (its node test checks them).
+export function keepDrawn(term) {
+    const renderer = term?._core?._renderService?._renderer?.value;
+    if (typeof renderer?.clear !== 'function' || typeof renderer.renderRows !== 'function') return () => {};
+    renderer.clear = () => {};
+    renderer.renderRows = () => {};
+    return () => {
+        delete renderer.clear;
+        delete renderer.renderRows;
+    };
+}
+
 // xterm hands its answers to a program's queries to onData while it parses the output that asked,
 // and the user's keys, pastes and mouse reports from events, never while it parses. So what comes
 // while the parser runs is an answer, and the parser is handed the very object that was written,
@@ -3152,7 +3167,7 @@ function terminal(frame, trip, early) {
     // Whether what is typed now is sent: not without a stream, nor where a key would only bring the
     // live screen back.
     const typingGoes = () => stream !== null && stream.opened && !viewMode && !holdsKeys() && !swallowing()
-        && (!stream.snapshot || parseWatch.ok) && !(hist?.state === 'open' && stale());
+        && !kept && (!stream.snapshot || parseWatch.ok) && !(hist?.state === 'open' && stale());
     let dictated = false;
     const dictation = !isIos(navigator) ? null : mountDictation({
         term, el, takes: keyBarAllowed, ready: typingGoes, armed: keybar.armed,
@@ -3296,6 +3311,32 @@ function terminal(frame, trip, early) {
     });
 
     let stream = null;
+    // The grid shows the screen of a connection that is gone, dimmed, until the next one's comes.
+    let kept = false;
+    const keep = (on) => {
+        kept = on;
+        el.classList.toggle('lem-kept', on);
+    };
+    const resetGrid = () => {
+        dropMarkers(term);
+        term.reset();
+    };
+    const dropKept = () => {
+        if (!kept) return;
+        keep(false);
+        if (stream !== null) stream.drawn = false;
+        rowsView?.stop();
+        pickRenderer();
+        resetGrid();
+    };
+    // The screen of s is on the grid whole. What waited for it goes on.
+    const screenCame = (s) => {
+        if (stream !== s) return;
+        s.drawn = true;
+        if (!kept) return;
+        keep(false);
+        agentStart?.step();
+    };
     const snapshot = () => stream !== null && stream.snapshot;
     const rowsMake = () => (rowsView ??= new rowsMod.RowsView({
         term, el, send: (tag, bytes) => send(tag, bytes),
@@ -3305,6 +3346,7 @@ function terminal(frame, trip, early) {
             // stream of the same connection.
             fallback: () => {
                 rowsOn = false;
+                dropKept();
                 rowsView?.stop();
                 pickRenderer();
                 const s = stream;
@@ -3316,6 +3358,9 @@ function terminal(frame, trip, early) {
                     }
                 }
                 if (lastSession !== null) frame.hooks.onSession(lastSession);
+            },
+            shown: () => {
+                if (stream?.frames) screenCame(stream);
             },
             findShow: (r) => findShow(r),
             // The rows took a new size or cell: an open history view lies over them again.
@@ -3356,6 +3401,9 @@ function terminal(frame, trip, early) {
     // snapshot stream neither those nor scrolls.
     const send = (tag, bytes) => {
         if (stream === null || (viewMode && !viewSends(tag)) || (stream.snapshot && !snapshotSends(tag))) return;
+        // The new screen's first output may ask before it is drawn: that answer goes (parseWatch).
+        const answers = tag === TAG_STDIN && parseWatch.parsing && !dictated;
+        if (kept && !answers && (tag === TAG_STDIN || tag === TAG_SCROLL || tag === TAG_HISTORY)) return;
         if (tag === TAG_STDIN && holdsKeys() && !ownReport()) return;
         if (tag === TAG_STDIN && !ownReport()) {
             personTyped = true;
@@ -3439,7 +3487,7 @@ function terminal(frame, trip, early) {
     // offers them, the owner's typing one; each goes on a stream of its own, one at a time, and
     // once they are on the machine their quoted paths are typed at the cursor, with no Enter.
     const files = new FileSender({ resource: () => frame.resourceId });
-    const filesOn = () => !viewMode && stream !== null && stream.opened && stream.files === true;
+    const filesOn = () => !viewMode && stream !== null && stream.opened && !kept && stream.files === true;
     const relayOffer = document.createElement('div');
     relayOffer.className = 'lem-copy-offer lem-file-offer';
     relayOffer.setAttribute('role', 'dialog');
@@ -4010,7 +4058,7 @@ function terminal(frame, trip, early) {
     async function insertPath(path) {
         if (inserting) return;
         const s = stream;
-        if (!listOn()) {
+        if (!listOn() || kept) {
             say(listFailure('disconnected'));
             return;
         }
@@ -4022,7 +4070,7 @@ function terminal(frame, trip, early) {
         } catch (e) {
         }
         inserting = false;
-        if (stream !== s || !listOn()) {
+        if (stream !== s || !listOn() || kept) {
             say(listFailure('disconnected'));
             return;
         }
@@ -4407,7 +4455,7 @@ function terminal(frame, trip, early) {
                 },
             });
             agentStart = new m.AgentStart({ agent, name: agentNames(agent).short, what, text, again, touched: personTyped, host: {
-                opened: () => stream !== null && stream.opened,
+                opened: () => stream !== null && stream.opened && !kept,
                 asks: () => stream?.agentSetup === true,
                 ask: () => agentAsk,
                 agent: () => stream?.agent === true,
@@ -4854,7 +4902,7 @@ function terminal(frame, trip, early) {
     const step = (steps, x, y) => {
         if (steps === 0) return;
         if (histRoute() === 'tmux') {
-            if (canScroll === null) return;
+            if (canScroll === null || kept) return;
             if (!canScroll) {
                 if (!viewMode && stream !== null && note.hidden) say('Scrolling back here needs Lem Engine v0.1.4 or newer: run the Lem installer again on this machine, then reopen this terminal.');
                 return;
@@ -5242,7 +5290,7 @@ function terminal(frame, trip, early) {
     liveButton.textContent = 'Live';
     liveButton.hidden = true;
     document.body.append(hv, liveButton);
-    const useHistory = () => canHistory && stream !== null && performance.now() >= histSkipUntil;
+    const useHistory = () => canHistory && !kept && stream !== null && performance.now() >= histSkipUntil;
     // Where a drag or a wheel goes: the history ('tmux') or the program. tmux keeps its shell on
     // the alternate screen; on a stream of frames the shell's history is the primary screen's,
     // and a program on the alternate screen has none.
@@ -5959,7 +6007,7 @@ function terminal(frame, trip, early) {
     window.addEventListener('keydown', (e) => {
         if (e.isTrusted) lastKey = performance.now();
     }, { capture: true, passive: true });
-    const keepsPlace = (s) => scrolledUp() || (term.hasSelection() && lastKey < (s.heldAt || performance.now()) && (s.heldAt === 0 || performance.now() - s.heldAt < HOLD.selectionMs));
+    const keepsPlace = (s) => !kept && (scrolledUp() || (term.hasSelection() && lastKey < (s.heldAt || performance.now()) && (s.heldAt === 0 || performance.now() - s.heldAt < HOLD.selectionMs)));
     // What waits for a person scrolled up (HOLD) is credited a little at a time, and handed to
     // the stream again, already credited, once they are back at the bottom.
     const holdTick = (s) => {
@@ -6016,19 +6064,23 @@ function terminal(frame, trip, early) {
         if (s.heldBytes > HOLD.max) unhold(s);
     };
     // A snapshot that replaces what is drawn, drawn at once inside synchronized output.
-    const resyncDraw = (parts, parsed) => {
+    const resyncDraw = (s, parts, parsed) => {
+        let drawn = () => {};
         term.write('', () => {
             drawing = { title: '', status: 'none' };
             resyncing = true;
+            drawn = keepDrawn(term);
         });
         term.write(SNAPSHOT_RESET + RESYNC.syncOn);
         for (const p of parts) term.write(p);
         // Off at the end, whatever the snapshot set: a program's own is not honoured.
         term.write(SNAPSHOT_END + RESYNC.syncOff, () => {
             resyncing = false;
+            drawn();
             const d = drawing;
             drawing = null;
             parsed();
+            screenCame(s);
             if (d === null) return;
             tellTitle(d.title);
             tellStatus(d.status);
@@ -6104,7 +6156,7 @@ function terminal(frame, trip, early) {
         if (piece === 'end' && g !== null) {
             stream.gather = null;
             stream.loading = false;
-            resyncDraw(g.parts, parsed);
+            resyncDraw(stream, g.parts, parsed);
             return;
         }
         if (piece === 'begin') {
@@ -6113,6 +6165,13 @@ function terminal(frame, trip, early) {
         }
         if (text !== null) {
             const n = text.byteLength;
+            const s = stream;
+            // A stream with no snapshot begins its screen with its first output. Cleared as xterm
+            // reaches that, so no frame is drawn between the two.
+            if (piece === null) {
+                if (kept && !s.begun) term.write('', resetGrid);
+                s.begun = true;
+            }
             outputCame(n);
             // tmux's output, on a stream that has said it is no snapshot stream: its queries are
             // this frame's to answer.
@@ -6120,14 +6179,19 @@ function terminal(frame, trip, early) {
             term.write(text, () => {
                 out.parsed += n;
                 parsed();
+                if (piece === null) screenCame(s);
             });
             if (scrollWait !== 0) scrollAnswered();
             if (hist !== null) newOutput();
         }
         if (piece === 'end') {
-            stream.loading = false;
-            stream.drawn = true;
-            snapshotEnd(true, parsed);
+            const s = stream;
+            s.loading = false;
+            s.drawn = true;
+            snapshotEnd(true, () => {
+                parsed();
+                screenCame(s);
+            });
         }
         if (piece === null && view.byteLength > 0 && view[0] === TAG_HISTORY) {
             const a = historyAnswer(view);
@@ -6150,6 +6214,7 @@ function terminal(frame, trip, early) {
             stream.swsp.dropCredit(f.streamId);
             if (viewMode) postView(streamEndMessage(stream.cid, stream.opened));
             snapshotEnd(false);
+            dropKept();
             stream = null;
             ended('\r\n[session ended]\r\n');
             dictationOver();
@@ -6355,7 +6420,9 @@ function terminal(frame, trip, early) {
             follows = false;
             followed = null;
             document.body.classList.remove('lem-follow');
-            setView(sessionMode(session) === 'view');
+            const view = sessionMode(session) === 'view';
+            if (view !== viewMode) dropKept();
+            setView(view);
             if (viewMode) {
                 agentView?.close();
                 dictation?.drop();
@@ -6371,7 +6438,7 @@ function terminal(frame, trip, early) {
             snapshotEnd(false);
             dropNotice();
             // cid from the dashboard's own offer, never the engine's.
-            stream = { id, swsp, cid: session.cid, opened: false, snapshot: false, loading: false, drawn: false, gather: null, held: null, heldAt: 0, heldBytes: 0, heldOwed: 0, holdTimer: 0 };
+            stream = { id, swsp, cid: session.cid, opened: false, snapshot: false, loading: false, drawn: kept, begun: false, gather: null, held: null, heldAt: 0, heldBytes: 0, heldOwed: 0, holdTimer: 0 };
             canScroll = null;
             closeHistory();
             canHistory = false;
@@ -6392,8 +6459,7 @@ function terminal(frame, trip, early) {
                 ...(rowsOn && rowsMod !== null ? { frames: rowsMake().ask() } : {}),
                 ...(viewMode ? {} : { follow: true }),
             }));
-            dropMarkers(term);
-            term.reset();
+            if (!kept) resetGrid();
             gate.session();
             resendStatus();
             // Only where the keys already are: a reconnect that took them from a dashboard
@@ -6441,13 +6507,16 @@ function terminal(frame, trip, early) {
                 if (!stream.opened) {
                     // Frames where the engine offers them; xterm.js's own screen at once where not.
                     stream.frames = rowsMod !== null && rowsMod.synFrames(f.payload);
+                    // A screen is kept only where the one that drew it draws the next.
+                    if (stream.frames !== (rowsView?.on === true)) dropKept();
                     if (stream.frames) {
+                        if (kept) resetGrid();
                         rowsMake().start(viewMode, rowsMod.synColours(f.payload));
                         refit();
                     } else rowsView?.stop();
                     pickRenderer();
                     stream.snapshot = synSnapshot(f.payload);
-                    if (stream.snapshot) term.write(SNAPSHOT_COLOURS);
+                    if (stream.snapshot && !kept) term.write(SNAPSHOT_COLOURS);
                     // An engine from before follow keeps sending this window's size: it is
                     // drawn at its own, as before.
                     follows = !viewMode && synFollow(f.payload);
@@ -6523,6 +6592,7 @@ function terminal(frame, trip, early) {
                 closeHistory();
                 if (viewMode) postView(streamEndMessage(stream.cid, stream.opened));
                 snapshotEnd(false);
+                dropKept();
                 stream = null;
                 ended('\r\n[session ended]\r\n');
                 dictationOver();
@@ -6542,7 +6612,10 @@ function terminal(frame, trip, early) {
             closeHistory();
             askAt = null;
             snapshotEnd(false);
-            if (stream !== null) ended('\r\n[disconnected]\r\n');
+            if (stream !== null && !kept) {
+                ended('\r\n[disconnected]\r\n');
+                keep(stream.drawn);
+            }
             stream = null;
         },
     };

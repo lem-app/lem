@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import {
-    NOTICE, NOTICE_SHORT, ParseWatch, SNAPSHOT, SNAPSHOT_END, SNAPSHOT_RESET, dragRoute, dropMarkers, noticeDelay, noticeMessage, noticeName,
+    NOTICE, NOTICE_SHORT, ParseWatch, SNAPSHOT, SNAPSHOT_END, SNAPSHOT_RESET, dragRoute, dropMarkers, keepDrawn, noticeDelay, noticeMessage, noticeName,
     noticeParts, noticeSummary, noticeText, resizePayload, sizeMessage, snapshotCredit, snapshotMessage, snapshotSends, snapshotStep, synFollow,
     synSnapshot, viewSends, XTERM_COLOURS, coloursPayload, synColours,
 } from '../term.js';
@@ -335,6 +335,27 @@ test('a reset drops the links of the screens it replaces', async () => {
     assert.equal(links.size, 0);
     for (const none of [null, {}, { _core: {} }, { _core: { buffers: {} } }]) dropMarkers(none);
     term.dispose();
+});
+
+test('keepDrawn: the renderer empties and draws nothing until it is let go; the pinned file has the fields', () => {
+    const file = readFileSync(XTERM, 'utf8');
+    assert.ok(file.includes('buffers.onBufferActivate((()=>this._renderer.value?.clear()))'));
+    assert.ok(file.includes('this._renderer.value.renderRows(e,t)'));
+    const did = [];
+    class Renderer {
+        clear() { did.push('clear'); }
+        renderRows() { did.push('rows'); }
+    }
+    const value = new Renderer();
+    const drawn = keepDrawn({ _core: { _renderService: { _renderer: { value } } } });
+    value.clear();
+    value.renderRows();
+    assert.deepEqual(did, []);
+    drawn();
+    value.clear();
+    value.renderRows();
+    assert.deepEqual(did, ['clear', 'rows']);
+    for (const none of [null, {}, { _core: {} }, { _core: { _renderService: { _renderer: {} } } }]) keepDrawn(none)();
 });
 
 test('tag 9: the frame accepts exactly the vectors marked ok, with their items', () => {
