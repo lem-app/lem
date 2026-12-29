@@ -200,7 +200,7 @@ jobs:
           mkdir -p "$OUT" "$DEST"
           { echo; bash scripts/go-flake-report.sh --rounds 5 --passes 4 --result "$GO" "$DEST"; } |
             tee -a "$OUT/report.md" >>"$GITHUB_STEP_SUMMARY"
-      # Any test the run before this one did not list, or a listing or download
+      # Any retried test the run before this one did not list, or a listing or download
       # that fails, makes this run red.
       - name: Retried in the queue and on main (scripts/retried-collect.sh, scripts/retried-report.sh)
         if: always()

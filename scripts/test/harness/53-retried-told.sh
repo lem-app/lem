@@ -34,7 +34,7 @@ tparts() { # the report's part on retries, and its part on navigations
   sed '/^### Passed, with a navigation asked for again$/,$d' "$TG/md" >"$TG/md.retried"
   sed -n '/^### Passed, with a navigation asked for again$/,$p' "$TG/md" >"$TG/md.again"
 }
-check "retried-report: a navigation asked for again is news: red" not told "[$ta,$tb]"
+check "retried-report: a navigation asked for again does not turn the watch red" told "[$ta,$tb]"
 tparts
 check "retried-report: ... under its own heading, with what it said" \
   eval 'grep -qxF "| a | webkit | 1 | 303 |" "$TG/md.again" && grep -qxF "a (webkit), run 303:" "$TG/md.again" && grep -qx "never committed" "$TG/md.again"'
