@@ -35,7 +35,7 @@ IFS=$'\t' read -r id event sha from status concl attempt branch <<<"$run"
 [ "$event" = merge_group ] && [ "$sha" = "$SHA" ] && [ "$from" = "$REPO" ] && [[ "$branch" == gh-readonly-queue/main/* ]] || no "run $id is not the queue's run of it into main"
 [ "$status $concl" = "completed success" ] || no "the queue's run $id is $status, $concl"
 [ "$attempt" = 1 ] || no "the queue's run $id is green on attempt $attempt, not its first"
-gate="$(gh_retry gh api --paginate "repos/$REPO/actions/runs/$id/jobs?filter=all&per_page=100" --jq '.jobs[] | select(.name == "gate") | .conclusion')" || no "the jobs of run $id could not be read"
+gate="$(gh_retry run_jobs "$REPO" "$id" all --jq '.jobs[] | select(.name == "gate") | .conclusion')" || no "the jobs of run $id could not be read"
 [ "$gate" = success ] || no "the queue's run $id has no green \`gate\`"
 echo "reason=the queue's run $id is green"
 echo proven=true

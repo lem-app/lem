@@ -17,3 +17,11 @@ gh_retry() {
   done
   return 1
 }
+
+# run_jobs REPO RUN FILTER [ARGUMENT...]: a run's jobs, by gh api with those
+# arguments. RUN may be ID/attempts/N; FILTER is latest or all. GitHub answers
+# 502, however often it is asked, for a page of 100 jobs of a run that has some
+# 77, and `gh run view --json jobs` asks for such a page.
+run_jobs() {
+  "${GH:-gh}" api --paginate "repos/$1/actions/runs/$2/jobs?filter=$3&per_page=50" "${@:4}"
+}

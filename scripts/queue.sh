@@ -43,6 +43,8 @@ set -euo pipefail
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 # shellcheck source=lib/base-change.sh
 . "$REPO_ROOT/scripts/lib/base-change.sh"
+# shellcheck source=lib/gh-retry.sh
+. "$REPO_ROOT/scripts/lib/gh-retry.sh"
 SCRATCH="$(mktemp -d)"
 trap 'rm -rf "$SCRATCH"' EXIT
 
@@ -134,7 +136,7 @@ whole() { # N RUN [going], sets lacks: the jobs it left out, or, still going, sk
   # Asked for where a changed spec is still in the tree, which this checkout,
   # not the merged one, cannot tell: scripts/queue-entries.sh does, in the queue.
   jobs="$(grep -vxF 'burn-in / burn-in plan' <<<"$jobs" || true)"
-  ran="$(api gh run view "$2" --json jobs -q '.jobs[] | .conclusion + " " + .name')" || exit 1
+  ran="$(api run_jobs '{owner}/{repo}' "$2" latest -q '.jobs[] | .conclusion + " " + .name')" || exit 1
   if [ -n "${3:-}" ]; then
     # A suite skipped whole goes by its call's name alone.
     lacks="$(awk -F'\t' 'NR == FNR {if (sub(/^skipped /, "")) no[$0]; next} NF {c = $0; sub(/ \/ .*/, "", c); if ($0 in no || c in no) print}' <(printf '%s\n' "$ran") - <<<"$jobs")"
@@ -308,7 +310,7 @@ report_exit() { # N
   fi
   id="${run%% *}"
   echo "  run: ${run#* }"
-  jobs="$(api gh run view "$id" --json jobs -q '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name + "\t" + .url' 2>/dev/null)" || jobs=""
+  jobs="$(api run_jobs '{owner}/{repo}' "$id" latest -q '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name + "\t" + .html_url' 2>/dev/null)" || jobs=""
   if [ -z "$jobs" ]; then
     echo "  no failed job$([ -n "${REASON:-}" ] || echo ": it likely left for another reason (a new push, removed by hand, a conflict)")"
     return
