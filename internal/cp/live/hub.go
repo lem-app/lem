@@ -46,6 +46,8 @@ type Timing struct {
 	GuestOpenGrace time.Duration
 	ConfirmHold    time.Duration
 	RestartProbe   time.Duration
+	// How long a machine that has not said where it stands with Lock is kept offline for it.
+	LockPlace time.Duration
 }
 
 var DefaultTiming = Timing{
@@ -63,6 +65,7 @@ var DefaultTiming = Timing{
 	ShareSweep:     5 * time.Second,
 	GuestOpenGrace: 10 * time.Second,
 	ConfirmHold:    2 * time.Minute,
+	LockPlace:      LockPlaceWait,
 }
 
 const (
@@ -100,6 +103,13 @@ const (
 	// has room for that on twenty machines, twice over, and for as much beside it as everything else is
 	// allowed.
 	locksPerUserPerMin = 300
+	// lock.changes from a machine per minute. The most statements a lock can have, 1,281 at 64 to a
+	// message, are 21; a copy full of the largest is 46, and the rest is asked for when the machine next
+	// says where it stands. Each costs the check of the whole lock, about half a second for the longest.
+	LockPartsPerMachine = 30
+	// Of an account's machines together, so that one of them cannot spend what the others need.
+	LockPartsPerUser = 60
+	LockPlaceWait    = 5 * time.Second
 	// machine.update per machine: a resend or two of one request, never a loop of restarts.
 	UpdatesPerMachine  = 3
 	UpdateWindow       = 10 * time.Minute
@@ -165,6 +175,8 @@ type Hub struct {
 	restartsMachine  *ratelimit.Window
 	opsUser          *ratelimit.Window
 	locksUser        *ratelimit.Window
+	lockPartsMachine *ratelimit.Window
+	lockPartsUser    *ratelimit.Window
 	updatesMachine   *ratelimit.Window
 	updateSend       sync.Mutex // the check of updatesMachine, the send and the count, as one
 	engineRelease    func() string
@@ -176,6 +188,7 @@ type Hub struct {
 
 	mu       sync.Mutex
 	engines  map[string]*engineSession // machine ID → its routable session
+	placed   map[*engineSession]bool   // those that said where they stand with Lock, routable or not yet
 	browsers map[*browserSession]bool
 	conns    map[string]*conn // cid
 	ops      map[string]*op   // machine ID + "/" + request id
@@ -300,6 +313,9 @@ func New(o Options) *Hub {
 	if t.ConfirmHold <= 0 {
 		t.ConfirmHold = DefaultTiming.ConfirmHold
 	}
+	if t.LockPlace <= 0 {
+		t.LockPlace = DefaultTiming.LockPlace
+	}
 	if t.GuestOpenGrace <= 0 {
 		t.GuestOpenGrace = DefaultTiming.GuestOpenGrace
 	}
@@ -321,12 +337,15 @@ func New(o Options) *Hub {
 		restartsMachine:  ratelimit.New(RestartsPerMachine, ReconnectWindow),
 		opsUser:          ratelimit.New(opsPerUserPerMin, time.Minute),
 		locksUser:        ratelimit.New(locksPerUserPerMin, time.Minute),
+		lockPartsMachine: ratelimit.New(LockPartsPerMachine, time.Minute),
+		lockPartsUser:    ratelimit.New(LockPartsPerUser, time.Minute),
 		updatesMachine:   ratelimit.New(UpdatesPerMachine, UpdateWindow),
 		engineRelease:    o.EngineRelease,
 		authsNet:         ratelimit.New(AuthsPerNetPerMin, time.Minute),
 		authsWide:        ratelimit.New(AuthsPerWidePerMin, time.Minute),
 		leaveKey:         token.Random32(),
 		engines:          map[string]*engineSession{},
+		placed:           map[*engineSession]bool{},
 		browsers:         map[*browserSession]bool{},
 		conns:            map[string]*conn{},
 		ops:              map[string]*op{},

@@ -291,6 +291,15 @@ func (c *Config) AppSharing() bool {
 	return c != nil && c.Sharing.Enabled && c.FramesCrossSite()
 }
 
+// The host that the dashboard's passkeys are made for, their RP ID.
+func (c *Config) PasskeyHost() string {
+	host := c.PublicHost()
+	if i := strings.LastIndexByte(host, ':'); i >= 0 {
+		host = host[:i]
+	}
+	return strings.ToLower(strings.TrimSuffix(host, "."))
+}
+
 // Whether the dashboard offers Lock to a browser that knows none. Off never means that a lock is
 // over: a browser that has one keeps its checks, and what it asks of its machines is still relayed
 // (LockRelay).
@@ -306,11 +315,7 @@ func (c *Config) LockRelay() bool {
 	if c == nil {
 		return false
 	}
-	host := c.PublicHost()
-	if i := strings.LastIndexByte(host, ':'); i >= 0 {
-		host = host[:i]
-	}
-	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	host := c.PasskeyHost()
 	suffix := strings.ToLower(strings.TrimSuffix(c.OriginSuffix, "."))
 	return host != "" && suffix != host && !strings.HasSuffix(suffix, "."+host)
 }

@@ -40,6 +40,23 @@ func (h *Hub) TabSockets() int {
 	return n
 }
 
+// The machines whose place is compared when this one's part is kept.
+func (h *Hub) LockPassedTo(machineID string) []string {
+	h.mu.Lock()
+	var from *engineSession
+	for a := range h.placed {
+		if a.machineID == machineID {
+			from = a
+		}
+	}
+	h.mu.Unlock()
+	var ids []string
+	for _, a := range h.placedBeside(from) {
+		ids = append(ids, a.machineID)
+	}
+	return ids
+}
+
 func (h *Hub) OwnerMinted(f func()) { h.ownerMinted.Store(&f) }
 
 // Runs after tab.auth was checked and before the socket is registered.
@@ -49,6 +66,8 @@ func (h *Hub) BeforeTabRegister(f func()) { h.beforeTabRegister.Store(&f) }
 func (h *Hub) LeaseChecked(f func()) { h.leaseChecked.Store(&f) }
 
 func (h *Hub) ExtendLeases() { h.extendLeases(context.Background(), "") }
+
+func (h *Hub) SweepShares() { h.sweepShares(context.Background()) }
 
 func (h *Hub) TabSpent() int {
 	h.tabs.mu.Lock()
@@ -294,6 +313,20 @@ func (h *Hub) BeforeReplace(f func(cid string)) { h.beforeReplace.Store(&f) }
 
 // Between hello_ack and attach, where a slow database write or a descheduled handler would hold it.
 func (h *Hub) BeforeAttach(f func()) { h.beforeAttach.Store(&f) }
+
+// Every socket has a message half written, as on a full send buffer, until it is closed.
+func (h *Hub) StallWritesUntilClosed() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for p := range h.live {
+		p.wmu.Lock()
+		p.send(&wire.Heartbeat{Envelope: env()})
+		go func() {
+			<-p.done
+			p.wmu.Unlock()
+		}()
+	}
+}
 
 func (h *Hub) SlowUpgrades(d time.Duration) {
 	f := func() { time.Sleep(d) }

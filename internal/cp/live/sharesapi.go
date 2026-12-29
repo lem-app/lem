@@ -171,8 +171,8 @@ func (v *views) view(s store.Share, owner bool) wire.ShareView {
 		State: string(s.State), Lifetime: int64(s.Lifetime / time.Second), CreatedAt: s.CreatedAt.UnixMilli(),
 		InviteExpiresAt: s.InviteExpiresAt.UnixMilli(), OwnerID: s.OwnerUserID, NotAfter: msPtr(s.NotAfter),
 		EndedAt: msPtr(s.EndedAt), EndReason: s.EndReason}
-	// The owner's own names stay the owner's: a guest is given the name the share was made with, and
-	// no name for the machine, which is then "<owner>'s machine".
+	// Both are given the name the share was made with. The machine's name stays the owner's: for a
+	// guest it is "<owner>'s machine".
 	out.ResourceLabel = s.SharedName
 	if owner {
 		if m := v.machine(s.MachineID); m != nil {
@@ -181,10 +181,6 @@ func (v *views) view(s store.Share, owner bool) wire.ShareView {
 	}
 	it, listed := v.item(s.MachineID, s.ResourceID)
 	if listed && it.Ref.Kind == s.ResourceKind {
-		// The constant is no name: the owner is then told the share's own, if it still has one.
-		if owner && it.Label != wire.ConstantLabel(it.Ref.Kind) {
-			out.ResourceLabel = it.Label
-		}
 		// To the grantee only while the share is active, never once the app is gone from the inventory.
 		if s.ResourceKind == store.KindApp && it.Upstream != nil && (owner || s.State == store.ShareActive) {
 			out.Upstream = &wire.FrameUpstream{Port: it.Upstream.Port, Family: it.Upstream.Family}
@@ -268,10 +264,7 @@ func (h *Hub) createShare(w http.ResponseWriter, r *http.Request, p auth.Princip
 	name := req.SharedName
 	switch {
 	case name == "":
-		// A dashboard that sends none shares it under the name the machine last reported.
-		if it, ok := h.views(ctx).item(req.MachineID, req.Resource); ok {
-			name = it.Label
-		}
+		name = wire.ConstantLabel(kind)
 	case strings.TrimSpace(name) == "":
 		httpx.Problem(w, "bad_request")
 		return

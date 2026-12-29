@@ -110,6 +110,26 @@ func (r *accessRig) revokes(m wire.PolicyRevoke) {
 	r.session().send(&m)
 }
 
+func everyoneConnected(t *testing.T, o harnessOpts) *accessRig {
+	t.Helper()
+	r := &accessRig{lockRig: newLockRig(t, o), conns: map[string]*browser{}, device: newDevice(t)}
+	r.barrier()
+	r.machinesOn()
+	r.conns[ownerTerminal] = r.establish(browserOpts{res: trmA})
+	r.conns[ownerApp] = r.establish(browserOpts{res: appA})
+	r.guestsConnect()
+	r.res.link(r.device.grant(linkID, r.cp.cpNow().Add(time.Hour)))
+	r.res.link(r.device.grant(otherLinkID, r.cp.cpNow().Add(time.Hour)))
+	r.conns[oneMachine] = r.connects(r.device.asks(linkID))
+	r.conns[otherMachine] = r.connects(r.device.asks(otherLinkID))
+	r.conns[ownerHandshake] = r.newBrowser(browserOpts{res: trmB, noAnswer: true})
+	r.find(func(v any) bool {
+		m, ok := v.(*wire.ConnectionOffer)
+		return ok && m.CID == r.conns[ownerHandshake].cid
+	}, "offer")
+	return r
+}
+
 func TestWhatEndsAccessAtTheMachineEndsThatAndNoOther(t *testing.T) {
 	everything := []string{ownerTerminal, ownerApp, ownerHandshake, oneGuest, otherGuest, oneMachine, otherMachine}
 	for _, c := range []struct {
@@ -179,25 +199,31 @@ func TestWhatEndsAccessAtTheMachineEndsThatAndNoOther(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			parallel(t)
-			r := &accessRig{lockRig: newLockRig(t, harnessOpts{cp: sharingCP}), conns: map[string]*browser{}, device: newDevice(t)}
-			r.barrier()
-			r.machinesOn()
-			r.conns[ownerTerminal] = r.establish(browserOpts{res: trmA})
-			r.conns[ownerApp] = r.establish(browserOpts{res: appA})
-			r.guestsConnect()
-			r.res.link(r.device.grant(linkID, r.cp.cpNow().Add(time.Hour)))
-			r.res.link(r.device.grant(otherLinkID, r.cp.cpNow().Add(time.Hour)))
-			r.conns[oneMachine] = r.connects(r.device.asks(linkID))
-			r.conns[otherMachine] = r.connects(r.device.asks(otherLinkID))
-			r.conns[ownerHandshake] = r.newBrowser(browserOpts{res: trmB, noAnswer: true})
-			r.find(func(v any) bool {
-				m, ok := v.(*wire.ConnectionOffer)
-				return ok && m.CID == r.conns[ownerHandshake].cid
-			}, "offer")
+			r := everyoneConnected(t, harnessOpts{cp: sharingCP})
 			c.event(r)
 			r.endedOnly(c.ends)
 		})
 	}
+}
+
+// Serving looks at every connection again, so the new session is held before it serves.
+func TestAnEpochRaisedWhileTheMachineWasAwayEndsEverythingAsItSignsIn(t *testing.T) {
+	parallel(t)
+	signedIn, serve := make(chan struct{}, 2), make(chan struct{}, 1)
+	serve <- struct{}{}
+	defer close(serve)
+	r := everyoneConnected(t, harnessOpts{cp: sharingCP, hooks: hooks{beforeServe: func() {
+		signedIn <- struct{}{}
+		<-serve
+	}}})
+	<-signedIn
+	r.cp.mu.Lock()
+	r.cp.epoch = 1
+	r.cp.mu.Unlock()
+	r.session().close(wire.CloseReauth)
+	r.nextSession()
+	<-signedIn
+	r.endedOnly(slices.Collect(maps.Keys(r.conns)))
 }
 
 func (r *lockRig) provesShareWith(id, sub string, life time.Duration) {

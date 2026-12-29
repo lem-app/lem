@@ -119,9 +119,9 @@ describe('the names a machine sealed', () => {
     expect(ask).toHaveBeenCalledTimes(1);
   });
 
-  it('are the labels of an engine that seals none, a terminal called Terminal too', async () => {
-    const r = list(id, [terminal(A, 'Terminal'), terminal(B, 'logs')]);
-    expect(await page().names.open(r)).toBe(r);
+  it('are "Terminal" for each terminal of an engine that seals none', async () => {
+    const r = list(id, [terminal(A, 'Terminal'), terminal(B, 'Terminal')]);
+    expect(labels(await page().names.open(r))).toEqual(['Terminal', 'Terminal']);
     expect(ask).not.toHaveBeenCalled();
   });
 

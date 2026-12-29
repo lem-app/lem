@@ -50,12 +50,31 @@ content. Creating, renaming, stopping and updating go to a machine sealed under 
 machine makes, so what the control plane relays and stores does not say which it was. It does see
 metadata: who connects to which machine and resource, when, and from which IP addresses. It stores
 the names of your machines and workspaces and the layout of your workspaces, and can read them. The
-names of terminals and apps are stored encrypted and not read, once their machine runs Lem Engine
-0.3.0; from an older one it stores them readable. It never stores terminal titles or screen
+names of terminals and apps are stored encrypted and not read; one that an older engine sends
+unencrypted is not stored. It never stores terminal titles or screen
 contents. Something you share has a name of
 its own, which the control plane, the person you share it with and whoever opens the invitation
 link can read. It is cleared from the live database when the share ends; backups keep it until they
 expire.
+
+The control plane holds no copy of the signed changes of a **Lock**. It has a place for one, for a machine that was
+off when a change was made, and takes it only from an engine that speaks version 16 of the control channel: no
+engine does. With such an engine, only your own machines hand the copy over and get it, and the control plane
+can read in it:
+
+- for each passkey, its ID and public key, the password manager or model of key it is from, whether it can sync,
+  how a browser reaches it, and when it was added and removed;
+- for each change, which passkey signed it, at which address of Lem, and at which addresses the lock works; what the
+  passkey's authenticator reports with a signature: that you were present and verified, whether the passkey is backed
+  up, and a count of signatures; and an ID of the key that the passkeys' names are encrypted under, not the key;
+- the public key of a browser that was unlocked with it, and from when until when.
+
+The names you give your passkeys are encrypted and not read. Nothing in the copy opens a machine. The control plane
+cannot make a change up or alter one. It can hold one back, and a machine then goes on accepting a removed passkey
+until a browser that has the change opens it. The copy is deleted once Lock is off on every machine that was on it,
+or those machines are removed. Deleted data can stay in the database file until it is written over, and backups keep
+it until they expire. The details, down to each field, are in
+[the Lock protocol](./docs/protocol/lock.md#the-control-planes-copy).
 
 An app's address opened outside its frame (pasted, or opened in a new browser tab) is never written
 down on the host, which is not the same as never sent: a Chromium or Firefox browser that has opened
