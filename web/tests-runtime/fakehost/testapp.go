@@ -587,6 +587,7 @@ func main() {
 	mux.HandleFunc("/reset", func(w http.ResponseWriter, _ *http.Request) {
 		neverImage.Store(false)
 		snapshotOn.Store(false)
+		snapshotHeld.Store(false)
 		viewFrames.Store(false)
 		ignorePong.Store(false)
 		otherFp.Store(false)

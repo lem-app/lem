@@ -893,6 +893,7 @@ export class ResourceConnection {
       if (this.d.guest !== undefined && e instanceof ProblemError) {
         const code = e.problem.code;
         if (code === 'not_found') {
+          this.emptyFrame();
           this.set({ status: 'closed', path: null, detail: this.words.gone });
           return;
         }
@@ -1010,7 +1011,10 @@ export class ResourceConnection {
         const revoked = m.reason === 'revoked';
         this.endAttempt(revoked ? 'revoked' : 'host');
         if (a.viewEnd !== null) {
-          if (revoked && this.d.guest !== undefined) this.set({ revoked: true });
+          if (revoked && this.d.guest !== undefined) {
+            this.emptyFrame();
+            this.set({ revoked: true });
+          }
           return;
         }
         if (revoked && this.d.guest !== undefined) {
@@ -1065,18 +1069,21 @@ export class ResourceConnection {
     this.stopForLock('unlock');
   }
 
-  // Nothing of the resource stays in reach behind the card: a frame that has shown it is emptied.
+  // Nothing of the resource stays in reach behind the pane's words: a frame that has shown it is emptied.
+  private emptyFrame(): void {
+    if (!this.drew) return;
+    this.drew = false;
+    this.initPosted = false;
+    this.ready = false;
+    this.noFrame = true;
+    this.fpWaiter?.('');
+    this.d.host.blank();
+  }
+
   private stopForLock(what: Stop): void {
     this.endAttempt('error');
     this.generation++;
-    if (this.drew) {
-      this.drew = false;
-      this.initPosted = false;
-      this.ready = false;
-      this.noFrame = true;
-      this.fpWaiter?.('');
-      this.d.host.blank();
-    }
+    this.emptyFrame();
     this.set({ status: 'failed', path: null, detail: STOP_TEXT[what], lock: what });
     this.dropLockWait();
     this.offLock =
@@ -1096,6 +1103,7 @@ export class ResourceConnection {
   }
 
   private endRevoked(a: Attempt | null): void {
+    this.emptyFrame();
     this.set({
       status: 'closed',
       path: null,

@@ -10,6 +10,15 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ## [Unreleased]
 
+### Changed
+
+- A terminal that reconnects keeps its last screen up, dimmed, until the new one is there. What is typed
+  meanwhile is not sent.
+
+### Security
+
+- When access to a shared terminal or app is removed, what it last showed is taken off the guest's screen.
+
 ## [0.3.2] - 2026-12-28
 
 ### Added

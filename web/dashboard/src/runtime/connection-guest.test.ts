@@ -364,6 +364,29 @@ describe("ResourceConnection: a guest's view (view_size, stream_end: display onl
     s.conn.close();
   });
 
+  it('access removed: the frame that showed the terminal is emptied, whichever word comes first', async () => {
+    const revoked = { type: 'connection.closed', cid: base.cid, reason: 'revoked' } as const;
+    const ended = await viewing();
+    ended.frame({ v: 1, t: 'stream_end', cid: base.cid, reason: 'ended' });
+    expect(ended.blanks(), 'a view that only ended keeps its last words').toBe(0);
+    ended.conn.close();
+
+    const told = await viewing();
+    told.signal(base.cid, revoked);
+    await flush();
+    expect(told.blanks()).toBe(1);
+    told.conn.close();
+
+    const gone = await viewing();
+    gone.refuseCreate.push(refusal(404, 'not_found'));
+    void gone.conn.reconnect();
+    await flush();
+    await flush();
+    expect(gone.conn.snapshot.detail).toBe(GUEST_TEXT.gone);
+    expect(gone.blanks()).toBe(1);
+    gone.conn.close();
+  });
+
   it("revoked: the view ended, the access too; and Try again (the user's) starts over", async () => {
     const s = await viewing();
     s.frame({ v: 1, t: 'view_size', cid: base.cid, cols: 100, rows: 30 });
@@ -376,7 +399,9 @@ describe("ResourceConnection: a guest's view (view_size, stream_end: display onl
       detail: GUEST_TEXT.ended,
     });
     expect(s.creates).toHaveLength(1);
-    await s.conn.reconnect();
+    void s.conn.reconnect();
+    await flush();
+    s.frame({ v: 1, t: 'ready', build: BUILD });
     await flush();
     expect(s.creates).toHaveLength(2);
     expect(s.conn.snapshot.viewEnd).toBeUndefined();
