@@ -8,7 +8,7 @@
 declare -F not >/dev/null || not() { ! "$@"; }
 
 # scripts/retried-pass.sh, for every event: `report` only in the queue (as
-# the gate says) and on a push to main.
+# the gate says), on a push to main and on main's schedule.
 rp() { # script, EVENT, REF, then GIVEN if given: the value it prints
   if [ "$#" -gt 3 ]; then
     EVENT="$2" REF="$3" GIVEN="$4" bash "$1" 2>/dev/null
@@ -34,10 +34,16 @@ pull_request|refs/pull/1/merge|-|strict
 pull_request|refs/pull/1/merge|report|strict
 pull_request|refs/heads/main|report|strict
 pull_request_target|refs/heads/main|-|strict
-schedule|refs/heads/main|-|strict
-schedule|refs/heads/main||strict
+schedule|refs/heads/main|-|report
+schedule|refs/heads/main||report
+schedule|refs/heads/main|strict|report
+schedule|refs/heads/feature|-|strict
+schedule|refs/heads/main-x|-|strict
+schedule|refs/tags/main|-|strict
+schedule||-|strict
 workflow_dispatch|refs/heads/main|-|strict
 workflow_dispatch|refs/heads/main|report|strict
+workflow_dispatch|refs/heads/feature|-|strict
 workflow_call|refs/heads/main|report|strict
 push|refs/heads/feature|-|strict
 push|refs/heads/main-x|-|strict
@@ -49,12 +55,13 @@ push||-|strict
 ||-|strict
 EOF
 }
-check "retried-pass.sh: report only in the queue and on a push to main, strict for every other event" rule_ok scripts/retried-pass.sh
+check "retried-pass.sh: report only in the queue, on a push to main and on main's schedule, strict for every other event" rule_ok scripts/retried-pass.sh
 RQ=/tmp/rq
 mkdir -p "$RQ"
 rplant() { sed "$2" scripts/retried-pass.sh >"$RQ/$1.sh"; cmp -s scripts/retried-pass.sh "$RQ/$1.sh" && return 1; ! rule_ok "$RQ/$1.sh" 2>/dev/null; }
 check "retried-pass.sh guard: on for pull_request fails" rplant pr 's/^  push:refs\/heads\/main) v=report ;;$/&\n  pull_request:*) v=report ;;/'
-check "retried-pass.sh guard: on for the schedule fails" rplant schedule 's/^  push:refs\/heads\/main) v=report ;;$/&\n  schedule:*) v=report ;;/'
+check "retried-pass.sh guard: off for main's schedule fails" rplant schedule_off '/^  schedule:refs\/heads\/main) v=report ;;$/d'
+check "retried-pass.sh guard: on for a schedule on any ref fails" rplant schedule_ref 's/^  schedule:refs\/heads\/main) /  schedule:*) /'
 check "retried-pass.sh guard: on for workflow_dispatch fails" rplant dispatch 's/^  push:refs\/heads\/main) v=report ;;$/&\n  workflow_dispatch:*) v=report ;;/'
 check "retried-pass.sh guard: on for a push to any branch fails" rplant branch 's/^  push:refs\/heads\/main) /  push:refs\/heads\/*) /'
 check "retried-pass.sh guard: on for a push of a tag fails" rplant tag 's/^  push:refs\/heads\/main) /  push:refs\/heads\/main | push:refs\/tags\/*) /'
@@ -400,7 +407,7 @@ mkdir -p "$RD/bad/303/x" && echo '{"not":"a record"}' >"$RD/bad/303/x/retried.js
 check "retried-report: a record that is not one exits 2, not an empty list" bash -c 'bash scripts/retried-report.sh "$1" >/dev/null 2>&1; [ $? = 2 ]' _ "$RD/bad"
 
 # flake-watch.yml reads them with actions: read, nothing more, and lists
-# the Gate's queue runs and the suites' pushes to main.
+# the Gate's queue runs and main's full runs, by push and by schedule.
 FW=.github/workflows/flake-watch.yml
 watch_perms() {
   [ "$(sed -n '/^  report:$/,/^    steps:$/p' "$1" | sed -n '/^    permissions:$/,/^    [a-z]/p' | grep -E '^      [a-z-]+: ' | sed 's/^ *//' | sort | paste -sd' ')" = "actions: read contents: read" ] &&
