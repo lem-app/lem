@@ -537,6 +537,7 @@ export function App({
         session.lock === true,
         session.user,
         new ToldTrust(session, asked),
+        session.screen_half,
       );
       page.current = p;
       end.current = new SignInEnd(p, () => signingOut.current, {

@@ -32,6 +32,8 @@ const (
 	pushSigning  = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA"
 )
 
+const screenKey = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+
 func main() {
 	root := flag.String("root", ".", "repository root")
 	flag.Parse()
@@ -943,6 +945,7 @@ var (
 	sealedSecret = b64(bytesOf("sealed secret", protocol.SecretSealedLen))
 	lockShown    = b64(bytesOf("lock shown", 1200))
 	lockAsk      = b64(append(append([]byte{4}, bytesOf("lock epk", 64)...), 0, 0, 0, 0))
+	lockSigned   = b64(bytesOf("lock signed", 900))
 	lockReport   = b64(bytesOf("lock report", 2400))
 )
 
@@ -1506,6 +1509,16 @@ func examples() map[string][]example {
 			exV(wire.VersionLockNames, "names", wire.LockRequestMsg{Envelope: env(), Request: lockAsk, Permit: permit, Names: true})},
 		"control/lock.result": {exV(wire.VersionLock, "ok", wire.LockResult{Envelope: env(), RequestID: reqID, Sealed: lockReport, Sig: b64sig("lock sig")}),
 			exV(wire.VersionLock, "refused", wire.LockResult{Envelope: env(), RequestID: reqID, Reason: "signature"})},
+		"control/lock.place": {exV(wire.VersionLockCopy, "on", wire.LockPlace{Envelope: env(), State: wire.LockOn, LockID: b32("lock id"), Head: b32("head"), Seq: 3}),
+			exV(wire.VersionLockCopy, "off", wire.LockPlace{Envelope: env(), State: wire.LockOff, LockID: b32("lock id"), Head: b32("head"), Seq: 4}),
+			exV(wire.VersionLockCopy, "joining", wire.LockPlace{Envelope: env(), State: wire.LockJoining, LockID: b32("lock id"), Head: b32("head")}),
+			exV(wire.VersionLockCopy, "none", wire.LockPlace{Envelope: env(), State: wire.LockNone}),
+			exV(wire.VersionLockCopy, "unknown", wire.LockPlace{Envelope: env(), State: wire.LockUnknown})},
+		"control/lock.ask": {exV(wire.VersionLockCopy, "after", wire.LockAsk{Envelope: env(), LockID: b32("lock id"), Seq: 2, Head: b32("head")}),
+			exV(wire.VersionLockCopy, "from-the-first", wire.LockAsk{Envelope: env(), LockID: b32("lock id")})},
+		"control/lock.changes": {exV(wire.VersionLockCopy, "ok", wire.LockChanges{Envelope: env(), LockID: b32("lock id"), Head: b32("head"), Changes: []string{lockSigned}}),
+			exV(wire.VersionLockCopy, "full", wire.LockChanges{Envelope: env(), LockID: b32("lock id"), Head: b32("head"), Changes: slices.Repeat([]string{lockSigned}, 64)}),
+			exV(wire.VersionLockCopy, "from-the-first", wire.LockChanges{Envelope: env(), LockID: b32("lock id"), Head: b32("head"), First: lockSigned, Genesis: b64(bytesOf("genesis", 129)), Changes: []string{}})},
 		"control/secret.request": {exV(wire.VersionLock, "lock", wire.SecretRequestMsg{Envelope: env(), EPK: b64(append([]byte{4}, bytesOf("epk", 64)...)), Permit: permit, Lock: lockShown}), exV(wire.VersionSealed, "ok", wire.SecretRequestMsg{Envelope: env(), EPK: b64(append([]byte{4}, bytesOf("epk", 64)...)), Permit: permit})},
 		"control/secret.result": {exV(wire.VersionSealed, "ok", wire.SecretResult{Envelope: env(), RequestID: reqID, Sealed: sealedSecret, Epoch: 1, Sig: b64sig("secret sig")}),
 			exV(wire.VersionSealed, "refused", wire.SecretResult{Envelope: env(), RequestID: reqID, Reason: "signature"}),
@@ -1713,6 +1726,9 @@ func examples() map[string][]example {
 			ex("short-session", wire.MeResponse{User: wire.MeUser{ID: userID, Issuer: "https://accounts.google.com", Name: "Ada"},
 				Tenant: wire.Tenant{ID: tenantID, Name: "Personal"}, StepUpFresh: true, CPOrigin: cpOrigin,
 				ShortSession: &wire.ShortSession{EndsAt: now + 43200000}, CanTrust: true}),
+			ex("screen-half", wire.MeResponse{User: wire.MeUser{ID: userID, Issuer: "https://accounts.google.com", Name: "Ada"},
+				Tenant: wire.Tenant{ID: tenantID, Name: "Personal"}, StepUpFresh: true, CPOrigin: cpOrigin, SessionID: "sd_9sKq2mVbX1rT0aYpL3nW",
+				ScreenHalf: screenKey}),
 		},
 		"http/session.list.response": {ex("ok", wire.SessionListResponse{Provider: "Google", Sessions: []wire.SessionInfo{
 			{SessionID: "sd_9sKq2mVbX1rT0aYpL3nW", SignedInAt: now, Network: "203.0.113.0/24", Agent: "Firefox on Linux", Current: true},
@@ -1853,6 +1869,11 @@ func examples() map[string][]example {
 			ex("untitled", frameSessions(false, wire.FrameSession{Terminal: termID, State: "idle"})),
 			ex("cannot", wire.FrameSessions{FrameEnvelope: fenv(), S: "cannot"}), ex("ended", wire.FrameSessions{FrameEnvelope: fenv(), S: "ended"})},
 		"frame/agent_layout": {ex("agent", wire.FrameAgentLayout{FrameEnvelope: fenv(), Layout: "agent"}), ex("terminal", wire.FrameAgentLayout{FrameEnvelope: fenv(), Layout: "terminal"}), ex("both", wire.FrameAgentLayout{FrameEnvelope: fenv(), Layout: "both"})},
+		"frame/screen_off":   {ex("ok", wire.FrameScreenOff{FrameEnvelope: fenv()})},
+		"frame/screen": {ex("key", wire.FrameScreen{FrameEnvelope: fenv(), Key: screenKey}),
+			ex("saved", wire.FrameScreen{FrameEnvelope: fenv(), Key: screenKey, Saved: &wire.SavedScreen{At: 1753500000000, Sealed: strings.Repeat("A", 38)}})},
+		"frame/screen_keep": {ex("ok", wire.FrameScreenKeep{FrameEnvelope: fenv(), At: 1753500000000, Sealed: strings.Repeat("A", 38)}),
+			ex("none", wire.FrameScreenKeep{FrameEnvelope: fenv(), At: 1753500000000})},
 		"frame/agent_push":   {ex("ok", wire.FrameAgentPush{FrameEnvelope: fenv(), Endpoint: pushEndpoint, P256DH: pushP256DH, Auth: pushAuth, Key: pushSigning})},
 		"frame/agent_unpush": {ex("ok", wire.FrameAgentUnpush{FrameEnvelope: fenv(), Endpoint: pushEndpoint})},
 		"frame/timings_ask":  {ex("ok", wire.FrameTimingsAsk{FrameEnvelope: fenv()}), ex("reset", wire.FrameTimingsAsk{FrameEnvelope: fenv(), Reset: ptr(true)})},
@@ -1972,6 +1993,18 @@ func handRejects(channel string) []Case {
 			rj("dup-escaped", "heartbeat", `{"type":"heartbeat",`+e+`,"ts":1,"\u0074s":2}`, "a duplicate written as an escape"),
 			rj("agent-view-at-v6", "agent_view", `{"type":"agent_view","v":6,"id":"`+msgID+`","on":true}`, "agent_view is version 7"),
 			rj("agent-view-string", "agent_view", `{"type":"agent_view","v":7,"id":"`+msgID+`","on":"true"}`, "on is a boolean"),
+			rj("lock-place-at-v15", "lock.place", `{"type":"lock.place","v":15,"id":"`+msgID+`","state":"none"}`, "lock.place is version 16"),
+			rj("lock-place-on-without-a-head", "lock.place", `{"type":"lock.place","v":16,"id":"`+msgID+`","state":"on","lock_id":"`+b32("lock id")+`","seq":1}`, "a machine on a lock says where"),
+			rj("lock-place-off-without-a-head", "lock.place", `{"type":"lock.place","v":16,"id":"`+msgID+`","state":"off"}`, "a lock that was turned off is named: only none names nothing"),
+			rj("lock-place-unknown-with-a-head", "lock.place", `{"type":"lock.place","v":16,"id":"`+msgID+`","state":"unknown","lock_id":"`+b32("lock id")+`","head":"`+b32("head")+`"}`, "a machine that cannot read its lock says nothing of it"),
+			rj("lock-place-unreadable", "lock.place", `{"type":"lock.place","v":16,"id":"`+msgID+`","state":"unreadable"}`, ""),
+			rj("lock-ask-head-without-seq", "lock.ask", `{"type":"lock.ask","v":16,"id":"`+msgID+`","lock_id":"`+b32("lock id")+`","head":"`+b32("head")+`"}`, ""),
+			rj("lock-changes-names-key", "lock.changes", `{"type":"lock.changes","v":16,"id":"`+msgID+`","lock_id":"`+b32("lock id")+`","head":"`+b32("head")+`","changes":["`+lockSigned+`"],"names_key":"`+b32("names key")+`"}`, "the CP reads this message, and never the key to the names"),
+			rj("lock-changes-without-a-lock-id", "lock.changes", `{"type":"lock.changes","v":16,"id":"`+msgID+`","head":"`+b32("head")+`","changes":["`+lockSigned+`"]}`, "a machine takes them by their lock ID"),
+			rj("lock-changes-none", "lock.changes", `{"type":"lock.changes","v":16,"id":"`+msgID+`","lock_id":"`+b32("lock id")+`","head":"`+b32("head")+`","changes":[]}`, "without a first, one Change at least"),
+			rj("lock-changes-first-without-genesis", "lock.changes", `{"type":"lock.changes","v":16,"id":"`+msgID+`","lock_id":"`+b32("lock id")+`","head":"`+b32("head")+`","first":"`+lockSigned+`","changes":[]}`, ""),
+			rj("lock-changes-65", "lock.changes", `{"type":"lock.changes","v":16,"id":"`+msgID+`","lock_id":"`+b32("lock id")+`","head":"`+b32("head")+`","changes":["`+strings.Repeat(`AAAAAAAAAAAAAA","`, 64)+`AAAAAAAAAAAAAA"]}`, "at most 64"),
+			rj("lock-changes-oversize", "lock.changes", `{"type":"lock.changes","v":16,"id":"`+msgID+`","lock_id":"`+b32("lock id")+`","head":"`+b32("head")+`","changes":["`+strings.Repeat(strings.Repeat("A", 30720)+`","`, 4)+strings.Repeat("A", 30720)+`"]}`, "over the 128 KiB cap"),
 			rj("cid-stray-bits", "lease.extend", `{"type":"lease.extend",`+e+`,"cid":"`+cid[:21]+`B"}`, "16 bytes exactly"),
 			rj("cid-padded", "lease.extend", `{"type":"lease.extend",`+e+`,"cid":"`+cid+`=="}`, ""),
 			rj("disconnect-code", "disconnect", `{"type":"disconnect",`+e+`,"code":1000,"reason":""}`, "only Lem's close codes"),
@@ -2254,6 +2287,10 @@ func handRejects(channel string) []Case {
 			rj("agent-push-extra", "agent_push", `{"v":1,"t":"agent_push","endpoint":"https://web.push.apple.com/abc","p256dh":"`+pushP256DH+`","auth":"`+pushAuth+`","key":"`+pushSigning+`","text":"hi"}`, "no other member"),
 			rj("agent-push-no-key", "agent_push", `{"v":1,"t":"agent_push","endpoint":"https://web.push.apple.com/abc","p256dh":"`+pushP256DH+`","auth":"`+pushAuth+`"}`, "key is required"),
 			rj("agent-push-private-for-public", "agent_push", `{"v":1,"t":"agent_push","endpoint":"https://web.push.apple.com/abc","p256dh":"`+pushSigning+`","auth":"`+pushAuth+`","key":"`+pushSigning+`"}`, "p256dh is a public key"),
+			rj("screen-no-key", "screen", `{"v":1,"t":"screen","saved":{"at":1,"sealed":"`+strings.Repeat("A", 38)+`"}}`, "key is required"),
+			rj("screen-saved-text", "screen", `{"v":1,"t":"screen","key":"`+screenKey+`","saved":{"at":1,"sealed":"ls -la: a screen in the clear, with its spaces"}}`, "sealed is base64url"),
+			rj("screen-keep-short", "screen_keep", `{"v":1,"t":"screen_keep","at":1,"sealed":"AAAA"}`, "an IV and a tag at least"),
+			rj("screen-keep-title", "screen_keep", `{"v":1,"t":"screen_keep","at":1,"title":"vim"}`, "no other member"),
 			rj("agent-unpush-another-host", "agent_unpush", `{"v":1,"t":"agent_unpush","endpoint":"https://evil.example/abc"}`, "not the push service"),
 			rj("agent-unpush-keys", "agent_unpush", `{"v":1,"t":"agent_unpush","endpoint":"https://web.push.apple.com/abc","key":"`+pushSigning+`"}`, "the endpoint alone"),
 			rj("init-rows-string", "init", `{"v":1,"t":"init","kind":"terminal","user_id":"u","machine_id":"m","resource_id":"`+termID+`","rows":"on"}`, "rows is a boolean"),

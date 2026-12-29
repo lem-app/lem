@@ -12,6 +12,7 @@ const (
 	DomainEngineAuth    = "lem-engine-auth-v1"
 	DomainConnectHost   = "lem-connect-host-v1"
 	DomainMachineLeave  = "lem-machine-leave-v1"
+	DomainConnectPeer   = "lem-connect-peer-v1"
 )
 
 const (

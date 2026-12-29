@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"maps"
 	"math/big"
+	"net"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -42,6 +43,10 @@ const (
 	// Of them those that list the machine's sessions, so that any number of pages leaves the
 	// terminals and apps the rest.
 	maxListConns = 16
+	// Of them those of the owner's other machines, and those under one grant: a second, so that a
+	// machine that dials again need not wait for the connection it lost.
+	maxMachineConns = 16
+	maxConnsOfGrant = 2
 
 	// As ICE-controlling agent the host withholds nominating a relay pair so a direct pair can
 	// win. A direct pair that works is valid within a few round trips of the browser's
@@ -49,6 +54,17 @@ const (
 	// reach, every opening waits this out in full, so it is no longer than that needs: a
 	// port-restricted NAT on a slow link takes up to about 2 s to open.
 	relayAcceptanceMinWait = 3 * time.Second
+	// How soon after one move, or after the start, the library may take another pair. It looks for
+	// one with each of its keepalives.
+	renominationInterval = 500 * time.Millisecond
+	// How many direct paths a connection may lose before it stays on the relay. Each loss stops the
+	// output for some seconds and spends a restart, of which a connection has few.
+	directLosses = 1
+	// Two checks of one pair closer than this are of one look. The library looks every 200 ms at
+	// the most.
+	sameLook = 100 * time.Millisecond
+	// How long after the browser's last candidate the host looks for its address learnt from a check.
+	nameFor = 3 * time.Second
 	// How often, once the browser's last candidate is in, the host looks again for its address
 	// learnt from a check: a small part of the library's wait for such an address.
 	namePoll = 20 * time.Millisecond
@@ -84,7 +100,9 @@ type hostConn struct {
 	lease *protocol.ConnectionLease
 	relay bool
 	// Its permit lists the machine's sessions and opens nothing else.
-	lists    bool
+	lists bool
+	// The grant that lets another machine of the owner's in; empty for a person.
+	link     string
 	pc       *webrtc.PeerConnection
 	dc       *webrtc.DataChannel
 	startGen uint64
@@ -121,6 +139,7 @@ type hostConn struct {
 	// SetConfiguration and the connection's Close, which pion does not guard against them. Taken
 	// before mu, never inside it.
 	pcUse sync.Mutex
+	path  path
 
 	asGuest bool
 
@@ -135,9 +154,10 @@ type hostConn struct {
 	done      chan struct{}
 }
 
-func (hc *hostConn) guest() bool {
+// byOwner is false for a guest and for a machine alike: what is the owner's own is neither's.
+func (hc *hostConn) byOwner() bool {
 	g, _ := hc.lease.Grant()
-	return hc.asGuest || g.Via != ""
+	return !hc.asGuest && g.Via == ""
 }
 
 // The permit is verified before any PeerConnection exists, so a refused permit gathers nothing.
@@ -164,19 +184,25 @@ func (a *Engine) onConnectionRequest(m *wire.ConnectionRequest) {
 		a.sendConnError(m.CID, reason)
 		return
 	}
-	_, scope, _ := lease.Asked()
+	_, scope, via := lease.Asked()
 	hc := &hostConn{a: a, cid: m.CID, lease: lease, relay: lease.Transport() == protocol.TransportRelay, startGen: a.policyGen.Load(),
 		lists: hasAction(scope.Actions, protocol.ActSessionsList), done: make(chan struct{})}
+	if hasAction(scope.Actions, protocol.ActServiceConnect) {
+		hc.link = via
+	}
 
 	limit := maxConns
 	if a.cfg.hooks.maxConns > 0 {
 		limit = a.cfg.hooks.maxConns
 	}
 	a.mu.Lock()
-	if n, lists := len(a.conns), a.listConns(); n >= limit || hc.lists && lists >= maxListConns || a.conns[m.CID] != nil {
+	n, lists := len(a.conns), a.listConns()
+	machines, ofGrant := a.machineConns(hc.link)
+	if n >= limit || hc.lists && lists >= maxListConns || a.conns[m.CID] != nil ||
+		hc.link != "" && (machines >= maxMachineConns || ofGrant >= maxConnsOfGrant) {
 		a.mu.Unlock()
-		a.logf("connection %s: refused: %d connections open or pending (at most %d), %d of them lists of sessions (at most %d), or the cid in use",
-			m.CID, n, limit, lists, maxListConns)
+		a.logf("connection %s: refused: %d connections open or pending (at most %d), %d of them lists of sessions (at most %d), %d machines' (at most %d) and %d under its grant (at most %d), or the cid in use",
+			m.CID, n, limit, lists, maxListConns, machines, maxMachineConns, ofGrant, maxConnsOfGrant)
 		lease.Close()
 		a.sendConnError(m.CID, protocol.ReasonLease)
 		return
@@ -203,6 +229,20 @@ func (a *Engine) listConns() (n int) {
 		}
 	}
 	return n
+}
+
+// machineConns is called with a.mu held.
+func (a *Engine) machineConns(link string) (all, ofGrant int) {
+	for _, c := range a.conns {
+		if c.link == "" {
+			continue
+		}
+		all++
+		if c.link == link {
+			ofGrant++
+		}
+	}
+	return all, ofGrant
 }
 
 // If the lease ended, watch closes it with the true reason instead.
@@ -336,11 +376,16 @@ func (hc *hostConn) newPeerConnection(cert webrtc.Certificate, servers []wire.IC
 			return nil, err
 		}
 	}
-	se.SetNet(listedNet{Net: &stdnet.Net{}, ifs: ifs})
+	listed := listedNet{Net: &stdnet.Net{}, ifs: ifs}
 	if hc.relay {
+		se.SetNet(listed)
 		se.SetRelayAcceptanceMinWait(0)
 	} else {
+		se.SetNet(pathNet{listedNet: listed, path: &hc.path, onSend: a.cfg.hooks.onSend})
 		se.SetRelayAcceptanceMinWait(relayAcceptanceMinWait)
+		if err := se.SetICERenomination(webrtc.WithRenominationInterval(renominationInterval)); err != nil {
+			return nil, err
+		}
 	}
 	se.SetSrflxAcceptanceMinWait(srflxAcceptanceMinWait)
 	se.SetPrflxAcceptanceMinWait(prflxAcceptanceMinWait)
@@ -396,6 +441,10 @@ func (hc *hostConn) newPeerConnection(cert webrtc.Certificate, servers []wire.IC
 		}
 	})
 	pc.OnICECandidate(func(c *webrtc.ICECandidate) { hc.onLocalCandidate(pc, c) })
+	pc.SCTP().Transport().ICETransport().OnSelectedCandidatePairChange(func(*webrtc.ICECandidatePair) {
+		hc.path.follow(pc)
+		go hc.nameWhileRelayed()
+	})
 	return pc, nil
 }
 
@@ -432,6 +481,7 @@ func (hc *hostConn) watchStates(pc *webrtc.PeerConnection) {
 			}
 		}
 		if s == webrtc.ICEConnectionStateDisconnected {
+			hc.path.disconnected()
 			go hc.onDisconnected()
 		}
 	})
@@ -509,8 +559,9 @@ func (hc *hostConn) watch() {
 	}
 }
 
-// The lease checks run before SetRemoteDescription.
-func (a *Engine) onAnswer(m *wire.ConnectionAnswer) {
+// The lease checks run before SetRemoteDescription. No message brings a peer yet, so whoever owes
+// one is refused.
+func (a *Engine) onAnswer(m *wire.ConnectionAnswer, peer *protocol.PeerSignature) {
 	hc := a.conn(m.CID)
 	if hc == nil {
 		a.logf("connection.answer for %s: no pending connection", m.CID)
@@ -525,11 +576,16 @@ func (a *Engine) onAnswer(m *wire.ConnectionAnswer) {
 		hc.close(closeLease)
 		return
 	}
-	accept := hc.lease.AcceptAnswer
-	if restart {
-		accept = hc.lease.AcceptRestartAnswer
+	var err error
+	switch {
+	case !restart:
+		err = hc.lease.AcceptAnswer(m.SDP, peer)
+	case peer != nil:
+		err = errors.New("a machine's proof with a restart's answer, which owes none")
+	default:
+		err = hc.lease.AcceptRestartAnswer(m.SDP)
 	}
-	if err := accept(m.SDP); err != nil {
+	if err != nil {
 		a.logf("connection %s: answer refused: %v", m.CID, err)
 		hc.close(closeLease)
 		return
@@ -589,6 +645,9 @@ func (a *Engine) onRemoteICE(m *wire.ConnectionICE) {
 			hc.signalled = map[string]bool{}
 		}
 		hc.signalled[candidateAddress(m.Candidate)] = true
+		if candidateType(m.Candidate) == "relay" {
+			hc.path.addRelay(candidateAddrPort(m.Candidate))
+		}
 	default:
 		hc.remoteDone = true
 	}
@@ -618,7 +677,7 @@ func (a *Engine) onRemoteICE(m *wire.ConnectionICE) {
 func (hc *hostConn) nameReflexive() {
 	tick := time.NewTicker(namePoll)
 	defer tick.Stop()
-	until := time.Now().Add(relayAcceptanceMinWait)
+	until := time.Now().Add(nameFor)
 	named := map[string]bool{}
 	for hc.nameReflexiveOnce(named) && time.Now().Before(until) {
 		<-tick.C
@@ -632,11 +691,50 @@ func (hc *hostConn) nameReflexiveOnce(named map[string]bool) bool {
 	defer hc.pcUse.Unlock()
 	hc.mu.Lock()
 	pc, first := hc.pc, !hc.established && !hc.restarting && !hc.closed
-	signalled := maps.Clone(hc.signalled)
 	hc.mu.Unlock()
 	if hc.relay || !first || pc == nil {
 		return false
 	}
+	hc.nameLearnt(pc, named)
+	return true
+}
+
+// A relayed connection moves to a direct path however late one works. The library moves at once
+// to a pair of host candidates, but weighs a peer-reflexive one against the relay by round trip
+// and can stay.
+func (hc *hostConn) nameWhileRelayed() {
+	pair, moves := hc.path.moves()
+	if hc.relay || !moves {
+		return
+	}
+	tick := time.NewTicker(renominationInterval)
+	defer tick.Stop()
+	named := map[string]bool{}
+	for {
+		select {
+		case <-hc.done:
+			return
+		case <-tick.C:
+		}
+		if now, _ := hc.path.moves(); now != pair {
+			return
+		}
+		hc.pcUse.Lock()
+		hc.mu.Lock()
+		pc, ready := hc.pc, hc.remoteDone && !hc.closed
+		hc.mu.Unlock()
+		if ready {
+			hc.nameLearnt(pc, named)
+		}
+		hc.pcUse.Unlock()
+	}
+}
+
+// Under pcUse.
+func (hc *hostConn) nameLearnt(pc *webrtc.PeerConnection, named map[string]bool) {
+	hc.mu.Lock()
+	signalled := maps.Clone(hc.signalled)
+	hc.mu.Unlock()
 	for _, c := range unsignalledReflexive(pc.GetStats(), signalled) {
 		key := addressKey(c.IP, strconv.Itoa(int(c.Port)))
 		if named[key] {
@@ -649,7 +747,6 @@ func (hc *hostConn) nameReflexiveOnce(named map[string]bool) bool {
 			hc.a.logf("connection %s: candidate: %v", hc.cid, err)
 		}
 	}
-	return true
 }
 
 // The browser's peer-reflexive UDP candidates at none of the addresses it signalled.
@@ -827,7 +924,9 @@ func (hc *hostConn) newSession() *session.Session {
 		if app {
 			s.Engine = hc.a.streams
 		}
-		if hc.grant.Via != "" || hc.asGuest {
+		if hc.link != "" {
+			s.Guest = []*session.Budget{hc.a.machines}
+		} else if hc.grant.Via != "" || hc.asGuest {
 			// Guests also count against the guest budgets, so they never take the owner's whole
 			// budget, of an app or of a terminal. hc.grant, not the lease's Grant: hc.mu is held.
 			var keys []string
@@ -985,6 +1084,15 @@ func candidateAddress(candidate string) string {
 		return ""
 	}
 	return addressKey(f[4], f[5])
+}
+
+func candidateAddrPort(candidate string) netip.AddrPort {
+	f := strings.Fields(candidate)
+	if len(f) < 6 {
+		return netip.AddrPort{}
+	}
+	a, _ := netip.ParseAddrPort(net.JoinHostPort(f[4], f[5]))
+	return plain(a)
 }
 
 // One spelling for an address however it was written, as "ip port".

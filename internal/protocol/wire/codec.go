@@ -56,8 +56,13 @@ const (
 	VersionTerminals = 14
 	// The engine admits a connection permit for the machine's list of sessions alone.
 	VersionSessionsList = 15
-	MaxVersion          = VersionSessionsList
+	// The control plane's copy of a lock's signed Changes: lock.place, lock.ask and lock.changes.
+	VersionLockCopy = 16
+	MaxVersion      = VersionLockCopy
 )
+
+// From here a machine may connect to another. Nobody offers it, and the schema has nothing at it.
+const VersionMachines = 17
 
 // What a sealed name's item has as its label. A dashboard loaded before there were sealed names
 // takes no item without one, and the schema has a first version for a member but no last.
@@ -113,6 +118,7 @@ func init() {
 		{"operation.request", OperationRequestMsg{}}, {"operation.result", OperationResult{}},
 		{"secret.request", SecretRequestMsg{}}, {"secret.result", SecretResult{}},
 		{"lock.request", LockRequestMsg{}}, {"lock.result", LockResult{}},
+		{"lock.place", LockPlace{}}, {"lock.ask", LockAsk{}}, {"lock.changes", LockChanges{}},
 		{"policy.revoke", PolicyRevoke{}}, {"lease.extend", LeaseExtend{}},
 		{"connection.request", ConnectionRequest{}}, {"connection.offer", ConnectionOffer{}},
 		{"connection.answer", ConnectionAnswer{}}, {"connection.ice", ConnectionICE{}},
@@ -194,7 +200,7 @@ func init() {
 		{"clear_failed", FrameClearFailed{}}, {"copy", FrameCopy{}}, {"focus", FrameFocus{}}, {"copy_ask", FrameCopyAsk{}}, {"open_ask", FrameOpenAsk{}}, {"open_answer", FrameOpenAnswer{}}, {"open_gone", FrameOpenGone{}},
 		{"keys", FrameKeys{}}, {"focus_out", FrameFocusOut{}}, {"copy_supported", FrameCopySupported{}}, {"kept", FrameKept{}}, {"view_size", FrameViewSize{}}, {"stream_end", FrameStreamEnd{}},
 		{"content", FrameContent{}}, {"title", FrameTitle{}}, {"bell", FrameBell{}}, {"link", FrameLink{}}, {"go", FrameGo{}}, {"at", FrameAt{}}, {"status", FrameStatus{}},
-		{"ping", FramePing{}}, {"pong", FramePong{}}, {"timings_ask", FrameTimingsAsk{}}, {"files", FrameFiles{}}, {"agent_ask", FrameAgentAsk{}}, {"agent_start", FrameAgentStart{}}, {"agent_started", FrameAgentStarted{}}, {"agent_setup", FrameAgentSetup{}}, {"agent", FrameAgent{}}, {"agent_layout", FrameAgentLayout{}}, {"sessions_ask", FrameSessionsAsk{}}, {"sessions", FrameSessions{}}, {"agent_push", FrameAgentPush{}}, {"agent_unpush", FrameAgentUnpush{}}, {"timings", FrameTimings{}}, {"wheel", FrameWheel{}}, {"touch", FrameTouch{}}, {"look", FrameLook{}},
+		{"ping", FramePing{}}, {"pong", FramePong{}}, {"timings_ask", FrameTimingsAsk{}}, {"files", FrameFiles{}}, {"agent_ask", FrameAgentAsk{}}, {"agent_start", FrameAgentStart{}}, {"agent_started", FrameAgentStarted{}}, {"agent_setup", FrameAgentSetup{}}, {"agent", FrameAgent{}}, {"agent_layout", FrameAgentLayout{}}, {"sessions_ask", FrameSessionsAsk{}}, {"sessions", FrameSessions{}}, {"screen", FrameScreen{}}, {"screen_off", FrameScreenOff{}}, {"screen_keep", FrameScreenKeep{}}, {"agent_push", FrameAgentPush{}}, {"agent_unpush", FrameAgentUnpush{}}, {"timings", FrameTimings{}}, {"wheel", FrameWheel{}}, {"touch", FrameTouch{}}, {"look", FrameLook{}},
 	} {
 		reg(ChanFrame, r.name, r.v)
 	}

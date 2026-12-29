@@ -26,6 +26,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/httpx"
 	"github.com/lem-app/lem/internal/cp/store"
 	"github.com/lem-app/lem/internal/cp/token"
+	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -78,6 +79,8 @@ type Options struct {
 	LatestEngineVersion func() string
 	// nil: off for everyone.
 	AgentView func(ctx context.Context, userID string) bool
+	// A session's half of the key its browser keeps the last screens of terminals under; nil: none is served.
+	ScreenHalf func(sid string) ([]byte, error)
 	// The dashboard's font files by weight, for the sign-in pages; none for the system face.
 	Fonts map[int]string
 }
@@ -91,6 +94,7 @@ type Service struct {
 	onTabsEnded func([]store.TabSession)
 	latest      func() string
 	agentView   func(ctx context.Context, userID string) bool
+	screenHalf  func(sid string) ([]byte, error)
 	pages       pageStyle
 
 	failures *failures
@@ -128,6 +132,7 @@ func New(o Options) *Service {
 		onTabsEnded: o.OnTabsEnded,
 		latest:      o.LatestEngineVersion,
 		agentView:   o.AgentView,
+		screenHalf:  o.ScreenHalf,
 		providers:   map[string]*provider{},
 		failures:    newFailures(),
 		pages:       newPageStyle(o.Config.PublicOrigin, o.Fonts),
@@ -780,6 +785,11 @@ func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
 		httpx.Internal(w, r, err)
 		return
 	}
+	screenHalf, err := s.screenHalfFor(r.Context(), p.Session)
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
 	httpx.Reply(w, r, http.StatusOK, "me.response", wire.MeResponse{
 		User:                wire.MeUser{ID: p.User.ID, Issuer: p.User.Issuer, Email: email, Name: p.User.Name()},
 		Tenant:              wire.Tenant{ID: p.Tenant.ID, Name: p.Tenant.Name},
@@ -798,7 +808,24 @@ func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
 		Panes:        true,
 		ShortSession: shortSession(p.Session),
 		CanTrust:     canTrust(p.Session, s.now()),
+		ScreenHalf:   screenHalf,
 	})
+}
+
+func (s *Service) screenHalfFor(ctx context.Context, sess store.Session) (string, error) {
+	if s.screenHalf == nil || sess.SID == "" || shortSession(sess) != nil {
+		return "", nil
+	}
+	// A trusted session's life counts from the step-up that let its person answer (TrustSession).
+	steppedUp := sess.AbsoluteExpireAt.Add(-s.cfg.SessionAbsolute)
+	if given, err := s.db.TrustGiven(ctx, sess.SID, steppedUp, steppedUp.Add(config.TrustWindow)); err != nil || !given {
+		return "", err
+	}
+	half, err := s.screenHalf(sess.SID)
+	if err != nil {
+		return "", err
+	}
+	return protocol.EncodeBase64URL(half), nil
 }
 
 // Not a secret (anyone holding a permit's SID can compute it), never derived from the cookie,

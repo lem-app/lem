@@ -30,7 +30,7 @@ var FastTiming = live.Timing{
 	LeaseExtend: 150 * time.Millisecond, Lease: time.Second, Hello: 400 * time.Millisecond,
 	AuthTotal: 3 * time.Second, ShareGrant: 1500 * time.Millisecond, ShareSweep: 100 * time.Millisecond,
 	GuestOpenGrace: time.Hour, ConfirmHold: 600 * time.Millisecond,
-	RestartProbe: 400 * time.Millisecond,
+	RestartProbe: 400 * time.Millisecond, LockPlace: 400 * time.Millisecond,
 }
 
 func WithFastTiming(s *Setup) {

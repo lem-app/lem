@@ -279,6 +279,28 @@ func TestRemovedByThemselvesUsesTheIndex(t *testing.T) {
 	}
 }
 
+// Runs on every /v1/me of a long session: the answers of ten minutes, not every account's ever.
+func TestTrustGivenUsesTheIndex(t *testing.T) {
+	db := open(t, filepath.Join(t.TempDir(), "cp.db"))
+	rows, err := db.SQL().Query(`EXPLAIN QUERY PLAN `+store.TrustGivenSQL, "session.trusted", 0, 600, "sid-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, notused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if want := "audit_events_tenant_type_at (tenant_id=? AND type=? AND at>? AND at<?)"; !strings.Contains(strings.Join(plan, "\n"), want) {
+		t.Fatalf("the plan is %q, want %s", plan, want)
+	}
+}
+
 func TestOpenRefusesNewerDatabase(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cp.db")
 	db := open(t, path)

@@ -127,6 +127,7 @@ const F_TO_D = new Set([
   'stream_end',
   'content',
   'pong',
+  'screen_keep',
 ]);
 
 // Null past the frame's edge, or for an event that moves nothing.
@@ -385,6 +386,8 @@ export class FrameHost implements FrameHostLike {
         if (m !== null) this.machineGate[k].offer(m);
         return;
       }
+      // From the frame that was given a key, and not once it is stopped.
+      if (t === 'screen_keep' && !(this.own && this.inited)) return;
       if (!F_TO_D.has(t) || (this.kind === 'machine' && !CONNECTS.has(t))) return;
       this.onMessage?.(e.data as FrameIn);
     };

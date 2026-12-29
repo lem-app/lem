@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/pion/transport/v5"
 	"github.com/pion/turn/v4"
 	"github.com/pion/webrtc/v4"
 
@@ -162,6 +163,7 @@ type fakeResources struct {
 	originErr     error           // what SetOrigins answers, as the resource side refusing hello_ack's configuration
 	shares        map[string]protocol.Share
 	revokedShares []string
+	links         map[string]protocol.MachineGrant
 	sharesChanged func()
 	grants        []wire.ShareItem
 	attached      []wire.Attachment
@@ -1361,8 +1363,13 @@ type browserOpts struct {
 	noAnswer        bool                  // never answer
 	relayOnly       bool                  // the browser gathers relay only
 	mangleCandidate func(string) string
+	last            chan struct{} // the end of the browser's candidates waits for this, each round
+	net             transport.Net // the browser's sockets
 	// What the browser shows for Lock with its answer to this offer.
 	lock func(b *browser, offerSDP string) string
+	// It is a machine, and proves so. No message carries the proof yet: the answer goes to the
+	// engine and not over the control channel.
+	peer func(b *browser, offerSDP string) *protocol.PeerSignature
 }
 
 type browser struct {
@@ -1405,7 +1412,9 @@ func (h *harness) newBrowser(o browserOpts) *browser {
 	if o.relayOnly {
 		conf.ICETransportPolicy = webrtc.ICETransportPolicyRelay
 	}
-	pc, err := webrtc.NewPeerConnection(conf)
+	se := webrtc.SettingEngine{}
+	se.SetNet(o.net)
+	pc, err := webrtc.NewAPI(webrtc.WithSettingEngine(se)).NewPeerConnection(conf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1418,6 +1427,8 @@ func (h *harness) newBrowser(o browserOpts) *browser {
 			if o.mangleCandidate != nil {
 				cand = o.mangleCandidate(cand)
 			}
+		} else if o.last != nil {
+			<-o.last
 		}
 		h.session().send(&wire.ConnectionICE{Envelope: env(), CID: b.cid, Candidate: cand})
 	})
@@ -1516,7 +1527,11 @@ func (b *browser) answer(sdp string) {
 	if b.o.lock != nil {
 		shown = b.o.lock(b, sdp)
 	}
-	h.session().send(&wire.ConnectionAnswer{Envelope: env(), CID: b.cid, SDP: asdp, Lock: shown})
+	if m := (&wire.ConnectionAnswer{Envelope: env(), CID: b.cid, SDP: asdp, Lock: shown}); b.o.peer != nil {
+		h.engine.onAnswer(m, b.o.peer(b, sdp))
+	} else {
+		h.session().send(m)
+	}
 	b.mu.Lock()
 	b.answers++
 	first := b.answers == 1

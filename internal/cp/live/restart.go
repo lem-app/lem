@@ -26,18 +26,18 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 	}
 	var c *conn
 	for probed := false; ; probed = true {
-		var holder *browserSession
+		var rival *browserSession
 		var pr *holderProbe
 		var start bool
-		c, holder, pr, start = h.restartGate(b, cid, probed)
+		c, rival, pr, start = h.restartGate(b, cid, probed)
 		if c == nil {
 			refuse("gate")
 			return
 		}
-		if holder == nil {
+		if rival == nil {
 			break
 		}
-		silent := h.probeHolder(holder, pr, start)
+		silent := h.probeHolder(rival, pr, start)
 		if f := h.restartProbed.Load(); f != nil {
 			(*f)(start)
 		}
@@ -53,7 +53,7 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 		refuse("engine_version")
 		return
 	}
-	if !h.stillAllowed(ctx, c, a) {
+	if !c.holder.allowed(ctx, h, c, a) {
 		if h.forgetIf(c) {
 			h.revokePermits(c.machineID, []string{c.jti})
 		}
@@ -85,7 +85,8 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 		refuse("ended")
 		return
 	}
-	c.browser, c.orphan, c.ice = b, false, ice
+	c.holder.open(b)
+	c.ice = ice
 	c.round++
 	c.offers, c.answers, c.engineICE, c.browserICE = 0, 0, 0, 0
 	c.extended = time.Now()
@@ -108,7 +109,7 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 
 // No other restart of c runs: it is marked as restarting.
 func (h *Hub) allowRestart(c *conn, now time.Time) bool {
-	if h.restartsConn.Exceeded(c.cid, now) || !h.restartsMachine.Allow(c.machineID+"/"+string(c.pool()), now) {
+	if h.restartsConn.Exceeded(c.cid, now) || !h.restartsMachine.Allow(c.machineID+"/"+string(c.holder.pool(c)), now) {
 		return false
 	}
 	h.restartsConn.Add(c.cid, now)
@@ -137,31 +138,29 @@ type holderProbe struct {
 // Identity checks come first, so no other principal can make the control
 // plane ping anyone's socket.
 func (h *Hub) restartGate(b *browserSession, cid string, probed bool) (*conn, *browserSession, *holderProbe, bool) {
-	tabID, jkt := b.tabOf()
 	now := time.Now()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	c := h.conns[cid]
-	ok := c != nil && c.browser != nil && c.established &&
-		c.sid == b.p0.Session.SID && c.userID == b.p0.User.ID && c.tabID == tabID && c.jkt == jkt &&
+	ok := c != nil && c.holder.opened() && c.established && c.holder.is(b.identity()) &&
 		now.Sub(c.extended) < h.t.Lease &&
 		!(c.restarting && now.Sub(c.restartAt) < RestartInFlight) &&
 		now.Sub(c.restartAt) >= RestartEvery
 	if !ok {
 		return nil, nil, nil, false
 	}
-	if holder := c.holder(); holder != nil && holder != b && !holder.p.closed() {
-		if probed || now.Sub(holder.answered) < RestartProbeCooldown {
+	if rival := c.holder.rival(b); rival != nil {
+		if probed || now.Sub(rival.answered) < RestartProbeCooldown {
 			return nil, nil, nil, false
 		}
-		if holder.probe != nil {
-			return c, holder, holder.probe, false
+		if rival.probe != nil {
+			return c, rival, rival.probe, false
 		}
-		holder.probe = &holderProbe{done: make(chan struct{})}
-		return c, holder, holder.probe, true
+		rival.probe = &holderProbe{done: make(chan struct{})}
+		return c, rival, rival.probe, true
 	}
 	// A guest's connection taken back holds a place again, so it must pass open's limits.
-	if c.browser != b && h.guestOpenRefused(c) {
+	if !c.holder.openedBy(b) && h.guestOpenRefused(c) {
 		return nil, nil, nil, false
 	}
 	c.restarting, c.restartAt = true, now
@@ -171,28 +170,28 @@ func (h *Hub) restartGate(b *browserSession, cid string, probed bool) (*conn, *b
 
 // The silent holder's close runs apart, so a write stuck on its dead path
 // never adds to the wait.
-func (h *Hub) probeHolder(holder *browserSession, pr *holderProbe, start bool) bool {
+func (h *Hub) probeHolder(rival *browserSession, pr *holderProbe, start bool) bool {
 	if !start {
 		<-pr.done
 		return !pr.answered
 	}
-	answered := holder.p.ping(h.restartProbe())
+	answered := rival.p.ping(h.restartProbe())
 	h.mu.Lock()
 	pr.answered = answered
-	holder.probe = nil
+	rival.probe = nil
 	if answered {
-		holder.answered = time.Now()
+		rival.answered = time.Now()
 	} else {
 		for _, c := range h.conns {
-			if c.browser == holder && c.established {
-				c.orphan = true
+			if c.holder.openedBy(rival) && c.established {
+				c.holder.orphan()
 			}
 		}
 	}
 	h.mu.Unlock()
 	close(pr.done)
 	if !answered {
-		go holder.p.close(wire.SignalingReconnect, "no answer")
+		go rival.p.close(wire.SignalingReconnect, "no answer")
 	}
 	return !answered
 }
@@ -251,12 +250,12 @@ func (h *Hub) restartICE(ctx context.Context, c *conn) ([]wire.ICEServer, string
 	if c.lists() && c.transport != string(protocol.TransportRelay) {
 		return h.turn.STUN(), ""
 	}
-	pool := c.pool()
-	state, problem, err := h.relayDecision(ctx, c.userID, pool, c.transport)
+	pool := c.holder.pool(c)
+	state, problem, err := h.relayDecision(ctx, c.holder.account(), pool, c.transport)
 	if err != nil || problem != "" {
 		return nil, "relay"
 	}
-	ice, _, problem, err := h.mintICE(ctx, c.userID, pool, c.machineID, c.transport, state)
+	ice, _, problem, err := h.mintICE(ctx, c.holder.account(), pool, c.machineID, c.transport, state)
 	if problem == "rate_limited" {
 		return nil, "mint_limited"
 	}
@@ -270,15 +269,15 @@ func (h *Hub) disconnected(a *engineSession, cid string) {
 	now := time.Now()
 	h.mu.Lock()
 	c := h.conns[cid]
-	ok := c != nil && c.machineID == a.machineID && c.holder() != nil && c.established &&
+	ok := c != nil && c.machineID == a.machineID && c.holder.to() != nil && c.established &&
 		!(c.restarting && now.Sub(c.restartAt) < RestartInFlight) && now.Sub(c.disconnected) >= DisconnectedEvery
-	var b *browserSession
+	var tell func(msg any) bool
 	if ok {
-		c.disconnected, b = now, c.browser
+		c.disconnected, tell = now, c.holder.to()
 	}
 	h.mu.Unlock()
 	if ok {
 		slog.Info("cp: connection disconnected", "cid", cid)
-		b.p.send(&wire.ConnectionDisconnected{Envelope: env(), CID: cid})
+		tell(&wire.ConnectionDisconnected{Envelope: env(), CID: cid})
 	}
 }

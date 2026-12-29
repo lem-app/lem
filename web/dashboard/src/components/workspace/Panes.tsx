@@ -501,14 +501,12 @@ export function PaneState({
   const { workspace } = useLem();
   const at = cn(place, 'z-10 min-h-0 overflow-hidden');
   if (isElsewhere(tab)) return <Elsewhere tab={tab} at={at} area={area} />;
-  if (s.status === 'open' && s.restarted === true)
-    return (
+  if (s.status === 'open' && !connecting(s))
+    return s.restarted === true ? (
       <Note at={at} area={area}>
         {RESTARTED_TEXT}
       </Note>
-    );
-  if (s.status === 'open' && !connecting(s))
-    return tab.conn !== null && tab.ref.kind === 'app' ? (
+    ) : tab.conn !== null && tab.ref.kind === 'app' ? (
       <StillLoading conn={tab.conn} label={tab.label} className={at} style={area} />
     ) : null;
   const where = `${tab.label} on ${tab.machineAlias}`;
@@ -530,7 +528,7 @@ export function PaneState({
   if (tab.idle === 'ready' || connecting(s))
     return (
       <Waiting at={at} area={area}>
-        {s.restarted === true ? RESTARTED_TEXT : `Connecting to ${where}…`}
+        {`Connecting to ${where}…`}
       </Waiting>
     );
   if (tab.guest !== undefined && s.viewEnd !== undefined && tab.conn !== null)

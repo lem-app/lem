@@ -20,6 +20,7 @@ import { appHashError, appPathError, LOOPBACK, sanitizeText } from './lem-wire.j
 import { childOf, folderNote, homeShort, otherKind, parentOf, seenEntries, sortedEntries } from './folder.js';
 import { nameFrom, quotePath } from './paths.js';
 import { agentNames } from './agent-names.js';
+import { LastScreen, screenOf, screenText } from './saved-screen.js';
 import { READ, byteSize, createFileView, downloadName, sizeText, viewParts } from './viewer.js';
 
 const TAG_STDIN = 0;
@@ -2381,6 +2382,8 @@ export class EarlyHooks {
             onSessionsAsk: hold('onSessionsAsk'),
             onOpenAnswer: (...args) => this.real?.onOpenAnswer?.(...args),
             onAgentPush: hold('onAgentPush'),
+            onScreen: hold('onScreen'),
+            onScreenOff: hold('onScreenOff'),
             onAgentStart: hold('onAgentStart'),
             // Not held, and it ends a held subscription: there is no machine to tell yet.
             onAgentUnpush: (...args) => {
@@ -3311,10 +3314,15 @@ function terminal(frame, trip, early) {
     });
 
     let stream = null;
-    // The grid shows the screen of a connection that is gone, until the next one's comes.
+    // The grid shows the screen of a connection that is gone, or of the page before this one, until the
+    // next one's comes.
     let kept = false;
+    let keptTimer = 0;
+    let keptTill = 0;
     const keep = (on) => {
         if (on === kept) return;
+        clearTimeout(keptTimer);
+        keptTimer = 0;
         kept = on;
         el.classList.toggle('lem-kept', on);
         frame.post({ v: 1, t: 'kept', on });
@@ -3339,6 +3347,28 @@ function terminal(frame, trip, early) {
         keep(false);
         agentStart?.step();
     };
+    // The rows draw no screen of xterm.js's, and leave none in it to keep.
+    const lastScreen = new LastScreen({
+        take: () => (stream === null || !stream.drawn || stream.loading || kept || viewMode || rowsOn ? null : screenOf(term)),
+        show: (screen, ms) => {
+            if (lastSession !== null || rowsOn) return;
+            resetGrid();
+            term.write(screenText(screen, term));
+            keep(true);
+            keptTill = Date.now() + ms;
+            keptTimer = setTimeout(dropKept, ms);
+        },
+        hide: () => {
+            if (keptTimer !== 0) dropKept();
+        },
+        post: (m) => frame.post(m),
+    });
+    term.onWriteParsed(() => lastScreen.output());
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') void lastScreen.save();
+        // A timer stands still while a computer sleeps.
+        else if (keptTimer !== 0 && Date.now() >= keptTill) dropKept();
+    });
     const snapshot = () => stream !== null && stream.snapshot;
     const rowsMake = () => (rowsView ??= new rowsMod.RowsView({
         term, el, send: (tag, bytes) => send(tag, bytes),
@@ -6218,6 +6248,7 @@ function terminal(frame, trip, early) {
             snapshotEnd(false);
             dropKept();
             stream = null;
+            lastScreen.ended();
             ended('\r\n[session ended]\r\n');
             dictationOver();
         }
@@ -6384,6 +6415,12 @@ function terminal(frame, trip, early) {
         onAgentUnpush(endpoint) {
             if (agentPush?.endpoint === endpoint) agentPush = null;
             agentView?.unpush(endpoint);
+        },
+        onScreen(msg) {
+            void parseWatch.checked.then(() => lastScreen.given(msg));
+        },
+        onScreenOff() {
+            void parseWatch.checked.then(() => lastScreen.off());
         },
         onSessionsAsk(on) {
             askSessions(on);
@@ -6596,6 +6633,7 @@ function terminal(frame, trip, early) {
                 snapshotEnd(false);
                 dropKept();
                 stream = null;
+                lastScreen.ended();
                 ended('\r\n[session ended]\r\n');
                 dictationOver();
             }

@@ -44,7 +44,7 @@ case "$*" in
   "api repos/"*"/labels "*) echo fixes-main ;;
   "api repos/"*"/runs?"*) ;;
   "api repos/"*) n="${2%/files}"; n="${n##*/}"; next files docs/a.md ;;
-  "run view "*'.conclusion + " "'*) if [ -f "$QG/ran" ]; then jq -r "$q" "$QG/ran"; else case "$(cat "$QG/files.7" 2>/dev/null)" in "" | *.md) ;; *) exit 1 ;; esac; fi ;;
+  "api --paginate "*'.conclusion + " "'*) if [ -f "$QG/ran" ]; then jq -r "$q" "$QG/ran"; else case "$(cat "$QG/files.7" 2>/dev/null)" in "" | *.md) ;; *) exit 1 ;; esac; fi ;;
 esac
 EOF
 chmod +x "$QG/bin/gh"

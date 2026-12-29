@@ -10,12 +10,21 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ## [Unreleased]
 
+### Added
+
+- After a refresh, a terminal shows its last screen at once, until the live one is there. In a browser you
+  trust, the last screens of your own terminals are kept for an hour, encrypted, and go when you sign out.
+  You can turn this off under Settings, Security. Self-hosters: needs the control plane of this release.
+
 ### Changed
 
 - A terminal that reconnects keeps its last screen up until the new one is there, and says that it is
   connecting for as long. What is typed meanwhile is not sent.
 - Several terminals that lose their path at once come back over the relay more often in Chrome: where UDP
   works, each asks the relay for one address and not three.
+- A terminal or app that opens over the relay moves to a direct path as soon as one works, without a
+  break, and the machine then sends nothing through the relay. It used to stay relayed. One whose direct
+  path dies comes back over whichever path works first; if that is the relay, it stays there.
 
 ### Security
 
@@ -29,6 +38,9 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   database moves forward (migration 23) and is written anew once, which needs free disk
   ([upgrading](./docs/operations/upgrade.md)); the control plane cannot be rolled back by swapping the image.
   Back up with `lem-backup` first; a rollback is a restore.
+- The control plane can keep a copy of a lock's signed changes, for a machine that was off when a passkey was
+  removed. No engine hands it one yet. [SECURITY.md](./SECURITY.md#the-control-plane) says what the control
+  plane can read in it. Self-hosters: the database moves forward again (migration 24).
 
 ## [0.3.2] - 2026-12-28
 

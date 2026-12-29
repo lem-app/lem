@@ -8,7 +8,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
+	"sync"
+	"time"
 
 	"github.com/lem-app/lem/internal/protocol/lock"
 )
@@ -21,6 +24,10 @@ var (
 // MaxLockCopy is how many bytes are kept of one lock. The machines keep the rest themselves.
 const MaxLockCopy = 4 << 20
 
+// LockTurnWait is how long a part waits for the others of its account. The machine's session reads nothing
+// meanwhile, so with the check of the part itself it stays below the 5 s in which a session answers a ping.
+const LockTurnWait = 3 * time.Second
+
 // LockPart is what a machine hands over of the lock it is on, each signed statement as it holds it,
 // and the head it is at after them. First and Genesis may be left out once the copy has them.
 type LockPart struct {
@@ -28,6 +35,29 @@ type LockPart struct {
 	Genesis []byte
 	First   []byte
 	Changes [][]byte
+	Head    [32]byte
+}
+
+func (p LockPart) size() int {
+	n := len(p.Genesis) + len(p.First)
+	for _, c := range p.Changes {
+		n += len(c)
+	}
+	return n
+}
+
+// LockPoint is where the copy of a lock ends, zero where there is none, and whether it has the state
+// it was asked about.
+type LockPoint struct {
+	Seq  int
+	Head [32]byte
+	Has  bool
+}
+
+type LockStatement struct {
+	Seq     int
+	Genesis []byte
+	Signed  []byte
 	Head    [32]byte
 }
 
@@ -44,27 +74,62 @@ type lockCopy struct {
 	statements []lockStatement
 }
 
-// Set by tests only: runs between AddLockPart's check and its write.
-var lockRace func()
+// Set by tests only. lockRace runs between AddLockPart's check and its write.
+var (
+	lockRace     func()
+	lockTurnWait = LockTurnWait
+)
+
+// turns lets one at a time through for each key.
+type turns struct{ taken sync.Map }
+
+func (t *turns) take(ctx context.Context, key string) (done func(), err error) {
+	mine := make(chan struct{})
+	for {
+		theirs, busy := t.taken.LoadOrStore(key, mine)
+		if !busy {
+			return func() {
+				t.taken.Delete(key)
+				close(mine)
+			}, nil
+		}
+		select {
+		case <-theirs.(chan struct{}):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
 
 // AddLockPart keeps what the copy lacks, all or none, and records how far the machine has got. A
 // refusal of the statements themselves is a lock.Refusal; ErrNotFound is a machine that is not active.
+// An account's parts take turns: two that were checked side by side would have the later one check the
+// whole lock again.
 func (d *DB) AddLockPart(ctx context.Context, machineID, rpID string, p LockPart) error {
+	if p.size() > MaxLockCopy {
+		return ErrLockFull
+	}
+	m, err := d.MachineByID(ctx, machineID)
+	if err != nil {
+		return err
+	}
+	wait, cancel := context.WithTimeout(ctx, lockTurnWait)
+	defer cancel()
+	done, err := d.lockTurns.take(wait, m.OwnerUserID)
+	if err != nil {
+		return fmt.Errorf("store: a lock's part behind others of its account: %w", err)
+	}
+	defer done()
 	for {
-		err := d.addLockPart(ctx, machineID, rpID, p)
-		// Another machine's part was written meanwhile, so this one is judged again.
+		err := d.addLockPart(ctx, m.OwnerUserID, machineID, rpID, p)
+		// The copy was deleted meanwhile, so this one is judged again.
 		if !errors.Is(err, ErrConflict) {
 			return err
 		}
 	}
 }
 
-func (d *DB) addLockPart(ctx context.Context, machineID, rpID string, p LockPart) error {
-	m, err := d.MachineByID(ctx, machineID)
-	if err != nil {
-		return err
-	}
-	owner := m.OwnerUserID
+func (d *DB) addLockPart(ctx context.Context, owner, machineID, rpID string, p LockPart) error {
 	// Verified before the write lock is taken: a long chain has over a thousand signatures.
 	have, err := readLockCopy(ctx, d.db, owner, p.LockID)
 	if err != nil {
@@ -92,24 +157,101 @@ func (d *DB) addLockPart(ctx context.Context, machineID, rpID string, p LockPart
 				return err
 			}
 		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO lock_machines (machine_id, owner_user_id, lock_id, seq)
-			SELECT id, owner_user_id, ?, ? FROM machines WHERE id = ? AND status = 'active'
-			ON CONFLICT (machine_id) DO UPDATE SET lock_id = excluded.lock_id, seq = excluded.seq`,
-			p.LockID[:], seq, machineID)
-		if err != nil {
-			return err
-		}
-		if n, err := res.RowsAffected(); err != nil || n != 1 {
-			if err == nil {
-				err = ErrNotFound
-			}
+		if err := standOnLock(ctx, tx, machineID, p.LockID, seq); err != nil {
 			return err
 		}
 		return dropUnusedLocks(ctx, tx, owner)
 	})
 }
 
-// LeaveLock is for a machine that says it has no lock any more.
+func standOnLock(ctx context.Context, tx *sql.Tx, machineID string, lockID [32]byte, seq int) error {
+	res, err := tx.ExecContext(ctx, `INSERT INTO lock_machines (machine_id, owner_user_id, lock_id, seq)
+		SELECT id, owner_user_id, ?, ? FROM machines WHERE id = ? AND status = 'active'
+		ON CONFLICT (machine_id) DO UPDATE SET lock_id = excluded.lock_id, seq = excluded.seq`,
+		lockID[:], seq, machineID)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		if err == nil {
+			err = ErrNotFound
+		}
+		return err
+	}
+	return nil
+}
+
+// StandOnLock records where a machine with Lock on says it is, if the copy has that state. On another
+// lock than before, it holds the copy of the one before no longer.
+func (d *DB) StandOnLock(ctx context.Context, machineID string, lockID [32]byte, seq int, head [32]byte) (LockPoint, error) {
+	var at LockPoint
+	err := d.tx(ctx, func(tx *sql.Tx) error {
+		var owner string
+		err := tx.QueryRowContext(ctx, `SELECT owner_user_id FROM machines WHERE id = ? AND status = 'active'`, machineID).Scan(&owner)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if at, err = lockPoint(ctx, tx, machineID, lockID, seq, head); err != nil {
+			return err
+		}
+		if at.Has {
+			err = standOnLock(ctx, tx, machineID, lockID, seq)
+		} else {
+			_, err = tx.ExecContext(ctx, `DELETE FROM lock_machines WHERE machine_id = ? AND lock_id <> ?`, machineID, lockID[:])
+		}
+		if err != nil {
+			return err
+		}
+		return dropUnusedLocks(ctx, tx, owner)
+	})
+	return at, err
+}
+
+// LockPoint compares and records nothing.
+func (d *DB) LockPoint(ctx context.Context, machineID string, lockID [32]byte, seq int, head [32]byte) (LockPoint, error) {
+	return lockPoint(ctx, d.db, machineID, lockID, seq, head)
+}
+
+func lockPoint(ctx context.Context, q queryer, machineID string, lockID [32]byte, seq int, head [32]byte) (LockPoint, error) {
+	var at LockPoint
+	var newest []byte
+	err := q.QueryRowContext(ctx, `SELECT s.seq, s.head, EXISTS (SELECT 1 FROM lock_statements WHERE owner_user_id = m.owner_user_id
+			AND lock_id = ?1 AND seq = ?2 AND head = ?3)
+		FROM machines m JOIN lock_statements s ON s.owner_user_id = m.owner_user_id AND s.lock_id = ?1
+		WHERE m.id = ?4 AND m.status = 'active' ORDER BY s.seq DESC LIMIT 1`, lockID[:], seq, head[:], machineID).Scan(&at.Seq, &newest, &at.Has)
+	if errors.Is(err, sql.ErrNoRows) {
+		return LockPoint{}, nil
+	}
+	copy(at.Head[:], newest)
+	return at, err
+}
+
+// LockAfter is what the copy has of a lock of the machine's owner after a sequence number.
+func (d *DB) LockAfter(ctx context.Context, machineID string, lockID [32]byte, seq int) ([]LockStatement, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT s.seq, s.genesis, s.signed, s.head
+		FROM machines m JOIN lock_statements s ON s.owner_user_id = m.owner_user_id AND s.lock_id = ?
+		WHERE m.id = ? AND m.status = 'active' AND s.seq > ? ORDER BY s.seq`, lockID[:], machineID, seq)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []LockStatement
+	for rows.Next() {
+		var s LockStatement
+		var head []byte
+		if err := rows.Scan(&s.Seq, &s.Genesis, &s.Signed, &head); err != nil {
+			return nil, err
+		}
+		copy(s.Head[:], head)
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// LeaveLock is for a machine whose lock is off, or that has none.
 func (d *DB) LeaveLock(ctx context.Context, machineID string) error {
 	return d.tx(ctx, func(tx *sql.Tx) error { return dropLockMachine(ctx, tx, machineID) })
 }

@@ -137,6 +137,13 @@ describe('A pane waiting for its turn to connect', () => {
     expect(screen.getByRole('button', { name: 'Connection: shell' }).textContent).toBe('Waiting to connect');
     act(() => conn.set({ wait: 8 }));
     expect(card.textContent).toContain('About 8 s');
+    // A screen that is not live has the words that say so.
+    act(() => conn.set({ kept: true }));
+    expect(screen.queryByTestId('pane-waiting')).toBeNull();
+    expect(screen.getByText('Connecting to shell on alpha…')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Connection: shell' }).textContent).toBe('Connecting…');
+    act(() => conn.set({ kept: undefined }));
+    expect(screen.getByTestId('pane-waiting')).toBeTruthy();
     // Its turn came: the usual words again.
     act(() => conn.set({ wait: undefined }));
     expect(screen.queryByTestId('pane-waiting')).toBeNull();

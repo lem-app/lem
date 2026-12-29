@@ -11,6 +11,7 @@ import { LockKeeper } from './lock/core';
 import { IdbLockStore } from './lock/store';
 import { noteTrust, oweUntrust, trustNow } from './lock/trust';
 import { notifyKey } from './runtime/notify';
+import { keepsScreens } from './runtime/screens-pref';
 import {
   Pusher,
   forgetPush,
@@ -64,7 +65,8 @@ class FakeSocket extends EventTarget {
 }
 
 // The control plane's side of it: what a session is, and what each answer does.
-function server({ short = true, endsIn = 12 * HOUR } = {}) {
+// asked: whether the person ever said that they trust the browser, which a sign-in from before that did not.
+function server({ short = true, asked = true, endsIn = 12 * HOUR } = {}) {
   const s = {
     id: `sd_${String(++sessions).padStart(20, 'A')}`,
     short,
@@ -93,7 +95,11 @@ function server({ short = true, endsIn = 12 * HOUR } = {}) {
             step_up_fresh: !s.short || s.steppedUp,
             cp_origin: CFG.cpOrigin,
             session_id: s.id,
-            ...(s.short ? { short_session: { ends_at: s.endsAt } } : {}),
+            ...(s.short
+              ? { short_session: { ends_at: s.endsAt } }
+              : asked
+                ? { screen_half: 'A'.repeat(43) }
+                : {}),
             lock: true,
           });
         case '/v1/session/trust':
@@ -765,6 +771,27 @@ describe('a browser that is not trusted', () => {
     );
     await screen.findByText(/^You were signed out at /, {}, { timeout: 5000 });
   }, 15_000);
+
+  it('has the last screens of terminals to turn off, on until then, and only while it is trusted', async () => {
+    server({ short: false });
+    load('/settings/security');
+    const stop = await onItsRow('Stop trusting');
+    const label = 'Show the last screen after a refresh';
+    const sw = screen.getByRole('switch', { name: label });
+    expect(sw.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(sw);
+    expect(sw.getAttribute('aria-checked')).toBe('false');
+    expect(keepsScreens()).toBe(false);
+    fireEvent.click(stop);
+    expect(screen.queryByRole('switch', { name: label })).toBeNull();
+  });
+
+  it('has none to turn off in a sign-in from before trust was asked for, which keeps none', async () => {
+    server({ short: false, asked: false });
+    load('/settings/security');
+    await onItsRow('Stop trusting');
+    expect(screen.queryByRole('switch', { name: 'Show the last screen after a refresh' })).toBeNull();
+  });
 
   it('Stop trusting counts from the press, though the control plane never answers', async () => {
     const s = server({ short: false });

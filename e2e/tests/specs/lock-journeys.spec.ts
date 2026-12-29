@@ -1926,6 +1926,62 @@ test.describe('a browser the person does not trust', () => {
     await typeIn(page, await resourceFrame(page, t), 'typed after\r', 'typed after');
   });
 
+  test('the last screen of a terminal shows after a refresh only while the browser is unlocked, and is gone once it is not', async ({
+    seat,
+  }) => {
+    test.setTimeout(400_000);
+    const [me, next] = [await seat(), await seat()];
+    const { context, page } = next;
+    const t = await createTerminal(page, await machineId(page, 'a'));
+    const onDisk = () =>
+      page.evaluate(
+        () =>
+          new Promise<number>((resolve, reject) => {
+            const r = indexedDB.open('lem-screens');
+            r.onerror = () => reject(r.error);
+            r.onsuccess = () => {
+              const n = r.result.transaction('screens').objectStore('screens').count();
+              r.result.close();
+              n.onsuccess = () => resolve(n.result);
+            };
+          }),
+      );
+    const typed = async (words: string) => {
+      await open(page, t);
+      await typeIn(page, await resourceFrame(page, t), `echo ${words}\r`, words);
+      await expect.poll(onDisk, { timeout: 30_000 }).toBe(1);
+    };
+    const inFrame = async (words: string) => {
+      const f = await resourceFrame(page, t);
+      await expect(f.locator('#terminal')).toHaveClass(/lem-kept/);
+      await expect(f.locator('.lem-test-rows')).toContainText(words);
+    };
+
+    const before = uniq('before');
+    await typed(before);
+    await turnOn(me);
+    await go(page, '/workspace');
+    await page.reload();
+    await expect(page.getByTestId('pane-locked').getByTestId('unlock-card')).toBeVisible({ timeout: 60_000 });
+    await expect.poll(onDisk).toBe(0);
+
+    await me.device.syncTo(next.device);
+    await unlock(next);
+    const after = uniq('after');
+    await typed(after);
+    await context.route('**/v1/connections', () => {});
+    await page.reload();
+    await inFrame(after);
+    // The clock stays past the pass's end for the pages loaded from now on.
+    await context.addInitScript((ms) => {
+      const { now } = Date;
+      Date.now = () => now() + ms;
+    }, 31 * 86_400_000);
+    await page.reload();
+    await expect(page.getByTestId('unlock-card').first()).toBeVisible({ timeout: 60_000 });
+    await expect.poll(onDisk).toBe(0);
+  });
+
   test('trusted again after an unlock, then no longer: that unlock is over too, in each of its tabs', async ({ owner, seat }) => {
     test.setTimeout(400_000);
     const me = await seat();

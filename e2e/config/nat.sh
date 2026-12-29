@@ -24,6 +24,9 @@
 #   nat.sh cut off       the cut undone.
 #   nat.sh direct on|off a direct path between the LAN and the browsers
 #                        (.30), and none again (the default).
+#   nat.sh relayed       how many UDP packets passed so far between the
+#                        machine and relayed addresses on coturn: "OUT IN".
+#                        Its questions to coturn's STUN port are none.
 #   nat.sh delay MS      every packet through the router held MS ms each
 #                        way, so the machine's round trip grows by twice
 #                        that, as over a distant relay; 0 takes it away.
@@ -41,6 +44,10 @@ case "${1:-}" in
     [ -n "$wan" ] && [ -n "$lan" ] || { echo "nat: no interface for $NET.4 or $LAN.4" >&2; ip -o -4 addr show >&2; exit 1; }
     [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 1 ] || { echo "nat: ip_forward is off" >&2; exit 1; }
     iptables -t nat -A POSTROUTING -s "$LAN.0/24" -o "$wan" -j MASQUERADE
+    iptables -N lem_relayed
+    iptables -A lem_relayed -p udp -s "$LAN.23" -d "$NET.12" ! --dport 3478
+    iptables -A lem_relayed -p udp -s "$NET.12" -d "$LAN.23" ! --sport 3478
+    iptables -A FORWARD -j lem_relayed
     iptables -N lem_udp
     iptables -A FORWARD -s "$LAN.0/24" -j lem_udp
     # Nothing between the LAN and the browsers or the probe, in a chain of
@@ -144,6 +151,9 @@ case "${1:-}" in
       *) echo "usage: nat.sh direct on|off" >&2; exit 2 ;;
     esac
     ;;
+  relayed)
+    iptables -nvxL lem_relayed | awk 'NR > 2 { print $1 }' | paste -sd ' '
+    ;;
   delay)
     ms="${2:-}"
     case "$ms" in
@@ -159,7 +169,7 @@ case "${1:-}" in
     echo "nat: ${ms} ms each way"
     ;;
   *)
-    echo "usage: nat.sh router | route | udp blocked|open | cut on|all|off | direct on|off | delay MS" >&2
+    echo "usage: nat.sh router | route | udp blocked|open | cut on|all|off | direct on|off | relayed | delay MS" >&2
     exit 2
     ;;
 esac

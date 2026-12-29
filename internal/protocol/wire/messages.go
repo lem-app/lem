@@ -417,6 +417,39 @@ type BrowserLockResult struct {
 	Sig       string `json:"sig"`
 }
 
+const (
+	LockOn      = "on"
+	LockOff     = "off"
+	LockJoining = "joining"
+	LockNone    = "none"
+	LockUnknown = "unknown"
+)
+
+type LockPlace struct {
+	Envelope
+	State  string `json:"state"`
+	LockID string `json:"lock_id,omitempty"`
+	Head   string `json:"head,omitempty"`
+	Seq    int    `json:"seq,omitempty"`
+}
+
+type LockAsk struct {
+	Envelope
+	LockID string `json:"lock_id"`
+	Seq    int    `json:"seq,omitempty"`
+	Head   string `json:"head,omitempty"`
+}
+
+// The control plane reads it, so it is not a LockTake, which may have the key to the names.
+type LockChanges struct {
+	Envelope
+	LockID  string   `json:"lock_id"`
+	Head    string   `json:"head"`
+	First   string   `json:"first,omitempty"`
+	Genesis string   `json:"genesis,omitempty"`
+	Changes []string `json:"changes"`
+}
+
 // The plaintext a browser seals to a machine's lock key.
 type LockTake struct {
 	Head     string   `json:"head"`
@@ -894,6 +927,7 @@ type MeResponse struct {
 	Panes        bool          `json:"panes,omitempty"`
 	ShortSession *ShortSession `json:"short_session,omitempty"`
 	CanTrust     bool          `json:"can_trust,omitempty"`
+	ScreenHalf   string        `json:"screen_half,omitempty"`
 }
 
 type ShortSession struct {
@@ -1362,6 +1396,25 @@ type FrameAgentPush struct {
 	P256DH   string `json:"p256dh"`
 	Auth     string `json:"auth"`
 	Key      string `json:"key"`
+}
+
+type SavedScreen struct {
+	At     int64  `json:"at"`
+	Sealed string `json:"sealed"`
+}
+
+type FrameScreen struct {
+	FrameEnvelope
+	Key   string       `json:"key"`
+	Saved *SavedScreen `json:"saved,omitempty"`
+}
+
+type FrameScreenOff struct{ FrameEnvelope }
+
+type FrameScreenKeep struct {
+	FrameEnvelope
+	At     int64  `json:"at"`
+	Sealed string `json:"sealed,omitempty"`
 }
 
 type FrameAgentUnpush struct {

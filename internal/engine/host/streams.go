@@ -239,7 +239,7 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 	if _, ok := ts.(terminalScroller); ok {
 		if hi, ok := ts.(terminalHistorian); ok && hi.HasHistory() {
 			reply.History = true
-			hist = newHistoryServer(hi, s, h.hc.guest())
+			hist = newHistoryServer(hi, s, !h.hc.byOwner())
 		}
 	}
 	if c, ok := ts.(terminalCopier); ok && c.CarriesCopies() {
@@ -254,21 +254,21 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 	if f, ok := ts.(terminalFollows); ok && h.mode != AttachView && f.Follows() {
 		reply.Follow = true
 	}
-	if f, ok := ts.(terminalFiles); ok && h.mode != AttachView && !h.hc.guest() && f.CarriesFiles() {
+	if f, ok := ts.(terminalFiles); ok && h.mode != AttachView && h.hc.byOwner() && f.CarriesFiles() {
 		reply.Files = true
 		reply.Read = true
 		reply.List = true
 		reply.FolderChecked = true
-	} else if f, ok := ts.(terminalFilesRestart); ok && h.mode != AttachView && !h.hc.guest() && f.FilesNeedRestart() {
+	} else if f, ok := ts.(terminalFilesRestart); ok && h.mode != AttachView && h.hc.byOwner() && f.FilesNeedRestart() {
 		reply.FilesRestart = true
 	}
 	if h.mode == AttachControl && h.hc.a.cfg.Resources.HasAgents() {
 		reply.Agent = true
 	}
-	if h.mode == AttachControl && !h.hc.guest() && h.hc.a.cfg.Resources.HasAgentSetup() {
+	if h.mode == AttachControl && h.hc.byOwner() && h.hc.a.cfg.Resources.HasAgentSetup() {
 		reply.AgentSetup = true
 	}
-	if h.mode == AttachControl && !h.hc.guest() && h.hc.a.cfg.Resources.HasOpens() {
+	if h.mode == AttachControl && h.hc.byOwner() && h.hc.a.cfg.Resources.HasOpens() {
 		reply.Open = true
 	}
 	// Tag 7 only after the reply (synSent).

@@ -167,6 +167,10 @@ func TestInvalidPermitCreatesNoPeerConnection(t *testing.T) {
 		{"unknown kid", otherKid, "header"},
 		{"other machine", mint(trmA, func(c *protocol.ConnectionClaims) { c.Audience = "lem:machine:m_other" }), "binding"},
 		{"nonexistent resource", mint(appB, nil), "resource"},
+		{"a machine's, for a service", mint("svc_01ARZ3NDEKTSV4RRFFQ69G5FAV", func(c *protocol.ConnectionClaims) {
+			c.Version, c.Action, c.SessionID = protocol.PermitVersionMachine, protocol.ActServiceConnect, ""
+			c.Grant, c.RequesterMachine, c.RequesterKeyVersion = "mgr_01ARZ3NDEKTSV4RRFFQ69G5FAV", "m_other", 1
+		}), "resource"},
 		{"other tenant", mint(trmA, func(c *protocol.ConnectionClaims) { c.Tenant = "t_other" }), "binding"},
 		{"stale key version", mint(trmA, func(c *protocol.ConnectionClaims) { c.KeyVersion = 2 }), "binding"},
 		{"cid mismatch", func() (string, string) { p, _ := mint(trmA, nil)(); return p, rand16() }, "binding"},

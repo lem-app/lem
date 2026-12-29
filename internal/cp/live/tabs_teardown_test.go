@@ -30,7 +30,8 @@ func TestTabTeardownSaysRevokedOnlyForAnEnd(t *testing.T) {
 			b := &browserSession{p: p, tab: &tabSocket{id: "tab", jkt: "old"}}
 			cid := strings.Repeat("A", 22)
 			h.browsers[b] = true
-			h.conns[cid] = &conn{cid: cid, jti: "jti", machineID: "m", tabID: "tab", jkt: "old", browser: b, established: true}
+			h.conns[cid] = &conn{cid: cid, jti: "jti", machineID: "m", established: true,
+				holder: &person{identity: identity{tabID: "tab", jkt: "old"}, browser: b}}
 			tc.do(h)
 			if len(h.conns) != 0 || !p.closed() {
 				t.Fatalf("%d connections left, socket closed %v", len(h.conns), p.closed())

@@ -48,6 +48,8 @@ type VerifierConfig struct {
 	Resources  ResourceExists
 	// nil admits the owner alone.
 	Shares ShareStore
+	// nil admits no machine.
+	Grants GrantStore
 	// K_m, which opens what a browser sealed for this machine, and seals what it answers, and
 	// which of the machine's secrets it is.
 	Secret      MachineSecret
@@ -68,6 +70,8 @@ type Session struct {
 	Sharing bool
 	// Below 4 an engine would share an app without the controls version 4 brings.
 	AppSharing bool
+	// Without it the engine admits no other machine, whatever a permit says.
+	Machines bool
 }
 
 type PermitVerifier struct {
@@ -157,6 +161,12 @@ func (v *PermitVerifier) AppSharing() bool {
 	return v.session != nil && v.session.AppSharing
 }
 
+func (v *PermitVerifier) Machines() bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.session != nil && v.session.Machines
+}
+
 func (v *PermitVerifier) Owner() Principal { return v.cfg.Owner }
 
 func (v *PermitVerifier) CPNow() (time.Time, bool) {
@@ -239,18 +249,19 @@ func (v *PermitVerifier) verifyConnection(evidence []byte, b ConnBinding) (*Conn
 	if b.Transport == TransportRelay {
 		transport = TransportRelay // the stricter of the two always wins
 	}
-	g := grantFrom(c.PermitClaims, scope)
+	g := grantFrom(c.principal(), c.PermitClaims, scope)
 	g.Via = c.Grant
 	l := &ConnectionLease{
-		v:          v,
-		grant:      g,
-		cid:        c.CID,
-		permitHash: jws.hash,
-		localFP:    b.LocalFP,
-		transport:  transport,
-		until:      mono + LeaseDuration,
-		deadline:   mono + HandshakeDeadline,
-		done:       make(chan struct{}),
+		v:           v,
+		grant:       g,
+		peerVersion: c.RequesterKeyVersion,
+		cid:         c.CID,
+		permitHash:  jws.hash,
+		localFP:     b.LocalFP,
+		transport:   transport,
+		until:       mono + LeaseDuration,
+		deadline:    mono + HandshakeDeadline,
+		done:        make(chan struct{}),
 	}
 	copy(l.cnf[:], cnf)
 
@@ -270,15 +281,15 @@ func (v *PermitVerifier) verifyConnection(evidence []byte, b ConnBinding) (*Conn
 	v.leases[c.CID] = l
 	v.mu.Unlock()
 
-	// A revoke or share end after the checks above but before the lease was
-	// registered is missed by PolicyChanged's snapshot: check again now.
+	// A revoke, or the end of a share or a machine's grant, after the checks above but before the
+	// lease was registered is missed by PolicyChanged's snapshot: check again now.
 	if rerr := v.checkPolicy(c.PermitID, c.PolicyEpoch); rerr != nil {
 		l.Close()
 		return nil, rerr
 	}
-	if g.Via != "" && !v.shareLive(g) {
+	if !l.viaLive() {
 		l.Close()
-		return nil, reject(ReasonPrincipal, "share ended during verification")
+		return nil, reject(ReasonPrincipal, "the share or grant ended during verification")
 	}
 	l.mu.Lock()
 	l.armLocked()
@@ -475,8 +486,8 @@ func (v *PermitVerifier) VerifyOperation(sl Sealing, permit, request []byte, adm
 	if rerr := v.checkEnd(doc); rerr != nil {
 		return opened(rerr)
 	}
-	if recent != (doc.Kind == ActTerminalsRestart) {
-		return opened(reject(ReasonScope, "act: machine.operate_recent is terminals.restart's, and no other operation's"))
+	if recent != needsRecentSignIn(doc.Kind) {
+		return opened(reject(ReasonScope, "act: machine.operate_recent is for the operations that need a recent sign-in, and for no other"))
 	}
 	if doc.Kind == ActShareGrant && admit != nil {
 		if rerr := v.checkGrant(doc); rerr != nil {
@@ -541,15 +552,22 @@ func (v *PermitVerifier) checkEnd(doc OperationRequest) *RejectError {
 	return nil
 }
 
+func needsRecentSignIn(kind Action) bool {
+	return kind == ActTerminalsRestart || kind == ActLinkGrant
+}
+
 func (v *PermitVerifier) checkTarget(doc OperationRequest) *RejectError {
 	var kind Kind
 	switch doc.Kind {
-	case ActTerminalCreate, ActAppCreate, ActAppDiscover, ActMachineUpdate, ActLockStart, ActTerminalsRestart:
+	case ActTerminalCreate, ActAppCreate, ActAppDiscover, ActMachineUpdate, ActLockStart, ActTerminalsRestart,
+		ActLinkSet, ActLinkRemove:
 		kind = KindMachine
 	case ActTerminalStop, ActTerminalRename:
 		kind = KindTerminal
 	case ActAppDelete, ActAppRename:
 		kind = KindApp
+	case ActLinkGrant, ActLinkRenew, ActLinkRevoke:
+		kind = KindService
 	default:
 		return reject(ReasonOperation, "kind: not an operation a browser sends")
 	}
@@ -641,7 +659,7 @@ func (v *PermitVerifier) forOperation(evidence []byte, reqHash [32]byte) (Grant,
 		return Grant{}, "", reject(ReasonReplay, "jti already used")
 	}
 	v.used[keys[0]] = newUsedEntry(mono, now, c.Expires)
-	g := grantFrom(c.PermitClaims, scope)
+	g := grantFrom(c.principal(), c.PermitClaims, scope)
 	g.NotAfter = time.Unix(c.Expires, 0).Add(ClockTolerance)
 	return g, c.OpKey, nil
 }
@@ -718,15 +736,17 @@ func (v *PermitVerifier) checkPolicy(jti string, pev uint64) *RejectError {
 
 // Every operation stays the owner's, share.grant included.
 func (v *PermitVerifier) checkPrincipal(c PermitClaims) *RejectError {
-	if (Principal{Issuer: c.Issuer, Subject: c.Subject, Tenant: c.Tenant}) != v.cfg.Owner {
+	if c.principal() != v.cfg.Owner {
 		return reject(ReasonPrincipal, "principal is not the owner")
 	}
 	return nil
 }
 
 func (v *PermitVerifier) checkConnPrincipal(c ConnectionClaims, scope Scope, now time.Time, sess *Session) *RejectError {
-	owner := Principal{Issuer: c.Issuer, Subject: c.Subject, Tenant: c.Tenant} == v.cfg.Owner
+	owner := c.principal() == v.cfg.Owner
 	switch {
+	case c.Version == PermitVersionMachine:
+		return v.checkMachine(c, scope, now, sess)
 	case owner && (c.Grant != "" || c.Version != PermitVersion):
 		return reject(ReasonPrincipal, "grt or pv 2 on the owner's permit")
 	case owner:
@@ -748,6 +768,48 @@ func (v *PermitVerifier) checkConnPrincipal(c ConnectionClaims, scope Scope, now
 		return reject(ReasonPrincipal, "the share does not admit this permit")
 	}
 	return nil
+}
+
+func (v *PermitVerifier) checkMachine(c ConnectionClaims, scope Scope, now time.Time, sess *Session) *RejectError {
+	switch {
+	case !sess.Machines:
+		return reject(ReasonPrincipal, "a machine's permit on a session that did not negotiate machines")
+	case c.PermitClaims.principal() != v.cfg.Owner:
+		return reject(ReasonPrincipal, "the machine is not the owner's")
+	case c.RequesterMachine == v.cfg.MachineID:
+		return reject(ReasonPrincipal, "rqm is this machine")
+	case v.cfg.Grants == nil:
+		return reject(ReasonPrincipal, "this engine holds no machine grants")
+	}
+	g, ok := v.cfg.Grants.MachineGrant(c.Grant)
+	if !ok || g.ID != c.Grant {
+		return reject(ReasonPrincipal, "no such machine grant")
+	}
+	if len(scope.Actions) != 1 || !g.Admits(c.RequesterMachine, c.RequesterKeyVersion, scope.Resource, scope.Actions[0], now) {
+		return reject(ReasonPrincipal, "the machine grant does not admit this permit")
+	}
+	return nil
+}
+
+// The grant as it stands now, if it admits this machine still. As a guest's, a machine's connection
+// ends at not_after and at a revocation with no word from the CP.
+func (v *PermitVerifier) grantLive(g Grant, keyVersion uint32) (MachineGrant, bool) {
+	if v.cfg.Grants == nil || len(g.Scopes) != 1 || len(g.Scopes[0].Actions) != 1 || !v.Machines() {
+		return MachineGrant{}, false
+	}
+	mg, ok := v.cfg.Grants.MachineGrant(g.Via)
+	now, nowOK := v.CPNow()
+	return mg, ok && nowOK && mg.ID == g.Via &&
+		mg.Admits(g.Principal.Machine, keyVersion, g.Scopes[0].Resource, g.Scopes[0].Actions[0], now)
+}
+
+func (v *PermitVerifier) grantEnd(g Grant, keyVersion uint32, mono time.Duration) (time.Duration, bool) {
+	mg, ok := v.grantLive(g, keyVersion)
+	now, nowOK := v.CPNow()
+	if !ok || !nowOK {
+		return 0, false
+	}
+	return mono + mg.NotAfter.Sub(now), true
 }
 
 // The engine ends a guest's connection at not_after and at a revocation with
@@ -817,10 +879,10 @@ func (v *PermitVerifier) forget(cid string, l *ConnectionLease) {
 	}
 }
 
-func grantFrom(c PermitClaims, s Scope) Grant {
+func grantFrom(p Principal, c PermitClaims, s Scope) Grant {
 	return Grant{
 		PermitID:    c.PermitID,
-		Principal:   Principal{Issuer: c.Issuer, Subject: c.Subject, Tenant: c.Tenant},
+		Principal:   p,
 		Machine:     c.MachineID(),
 		Scopes:      []Scope{s},
 		PolicyEpoch: c.PolicyEpoch,
@@ -829,13 +891,16 @@ func grantFrom(c PermitClaims, s Scope) Grant {
 
 // Grants nothing before established. Runs on the monotonic clock only.
 type ConnectionLease struct {
-	v          *PermitVerifier
-	grant      Grant
-	cid        string
-	cnf        Fingerprint
-	permitHash [32]byte
-	localFP    Fingerprint
-	transport  Transport
+	v     *PermitVerifier
+	grant Grant
+	// Of the machine that asks, where one does; the key is the one its answer proved.
+	peerVersion uint32
+	peerKey     KeyID
+	cid         string
+	cnf         Fingerprint
+	permitHash  [32]byte
+	localFP     Fingerprint
+	transport   Transport
 
 	mu          sync.Mutex
 	until       time.Duration
@@ -895,13 +960,56 @@ func (l *ConnectionLease) HostProof() HostProof {
 }
 
 // What the permit admits, before anything is granted: whose certificate, to do what on which
-// resource, and whether under a share.
-func (l *ConnectionLease) Asked() (browser Fingerprint, scope Scope, share string) {
+// resource, and under which share or machine grant, if any.
+func (l *ConnectionLease) Asked() (asker Fingerprint, scope Scope, via string) {
 	return l.cnf, l.grant.Scopes[0], l.grant.Via
 }
 
-// The liveness check closes the handshake-time revocation race.
-func (l *ConnectionLease) AcceptAnswer(answerSDP string) error {
+func (l *ConnectionLease) machine() bool { return l.grant.Principal.Machine != "" }
+
+// viaLive is whether the share or the grant that a lease of anyone's but the owner stands on admits
+// it now.
+func (l *ConnectionLease) viaLive() bool {
+	switch {
+	case l.machine():
+		mg, ok := l.v.grantLive(l.grant, l.peerVersion)
+		return ok && (!l.answered || mg.KeyID == l.peerKey)
+	case l.grant.Via != "":
+		return l.v.shareLive(l.grant)
+	}
+	return true
+}
+
+func (l *ConnectionLease) viaEnd(mono time.Duration) (time.Duration, bool) {
+	if l.machine() {
+		return l.v.grantEnd(l.grant, l.peerVersion, mono)
+	}
+	return l.v.shareEnd(l.grant, mono)
+}
+
+// The grant is read once and as it is now: its key may be another than when the permit came.
+func (l *ConnectionLease) checkPeer(s PeerSignature) error {
+	mg, ok := l.v.grantLive(l.grant, l.peerVersion)
+	if !ok {
+		return reject(ReasonLease, "the machine grant ended before the answer")
+	}
+	h := l.HostProof()
+	if err := VerifyPeerProof(PeerProof{
+		CPOrigin: h.CPOrigin, CID: h.CID, MachineID: h.MachineID, KeyVersion: h.KeyVersion,
+		RequesterMachine: mg.Machine, RequesterKeyVersion: mg.KeyVersion,
+		RequesterKeyAlg: mg.KeyAlg, RequesterKeyID: mg.KeyID,
+		PermitHash: h.PermitHash, Grant: mg.ID, Resource: mg.Resource.ID, Action: l.grant.Scopes[0].Actions[0],
+		HostFingerprint: h.HostFingerprint, RequesterFingerprint: l.cnf,
+	}, s); err != nil {
+		return reject(ReasonLease, "the machine's proof: "+err.Error())
+	}
+	l.peerKey = mg.KeyID
+	return nil
+}
+
+// The liveness check closes the handshake-time revocation race. peer is the proof a machine owes
+// with its answer, nil from a browser.
+func (l *ConnectionLease) AcceptAnswer(answerSDP string, peer *PeerSignature) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if !l.liveLocked() {
@@ -915,6 +1023,16 @@ func (l *ConnectionLease) AcceptAnswer(answerSDP string) error {
 	if err != nil || !fp.Equal(l.cnf) {
 		l.closeLocked()
 		return reject(ReasonLease, "answer fingerprint is not the permit's cnf")
+	}
+	if l.machine() != (peer != nil) {
+		l.closeLocked()
+		return reject(ReasonLease, "a machine's answer without its proof, or a browser's with one")
+	}
+	if peer != nil {
+		if err := l.checkPeer(*peer); err != nil {
+			l.closeLocked()
+			return err
+		}
 	}
 	l.answered = true
 	return nil
@@ -1007,7 +1125,7 @@ func (l *ConnectionLease) liveLocked() bool {
 		!l.established && now >= l.deadline,
 		l.grant.PolicyEpoch < l.v.cfg.Policy.PolicyEpochMax(),
 		l.v.cfg.Policy.Revoked(l.grant.PermitID),
-		l.grant.Via != "" && !l.v.shareLive(l.grant):
+		!l.viaLive():
 		l.closeLocked()
 		return false
 	}
@@ -1039,7 +1157,7 @@ func (l *ConnectionLease) armLocked() {
 		next = l.deadline
 	}
 	if l.grant.Via != "" {
-		if end, ok := l.v.shareEnd(l.grant, now); !ok {
+		if end, ok := l.viaEnd(now); !ok {
 			next = now
 		} else if end < next {
 			next = end

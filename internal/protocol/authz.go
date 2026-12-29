@@ -11,6 +11,7 @@ const (
 	KindTerminal Kind = "terminal"
 	KindApp      Kind = "app"
 	KindMachine  Kind = "machine"
+	KindService  Kind = "service"
 )
 
 type Ref struct {
@@ -18,7 +19,8 @@ type Ref struct {
 	ID   string `json:"id"`
 }
 
-type Principal struct{ Issuer, Subject, Tenant string }
+// Machine is empty for a person. A machine's Subject and Tenant are those of the account that owns it.
+type Principal struct{ Issuer, Subject, Tenant, Machine string }
 
 type Action string
 
@@ -42,8 +44,17 @@ const (
 	ActShareGrant Action = "share.grant"
 	// What an operation permit names: the operation itself is sealed inside the request.
 	ActMachineOperate Action = "machine.operate"
-	// The same, minted only after a recent sign-in: terminals.restart runs under no other.
+	// The same, minted only after a recent sign-in, for the operations that need one.
 	ActMachineOperateRecent Action = "machine.operate_recent"
+	// One machine's use of a service on another: the only action of a machine's permit.
+	ActServiceConnect Action = "service.connect"
+	// The grant, at the machine that has the service.
+	ActLinkGrant  Action = "link.grant"
+	ActLinkRenew  Action = "link.renew"
+	ActLinkRevoke Action = "link.revoke"
+	// Its other half, at the machine that connects.
+	ActLinkSet    Action = "link.set"
+	ActLinkRemove Action = "link.remove"
 )
 
 type Scope struct {

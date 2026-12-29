@@ -159,12 +159,13 @@ func TestGuestClaimsValidated(t *testing.T) {
 		t.Fatalf("guest permit refused: %v", err)
 	}
 	for name, mut := range map[string]func(*ConnectionClaims){
-		"pv 1 terminal.view": func(c *ConnectionClaims) { c.Version, c.Grant = PermitVersion, "" },
-		"grt in pv 1":        func(c *ConnectionClaims) { c.Version, c.Action = PermitVersion, ActTerminalAttach },
-		"pv 2 without grt":   func(c *ConnectionClaims) { c.Grant = "" },
-		"grt not a share id": func(c *ConnectionClaims) { c.Grant = "trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW" },
-		"view on an app":     func(c *ConnectionClaims) { c.Resource = "app_01JDX5Q0Z8K3M4N5P6R7S8T9VX" },
-		"pv 3":               func(c *ConnectionClaims) { c.Version = 3 },
+		"pv 1 terminal.view":       func(c *ConnectionClaims) { c.Version, c.Grant = PermitVersion, "" },
+		"grt in pv 1":              func(c *ConnectionClaims) { c.Version, c.Action = PermitVersion, ActTerminalAttach },
+		"pv 2 without grt":         func(c *ConnectionClaims) { c.Grant = "" },
+		"grt not a share id":       func(c *ConnectionClaims) { c.Grant = "trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW" },
+		"view on an app":           func(c *ConnectionClaims) { c.Resource = "app_01JDX5Q0Z8K3M4N5P6R7S8T9VX" },
+		"a guest's claims at pv 3": func(c *ConnectionClaims) { c.Version = 3 },
+		"pv 4":                     func(c *ConnectionClaims) { c.Version = 4 },
 	} {
 		c := g.claims()
 		mut(&c)

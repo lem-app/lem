@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+// The path of a terminal on machine c, which sits behind a router that carries nothing to the
+// browser until `direct c`: over the relay while there is no other, over a direct path as soon as
+// one works, with nothing left on the relay, and over the relay from then on when the direct one dies.
+
+import { test, expect } from '../lib/fixtures.ts';
+import {
+  D,
+  MACHINES,
+  activateFrame,
+  ask,
+  createTerminal,
+  listRequests,
+  log,
+  machineId,
+  machines,
+  relayIdle,
+  resourceFrame,
+  signIn,
+  tab,
+  tapSignaling,
+  typeIn,
+} from '../lib/lem.ts';
+import type { Frame, Page } from '@playwright/test';
+
+/** Longer than either end lets a path go unanswered before it says disconnected (5 s). */
+const WINDOW_MS = 10_000;
+/** A keepalive every 2 s from either end, and its answer, with room for the page's own traffic. */
+const IDLE_RELAY_PACKETS = 60;
+/** Chromium and WebKit go on checking the relayed pair a few times by themselves. */
+const BROWSERS_OWN_CHECKS = 5;
+
+async function onlineC(page: Page): Promise<string> {
+  await expect
+    .poll(async () => (await machines(page)).some((x) => x.alias === MACHINES.c && x.status === 'active' && x.online), {
+      timeout: 120_000,
+      message: 'machine c online',
+    })
+    .toBe(true);
+  return machineId(page, 'c');
+}
+
+/** UDP packets so far between machine c and relayed addresses, from it and to it. */
+async function onTheRelay(): Promise<[number, number]> {
+  await ask('relayed c');
+  const n = /^(\d+) (\d+)\n$/.exec(log('c-relayed.log'));
+  if (n === null) throw new Error(`no count in ${JSON.stringify(log('c-relayed.log'))}`);
+  return [Number(n[1]), Number(n[2])];
+}
+
+const screen = async (f: Frame) => (await f.locator('.lem-test-rows').innerText()).replace(/\s/g, '');
+
+let runs = 0;
+
+/** Digits stream from the shell and letters are typed into it, both all through `during`. Every
+ * one arrives once and in order. Returns the longest time in which the page got nothing. */
+async function bothWaysThrough(page: Page, f: Frame, during: () => Promise<void>): Promise<number> {
+  const run = `r${++runs}x`;
+  await typeIn(
+    page,
+    f,
+    `clear; stty -echo; ((n=0; while [ ! -e /tmp/$$-${run} ]; do printf $((n%10)); n=$((n+1)); sleep 0.05; done; echo; echo sent-${run}-$n-) & ` +
+      `read -r l; touch /tmp/$$-${run}; wait; echo got-$l-); stty echo\r`,
+    /0123456789/,
+  );
+  await activateFrame(page, f);
+  await f.evaluate(() => {
+    const w = window as unknown as { quiet: { last: number; longest: number; timer: number } };
+    const rows = document.querySelector('.lem-test-rows');
+    let text = '';
+    w.quiet = { last: performance.now(), longest: 0, timer: 0 };
+    w.quiet.timer = window.setInterval(() => {
+      const now = performance.now();
+      if (rows !== null && rows.textContent !== text) {
+        text = rows.textContent;
+        w.quiet.last = now;
+      }
+      w.quiet.longest = Math.max(w.quiet.longest, now - w.quiet.last);
+    }, 20);
+  });
+  let typed = '';
+  let done = false;
+  const work = during().finally(() => (done = true));
+  work.catch(() => {});
+  while (!done) {
+    const key = String.fromCharCode(97 + (typed.length % 26));
+    await page.keyboard.type(key, { delay: 25 });
+    typed += key;
+  }
+  await work;
+  const longest = await f.evaluate(() => {
+    const w = window as unknown as { quiet: { longest: number; timer: number } };
+    clearInterval(w.quiet.timer);
+    return Math.round(w.quiet.longest);
+  });
+  await page.keyboard.press('Enter');
+  await expect.poll(() => screen(f), { timeout: 30_000, message: 'the shell to end the stream' }).toMatch(/got-[a-z]*-/);
+  const got = await screen(f);
+  expect(/got-([a-z]*)-/.exec(got)?.[1], 'the keys as the shell read them').toBe(typed);
+  const sent = new RegExp(`(\\d+)sent-${run}-(\\d+)-`).exec(got);
+  expect(sent?.[1], 'the digits as the page got them').toBe('0123456789'.repeat(200).slice(0, Number(sent?.[2])));
+  return longest;
+}
+
+test.afterEach(async ({}, testInfo) => {
+  if (testInfo.status !== testInfo.expectedStatus) {
+    for (const name of ['c-engine.log', 'coturn.log']) await testInfo.attach(name, { body: log(name), contentType: 'text/plain' });
+  }
+  await ask('nodirect c');
+});
+
+test('a terminal works over the relay, moves to a direct path that opens later and leaves the relay, and comes back to it for good when that path dies', async ({
+  page,
+  browserName,
+}) => {
+  test.setTimeout(240_000);
+  const lists = listRequests(page);
+  const { seen } = await tapSignaling(page);
+  await signIn(page);
+  await relayIdle(page);
+  const t = await createTerminal(page, await onlineC(page));
+  const path = tab(page, t);
+  await expect(path).toHaveAttribute('data-path', 'relay');
+  const f = await resourceFrame(page, t);
+  // Not those of the page's lists of agent sessions, which come and go by themselves.
+  const signalled = async (type: string) => {
+    await Promise.all(lists.map((l) => l.read));
+    return seen.filter((s) => s.type === type && !lists.some((l) => l.cid === s.cid)).length;
+  };
+  const restarts = await signalled('connection.restart');
+  const opened = await signalled('connection.open');
+
+  const quiet = await bothWaysThrough(page, f, async () => {
+    // wait-ok: the assertion is that the relay goes on working.
+    await page.waitForTimeout(WINDOW_MS);
+  });
+  await expect(path).toHaveAttribute('data-path', 'relay');
+  const idle = await onTheRelay();
+  // wait-ok: a count over a time.
+  await page.waitForTimeout(WINDOW_MS);
+  const idled = await onTheRelay();
+  expect(idled[0] - idle[0], 'packets the machine sent to the relay in an idle window').toBeGreaterThan(0);
+  expect(idled[0] - idle[0], 'packets the machine sent to the relay in an idle window').toBeLessThan(IDLE_RELAY_PACKETS);
+
+  let moved = 0;
+  const moving = await bothWaysThrough(page, f, async () => {
+    await ask('direct c');
+    const from = Date.now();
+    await expect(path).toHaveAttribute('data-path', 'direct', { timeout: 15_000 });
+    moved = Date.now() - from;
+  });
+  const before = await onTheRelay();
+  const direct = await bothWaysThrough(page, f, async () => {
+    // wait-ok: the assertion is that nothing comes.
+    await page.waitForTimeout(WINDOW_MS);
+  });
+  const after = await onTheRelay();
+  console.log(
+    `MEASURE path: ${browserName}: idle on the relay ${idled[0] - idle[0]} packets out, ${idled[1] - idle[1]} in; direct ${moved} ms after the path opened; ` +
+      `then ${after[0] - before[0]} out, ${after[1] - before[1]} in; longest without output: relayed ${quiet} ms, moving ${moving} ms, direct ${direct} ms`,
+  );
+  expect(after[0] - before[0], 'packets the machine sent to the relay after the move').toBe(0);
+  expect(after[1] - before[1], 'packets the browser sent over the relay after the move').toBeLessThanOrEqual(BROWSERS_OWN_CHECKS);
+  expect(await signalled('connection.restart'), 'no restart up to here').toBe(restarts);
+
+  const gone = await bothWaysThrough(page, f, async () => {
+    await ask('nodirect c');
+    await expect(path).toHaveAttribute('data-path', 'relay', { timeout: 40_000 });
+  });
+  console.log(`MEASURE path: ${browserName}: the direct path died: ${gone} ms without output`);
+  expect(await signalled('connection.restart'), 'one restart brought it back').toBe(restarts + 1);
+
+  await bothWaysThrough(page, f, async () => {
+    await ask('direct c');
+    // wait-ok: the assertion is that a path that comes and goes no longer moves it.
+    await page.waitForTimeout(WINDOW_MS);
+    await expect(path, 'on the relay once it has lost a direct path').toHaveAttribute('data-path', 'relay');
+    await ask('nodirect c');
+    // wait-ok: the assertion is that nothing happens.
+    await page.waitForTimeout(WINDOW_MS);
+  });
+  expect(await signalled('connection.restart'), 'no restart for a path that comes and goes').toBe(restarts + 1);
+  expect(await signalled('connection.open'), 'no new connection was opened').toBe(opened);
+});
+
+test('a terminal whose direct path opens only after about 2 s ends on it', async ({ page, browserName }) => {
+  test.setTimeout(240_000);
+  await signIn(page);
+  await relayIdle(page);
+  const making = createTerminal(page, await onlineC(page));
+  making.catch(() => {});
+  await expect(page).toHaveURL(new RegExp(`^${D}/workspaces?(?:/|$)`), { timeout: 45_000 });
+  // wait-ok: the time the path is not there.
+  await page.waitForTimeout(1_000);
+  await ask('direct c');
+  const t = await making;
+  console.log(`MEASURE path: ${browserName}: opened over ${await tab(page, t).getAttribute('data-path')} with a direct path about 2 s late`);
+  await expect(tab(page, t)).toHaveAttribute('data-path', 'direct', { timeout: 15_000 });
+  await typeIn(page, await resourceFrame(page, t), 'echo late-path-ok\r', 'late-path-ok');
+});

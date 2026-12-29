@@ -20,6 +20,8 @@
 # each out in turn and show its forged case then passing.
 
 set -uo pipefail
+# shellcheck source=lib/gh-retry.sh
+. "$(dirname "$0")/lib/gh-retry.sh"
 
 CANDIDATE=0
 case "${1:-}" in
@@ -127,7 +129,7 @@ mapfile -t refs < <(jq -r '.referenced_workflows[]? | .ref + " " + .sha' <<<"$o"
 
 # 4. Its verdict, the suite's jobs, and the plan job's record of the tree.
 [ "$(jq -r '.conclusion' <<<"$o")" = success ] || no "gate.yml run $run, the newest on $SHA, ended $(jq -r '.conclusion' <<<"$o")"  # check:success
-j="$(api --paginate "repos/$REPO/actions/runs/$run/jobs?filter=latest&per_page=100")" || no "no job list for run $run: $(apierr)"
+j="$(run_jobs "$REPO" "$run" latest 2>"$ERR")" || no "no job list for run $run: $(apierr)"
 got="$(jq -r '.jobs[] | [.name, (.conclusion // "-")] | @tsv' <<<"$j" 2>/dev/null)" || no "an unreadable job list for run $run"
 green() { awk -F'\t' -v j="$1" '$1 == j && $2 == "success" {f = 1} END {exit !f}' <<<"$got"; }
 green gate || no "run $run: its gate job is not green"  # check:gate

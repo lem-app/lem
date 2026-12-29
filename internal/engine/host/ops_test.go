@@ -466,6 +466,19 @@ func TestEngineOffersItsVersions(t *testing.T) {
 	}
 }
 
+// hello is frozen and holds 8 versions, so the engine that offers one more leaves another out.
+func TestHelloHasRoomForTheNewestVersion(t *testing.T) {
+	offered := slices.Clone(supportedProto)
+	if !slices.Contains(offered, wire.MaxVersion) {
+		offered = append(offered, wire.MaxVersion)
+	}
+	hello := &wire.Hello{Envelope: env(), EngineVersion: "1.0.0", Proto: offered, MachineID: "m_1", StateID: "AAAAAAAAAAAAAAAAAAAAAA",
+		Capabilities: []wire.Capability{}}
+	if _, err := wire.Encode(wire.ChanControl, hello); err != nil {
+		t.Fatalf("hello with %v: %v", offered, err)
+	}
+}
+
 func jtiOf(t *testing.T, permit string) string {
 	t.Helper()
 	// The fake CP mints random jtis; read it back from the payload segment.
