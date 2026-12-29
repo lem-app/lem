@@ -68,6 +68,9 @@ speaks version 16 of the control channel. The control plane can read in it:
   up, and a count of signatures; and an ID of the key that the passkeys' names are encrypted under, not the key;
 - the public key of a browser that was unlocked with it, and from when until when.
 
+Beside the copy it keeps, for each machine, which lock it is on and the last change it is known to have, so whoever
+has the database or a backup can see which machine may still accept a removed passkey.
+
 The names you give your passkeys are encrypted and not read. Nothing in the copy opens a machine. Each machine
 checks every change itself, so the control plane cannot make one up or alter one. It can hold one back, and a machine
 then goes on accepting a removed passkey until a browser that has the change opens it. A machine cannot tell that a

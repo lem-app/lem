@@ -765,14 +765,17 @@ machine that was off gets a Change it missed as it connects, with no browser ope
 - of each pass that came with a statement, the browser's public key, and when the pass starts and ends;
 - the genesis: a public key that was used once, and its signature.
 
+Beside the copy it keeps, for each machine, the lock it is on and the number of the last statement it is known to
+have, so whoever has the database or a backup can see which machine may still accept a removed passkey.
+
 **What it cannot read:** a passkey's name, which is [sealed](#names) and shows only that there is one and when it
 changed. The names key and the machines' secrets are not in the copy, nor is any private key, and nothing in it
 admits anybody.
 
 **When it is deleted:** once no machine is known to be on the lock. A machine is no longer on it when it says that
-its lock is off or that it has none, or when the owner removes it. One that says `unknown` still counts. The rows
-then go from the database. What they held can stay in the free space of the database file until it is written over,
-and in a backup until that expires.
+its lock is off, that it has none or that it is on another, or when the owner removes it. One that says `unknown`
+still counts. The rows then go from the database. What they held can stay in the free space of the database file
+until it is written over, and in a backup until that expires.
 
 ## What Lock does not do
 
