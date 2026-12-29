@@ -450,6 +450,25 @@ type LockChanges struct {
 	Changes []string `json:"changes"`
 }
 
+const (
+	lockPartItems = 64
+	// The cap of a lock.changes, less what is around the statements.
+	lockPartBytes = 128<<10 - 1<<10
+)
+
+// Add puts the next Change in, and the head it makes, or says that the message has no room for it.
+func (m *LockChanges) Add(signed, head string) bool {
+	size := len(m.First) + len(signed)
+	for _, c := range m.Changes {
+		size += len(c)
+	}
+	if size > lockPartBytes || len(m.Changes) == lockPartItems {
+		return false
+	}
+	m.Changes, m.Head = append(m.Changes, signed), head
+	return true
+}
+
 // The plaintext a browser seals to a machine's lock key.
 type LockTake struct {
 	Head     string   `json:"head"`

@@ -207,6 +207,17 @@ const (
 // that signed it, so whoever hands them over needs no pass: somebody whose own is over must still
 // be able to bring the removal of a stolen passkey.
 func (g *Gate) Take(t wire.LockTake) (refused string) {
+	return g.take(t, func() bool { return true })
+}
+
+// TakeCopy takes them from the control plane's copy, which is asked for nothing: only for the lock this
+// machine is on or was added with, and with Lock off none at all, not even as a chain on offer.
+func (g *Gate) TakeCopy(m *wire.LockChanges) (refused string) {
+	return g.take(wire.LockTake{Head: m.Head, First: m.First, Genesis: m.Genesis, Changes: m.Changes},
+		func() bool { return g.on && g.content.lockID() == m.LockID })
+}
+
+func (g *Gate) take(t wire.LockTake, wanted func() bool) (refused string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.sync()
@@ -214,6 +225,9 @@ func (g *Gate) Take(t wire.LockTake) (refused string) {
 		switch {
 		case g.broken != nil:
 			refused = string(g.broken.Code)
+			return nil
+		case !wanted():
+			refused = refusedBad
 			return nil
 		// A machine with Lock off may still keep the chain of a lock that was turned off, so what a
 		// part goes on from says which chain it is for.
@@ -444,6 +458,53 @@ func (g *Gate) ShareGood(id string) bool {
 	defer g.mu.Unlock()
 	g.sync()
 	return g.shareRefusal(id) == nil
+}
+
+// Place is how far this machine has got with its lock, for the control plane's copy. A lock it cannot
+// read or write is never none: the copy may be deleted on that word.
+func (g *Gate) Place() wire.LockPlace {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.sync()
+	c := g.content
+	switch {
+	case g.broken != nil:
+		return wire.LockPlace{State: wire.LockUnknown}
+	case c.Joining != nil:
+		return wire.LockPlace{State: wire.LockJoining, LockID: c.Joining.LockID, Head: c.Joining.Head}
+	case c.Chain == nil:
+		return wire.LockPlace{State: wire.LockNone}
+	}
+	at := wire.LockPlace{State: wire.LockOff, LockID: c.Chain.LockID, Head: c.Chain.Head, Seq: len(g.built.heads)}
+	if g.on {
+		at.State = wire.LockOn
+	}
+	return at
+}
+
+// CopyAfter is the next part of this machine's own chain for a copy that ends where m says, or nil
+// where the chain does not have that state or nothing after it.
+func (g *Gate) CopyAfter(m *wire.LockAsk) *wire.LockChanges {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.sync()
+	c, heads := g.content.Chain, g.built.heads
+	if g.broken != nil || g.content.Joining != nil || c == nil || c.LockID != m.LockID || m.Seq > len(heads) {
+		return nil
+	}
+	part, next := &wire.LockChanges{LockID: c.LockID, Changes: []string{}}, m.Seq
+	if m.Seq == 0 {
+		part.First, part.Genesis, part.Head, next = c.First, c.Genesis, protocol.EncodeBase64URL(heads[0][:]), 1
+	} else if protocol.EncodeBase64URL(heads[m.Seq-1][:]) != m.Head {
+		return nil
+	}
+	for next < len(heads) && part.Add(c.Changes[next-1], protocol.EncodeBase64URL(heads[next][:])) {
+		next++
+	}
+	if next == m.Seq {
+		return nil
+	}
+	return part
 }
 
 // What fits a lock.result with its seal, in base64url twice.

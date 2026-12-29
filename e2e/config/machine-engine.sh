@@ -71,6 +71,9 @@ if [ -e "/logs/${MACHINE}-engine-proto3" ]; then
 elif [ -e "/logs/${MACHINE}-engine-proto12" ]; then
   echo "machine-engine.sh: $(date -u +%FT%TZ): lem-proto12 (control versions up to 12)" >>"/logs/${MACHINE}-engine.log"
   export LEM_BIN=/usr/local/bin/lem-proto12
+elif [ -e "/logs/${MACHINE}-engine-proto15" ]; then
+  echo "machine-engine.sh: $(date -u +%FT%TZ): lem-proto15 (control versions up to 15)" >>"/logs/${MACHINE}-engine.log"
+  export LEM_BIN=/usr/local/bin/lem-proto15
 elif [ -e "/logs/${MACHINE}-engine-v023" ]; then
   echo "machine-engine.sh: $(date -u +%FT%TZ): lem v0.2.3 (control versions 1 to 7)" >>"/logs/${MACHINE}-engine.log"
   export LEM_BIN=/usr/local/bin/lem-v0.2.3

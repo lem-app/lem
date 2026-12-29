@@ -14,12 +14,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-const (
-	lockPartItems = 64
-	// The cap of a lock.changes, less what is around the statements.
-	lockPartBytes = 128<<10 - 1<<10
-)
-
 // lockPlace is where a machine last said it stands with Lock. Its own session's reader writes it, and
 // other machines' sessions read it to pass a Change on.
 type lockPlace struct {
@@ -123,18 +117,13 @@ func (h *Hub) giveLock(ctx context.Context, a *engineSession, at store.LockPoint
 // lockPart is the next message of a run of statements, and those after it.
 func lockPart(id [32]byte, run []store.LockStatement) (*wire.LockChanges, []store.LockStatement) {
 	m := &wire.LockChanges{Envelope: env(), LockID: protocol.EncodeBase64URL(id[:]), Changes: []string{}}
-	size := 0
 	for i, s := range run {
-		signed := protocol.EncodeBase64URL(s.Signed)
-		if size += len(signed); size > lockPartBytes || len(m.Changes) == lockPartItems {
+		signed, head := protocol.EncodeBase64URL(s.Signed), protocol.EncodeBase64URL(s.Head[:])
+		if s.Genesis != nil {
+			m.First, m.Genesis, m.Head = signed, protocol.EncodeBase64URL(s.Genesis), head
+		} else if !m.Add(signed, head) {
 			return m, run[i:]
 		}
-		if s.Genesis != nil {
-			m.First, m.Genesis = signed, protocol.EncodeBase64URL(s.Genesis)
-		} else {
-			m.Changes = append(m.Changes, signed)
-		}
-		m.Head = protocol.EncodeBase64URL(s.Head[:])
 	}
 	return m, nil
 }

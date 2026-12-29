@@ -86,6 +86,17 @@ func (c content) on(b built) bool {
 	return c.Joining != nil || c.Chain != nil && b.state.Locked()
 }
 
+// The lock this machine is on, was on or waits for.
+func (c content) lockID() string {
+	switch {
+	case c.Joining != nil:
+		return c.Joining.LockID
+	case c.Chain != nil:
+		return c.Chain.LockID
+	}
+	return ""
+}
+
 // The chain is kept once Lock is off, for the owner's other machines that have yet to hear of it.
 type chain struct {
 	LockID  string   `json:"lock_id"`

@@ -557,8 +557,7 @@ A machine with Lock on admits a browser by a pass and a proof, `lock_shown`, and
 admits nobody. What is in it, and what the machine checks, is docs/protocol/lock.md. The CP
 relays it, keeps none of it and learns no more from it than that it is there; a `lock_code` tells
 it, as it tells the browser, why a machine refused. What the CP does keep of a lock comes from the
-owner's machines alone, from v16: docs/protocol/lock.md, "The control plane's copy". No engine
-offers that version yet.
+owner's machines alone, from v16: docs/protocol/lock.md, "The control plane's copy".
 
 - **Limits of the copy**: 4 MiB of one lock, and 30 `lock.changes` a minute from a machine, 60 from an
   account's machines together, checked one after another. What is past them, or has waited 3 s for
