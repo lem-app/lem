@@ -1595,6 +1595,43 @@ test('a relay-only restart that gathers no relay candidate answers anyway, and t
     assert.deepEqual(turnUrls(pc), ['turns:turn.lem.test:443?transport=tcp']);
 });
 
+const SRFLX = 'candidate:3 1 udp 1 203.0.113.9 5001 typ srflx raddr 0.0.0.0 rport 0';
+
+for (const [network, says, urls] of [
+    ['UDP answers', (probe) => probe.onicecandidate({ candidate: { candidate: SRFLX } }), ['turn:turn.lem.test:3478?transport=udp']],
+    ['UDP is blocked', () => {}, turnUrls({ cfg: { iceServers: PRODUCTION_ICE } })],
+    ['gathering ends without an answer', (probe) => probe.onicecandidate({ candidate: null }), turnUrls({ cfg: { iceServers: PRODUCTION_ICE } })],
+]) {
+    test(`an auto restart where ${network} asks for ${urls.length} TURN URL(s), after a question that allocates nothing`, async (t) => {
+        const { s, pc } = await openSession({ transport: 'auto', ice_servers: PRODUCTION_ICE });
+        t.mock.timers.enable({ apis: ['setTimeout'] });
+        s.send(restartMsg({ ice_servers: PRODUCTION_ICE }));
+        await settle();
+        const probe = FakePC.instances[2];
+        assert.deepEqual(probe.cfg.iceServers, [{ urls: ['stun:turn.lem.test:3478'] }]);
+        assert.equal(pc.srd.length, 1, 'the offer waits for the answer');
+        probe.onicecandidate({ candidate: { candidate: 'candidate:1 1 udp 1 10.0.0.1 5000 typ host' } });
+        says(probe);
+        if (network === 'UDP is blocked') t.mock.timers.tick(2000);
+        await settle();
+        assert.ok(probe.closed);
+        assert.deepEqual(turnUrls(pc), urls);
+        assert.equal(pc.srd.length, 2);
+        assert.equal(s.posted.filter((p) => p.msg.t === 'answer').length, 2);
+    });
+}
+
+test('a connection closed during an auto restart\'s question takes no offer', async () => {
+    const { s, pc } = await openSession({ transport: 'auto', ice_servers: PRODUCTION_ICE });
+    s.send(restartMsg({ ice_servers: PRODUCTION_ICE }));
+    await settle();
+    s.send({ v: 1, t: 'close', cid: CID, reason: 'user' });
+    FakePC.instances[2].onicecandidate({ candidate: { candidate: SRFLX } });
+    await settle();
+    assert.equal(pc.srd.length, 1);
+    assert.ok(FakePC.instances[2].closed);
+});
+
 test('a PeerConnection of a tier given up on never takes a restart', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const s = await ready({ relayFallbackMs: 20, retireGraceMs: 10_000 });

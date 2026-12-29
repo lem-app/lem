@@ -14,6 +14,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 - A terminal that reconnects keeps its last screen up until the new one is there, and says that it is
   connecting for as long. What is typed meanwhile is not sent.
+- Several terminals that lose their path at once come back over the relay more often in Chrome: where UDP
+  works, each asks the relay for one address and not three.
 
 ### Security
 
