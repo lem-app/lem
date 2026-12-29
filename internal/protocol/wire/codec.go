@@ -61,6 +61,9 @@ const (
 	MaxVersion      = VersionLockCopy
 )
 
+// From here a machine may connect to another. Nobody offers it, and the schema has nothing at it.
+const VersionMachines = 17
+
 // What a sealed name's item has as its label. A dashboard loaded before there were sealed names
 // takes no item without one, and the schema has a first version for a member but no last.
 func ConstantLabel(kind string) string {

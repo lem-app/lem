@@ -95,7 +95,7 @@ func (hc *hostConn) admitSteps(syn []byte) (streamtype.StreamHandler, protocol.R
 		return nil, ref, act, refuseNotFound
 	}
 	owner := a.verifier.Owner()
-	if g.Principal != owner && (g.Via == "" || g.Principal.Issuer != owner.Issuer || g.Principal.Tenant != owner.Tenant) {
+	if !mayAsk(g, owner) {
 		return nil, ref, act, refuseNotFound
 	}
 	mode := AttachMode(head.mode)
@@ -103,7 +103,7 @@ func (hc *hostConn) admitSteps(syn []byte) (streamtype.StreamHandler, protocol.R
 	// opened are the owner's alone, a guest who may type refused as anyone else is. The agent is for whoever may type. None has a mode.
 	switch StreamType(head.typ) {
 	case StreamFile, StreamFolder, StreamRead, StreamList, StreamAgentSetup, StreamSessions, StreamOpen:
-		if g.Principal != owner || hc.guest() || head.mode != "" {
+		if g.Principal != owner || !hc.byOwner() || head.mode != "" {
 			return nil, ref, act, refuseNotFound
 		}
 	case StreamAgent:
@@ -156,6 +156,18 @@ func (hc *hostConn) admitSteps(syn []byte) (streamtype.StreamHandler, protocol.R
 		return &wsHandler{hc: hc, ref: ref}, ref, act, nil
 	}
 	return &httpHandler{hc: hc, ref: ref}, ref, act, nil
+}
+
+// mayAsk is whether whoever holds g is let ask for any stream at all: the owner, and under a share a
+// guest of the owner's account. No stream is for a machine.
+func mayAsk(g protocol.Grant, owner protocol.Principal) bool {
+	switch {
+	case g.Principal == owner:
+		return true
+	case g.Principal.Machine != "":
+		return false
+	}
+	return g.Via != "" && g.Principal.Issuer == owner.Issuer && g.Principal.Tenant == owner.Tenant
 }
 
 func hasAction(as []protocol.Action, want protocol.Action) bool {

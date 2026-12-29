@@ -162,6 +162,7 @@ type fakeResources struct {
 	originErr     error           // what SetOrigins answers, as the resource side refusing hello_ack's configuration
 	shares        map[string]protocol.Share
 	revokedShares []string
+	links         map[string]protocol.MachineGrant
 	sharesChanged func()
 	grants        []wire.ShareItem
 	attached      []wire.Attachment
@@ -1363,6 +1364,9 @@ type browserOpts struct {
 	mangleCandidate func(string) string
 	// What the browser shows for Lock with its answer to this offer.
 	lock func(b *browser, offerSDP string) string
+	// It is a machine, and proves so. No message carries the proof yet: the answer goes to the
+	// engine and not over the control channel.
+	peer func(b *browser, offerSDP string) *protocol.PeerSignature
 }
 
 type browser struct {
@@ -1516,7 +1520,11 @@ func (b *browser) answer(sdp string) {
 	if b.o.lock != nil {
 		shown = b.o.lock(b, sdp)
 	}
-	h.session().send(&wire.ConnectionAnswer{Envelope: env(), CID: b.cid, SDP: asdp, Lock: shown})
+	if m := (&wire.ConnectionAnswer{Envelope: env(), CID: b.cid, SDP: asdp, Lock: shown}); b.o.peer != nil {
+		h.engine.onAnswer(m, b.o.peer(b, sdp))
+	} else {
+		h.session().send(m)
+	}
 	b.mu.Lock()
 	b.answers++
 	first := b.answers == 1

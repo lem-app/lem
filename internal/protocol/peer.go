@@ -3,11 +3,37 @@
 
 package protocol
 
-import "errors"
+import (
+	"errors"
+	"time"
+)
 
 const MachineGrantIDPrefix = "mgr_"
 
 func ValidMachineGrantID(id string) bool { return validULID(MachineGrantIDPrefix, id) }
+
+// The owner's word that one machine of theirs may reach one resource of another. The machine is
+// pinned by its key, whose label and ID the owner gave.
+type MachineGrant struct {
+	ID         string
+	Machine    string
+	KeyVersion uint32
+	KeyAlg     string
+	KeyID      KeyID
+	Resource   Ref
+	NotAfter   time.Time // CP time
+}
+
+// As with Share, whether the grant exists is the lookup's to decide.
+func (g MachineGrant) Admits(machine string, keyVersion uint32, res Ref, act Action, now time.Time) bool {
+	return g.Machine == machine && g.KeyVersion == keyVersion && g.Resource == res &&
+		res.Kind == KindService && act == ActServiceConnect && now.Before(g.NotAfter)
+}
+
+// Under the same rule as ShareStore.
+type GrantStore interface {
+	MachineGrant(id string) (MachineGrant, bool)
+}
 
 var ErrPeerProof = errors.New("protocol: requesting machine's identity check failed")
 

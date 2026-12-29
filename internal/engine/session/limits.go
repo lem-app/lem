@@ -35,6 +35,13 @@ const (
 	GuestEngineMaxQueuedBytes = 32 << 20
 )
 
+// What the owner's other machines hold here together, so they never take from the owner's budgets or
+// a guest's.
+const (
+	MachineMaxStreams     = 128
+	MachineMaxQueuedBytes = 32 << 20
+)
+
 const noByteLimit = 1 << 62
 
 func NewGuestAppBudget() *Budget { return NewBudget(GuestAppMaxStreams, GuestAppMaxQueuedBytes) }
@@ -44,6 +51,12 @@ func NewGuestPersonBudget() *Budget { return NewBudget(GuestPersonMaxStreams, no
 func NewGuestEngineBudget() *Budget {
 	b := NewBudget(GuestEngineMaxStreams, GuestEngineMaxQueuedBytes)
 	b.hardBytes, b.floor = GuestEngineMaxQueuedBytes, StreamFloorBytes
+	return b
+}
+
+func NewMachineBudget() *Budget {
+	b := NewBudget(MachineMaxStreams, MachineMaxQueuedBytes)
+	b.hardBytes, b.floor = MachineMaxQueuedBytes, StreamFloorBytes
 	return b
 }
 

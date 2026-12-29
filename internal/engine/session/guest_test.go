@@ -68,6 +68,34 @@ func TestGuestStreamsLeaveTheOwnerHisReserve(t *testing.T) {
 	}
 }
 
+// The machines of one owner share one budget, whichever services they are on, and spend no other's.
+func TestMachinesStreamsAreTheirOwn(t *testing.T) {
+	machines, guests, engine := NewMachineBudget(), NewGuestEngineBudget(), NewEngineBudget()
+	for i := range 2 {
+		s := openAppSession(t, nil, NewResourceBudget(), machines)
+		if n := s.open(t, 1, MaxStreams); n != MaxStreams {
+			t.Fatalf("connection %d: %d of %d streams", i, n, MaxStreams)
+		}
+	}
+	if n := openAppSession(t, nil, NewResourceBudget(), machines).open(t, 1, 1); n != 0 {
+		t.Fatalf("machines hold %d streams, want %d", 2*MaxStreams+n, MachineMaxStreams)
+	}
+	guest := openAppSession(t, engine, NewResourceBudget(), guests, NewGuestAppBudget(), NewGuestPersonBudget())
+	if n := guest.open(t, 1, 1); n != 1 {
+		t.Fatal("machines at their limit refused a guest")
+	}
+	if n := openAppSession(t, engine, NewResourceBudget()).open(t, 1, MaxStreams); n != MaxStreams {
+		t.Fatalf("with machines at their limit the owner got %d of %d streams", n, MaxStreams)
+	}
+	full := NewMachineBudget()
+	if !full.guestBytes(32<<20, StreamFloorBytes) || full.guestBytes(1, StreamFloorBytes) {
+		t.Error("machines queue more or less than 32 MiB")
+	}
+	if !full.guestBytes(StreamFloorBytes, 0) {
+		t.Error("with that full a stream of theirs has no floor")
+	}
+}
+
 func TestGuestStreamsAcrossAppsLeaveTheOwnerHisReserve(t *testing.T) {
 	engine, guests := NewEngineBudget(), NewGuestEngineBudget()
 	total := 0
