@@ -89,11 +89,16 @@ fi_rec 34 gate-harness-1 go $'-x "q\' $(touch /tmp/fi/pwned) `id`\n@octocat'
 check "flake issues: no name or engine of a record mentions anyone, or draws a link or a picture" \
   eval 'fi_run && fi_is length 2 && ! jq -r ".[] | .title, .body" "$FI/issues.json" | grep -E "@|\]\(|<img" >/dev/null && [ ! -e "$FI/pwned" ]'
 fi_reset
-fi_rec 38 runtime-webkit-0-1 webkit 'trust.spec.ts › a' 'never committed'
-f="$FI/art/38/retried-tests-runtime-webkit-0-1/x/retried.json"
-jq 'map(.passed_on_retry = 0 | .failures = 0)' "$f" >"$FI/again" && mv "$FI/again" "$f"
-check "flake issues: a navigation asked for again is not told as a failure" \
-  eval 'fi_run && fi_is length 1 && jq -r ".[0].body" "$FI/issues.json" >"$FI/body" && grep "passed, but asked for a navigation again" "$FI/body" >/dev/null && grep -x "never committed" "$FI/body" >/dev/null && ! grep "failed\|retry" "$FI/body" >/dev/null'
+fi_rec 38 runtime-webkit-0-1 webkit 'trust.spec.ts › a'
+fi_run
+jq 'map(.state = "closed")' "$FI/issues.json" >"$FI/before" && cp "$FI/before" "$FI/issues.json"
+for t in a b; do
+  fi_rec 39 "runtime-webkit-$t-1" webkit "trust.spec.ts › $t" 'never committed'
+  f="$FI/art/39/retried-tests-runtime-webkit-$t-1/x/retried.json"
+  jq 'map(.passed_on_retry = 0 | .failures = 0)' "$f" >"$FI/again" && mv "$FI/again" "$f"
+done
+check "flake issues: a navigation asked for again in a test that passed opens no issue and reopens none" \
+  eval 'fi_is length 1 && fi_run && cmp -s "$FI/before" "$FI/issues.json"'
 fi_many() { # RUN COUNT: that many tests in its one record
   mkdir -p "$FI/art/$1/retried-tests-e2e-0-1"
   jq -n --argjson n "$2" --arg r "$1" '[range($n) | {test: "a.spec.ts › \($r) \(.)", engine: "webkit", runs: 1, passed_on_retry: 1, failed: 0, failures: 1, first_error: "net"}]' >"$FI/art/$1/retried-tests-e2e-0-1/retried.json"
