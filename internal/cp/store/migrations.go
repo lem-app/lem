@@ -695,7 +695,17 @@ ALTER TABLE tab_sessions ADD COLUMN run_hash BLOB;
 -- go on signing people in.
 ALTER TABLE sessions ADD COLUMN untrusts INTEGER NOT NULL DEFAULT 0;
 `, "bd36b815d8cba453b07886ea62b8a7a22ffa023bf72fffb4caa14bc897a4958e"},
+	{23, "inventories: no readable name", `
+-- What a machine calls its terminals and apps is kept only as it sealed it.
+UPDATE inventories SET resources = CASE WHEN json_valid(resources) THEN (
+	SELECT json_group_array(json_set(e.value, '$.label',
+		CASE json_extract(e.value, '$.ref.kind') WHEN 'app' THEN 'App' ELSE 'Terminal' END))
+	FROM json_each(inventories.resources) e WHERE e.type = 'object') ELSE '[]' END;
+`, "65823d0f749366b0563a689fae4163c5ef400c3a770aa7ac2fdba33dd1c390ba"},
 }
+
+// Steps whose old values must not stay in the file's free pages either. Each can run twice.
+var erasing = map[int]bool{23: true}
 
 func checksum(m migration) []byte {
 	if m.shipped == "" {
@@ -763,9 +773,27 @@ func migrate(ctx context.Context, db *sql.DB, steps []migration) error {
 			}
 			continue
 		}
+		if erasing[m.version] {
+			if err := erase(ctx, db, m); err != nil {
+				return err
+			}
+		}
 		if err := applyOne(ctx, db, m); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// VACUUM cannot run in applyOne's transaction. It comes before the step is recorded, so that one cut
+// short is done again. Its copy is held in memory: the container's /tmp is smaller than a database can be.
+func erase(ctx context.Context, db *sql.DB, m migration) error {
+	if _, err := db.ExecContext(ctx, m.sql+`
+		PRAGMA temp_store = MEMORY;
+		VACUUM;
+		PRAGMA temp_store = DEFAULT;
+		PRAGMA wal_checkpoint(TRUNCATE);`); err != nil {
+		return fmt.Errorf("store: migration %d (%s): erase: %w", m.version, m.name, err)
 	}
 	return nil
 }

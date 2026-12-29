@@ -318,7 +318,7 @@ func TestShareFlow(t *testing.T) {
 		t.Fatalf("negotiated %d", w.m.Negotiated)
 	}
 	sv, tok := w.invite(trm, "terminal.viewer", "")
-	if sv.State != "invited" || sv.Resource != trm || sv.ResourceLabel != "shell" || sv.OwnerName != "Alice" ||
+	if sv.State != "invited" || sv.Resource != trm || sv.ResourceLabel != "Terminal" || sv.OwnerName != "Alice" ||
 		sv.GranteeID != "" || sv.Lifetime != int64(7*24*time.Hour/time.Second) {
 		t.Fatalf("invitation %+v", sv)
 	}

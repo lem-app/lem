@@ -65,10 +65,10 @@ func everythingKept(t *testing.T, h *cptest.Harness, logs, user, machine string)
 	return out
 }
 
-// An engine that seals names and still puts one in the clear beside them, as one with a fault
-// would: the control plane keeps it nowhere.
-func TestReadableNameFromASealingEngineIsKeptNowhere(t *testing.T) {
-	const first, second, app = `canary-payroll-7731 "ü"`, "canary-renamed-90e2", "canary-app-5f1c"
+// An engine from before sealed names, and one that seals them and still puts one in the clear
+// beside them, as one with a fault would: the control plane keeps it nowhere.
+func TestReadableNameFromAnEngineIsKeptNowhere(t *testing.T) {
+	const first, second, app, shared = `canary-payroll-7731 "ü"`, "canary-renamed-90e2", "canary-app-5f1c", "canary-shared-3b6d"
 	run := func(proto int) map[string][]byte {
 		t.Helper()
 		var logs syncBuffer
@@ -92,26 +92,31 @@ func TestReadableNameFromASealingEngineIsKeptNowhere(t *testing.T) {
 			m.Snapshot(t, s, uint64(i+1), it, ap)
 			answers = append(answers, a.Do(http.MethodGet, "/v1/machines/"+m.ID+"/resources?names=1", nil).Body...)
 		}
-		r := a.Do(http.MethodPost, "/v1/shares", map[string]any{"machine_id": m.ID, "resource": wsTerm, "role": "terminal.viewer"})
-		if r.Status != http.StatusCreated {
-			t.Fatalf("share: %d %s", r.Status, r.Body)
+		for _, body := range []map[string]any{
+			{"machine_id": m.ID, "resource": wsTerm, "role": "terminal.viewer"},
+			{"machine_id": m.ID, "resource": wsTerm, "role": "terminal.viewer", "shared_name": shared},
+		} {
+			r := a.Do(http.MethodPost, "/v1/shares", body)
+			if r.Status != http.StatusCreated {
+				t.Fatalf("share: %d %s", r.Status, r.Body)
+			}
+			answers = append(answers, r.Body...)
 		}
-		answers = append(append(answers, r.Body...), a.Do(http.MethodGet, "/v1/shares", nil).Body...)
+		answers = append(answers, a.Do(http.MethodGet, "/v1/shares", nil).Body...)
 		kept := everythingKept(t, h, logs.String(), a.user, m.ID)
 		kept["the owner's answers"] = answers
 		return kept
 	}
-	kept := run(wire.VersionNames)
-	for _, c := range []string{first, second, app} {
-		if in := canary.In(kept, c); len(in) != 0 {
-			t.Errorf("%q is in %v", c, in)
+	for _, proto := range []int{wire.VersionLock, wire.VersionNames} {
+		kept := run(proto)
+		for _, c := range []string{first, second, app} {
+			if in := canary.In(kept, c); len(in) != 0 {
+				t.Errorf("at %d: %q is in %v", proto, c, in)
+			}
 		}
-	}
-	// The search itself: from an engine that does not seal, the same run leaves the names behind.
-	kept = run(wire.VersionLock)
-	for _, c := range []string{first, second, app} {
-		if in := canary.In(kept, c); len(in) < 2 {
-			t.Errorf("the search found %q only in %v", c, in)
+		// The search itself: a share's own name is stored and shown to its owner.
+		if in := canary.In(kept, shared); len(in) < 2 {
+			t.Errorf("at %d: the search found %q only in %v", proto, shared, in)
 		}
 	}
 }

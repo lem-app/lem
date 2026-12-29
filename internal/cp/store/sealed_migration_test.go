@@ -92,7 +92,8 @@ func TestMigration20OnVersion19(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "cp.db")
 	old := at19(t, path)
-	kept := map[string]string{"shares": shareColsV19}
+	// Migration 23 rewrites an inventory's resources.
+	kept := map[string]string{"shares": shareColsV19, "inventories": "machine_id, state_id, seq, unknown, updated_at"}
 	_, names := dump(t, old, `SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`)
 	before := map[string][][]any{}
 	for _, n := range names {
