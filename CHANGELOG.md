@@ -17,6 +17,7 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 - A terminal or app that opens over the relay moves to a direct path as soon as one works, without a
   break, and the machine then sends nothing through the relay. It used to stay relayed. One whose direct
   path dies comes back over whichever path works first; if that is the relay, it stays there.
+- A machine your browser cannot reach directly opens about 2.5 s sooner.
 
 ### Security
 

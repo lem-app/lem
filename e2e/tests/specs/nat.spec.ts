@@ -29,9 +29,9 @@ import type { Page } from '@playwright/test';
 
 /** The fallback's 10 s plus the relay-only attempt, which took up to 4 s more on a loaded runner. */
 const AUTO_OPEN_MS = 18_000;
-/** The engine's 3 s wait for a direct path before it takes the relay, and the rest of an opening:
- * up to 5 s on a loaded runner, against about 9 s with the 8 s wait it had before. */
-const RELAYED_OPEN_MS = 8_000;
+/** The engine's half a second for a direct path before it takes the relay, and the rest of an
+ * opening on a loaded runner. */
+const RELAYED_OPEN_MS = 5_000;
 
 async function onlineC(page: Page): Promise<string> {
   await expect

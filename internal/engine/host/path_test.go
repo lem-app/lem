@@ -224,6 +224,20 @@ func movesAndBack(t *testing.T, transport string) {
 	}
 }
 
+// Without a hold on the relay, each opening whose direct path is the slower one would begin on it.
+func TestADirectPathSlowerThanTheRelayWinsTheOpening(t *testing.T) {
+	parallel(t)
+	var toRelay atomic.Int32
+	wall := walled(t)
+	wall.open.Store(true)
+	wall.lag = 100 * time.Millisecond
+	h := newHarness(t, harnessOpts{})
+	b := h.establish(browserOpts{res: trmA, net: wall, browserICE: countedRelayServer(t, "udp", &toRelay), mangleAnswer: withoutCandidates})
+	if p := h.pathOf(b); relayed(p) {
+		t.Errorf("%s, with a direct path 100 ms slower than the relay", p)
+	}
+}
+
 // By round trip and kind the library would leave such a browser on a relay close to it. The
 // planted order of the second: the relay's candidate comes once its address is already in use.
 func TestARelayedConnectionMovesToABrowserHiddenBehindAnMDNSName(t *testing.T) {

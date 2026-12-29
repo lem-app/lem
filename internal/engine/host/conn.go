@@ -47,9 +47,9 @@ const (
 	// As ICE-controlling agent the host withholds nominating a relay pair so a direct pair can
 	// win. A direct pair that works is valid within a few round trips of the browser's
 	// candidates arriving; when none does, as for a machine behind NAT that the browser cannot
-	// reach, every opening waits this out in full, so it is no longer than that needs: a
-	// port-restricted NAT on a slow link takes up to about 2 s to open.
-	relayAcceptanceMinWait = 3 * time.Second
+	// reach, every opening waits this out in full. A direct path that takes longer, as through a
+	// port-restricted NAT on a slow link, is moved to once it works.
+	relayAcceptanceMinWait = 500 * time.Millisecond
 	// How soon after one move, or after the start, the library may take another pair. It looks for
 	// one with each of its keepalives.
 	renominationInterval = 500 * time.Millisecond
@@ -72,8 +72,8 @@ const (
 	// browser that hides its address behind an mDNS name, so the library's whole second would be
 	// waited there each time.
 	prflxAcceptanceMinWait = 300 * time.Millisecond
-	// A direct pair keeps being checked for longer than the relay is withheld: a port-restricted
-	// NAT opens only once its side has sent a check of its own.
+	// A direct pair keeps being checked while no path works: a port-restricted NAT opens only once
+	// its side has sent a check of its own, on a slow link after up to about 2 s.
 	iceMaxBindingRequests = 40
 )
 
