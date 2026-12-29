@@ -1203,6 +1203,10 @@ func (t *tabRef) tabID() string {
 	return t.id
 }
 
+func (t *tabRef) identity(p auth.Principal) identity {
+	return identity{userID: p.User.ID, sid: p.Session.SID, tabID: t.tabID(), jkt: t.key()}
+}
+
 func (t *tabRef) key() string {
 	if t == nil {
 		return ""
@@ -1396,7 +1400,7 @@ func (h *Hub) tabTeardown(match func(tabID, jkt string) bool, code int, reason s
 	h.mu.Lock()
 	var cs []*conn
 	for _, c := range h.conns {
-		if c.tabID != "" && match(c.tabID, c.jkt) {
+		if c.holder.ofTab(match) {
 			cs = append(cs, c)
 		}
 	}

@@ -90,9 +90,9 @@ func (h *Hub) connectList(w http.ResponseWriter, r *http.Request, p auth.Princip
 	if wait = h.listWait(p.User.ID, req.MachineID, relayed, now); wait == 0 {
 		h.listsUser.Add(p.User.ID, now)
 		h.listsMachine.Add(p.User.ID+"/"+req.MachineID, now)
-		h.conns[issued.CID] = &conn{cid: issued.CID, jti: issued.PermitID, machineID: req.MachineID, userID: p.User.ID,
-			sid: p.Session.SID, permit: issued.Permit, transport: req.Transport, ice: ice, created: time.Now(),
-			resource: req.MachineID}
+		h.conns[issued.CID] = &conn{cid: issued.CID, jti: issued.PermitID, machineID: req.MachineID,
+			permit: issued.Permit, transport: req.Transport, ice: ice, created: time.Now(), resource: req.MachineID,
+			holder: &person{identity: identity{userID: p.User.ID, sid: p.Session.SID}}}
 	}
 	h.mu.Unlock()
 	if wait > 0 {
@@ -125,7 +125,7 @@ func (h *Hub) listWait(userID, machineID string, relayed bool, now time.Time) ti
 // h.mu is held.
 func (h *Hub) relayedLists(userID string) (n int) {
 	for _, c := range h.conns {
-		if c.userID == userID && c.lists() && c.transport == string(protocol.TransportRelay) {
+		if c.holder.account() == userID && c.lists() && c.transport == string(protocol.TransportRelay) {
 			n++
 		}
 	}

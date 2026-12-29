@@ -165,7 +165,7 @@ func (h *Hub) Orphan(cid string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	c := h.conns[cid]
-	return c != nil && c.orphan
+	return c != nil && c.holder.orphaned()
 }
 
 func (h *Hub) Restarting(cid string) bool {
@@ -211,7 +211,7 @@ func (h *Hub) AsOrphanOnly(cid string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if c := h.conns[cid]; c != nil {
-		c.orphan = true
+		c.holder.orphan()
 	}
 }
 
@@ -222,7 +222,8 @@ func (h *Hub) AsSocketClosedOnly(cid string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if c := h.conns[cid]; c != nil {
-		c.browser = &browserSession{p: p, p0: c.browser.p0}
+		who := c.holder.(*person)
+		who.browser = &browserSession{p: p, p0: who.browser.p0}
 	}
 }
 
@@ -230,7 +231,7 @@ func (h *Hub) AsProbedOnly(cid string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if c := h.conns[cid]; c != nil {
-		c.browser.probe = &holderProbe{done: make(chan struct{})}
+		c.holder.(*person).browser.probe = &holderProbe{done: make(chan struct{})}
 	}
 }
 
@@ -290,7 +291,7 @@ func (h *Hub) Probing(cid string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	c := h.conns[cid]
-	return c != nil && c.browser != nil && c.browser.probe != nil
+	return c != nil && c.holder.opened() && c.holder.(*person).browser.probe != nil
 }
 
 // The moment before a re-key's teardown ends it, which no request can otherwise hold still.
@@ -298,7 +299,7 @@ func (h *Hub) AsMadeUnderKey(cid, jkt string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if c := h.conns[cid]; c != nil {
-		c.jkt = jkt
+		c.holder.(*person).jkt = jkt
 	}
 }
 
@@ -383,7 +384,8 @@ func (h *Hub) SendGrantSkippingChecks(ctx context.Context, p auth.Principal, s s
 }
 
 func (h *Hub) GuestStillAllowed(ctx context.Context, shareID, user, owner, machineID, resource string, lastAuth time.Time) bool {
-	c := &conn{shareID: shareID, userID: user, ownerID: owner, machineID: machineID, resource: resource}
+	c := &conn{shareID: shareID, ownerID: owner, machineID: machineID, resource: resource,
+		holder: &person{identity: identity{userID: user}}}
 	return h.guestStillAllowed(ctx, c, store.Session{LastAuthAt: lastAuth}, h.now(), h.engine(machineID))
 }
 

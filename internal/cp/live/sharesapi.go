@@ -992,10 +992,10 @@ func (h *Hub) createGuestConnection(w http.ResponseWriter, r *http.Request, p au
 	if f := h.guestMinted.Load(); f != nil {
 		(*f)()
 	}
-	c := &conn{cid: issued.CID, jti: issued.PermitID, machineID: req.MachineID, userID: p.User.ID,
-		sid: p.Session.SID, permit: issued.Permit, transport: req.Transport, ice: ice, created: wall,
+	c := &conn{cid: issued.CID, jti: issued.PermitID, machineID: req.MachineID,
+		permit: issued.Permit, transport: req.Transport, ice: ice, created: wall,
 		shareID: s.ID, ownerID: s.OwnerUserID, resource: req.Resource, guestLimit: e.GuestConnections, engineSeq: a.seq,
-		tabID: tab.tabID(), jkt: tab.key()}
+		holder: &person{identity: tab.identity(p)}}
 	h.mu.Lock()
 	h.conns[issued.CID] = c
 	h.mu.Unlock()
@@ -1007,7 +1007,7 @@ func (h *Hub) createGuestConnection(w http.ResponseWriter, r *http.Request, p au
 	}
 	// Read again now that the connection is recorded: a revocation after the decision above
 	// found no connection to close.
-	if !h.guestStillAllowed(ctx, c, p.Session, h.now(), h.engine(c.machineID)) || !h.tabStillAllowed(ctx, c.tabID, c.jkt) {
+	if !h.guestStillAllowed(ctx, c, p.Session, h.now(), h.engine(c.machineID)) || !h.tabStillAllowed(ctx, tab.tabID(), tab.key()) {
 		h.forget(issued.CID)
 		h.revokePermits(req.MachineID, []string{issued.PermitID})
 		httpx.NotFound(w)
