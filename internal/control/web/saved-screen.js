@@ -92,24 +92,37 @@ async function open(key, { at, sealed }, now) {
 /**
  * take()          the live screen now (screenOf), or null while there is none to keep
  * show(screen, ms) draws one kept before, which may stay up for ms at the most
+ * hide()          takes that one off, if it is still up
  * post(message)   to the dashboard
  */
 export class LastScreen {
-    constructor({ take, show, post }) {
+    constructor({ take, show, hide, post }) {
         this.take = take;
         this.show = show;
+        this.hide = hide;
         this.post = post;
         this.key = null;
         this.timer = 0;
         this.savedAt = -Infinity;
         this.turn = 0;
+        this.gift = 0;
     }
 
     async given({ key, saved }) {
-        this.key = await importKey(key);
+        const gift = ++this.gift;
+        const own = await importKey(key);
+        if (gift !== this.gift) return;
+        this.key = own;
         if (saved === undefined) return;
-        const screen = await open(this.key, saved, Date.now());
-        if (screen !== null) this.show(screen, saved.at + SCREEN.hold - Date.now());
+        const screen = await open(own, saved, Date.now());
+        if (screen !== null && gift === this.gift) this.show(screen, saved.at + SCREEN.hold - Date.now());
+    }
+
+    /** None may be kept here any more, nor the one from before shown. */
+    off() {
+        this.gift++;
+        this.key = null;
+        this.hide();
     }
 
     output() {

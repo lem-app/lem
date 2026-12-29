@@ -1376,6 +1376,8 @@ type FrameScreen struct {
 	Saved *SavedScreen `json:"saved,omitempty"`
 }
 
+type FrameScreenOff struct{ FrameEnvelope }
+
 type FrameScreenKeep struct {
 	FrameEnvelope
 	At     int64  `json:"at"`

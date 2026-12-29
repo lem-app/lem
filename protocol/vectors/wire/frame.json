@@ -1122,6 +1122,45 @@
       "ok": true
     },
     {
+      "id": "screen_off-ok",
+      "name": "screen_off",
+      "json": "{\"v\":1,\"t\":\"screen_off\"}",
+      "ok": true
+    },
+    {
+      "id": "screen_off-unknown-member",
+      "name": "screen_off",
+      "json": "{\"v\":1,\"t\":\"screen_off\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "screen_off-missing-v",
+      "name": "screen_off",
+      "json": "{\"t\":\"screen_off\"}",
+      "ok": false
+    },
+    {
+      "id": "screen_off-missing-t",
+      "name": "screen_off",
+      "json": "{\"v\":1}",
+      "ok": false
+    },
+    {
+      "id": "screen_off-case-folded-duplicate",
+      "name": "screen_off",
+      "json": "{\"v\":1,\"t\":\"screen_off\",\"T\":\"screen_off\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "screen_off-other-version",
+      "name": "screen_off",
+      "json": "{\"v\":2,\"t\":\"screen_off\"}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
       "id": "agent_push-ok",
       "name": "agent_push",
       "json": "{\"v\":1,\"t\":\"agent_push\",\"endpoint\":\"https://web.push.apple.com/QGuQyavXutnMH9FwMSjWslCzIrgJUYo0ET0eUQVxTW2A\",\"p256dh\":\"BC1xFkK3JrBEAWJ8qfusMvXIUw-xkDzE2wIlhxeSGkiBofzkNjhU_4iM_0uOeHXWAMJoI5BBKoz3mzfQsRFIsPo\",\"auth\":\"AAECAwQFBgcICQoLDA0ODw\",\"key\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\"}",

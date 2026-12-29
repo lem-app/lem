@@ -1937,7 +1937,7 @@ test.describe('a browser the person does not trust', () => {
       page.evaluate(
         () =>
           new Promise<number>((resolve, reject) => {
-            const r = indexedDB.open('lem-names');
+            const r = indexedDB.open('lem-screens');
             r.onerror = () => reject(r.error);
             r.onsuccess = () => {
               const n = r.result.transaction('screens').objectStore('screens').count();

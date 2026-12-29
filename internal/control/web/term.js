@@ -2383,6 +2383,7 @@ export class EarlyHooks {
             onOpenAnswer: (...args) => this.real?.onOpenAnswer?.(...args),
             onAgentPush: hold('onAgentPush'),
             onScreen: hold('onScreen'),
+            onScreenOff: hold('onScreenOff'),
             onAgentStart: hold('onAgentStart'),
             // Not held, and it ends a held subscription: there is no machine to tell yet.
             onAgentUnpush: (...args) => {
@@ -2605,7 +2606,7 @@ function terminal(frame, trip, early) {
     // else's program's, so it asks, and a link to the machine opens on this device as any other.
     function openLink(event, uri) {
         // A touch's own mouse events: the tap has asked already.
-        if (kept || performance.now() - touchedAt < 1000) return;
+        if (performance.now() - touchedAt < 1000) return;
         const local = localLink(uri);
         const href = local === null ? safeLink(uri) : local.href;
         if (href === null) return;
@@ -2638,7 +2639,6 @@ function terminal(frame, trip, early) {
         mouseTo(x, y + h < r.bottom ? y + h : y - h);
     }
     function tapLink(x, y, event) {
-        if (kept) return;
         if (rowsView?.on) {
             // The rows find their own links: a tap on one asks.
             const uri = rowsView.linkAt(x, y) ?? '';
@@ -3356,6 +3356,9 @@ function terminal(frame, trip, early) {
             keep(true);
             keptUntil = setTimeout(dropKept, ms);
         },
+        hide: () => {
+            if (keptUntil !== 0) dropKept();
+        },
         post: (m) => frame.post(m),
     });
     term.onWriteParsed(() => lastScreen.output());
@@ -3949,7 +3952,7 @@ function terminal(frame, trip, early) {
     // A path pressed with Ctrl (Cmd on a Mac), or tapped: the viewer opens at its line.
     function openPath(event, link) {
         // A touch's own mouse events: the tap has opened it already.
-        if (kept || performance.now() - touchedAt < 1000) return;
+        if (performance.now() - touchedAt < 1000) return;
         if (event?.isTrusted !== true || linkAction(event, { mac, touch: coarse(), view: viewMode }) === null) return;
         openFile(link, { fromText: true });
     }
@@ -6411,6 +6414,9 @@ function terminal(frame, trip, early) {
         },
         onScreen(msg) {
             void parseWatch.checked.then(() => lastScreen.given(msg));
+        },
+        onScreenOff() {
+            void parseWatch.checked.then(() => lastScreen.off());
         },
         onSessionsAsk(on) {
             askSessions(on);

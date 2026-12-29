@@ -15,7 +15,7 @@ const key = (n = 7) => encodeBase64Url(new Uint8Array(32).fill(n));
 
 function kept(screen = { x: 0, y: 0, rows: [['', 'hello']] }) {
     const s = { shown: [], posted: [], screen };
-    s.last = new LastScreen({ take: () => s.screen, show: (screen, ms) => s.shown.push({ screen, ms }), post: (m) => s.posted.push(m) });
+    s.last = new LastScreen({ take: () => s.screen, show: (screen, ms) => s.shown.push({ screen, ms }), hide: () => s.shown.push('hidden'), post: (m) => s.posted.push(m) });
     return s;
 }
 async function saved(screen) {
@@ -111,6 +111,46 @@ test('one byte altered, another key, another time, or an hour old: nothing is sh
     } finally {
         Date.now = now;
     }
+});
+
+test('each is sealed under an IV of its own, drawn at random', async () => {
+    const s = kept();
+    await s.last.given({ key: key() });
+    for (let i = 0; i < 8; i++) await s.last.save();
+    assert.equal(new Set(s.posted.map(({ sealed }) => encodeBase64Url(decodeBase64Url(sealed).subarray(0, 12)))).size, 8);
+});
+
+test('one sealed at a time still to come is not shown', async () => {
+    const { now } = Date;
+    let s;
+    try {
+        Date.now = () => now() + 60_000;
+        s = await saved();
+    } finally {
+        Date.now = now;
+    }
+    assert.deepEqual(await shownOf({ key: key(), saved: s }), []);
+});
+
+test('nothing can read the key off the frame', async (t) => {
+    const imported = t.mock.method(crypto.subtle, 'importKey');
+    await kept().last.given({ key: key() });
+    const keys = await Promise.all(imported.mock.calls.map((c) => c.result));
+    assert.deepEqual(keys.map((k) => k.extractable), [false]);
+});
+
+test('no longer let: the one shown goes, one still being opened is never shown, and nothing more is sealed', async () => {
+    const record = await saved();
+    const s = kept();
+    await s.last.given({ key: key(), saved: record });
+    s.last.off();
+    assert.deepEqual([s.shown.length, s.shown[1]], [2, 'hidden']);
+    const opening = s.last.given({ key: key(), saved: record });
+    s.last.off();
+    await opening;
+    await s.last.save();
+    assert.deepEqual(s.shown.slice(2), ['hidden']);
+    assert.deepEqual(s.posted, []);
 });
 
 test('no key given, nothing is taken, sealed or posted', async () => {

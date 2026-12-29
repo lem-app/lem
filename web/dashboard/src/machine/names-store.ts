@@ -12,6 +12,8 @@ import type { SavedScreen } from '@/api/types';
 import type { Account, DocKind, HeldAccount, HeldNameKey, Seen } from './names';
 
 export const NAMES_DB = 'lem-names';
+// Apart, so that a dashboard from before it opens the other as ever.
+export const SCREENS_DB = 'lem-screens';
 const ACCOUNTS = 'accounts';
 // By [account id, machine id].
 const MACHINES = 'machines';
@@ -19,43 +21,45 @@ const MACHINES = 'machines';
 const LOCKS = 'locks';
 // By [account id, machine id, terminal id].
 const SCREENS = 'screens';
-const OF_ACCOUNT = [MACHINES, LOCKS, SCREENS] as const;
+const OF_ACCOUNT = [MACHINES, LOCKS] as const;
+type Store = typeof ACCOUNTS | (typeof OF_ACCOUNT)[number] | typeof SCREENS;
 const FORGET_WAIT_MS = 3_000;
 
 const factory = (): IDBFactory | undefined => globalThis.indexedDB;
 
-function connect(idb: IDBFactory): Promise<IDBDatabase> {
+function connect(idb: IDBFactory, store: Store): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const r = idb.open(NAMES_DB, 4);
+    const name = store === SCREENS ? SCREENS_DB : NAMES_DB;
+    const r = store === SCREENS ? idb.open(name, 1) : idb.open(name, 3);
     r.onupgradeneeded = (e) => {
+      if (store === SCREENS) {
+        r.result.createObjectStore(SCREENS);
+        return;
+      }
       if (e.oldVersion < 1) r.result.createObjectStore(ACCOUNTS);
       if (e.oldVersion < 2) r.result.createObjectStore(MACHINES);
-      if (e.oldVersion < 3) r.result.createObjectStore(LOCKS);
-      r.result.createObjectStore(SCREENS);
+      r.result.createObjectStore(LOCKS);
     };
     r.onsuccess = () => {
       r.result.onversionchange = () => r.result.close();
       resolve(r.result);
     };
-    r.onerror = () => reject(r.error ?? new Error('lem-names did not open'));
-    r.onblocked = () => reject(new Error('lem-names is blocked'));
+    r.onerror = () => reject(r.error ?? new Error(`${name} did not open`));
+    r.onblocked = () => reject(new Error(`${name} is blocked`));
   });
 }
 
 // One connection per use, so sign-out's deleteDatabase never waits for this tab.
-async function withStore(
-  run: (s: IDBObjectStore) => unknown,
-  store: typeof ACCOUNTS | (typeof OF_ACCOUNT)[number] = ACCOUNTS,
-): Promise<void> {
+async function withStore(run: (s: IDBObjectStore) => unknown, store: Store = ACCOUNTS): Promise<void> {
   const idb = factory();
   if (idb === undefined) throw new Error('no IndexedDB');
-  const db = await connect(idb);
+  const db = await connect(idb, store);
   try {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(store, 'readwrite');
       tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error ?? new Error('lem-names failed'));
-      tx.onabort = () => reject(tx.error ?? new Error('lem-names aborted'));
+      tx.onerror = () => reject(tx.error ?? new Error(`${db.name} failed`));
+      tx.onabort = () => reject(tx.error ?? new Error(`${db.name} aborted`));
       run(tx.objectStore(store));
     });
   } finally {
@@ -348,7 +352,7 @@ export class AccountStore {
     this.over = true;
     try {
       await withStore((s) => s.delete(this.a.id));
-      for (const store of OF_ACCOUNT)
+      for (const store of [...OF_ACCOUNT, SCREENS] as const)
         await withStore((s) => {
           const keys = s.getAllKeys();
           keys.onsuccess = () => {
@@ -363,7 +367,12 @@ export class AccountStore {
 
 // At sign-out, everything goes. Another tab's connection closes on versionchange; the wait is
 // capped, so sign-out never hangs on it. False where it may still be there.
-export function forgetAccounts(waitMs = FORGET_WAIT_MS): Promise<boolean> {
+export async function forgetAccounts(waitMs = FORGET_WAIT_MS): Promise<boolean> {
+  const gone = await Promise.all([NAMES_DB, SCREENS_DB].map((name) => forgetDatabase(name, waitMs)));
+  return gone.every((g) => g);
+}
+
+function forgetDatabase(name: string, waitMs: number): Promise<boolean> {
   const idb = factory();
   if (idb === undefined) return Promise.resolve(true);
   return new Promise((resolve) => {
@@ -373,7 +382,7 @@ export function forgetAccounts(waitMs = FORGET_WAIT_MS): Promise<boolean> {
     };
     const timer = setTimeout(() => end(false), waitMs);
     try {
-      const r = idb.deleteDatabase(NAMES_DB);
+      const r = idb.deleteDatabase(name);
       r.onsuccess = () => end(true);
       r.onerror = () => end(false);
     } catch {

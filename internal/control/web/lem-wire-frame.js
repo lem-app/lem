@@ -478,6 +478,11 @@ export const FRAME_CONTRACT = Object.freeze({
           ],
           "when": "a terminal's: the screen its connection shows now, sealed with the key D gave in screen, for D to keep in this browser in place of the one before; without sealed, D keeps none (the session ended, or the screen is too large). Only the cells in sight and the cursor's place are in it. D takes it only from a frame it gave a key, asks again whether the browser may keep it as it writes, and never opens it, logs it or sends it anywhere"
         },
+        "screen_off": {
+          "dir": "D→frame",
+          "fields": {},
+          "when": "a terminal's: this browser may keep its last screen no longer (the user stopped trusting it, turned the screens off, or Lock shut it out) while the one from before the page was loaded is still up. The frame takes that one off, forgets the key, and seals nothing more until another screen message. It carries nothing"
+        },
         "sessions": {
           "dir": "frame→D",
           "fields": {},

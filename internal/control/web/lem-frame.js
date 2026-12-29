@@ -36,6 +36,7 @@
  *           open_answer  a terminal: what became of an open_ask (open-stream.js)
  *           screen   a terminal: this browser may keep its last screen, the key to seal
  *                    it with, and the one kept before (saved-screen.js)
+ *           screen_off  a terminal: no longer; the one kept before goes from sight
  *           go       an app: its content frame goes to a page the user
  *                    chose in D's question about a pressed link
  *   F -> D  ready    on load, with the build stamp
@@ -207,7 +208,7 @@ const PATH_AGAIN_MS = 1000;
 /** A restart's session.ping n: 16 bytes, base64url without padding. */
 const PING_N = /^[A-Za-z0-9_-]{22}$/;
 
-export const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'files', 'agent_ask', 'agent_start', 'agent_layout', 'sessions_ask', 'open_answer', 'agent_push', 'agent_unpush', 'screen', 'wheel', 'touch', 'look', 'go']);
+export const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'files', 'agent_ask', 'agent_start', 'agent_layout', 'sessions_ask', 'open_answer', 'agent_push', 'agent_unpush', 'screen', 'screen_off', 'wheel', 'touch', 'look', 'go']);
 
 /**
  * One resource frame. env carries what the browser provides, so the
@@ -240,6 +241,7 @@ export const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'cl
  *   onAgentPush(sub)        a terminal: this browser's push subscription, for the machine
  *   onAgentUnpush(endpoint) a terminal: that subscription is over
  *   onScreen(msg)           a terminal: this browser may keep its last screen
+ *   onScreenOff()           a terminal: it may no longer
  *   onGo(path, hash)        an app: the content frame goes to this page of the app, which D sends
  *                           only after the user's click on its question about a pressed link
  */
@@ -378,6 +380,7 @@ export class ResourceFrame {
         else if (t === 'agent_unpush' && this.kind === 'terminal') this.hooks.onAgentUnpush?.(msg.endpoint);
         // Nor through a tab's shell: what is kept is the dashboard's, for its panes.
         else if (t === 'screen' && this.kind === 'terminal' && !this.viaTab) this.hooks.onScreen?.(msg);
+        else if (t === 'screen_off' && this.kind === 'terminal' && !this.viaTab) this.hooks.onScreenOff?.();
         // An app's: after init, from its origin alone (above), so never the content frame's own
         // script, whose window is not the parent. The hook holds the page to the first path's rule.
         else if (t === 'go' && this.kind === 'app') this.hooks.onGo?.(msg.path, msg.hash);

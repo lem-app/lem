@@ -12,11 +12,20 @@ const KEEP: FrameIn = { v: 1, t: 'screen_keep', ...SAVED };
 
 const kept = (given: FrameScreen | null = { key: KEY, saved: SAVED }) => {
   let may = true;
+  const watching = new Set<() => void>();
   return {
     open: vi.fn(() => Promise.resolve(given)),
     lets: () => may,
     keep: vi.fn<TerminalScreen['keep']>(),
-    shut: () => (may = false),
+    watch: (fn: () => void) => {
+      watching.add(fn);
+      return () => watching.delete(fn);
+    },
+    watching,
+    shut: () => {
+      may = false;
+      for (const fn of [...watching]) fn();
+    },
   };
 };
 const told = (s: Awaited<ReturnType<typeof connected>>) => s.posted.filter((m) => m.t === 'screen');
@@ -82,6 +91,31 @@ describe('the last screen of a terminal', () => {
     const s = await opened(screen);
     expect(told(s)).toEqual([{ v: 1, t: 'screen', key: KEY }]);
     s.conn.close();
+  });
+
+  it('goes from sight as it may no longer be kept, until the live one is drawn, and off none that shows its own', async () => {
+    const off = (s: Awaited<ReturnType<typeof connected>>) =>
+      s.posted.filter((m) => m.t === 'screen_off').length;
+    const up = kept();
+    const s = await connected(base, { screen: up });
+    up.shut();
+    up.shut();
+    expect(off(s)).toBe(1);
+    s.conn.close();
+    expect(up.watching.size).toBe(0);
+
+    const still = kept();
+    const over = await opened(still);
+    over.frame({ v: 1, t: 'kept', on: true });
+    still.shut();
+    expect(off(over), 'connected, and nothing of it drawn yet').toBe(1);
+    over.conn.close();
+
+    const drawn = kept();
+    const live = await opened(drawn);
+    drawn.shut();
+    expect(off(live)).toBe(0);
+    live.conn.close();
   });
 
   it('is taken off a pane whose machine refuses, and off none that showed nothing', async () => {

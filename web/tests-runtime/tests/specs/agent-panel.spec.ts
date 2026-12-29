@@ -263,7 +263,13 @@ test('nothing of a file goes to the dashboard, and past the draft the browser ke
   await page.keyboard.press('Control+Shift+E');
   await expect(panel(f)).toBeVisible();
   expect((await said()).join('\n')).not.toMatch(/login\.spec|session\.ts|waitFor|panel|files/i);
-  expect((await kinds()).filter((k) => !before.includes(k) && !['keys', 'focus_in', 'focus_out', 'pong'].includes(k))).toEqual([]);
+  expect((await kinds()).filter((k) => !before.includes(k) && !['keys', 'focus_in', 'focus_out', 'pong', 'screen_keep'].includes(k))).toEqual([]);
+  // The terminal's last screen, 2 s after output: sealed, and nothing beside it.
+  for (const m of (await said()).map((m) => JSON.parse(m) as Record<string, unknown>).filter((m) => m.t === 'screen_keep')) {
+    expect(Object.keys(m).sort()).toEqual(['at', 'sealed', 't', 'v']);
+    expect(m.at).toEqual(expect.any(Number));
+    expect(m.sealed).toMatch(/^[\w-]+$/);
+  }
   for (const where of [f, page.mainFrame()]) {
     expect(JSON.stringify(await storedPastDraft(where, 'a1'))).not.toMatch(/login\.spec|session\.ts|waitFor/);
   }

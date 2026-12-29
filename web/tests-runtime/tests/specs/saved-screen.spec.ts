@@ -8,9 +8,10 @@
 import type { BrowserContext, Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import {
-  D, HOST_API, RES, U1, activateFrame, contentFrame, cpSaw, go, hostLog, hostPrint, needle, open, resourceFrame, signIn, signOut, tab,
+  D, HOST_API, RES, activateFrame, contentFrame, cpSaw, go, hostLog, hostPrint, needle, open, resourceFrame, setGlobalHooks, signIn, signOut, tab,
 } from '../lib/rt.ts';
 import { ROWS_ON } from '../lib/screen.ts';
+import { live, shellAt, tabRt } from '../lib/tab-shell.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 
 const T = RES.termA;
@@ -34,7 +35,7 @@ const onDisk = (page: Page): Promise<Row[]> =>
   page.evaluate(
     () =>
       new Promise((resolve, reject) => {
-        const r = indexedDB.open('lem-names');
+        const r = indexedDB.open('lem-screens');
         r.onerror = () => reject(r.error);
         r.onupgradeneeded = () => r.transaction?.abort();
         r.onsuccess = () => {
@@ -157,7 +158,7 @@ test('it rests sealed, in the dashboard’s own origin: no frame can read it, an
         return [...names, (e as Error).name];
       }
     });
-    expect(reach).not.toContain('lem-names');
+    expect(reach).not.toContain('lem-screens');
     expect(reach.at(-1)).toBe('SecurityError');
   }
   expect(await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, location.href]))).not.toContain(words);
@@ -205,46 +206,58 @@ test('the sign-in ended elsewhere: not shown to the page that comes back, nor af
   expect(await onDisk(page)).toEqual([]);
 });
 
-test('the browser’s files copied before the sign-out and put back into the next sign-in: they open for nobody', { tag: '@security' }, async ({ page, context }) => {
-  const words = await kept(page);
-  const inStore = (put: 'copy' | 'back') =>
-    page.evaluate(
-      async ([put, account, machine, terminal]) => {
-        const opened = (name: string, store: string) =>
-          new Promise<IDBDatabase>((resolve, reject) => {
-            const r = indexedDB.open(name);
-            r.onupgradeneeded = () => r.result.createObjectStore(store);
-            r.onsuccess = () => resolve(r.result);
-            r.onerror = () => reject(r.error);
-          });
-        const done = <T,>(r: IDBRequest<T>) =>
-          new Promise<T>((resolve, reject) => {
-            r.onsuccess = () => resolve(r.result);
-            r.onerror = () => reject(r.error);
-          });
-        const [names, copy] = [await opened('lem-names', 'none'), await opened('a-copy', 'screens')];
-        const at = [account, machine, terminal];
-        const [from, to] = put === 'copy' ? [names, copy] : [copy, names];
-        const record = (await done(from.transaction('screens').objectStore('screens').get(at))) as { session: string };
-        const { session_id } = (await (await fetch('/v1/me')).json()) as { session_id: string };
-        await done(to.transaction('screens', 'readwrite').objectStore('screens').put({ ...record, session: session_id }, at));
-        names.close();
-        copy.close();
-      },
-      [put, U1, T.machine, T.id] as const,
-    );
-  await inStore('copy');
-  await signOut(page);
-  await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible();
-  await cutOff(context);
-  await signIn(page, 'u1', '/workspaces');
-  await resourceFrame(page, T);
-  await expect.poll(() => page.evaluate(async () => (await indexedDB.databases()).some((d) => d.name === 'lem-names'))).toBe(true);
-  await inStore('back');
-  expect(await onDisk(page)).toHaveLength(1);
-  await page.reload();
-  await showsNothing(page, words);
-});
+/** The dashboard is told this sign-in's name, and half where one is given, and all else as it is. */
+const saysOf = (c: BrowserContext, me: { session_id: string; screen_half?: string }) =>
+  c.route(`${D}/v1/me`, async (r) => {
+    const res = await r.fetch();
+    await r.fulfill({ response: res, json: { ...((await res.json()) as object), ...me } });
+  });
+
+for (const opens of [false, true])
+  test(`the browser’s files copied before the sign-out and put back into the next sign-in, ${opens ? 'with' : 'without'} the control plane’s half: ${opens ? 'shown' : 'they open for nobody'}`, { tag: '@security' }, async ({ page, context }) => {
+    const words = await kept(page);
+    const { session_id, screen_half } = await page.evaluate(async () => (await (await fetch('/v1/me')).json()) as { session_id: string; screen_half: string });
+    const inStore = (from: string, to: string) =>
+      page.evaluate(
+        async ([from, to]) => {
+          const opened = (name: string) =>
+            new Promise<IDBDatabase>((resolve, reject) => {
+              const r = indexedDB.open(name, 1);
+              r.onupgradeneeded = () => r.result.createObjectStore('screens');
+              r.onsuccess = () => resolve(r.result);
+              r.onerror = () => reject(r.error);
+            });
+          const done = <T,>(r: IDBRequest<T>) =>
+            new Promise<T>((resolve, reject) => {
+              r.onsuccess = () => resolve(r.result);
+              r.onerror = () => reject(r.error);
+            });
+          const [source, target] = [await opened(from), await opened(to)];
+          const all = source.transaction('screens').objectStore('screens');
+          const [keys, records] = await Promise.all([done(all.getAllKeys()), done(all.getAll())]);
+          for (const [i, k] of keys.entries()) await done(target.transaction('screens', 'readwrite').objectStore('screens').put(records[i], k));
+          source.close();
+          target.close();
+        },
+        [from, to] as const,
+      );
+    await inStore('lem-screens', 'a-copy');
+    await signOut(page);
+    await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible();
+    await cutOff(context);
+    // The same in everything else that goes into the key, so that the half alone decides.
+    await saysOf(context, { session_id, ...(opens ? { screen_half } : {}) });
+    await signIn(page, 'u1', '/workspaces');
+    await resourceFrame(page, T);
+    await inStore('a-copy', 'lem-screens');
+    expect(await onDisk(page)).toHaveLength(1);
+    await page.reload();
+    if (opens) await expect(rows(await resourceFrame(page, T))).toContainText(words);
+    else {
+      await showsNothing(page, words);
+      expect(await onDisk(page), 'the record was there to open').toHaveLength(1);
+    }
+  });
 
 test('another user signs in: gone from the disk', { tag: '@security' }, async ({ page }) => {
   await kept(page);
@@ -321,6 +334,165 @@ test('its terminal is not on the list any more: gone from the disk', { tag: '@se
   });
   await page.reload();
   await expect.poll(() => onDisk(page)).toEqual([]);
+});
+
+for (const [how, press] of [
+  ['the screens turned off', (p: Page) => p.getByRole('switch', { name: 'Show the last screen after a refresh' }).click()],
+  ['Stop trusting', (p: Page) => p.getByRole('button', { name: 'Stop trusting' }).click()],
+] as const)
+  test(`${how} in another tab: one already on screen goes from it`, { tag: '@security' }, async ({ page, context }) => {
+    const words = await kept(page);
+    await cutOff(context);
+    const f = await loadedAgain(page);
+    await expect(rows(f)).toContainText(words);
+    const other = await context.newPage();
+    await other.goto(`${D}/settings/security`);
+    await press(other);
+    await expect(rows(f)).not.toContainText(words);
+    await expect(terminal(f)).not.toHaveClass(/lem-kept/);
+    await expect(page.getByText('Connecting to')).toBeVisible();
+    await expect.poll(() => onDisk(other)).toEqual([]);
+  });
+
+test('its hour over while it is up: it goes from sight', { tag: '@security' }, async ({ page, context }) => {
+  const words = await kept(page);
+  await cutOff(context);
+  const [row] = await onDisk(page);
+  await context.addInitScript((ms) => {
+    const { now } = Date;
+    Date.now = () => now() + ms;
+  }, (row?.at ?? 0) + HOUR - 10_000 - Date.now());
+  const f = await loadedAgain(page);
+  await expect(rows(f)).toContainText(words);
+  await expect(rows(f)).not.toContainText(words, { timeout: 30_000 });
+  await expect(terminal(f)).not.toHaveClass(/lem-kept/);
+});
+
+test('one that takes long to open is not drawn over the live screen', { tag: '@security' }, async ({ page, context }) => {
+  const words = await kept(page);
+  await context.addInitScript(() => {
+    if (location.pathname !== '/__bb/term') return;
+    const w = window as unknown as { __open: () => void; __opened: boolean };
+    const held = new Promise<void>((r) => (w.__open = r));
+    const { subtle } = crypto;
+    const decrypt = subtle.decrypt.bind(subtle);
+    subtle.decrypt = async (how, ...rest) => {
+      const { additionalData } = how as AesGcmParams;
+      const isScreen = additionalData !== undefined && /^\d{13}$/.test(new TextDecoder().decode(additionalData as Uint8Array<ArrayBuffer>));
+      if (isScreen) await held;
+      const text = await decrypt(how, ...rest);
+      if (isScreen) w.__opened = true;
+      return text;
+    };
+  });
+  const f = await loadedAgain(page);
+  await expect(tab(page, T)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
+  await hostPrint(T, '\x1b[2J\x1b[Hthe live screen');
+  await expect(rows(f)).toContainText('the live screen');
+  await expect(rows(f)).not.toContainText(words);
+  await f.evaluate(() => (window as unknown as { __open: () => void }).__open());
+  await f.waitForFunction(() => (window as unknown as { __opened?: boolean }).__opened === true);
+  await f.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await expect(rows(f)).toContainText('the live screen');
+  await expect(rows(f)).not.toContainText(words);
+  await expect(terminal(f)).not.toHaveClass(/lem-kept/);
+});
+
+test.describe('the live screen held back', () => {
+  const host = async (q: string) => expect((await fetch(`${HOST_API}/snapshot?${q}`)).status).toBe(200);
+  test.afterEach(() => host('do=off'));
+
+  /** Connected, with nothing drawn yet of what the terminal shows now. */
+  async function heldBack(page: Page): Promise<Frame> {
+    await host('do=hold');
+    const t0 = Date.now();
+    const f = await loadedAgain(page);
+    await expect.poll(async () => (await hostLog('syn')).filter((l) => l.at >= t0 && l.resource === T.id).length, { timeout: 30_000 }).toBeGreaterThan(0);
+    return f;
+  }
+
+  test('the saved one is not taken again as if it were new: its hour goes on', { tag: '@security' }, async ({ page }) => {
+    const words = await kept(page);
+    const f = await heldBack(page);
+    await expect(rows(f)).toContainText(words);
+    const [was] = await onDisk(page);
+    await f.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden' });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    // wait-ok: as above.
+    await page.waitForTimeout(1500);
+    expect((await onDisk(page))[0]?.at).toBe(was?.at);
+  });
+
+  for (const [name, width, height] of [['phone', 390, 844], ['desktop', 1280, 800]] as const)
+    test.describe(name, () => {
+      test.use({ viewport: { width, height } });
+
+      test('Connecting is said for as long as a saved screen is up, from the first frame that shows it', async ({ page, context }) => {
+        const words = await kept(page);
+        await context.addInitScript(() => {
+          const w = window as unknown as { __seen: [number, boolean][] };
+          w.__seen = [];
+          const isUp = () =>
+            window === window.top
+              ? [...document.querySelectorAll('[role=status]')].some((e) => e.checkVisibility() && e.textContent?.includes('Connecting to'))
+              : document.querySelector('#terminal.lem-kept') !== null;
+          const look = () => {
+            const up = isUp();
+            if (w.__seen.at(-1)?.[1] !== up) w.__seen.push([Date.now(), up]);
+          };
+          look();
+          // As it changes, which is before either is painted.
+          new MutationObserver(look).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+        });
+        const f = await heldBack(page);
+        await expect(rows(f)).toContainText(words);
+        await expect(terminal(f)).toHaveClass(/lem-kept/);
+        // wait-ok: that the status stays has no event to wait for.
+        await page.waitForTimeout(1500);
+        await expect(page.getByText('Connecting to')).toBeVisible();
+        await hostPrint(T, 'the live screen');
+        await expect(terminal(f)).not.toHaveClass(/lem-kept/);
+        await expect(page.getByText('Connecting to')).toBeHidden();
+        const seen = (on: Page | Frame) => on.evaluate(() => (window as unknown as { __seen: [number, boolean][] }).__seen);
+        const [said, up] = [await seen(page), await seen(f)];
+        expect(up.map(([, is]) => is), 'the saved screen came and went once').toEqual([false, true, false]);
+        const [from, to] = [up[1]?.[0] ?? 0, up[2]?.[0] ?? 0];
+        const then = said.filter(([at]) => at <= from).at(-1);
+        expect(then?.[1], 'said as it first showed').toBe(true);
+        expect(said.filter(([at]) => at > from && at < to), 'and until it went').toEqual([]);
+      });
+    });
+});
+
+test('a tab of its own shows no saved screen, as it loads or loads again', { tag: '@security' }, async ({ page, context, browserName }) => {
+  test.fixme(browserName === 'firefox', 'Firefox: a second connection in one origin gathers no candidates in this harness (web/tests-runtime/README.md, Skips)');
+  await setGlobalHooks(['own-tab', 'lem-shell']);
+  try {
+    await tabRt('reset');
+    await context.addInitScript(() => {
+      if (location.pathname !== '/__bb/term') return;
+      const w = window as unknown as { __kept: boolean };
+      new MutationObserver(() => {
+        if (document.querySelector('.lem-kept') !== null) w.__kept = true;
+      }).observe(document, { subtree: true, childList: true, attributes: true });
+    });
+    await kept(page);
+    const p = await shellAt(context, T);
+    for (const again of [false, true]) {
+      if (again) await p.reload();
+      await live(p);
+      const frameOf = () => p.frames().find((x) => x.url().endsWith('/__bb/term'));
+      await expect.poll(() => frameOf() !== undefined).toBe(true);
+      const f = frameOf() as Frame;
+      await expect(rows(f)).toContainText('$');
+      expect(await f.evaluate(() => (window as unknown as { __kept?: boolean }).__kept)).toBeUndefined();
+    }
+    expect(await onDisk(page)).toHaveLength(1);
+  } finally {
+    await setGlobalHooks([]);
+  }
 });
 
 test('turned off in Settings: gone, and not shown', { tag: '@security' }, async ({ page, context }) => {

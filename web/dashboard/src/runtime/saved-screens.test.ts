@@ -4,11 +4,11 @@
 // What is kept of a terminal's last screen, and each event that ends it. The frame's side is
 // internal/control/web/test/saved-screen.test.mjs, and both together saved-screen.spec.ts.
 
-import { decodeBase64Url } from '@lem/runtime/lem-protocol.js';
+import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MachineView } from '@/lock/keeper';
 import { noteTrust, type BrowserTrust } from '@/lock/trust';
-import { AccountStore, forgetAccounts, NAMES_DB, type KeptScreen } from '@/machine/names-store';
+import { AccountStore, forgetAccounts, NAMES_DB, SCREENS_DB, type KeptScreen } from '@/machine/names-store';
 import { SCREEN_HOLD_MS, SCREENS_MAX, SavedScreens, type TerminalScreen } from '@/runtime/saved-screens';
 import { setKeepsScreens } from '@/runtime/screens-pref';
 import type { InventoryState } from '@/runtime/workspace';
@@ -69,7 +69,7 @@ function page({ first = told(), id = account.id, lock = fakeLock(), half = HALF 
 // The fake IndexedDB works in microtasks alone.
 const settle = () => new Promise((r) => setImmediate(r));
 const onDisk = () =>
-  [...(idb.dbs.get(NAMES_DB)?.get('screens') ?? new Map<unknown, unknown>())] as [string[], KeptScreen][];
+  [...(idb.dbs.get(SCREENS_DB)?.get('screens') ?? new Map<unknown, unknown>())] as [string[], KeptScreen][];
 
 async function saveOn(s: TerminalScreen, at = Date.now()): Promise<string> {
   const given = await s.open();
@@ -109,14 +109,14 @@ describe('a screen kept', () => {
     const { screens } = page();
     const key = await saveOn(screens.of(M, T));
     const [[, kept]] = onDisk() as [[string[], KeptScreen]];
-    idb.dbs.get(NAMES_DB)?.get('screens')?.set([account.id, M, T2], kept);
+    idb.dbs.get(SCREENS_DB)?.get('screens')?.set([account.id, M, T2], kept);
     const swapped = await page().screens.of(M, T2).open();
     expect(swapped?.saved?.sealed, 'the record was not put in the other place').toBe(SEALED);
     expect(swapped?.key).not.toBe(key);
     const next = page({ first: told('s_2') });
     await settle();
     idb.dbs
-      .get(NAMES_DB)
+      .get(SCREENS_DB)
       ?.get('screens')
       ?.set([account.id, M, T], { ...kept, session: 's_2' });
     const moved = await next.screens.of(M, T).open();
@@ -134,6 +134,34 @@ describe('a screen kept', () => {
     const [[, kept]] = onDisk() as [[string[], KeptScreen]];
     expect(JSON.stringify([Object.entries(kept), { ...localStorage }])).not.toContain(HALF);
     expect(await page({ half: null }).screens.of(M, T).open()).toBeNull();
+  });
+
+  it('has a key made for this alone: what it is for, whose it is and where, each at its own length', async () => {
+    const key = await saveOn(page().screens.of(M, T));
+    const [[, kept]] = onDisk() as [[string[], KeptScreen]];
+    const parts = [account.cpOrigin, account.id, 's_1', M, T].map(
+      (s) => `\0${String.fromCharCode(s.length)}${s}`,
+    );
+    const how = {
+      name: 'HKDF',
+      hash: 'SHA-256',
+      salt: new Uint8Array(decodeBase64Url(HALF)),
+      info: new TextEncoder().encode(`lem-screen-v1\0${parts.join('')}`),
+    };
+    expect(key).toBe(encodeBase64Url(new Uint8Array(await crypto.subtle.deriveBits(how, kept.half, 256))));
+  });
+
+  it('is apart from the names, which a dashboard from before it opens at the version it knows', async () => {
+    await saveOn(page().screens.of(M, T));
+    await new AccountStore(account).load();
+    expect(idb.versions).toEqual(
+      new Map([
+        [SCREENS_DB, 1],
+        [NAMES_DB, 3],
+      ]),
+    );
+    expect(await forgetAccounts()).toBe(true);
+    expect([...idb.dbs.keys()]).toEqual([]);
   });
 
   it('is one of the newest', async () => {
@@ -192,9 +220,9 @@ describe('is gone, and not shown', () => {
 
   it('as another user signs in', async () => {
     await saveOn(page().screens.of(M, T));
-    await new AccountStore({ ...account, id: 'u_2' }).load();
-    expect(onDisk()).toEqual([]);
     const other = page({ id: 'u_2', first: told('s_2') });
+    await settle();
+    expect(onDisk()).toEqual([]);
     expect((await other.screens.of(M, T).open())?.saved).toBeUndefined();
   });
 
@@ -203,6 +231,8 @@ describe('is gone, and not shown', () => {
     await saveOn(here.screens.of(M, T));
     const late = there.screens.of(M, T);
     await late.open();
+    const shows = vi.fn();
+    here.screens.of(M, T).watch(shows);
     noteTrust(account.id, isShort());
     here.tell(isShort());
     await settle();
@@ -212,6 +242,7 @@ describe('is gone, and not shown', () => {
     expect(onDisk(), 'the other page wrote it again').toEqual([]);
     expect(await late.open()).toBeNull();
     expect(late.lets()).toBe(false);
+    expect(shows, 'the pane that shows one is told').toHaveBeenCalledTimes(1);
   });
 
   it('in a browser that is not trusted, where none is ever kept', async () => {

@@ -412,8 +412,10 @@ export class ResourceConnection {
           })
         : () => {};
     const offShut = d.lock?.shut?.(() => this.shut());
+    const offScreen = d.screen?.watch(() => this.screenOff());
     this.offEvents = () => {
       offShut?.();
+      offScreen?.();
       offOpen();
       offClose();
       offLimit();
@@ -608,6 +610,15 @@ export class ResourceConnection {
     const late = this.drew || STOPPED.has(this.snap.status);
     this.restored = saved !== undefined && !late;
     this.d.host.post({ v: 1, t: 'screen', key, ...(saved === undefined || late ? {} : { saved }) });
+  }
+
+  // Asked as what lets it changes: one that is up is not left there until the machine answers.
+  private screenOff(): void {
+    if ((!this.restored && this.snap.kept !== true) || !this.initPosted || this.d.screen?.lets() !== false)
+      return;
+    this.restored = false;
+    this.unkept = true;
+    this.d.host.post({ v: 1, t: 'screen_off' });
   }
 
   // One prepare at a time: the frame reports only its latest certificate's fp, unlabelled, so an

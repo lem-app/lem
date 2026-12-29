@@ -31,6 +31,8 @@ export interface TerminalScreen {
   open(): Promise<FrameScreen | null>;
   // Asked again as the frame is told.
   lets(): boolean;
+  // Told as that may have changed.
+  watch(fn: () => void): () => void;
   keep(at: number, sealed: string | undefined): void;
 }
 
@@ -67,6 +69,7 @@ export class SavedScreens {
   private readonly d: Deps;
   private readonly halves = new Map<string, CryptoKey>();
   private readonly unwatch: (() => void)[];
+  private readonly told = new Set<() => void>();
   private inv: InventoryState | null = null;
   private swept = '';
   private closed = false;
@@ -84,6 +87,10 @@ export class SavedScreens {
     return {
       open: () => this.open(at),
       lets: () => this.lets(machineId) === true,
+      watch: (fn) => {
+        this.told.add(fn);
+        return () => this.told.delete(fn);
+      },
       keep: (when, sealed) => void this.keep(at, when, sealed),
     };
   }
@@ -133,6 +140,7 @@ export class SavedScreens {
     if (said === this.swept) return;
     this.swept = said;
     void this.sweep();
+    for (const fn of [...this.told]) fn();
   }
 
   private async sweep(fresh?: { at: ScreenPlace; screen: KeptScreen }): Promise<void> {

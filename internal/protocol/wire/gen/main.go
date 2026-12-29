@@ -1858,6 +1858,7 @@ func examples() map[string][]example {
 			ex("untitled", frameSessions(false, wire.FrameSession{Terminal: termID, State: "idle"})),
 			ex("cannot", wire.FrameSessions{FrameEnvelope: fenv(), S: "cannot"}), ex("ended", wire.FrameSessions{FrameEnvelope: fenv(), S: "ended"})},
 		"frame/agent_layout": {ex("agent", wire.FrameAgentLayout{FrameEnvelope: fenv(), Layout: "agent"}), ex("terminal", wire.FrameAgentLayout{FrameEnvelope: fenv(), Layout: "terminal"}), ex("both", wire.FrameAgentLayout{FrameEnvelope: fenv(), Layout: "both"})},
+		"frame/screen_off":   {ex("ok", wire.FrameScreenOff{FrameEnvelope: fenv()})},
 		"frame/screen": {ex("key", wire.FrameScreen{FrameEnvelope: fenv(), Key: screenKey}),
 			ex("saved", wire.FrameScreen{FrameEnvelope: fenv(), Key: screenKey, Saved: &wire.SavedScreen{At: 1753500000000, Sealed: strings.Repeat("A", 38)}})},
 		"frame/screen_keep": {ex("ok", wire.FrameScreenKeep{FrameEnvelope: fenv(), At: 1753500000000, Sealed: strings.Repeat("A", 38)}),
