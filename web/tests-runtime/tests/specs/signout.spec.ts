@@ -82,6 +82,53 @@ test('a different user on the same profile: the first user apps are cleared befo
   expect(left.every((e) => e.user_id === U2)).toBe(true);
 });
 
+test("another user signs in after a sign-out whose clear failed: the first user's app cookies are gone before the inventory renders", async ({ page, context }) => {
+  await signIn(page);
+  await open(page, RES.a1);
+  const app = await contentFrame(page, RES.a1);
+  await plant(app, 'put-off');
+  expect(await app.evaluate(async () => (await fetch('/login', { method: 'POST' })).status)).toBe(200);
+  await setGlobalHooks(['clear-refuse']);
+  try {
+    await signOut(page);
+    await expect(page.getByText('is still in this browser')).toBeVisible({ timeout: 15_000 });
+    expect(await page.evaluate(() => localStorage.getItem('lem.clear-backoff.v1')), 'precondition: the next try is put off').not.toBeNull();
+    // Away from the signed-out page, which would try again.
+    await page.goto('about:blank');
+  } finally {
+    await setGlobalHooks([]);
+  }
+  await page.goto(`${D}/auth/login?as=u2&return_to=%2F`);
+  await expect(page.getByRole('list', { name: 'Machines' })).toContainText('gamma');
+  expect(await storageOf(await probe(context, RES.a1))).toEqual(empty);
+});
+
+test("another user waits for a clear that is still running, and what cannot be cleared goes later without a reload", async ({ page, context }) => {
+  test.setTimeout(90_000);
+  await signIn(page);
+  await open(page, RES.a1);
+  await plant(await contentFrame(page, RES.a1), 'kept-failing');
+  await setGlobalHooks(['clear-refuse']);
+  try {
+    await signOut(page);
+    await expect(page.getByText('is still in this browser')).toBeVisible({ timeout: 15_000 });
+    await page.goto('about:blank');
+    let asked = 0;
+    page.on('request', (r) => {
+      if (new URL(r.url()).pathname === '/__bb/clear') asked = asked || Date.now();
+    });
+    await page.goto(`${D}/auth/login?as=u2&return_to=%2F`);
+    await expect(accountMenu(page), 'the second user is held up for good').toBeVisible({ timeout: 15_000 });
+    // A clear that gets no answer is given up after 5 s.
+    expect(Date.now() - asked, 'the inventory did not wait for the clear').toBeGreaterThan(4_500);
+  } finally {
+    await setGlobalHooks([]);
+  }
+  const first = await probe(context, RES.a1);
+  expect((await storageOf(first)).local, 'precondition: the clear failed').toContain('canary-kept-failing');
+  await expect.poll(() => storageOf(first), { timeout: 40_000 }).toEqual(empty);
+});
+
 test('a failed logout POST keeps its marker, is retried, and the old session ends revoked', async ({ page, context }) => {
   await signIn(page);
   await open(page, RES.a1);
