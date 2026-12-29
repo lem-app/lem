@@ -50,6 +50,8 @@ func (h *Hub) LeaseChecked(f func()) { h.leaseChecked.Store(&f) }
 
 func (h *Hub) ExtendLeases() { h.extendLeases(context.Background(), "") }
 
+func (h *Hub) SweepShares() { h.sweepShares(context.Background()) }
+
 func (h *Hub) TabSpent() int {
 	h.tabs.mu.Lock()
 	defer h.tabs.mu.Unlock()
