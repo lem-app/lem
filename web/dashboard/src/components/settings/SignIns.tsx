@@ -13,8 +13,11 @@ import { Alert, Badge, Card } from '@/components/ui/card';
 import { Loading } from './Loading';
 import { ThisBrowser } from './ThisBrowser';
 
-const thisFirst = (sessions: readonly SessionInfo[]): SessionInfo[] =>
-  [...sessions].sort((a, b) => Number(b.current) - Number(a.current));
+// This one goes by the person's word, which the list may not have yet.
+const thisFirst = (sessions: readonly SessionInfo[], trusted: boolean): SessionInfo[] =>
+  sessions
+    .map((s) => (s.current && !trusted ? { ...s, short: true as const } : s))
+    .sort((a, b) => Number(b.current) - Number(a.current));
 
 export function SignIns({ list, onChanged }: { list: Loaded<SessionListResponse>; onChanged: () => void }) {
   const { signOutEverywhere } = useLem();
@@ -23,7 +26,8 @@ export function SignIns({ list, onChanged }: { list: Loaded<SessionListResponse>
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const listed = list.state === 'ok' && list.value.sessions.some((s) => s.current);
-  const unlocked = useLock().state === 'open';
+  const { state, trusted } = useLock();
+  const unlocked = state === 'open';
 
   const everywhere = () => {
     setBusy(true);
@@ -82,7 +86,11 @@ export function SignIns({ list, onChanged }: { list: Loaded<SessionListResponse>
             <p className="text-sm text-secondary-foreground">Active sessions</p>
             <Badge variant="muted">{list.value.sessions.length} active</Badge>
           </div>
-          <SessionList sessions={thisFirst(list.value.sessions)} label="Sessions" own={<ThisBrowser />} />
+          <SessionList
+            sessions={thisFirst(list.value.sessions, trusted)}
+            label="Sessions"
+            own={<ThisBrowser />}
+          />
         </Card>
       )}
       {!listed && <ThisBrowser />}

@@ -9,7 +9,7 @@ import { SESSION_ENDED, SignalingSocket } from './api/signaling';
 import type { DashboardConfig, Provider } from './lib/config';
 import { LockKeeper } from './lock/core';
 import { IdbLockStore } from './lock/store';
-import { noteTrust, trustNow } from './lock/trust';
+import { noteTrust, oweUntrust, trustNow } from './lock/trust';
 import { notifyKey } from './runtime/notify';
 import {
   Pusher,
@@ -688,6 +688,8 @@ describe("It's my device, on the way to turning Lock on", { timeout: 15_000 }, (
   });
 });
 
+const WAITING = 'You stopped trusting this browser. Waiting for that to be confirmed.';
+
 describe('a browser that is not trusted', () => {
   it('turns off the notifications an earlier sign-in had on', async () => {
     localStorage.setItem(notifyKey(USER), 'on');
@@ -773,9 +775,7 @@ describe('a browser that is not trusted', () => {
     expect(trustNow(USER, { is: 'trusted', session: s.id, asked: 0 }).is).toBe('short');
     expect(untrustedUser(localStorage)).toBe(USER);
     expect(screen.queryByText('You trust this browser.')).toBeNull();
-    expect(
-      screen.getByText('You stopped trusting this browser. Waiting for that to be confirmed.'),
-    ).toBeTruthy();
+    expect(screen.getByText(WAITING)).toBeTruthy();
   });
 
   it('Stop trusting is not undone by an answer asked for before the press', async () => {
@@ -783,9 +783,11 @@ describe('a browser that is not trusted', () => {
     load('/settings/security');
     const stop = await onItsRow('Stop trusting');
     const was = globalThis.fetch;
+    let asked = 0;
     let answer = () => {};
     vi.stubGlobal('fetch', async (i: RequestInfo | URL, init?: RequestInit) => {
-      if (!String(i).endsWith('/v1/me')) return new Promise(() => {});
+      if (!String(i).endsWith('/v1/me')) return was(i, init);
+      if (asked++ > 0) return new Promise(() => {});
       const said = await was(i, init);
       await new Promise<void>((r) => (answer = r));
       return said;
@@ -797,6 +799,8 @@ describe('a browser that is not trusted', () => {
     const soon = Date.now();
     await waitFor(() => expect(Date.now()).toBeGreaterThan(soon));
     fireEvent.click(stop);
+    await waitFor(() => expect(asked).toBe(2));
+    expect(localStorage.getItem('lem.untrust.v1')).toBeNull();
     await act(async () => answer());
     await act(() => new Promise((r) => setTimeout(r, 50))); // wait-ok: proves an absence
     expect(trustNow(USER, { is: 'trusted', session: s.id, asked: 0 }).is).toBe('short');
@@ -816,15 +820,65 @@ describe('a browser that is not trusted', () => {
     ends.mockRestore();
   });
 
-  it('Stop trusting that was refused says so, and the page goes by the answer', async () => {
+  it('Stop trusting that did not get through is sent again until it does', async () => {
     const s = server({ short: false });
     load('/settings/security');
     const stop = await onItsRow('Stop trusting');
     spoil('/v1/session/untrust', problem(503, 'unavailable'));
     fireEvent.click(stop);
-    await screen.findByRole('alert');
-    expect(trustNow(USER, { is: 'trusted', session: s.id, asked: 0 }).is).toBe('trusted');
-    expect(screen.getByText('You trust this browser.')).toBeTruthy();
+    expect(screen.getByText(WAITING)).toBeTruthy();
+    await screen.findByText(/^You're signed in here until /, {}, { timeout: 5000 });
+    expect(s.untrusts).toBe(1);
+    expect(localStorage.getItem('lem.untrust.v1')).toBeNull();
+  });
+
+  it('Stop trusting that did not get through is sent by the next page, which goes by it meanwhile', async () => {
+    const s = server({ short: false });
+    load('/settings/security');
+    const stop = await onItsRow('Stop trusting');
+    const was = globalThis.fetch;
+    vi.stubGlobal('fetch', () => new Promise(() => {}));
+    fireEvent.click(stop);
+    cleanup();
+    let release = () => {};
+    vi.stubGlobal('fetch', async (i: RequestInfo | URL, init?: RequestInit) => {
+      if (String(i).endsWith('/v1/session/untrust')) await new Promise<void>((r) => (release = r));
+      return was(i, init);
+    });
+    load('/settings/security');
+    await screen.findByText(WAITING);
+    await screen.findByText('This session');
+    expect(screen.queryByText('Trusted')).toBeNull();
+    expect(trustNow(USER, { is: 'trusted', session: s.id, asked: 0 }).is).toBe('short');
+    release();
+    await screen.findByText(/^You're signed in here until /);
+    expect(s.untrusts).toBe(1);
+  });
+
+  it('a press owed in another sign-in is not sent in this one', async () => {
+    oweUntrust('sd_another');
+    const s = server({ short: false });
+    load('/settings/security');
+    await screen.findByText('You trust this browser.');
+    expect(s.untrusts).toBe(0);
+  });
+
+  it('loaded with an answer from before a press that was heard since, it asks again by itself', async () => {
+    const s = server({ short: false });
+    const was = globalThis.fetch;
+    vi.stubGlobal('fetch', async (i: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(i).endsWith('/v1/me')) return was(i, init);
+      vi.stubGlobal('fetch', was);
+      const said = await was(i, init);
+      const soon = Date.now();
+      await waitFor(() => expect(Date.now()).toBeGreaterThan(soon));
+      noteTrust(USER, { is: 'short', session: s.id, asked: Date.now(), endsAt: Math.floor(s.endsAt / 1000) });
+      s.short = true;
+      return said;
+    });
+    load('/settings/security');
+    await screen.findByText(/^You're signed in here until /);
+    expect(s.untrusts).toBe(0);
   });
 
   it('Stop trusting while the page is already looking: what it says is of after the press', async () => {

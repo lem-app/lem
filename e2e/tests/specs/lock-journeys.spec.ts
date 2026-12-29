@@ -1963,6 +1963,48 @@ test.describe('a browser the person does not trust', () => {
     await unlock(me);
     for (const p of [page, other]) await open(p, t);
   });
+
+  // The attack: whoever comes next loads the page again before the press got through, and it is forgotten.
+  test('no longer trusted: a press that did not get through holds in the pages loaded since, and is sent by them', async ({
+    seat,
+  }) => {
+    test.setTimeout(400_000);
+    const me = await seat();
+    const { context, page } = me;
+    await turnOn(me);
+    const t = await createTerminal(page, await machineId(page, 'a'));
+    await open(page, t);
+    const own = await ownTab(me, t);
+    await live(own);
+    const other = await context.newPage();
+    await me.device.ready(other);
+    await other.goto(`${D}/`);
+
+    await context.route('**/v1/session/untrust', () => {});
+    await openSettings(page, 'Security');
+    await page.getByRole('button', { name: 'Stop trusting' }).click();
+    const waiting = (p: Page) =>
+      p.getByText(
+        /^You stopped trusting this browser\. Waiting for that to be confirmed\. Apps and terminals you opened in their own tab can stay unlocked in this browser until /,
+      );
+    await expect(waiting(page)).toBeVisible();
+    await picture(page, 'press-waiting');
+    await expect(own.getByTestId('tab-status')).toHaveAttribute('data-status', 'open');
+    for (const p of [page, other]) {
+      await p.reload();
+      await openSettings(p, 'Security');
+      await expect(waiting(p)).toBeVisible({ timeout: 30_000 });
+      await go(p, '/');
+      await expect(unlockCard(p)).toContainText('after 12 hours at most', { timeout: 60_000 });
+      await openSettings(p, 'Security');
+    }
+    expect(await passes(page), 'passes kept').toBe(0);
+
+    await context.unroute('**/v1/session/untrust');
+    for (const p of [page, other])
+      await expect(p.getByRole('button', { name: 'Trust this browser' })).toBeVisible({ timeout: 30_000 });
+    await expect(own.getByRole('heading', { name: 'Signed out of Lem' })).toBeVisible({ timeout: 30_000 });
+  });
 });
 
 test.describe('a machine added from a browser that never met the lock', () => {

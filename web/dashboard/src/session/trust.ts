@@ -3,6 +3,7 @@
 
 import { ProblemError, type Api } from '@/api/client';
 import type { MeResponse } from '@/api/types';
+import { owesUntrust, untrustHeard } from '@/lock/trust';
 import { forget, keep, read } from './waiting';
 
 // When the sign-in here is over at the latest, in Unix milliseconds; null in a browser that is trusted. The
@@ -97,4 +98,28 @@ export async function sayNo(
       if (await say()) return heardLate();
     }
   })();
+}
+
+const UNTRUST_RETRIES_MS = [1_000, 4_000, 15_000, MINUTE];
+
+// Stop trusting, once it is owed: sent until it is heard, by this page or by the next to load.
+export async function sendUntrust(
+  session: string,
+  api: Pick<Api, 'me' | 'untrustBrowser'>,
+  isOver: () => boolean,
+): Promise<void> {
+  // Its answer may have been lost, or the session be over.
+  const settled = () =>
+    api.me().then((me) => me === null || (me.session_id ?? session) !== session || endOf(me) !== null);
+  const kept = owesUntrust(session);
+  for (let n = 0; !isOver() && (!kept || owesUntrust(session)); n++) {
+    const heard = await api
+      .untrustBrowser()
+      .then(() => true)
+      .catch(settled)
+      .catch(() => false);
+    if (heard) return untrustHeard(session);
+    const ms = UNTRUST_RETRIES_MS[Math.min(n, UNTRUST_RETRIES_MS.length - 1)];
+    await new Promise((r) => setTimeout(r, ms));
+  }
 }

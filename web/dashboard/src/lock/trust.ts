@@ -34,6 +34,7 @@ export const passEnd = (t: BrowserTrust, from: number): number =>
 const SHORT = 'lem.lock-short.v1:';
 const LEFT = 'lem.lock-left.v1:';
 const CLEAR = 'clear';
+const OWED = 'lem.untrust.v1';
 
 interface Note {
   session: string;
@@ -63,6 +64,14 @@ export function trustNow(account: string, told: BrowserTrust): BrowserTrust {
     : { is: 'short', session: told.session, asked: told.asked, endsAt: note.endsAt };
 }
 
+// The sign-in whose person pressed Stop trusting, until the control plane has been heard to take that. Every page
+// goes by it meanwhile, whatever the control plane says of the sign-in.
+export const oweUntrust = (session: string): boolean => write(OWED, session);
+export const owesUntrust = (session: string): boolean => read(OWED, false, (owed) => owed === session);
+export function untrustHeard(session: string): void {
+  if (owesUntrust(session)) mustWrite(OWED, null);
+}
+
 // True while something may be kept from before this sign-in was short.
 export function noteTrust(account: string, t: BrowserTrust): boolean {
   const was = noted(account);
@@ -71,7 +80,7 @@ export function noteTrust(account: string, t: BrowserTrust): boolean {
   try {
     if (t.is === 'short') mustWrite(SHORT + account, noteOf({ ...t, asked, isClear }));
     // An answer from before the note is not one that the person trusts this browser again.
-    else if (t.asked === asked) mustWrite(SHORT + account, null);
+    else if (t.asked === asked && !owesUntrust(t.session)) mustWrite(SHORT + account, null);
   } catch {
     // A pass names its sign-in itself. Only the clearing hangs on the note.
   }

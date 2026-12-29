@@ -120,21 +120,21 @@
     {
       "id": "stop-trusting-waits-for-the-answer",
       "file": "App.tsx",
-      "find": "          pressedStop.current();\n",
-      "put": "",
+      "find": "stopTrusting: () => pressedStop.current(),",
+      "put": "stopTrusting: () => void boot.api.untrustBrowser().then(() => lookAgain.current(true)),",
       "test": {
         "file": "App.trust.test.tsx",
         "name": "a browser that is not trusted > Stop trusting counts from the press, though the control plane never answers"
       }
     },
     {
-      "id": "stop-trusting-refused-and-not-looked-at",
+      "id": "stop-trusting-heard-and-not-looked-at",
       "file": "App.tsx",
-      "find": "untrustBrowser().finally(() => lookAgain.current(true))",
-      "put": "untrustBrowser().then(() => lookAgain.current(true))",
+      "find": "() => p.ended).then(() => lookAgain.current(true));",
+      "put": "() => p.ended);",
       "test": {
         "file": "App.trust.test.tsx",
-        "name": "a browser that is not trusted > Stop trusting that was refused says so, and the page goes by the answer"
+        "name": "a browser that is not trusted > Stop trusting that did not get through is sent again until it does"
       }
     },
     {
@@ -1605,6 +1605,126 @@
       "test": {
         "file": "App.trust.test.tsx",
         "name": "a browser that is not trusted > Stop trusting counts from the press, though the control plane never answers"
+      }
+    },
+    {
+      "id": "press-forgotten-by-an-answer",
+      "file": "lock/trust.ts",
+      "find": " && !owesUntrust(t.session)",
+      "put": "",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock of 30 days in a page that no one told > a press the control plane has not taken stands against its answers, in that sign-in alone"
+      }
+    },
+    {
+      "id": "press-owed-in-every-sign-in",
+      "file": "lock/trust.ts",
+      "find": "(owed) => owed === session",
+      "put": "(owed) => owed !== null",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "a browser that is not trusted > a press owed in another sign-in is not sent in this one"
+      }
+    },
+    {
+      "id": "press-not-kept",
+      "file": "App.tsx",
+      "find": "        oweUntrust(p.told.now().session);\n",
+      "put": "",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "a browser that is not trusted > Stop trusting that did not get through is sent by the next page, which goes by it meanwhile"
+      }
+    },
+    {
+      "id": "press-not-sent-by-the-next-page",
+      "file": "App.tsx",
+      "find": "if (owesUntrust(p.told.now().session)) tellStop();\n      else if",
+      "put": "if",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "a browser that is not trusted > Stop trusting that did not get through is sent by the next page, which goes by it meanwhile"
+      }
+    },
+    {
+      "id": "press-sent-once",
+      "file": "session/trust.ts",
+      "find": "    if (heard) return untrustHeard(session);",
+      "put": "    return untrustHeard(session);",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "a browser that is not trusted > Stop trusting that did not get through is sent again until it does"
+      }
+    },
+    {
+      "id": "press-heard-and-still-waiting",
+      "file": "App.tsx",
+      "find": "      else if (p.told.now().is !== trustNow(p.userId, p.told.now()).is) void lookAgain.current();\n",
+      "put": "",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "a browser that is not trusted > loaded with an answer from before a press that was heard since, it asks again by itself"
+      }
+    },
+    {
+      "id": "own-tabs-left-unsaid",
+      "file": "components/settings/ThisBrowser.tsx",
+      "find": "delegatedLine(localStorage)",
+      "put": "null",
+      "test": {
+        "file": "components/pages/SettingsPage.test.tsx",
+        "name": "Settings: whether this browser is trusted > no longer trusted, and not confirmed: what was opened in its own tab is named while it can go on"
+      }
+    },
+    {
+      "id": "badge-trusted-after-the-press",
+      "file": "components/settings/SignIns.tsx",
+      "find": "s.current && !trusted",
+      "put": "false",
+      "test": {
+        "file": "App.trust.test.tsx",
+        "name": "a browser that is not trusted > Stop trusting that did not get through is sent by the next page, which goes by it meanwhile"
+      }
+    },
+    {
+      "id": "pane-keeps-its-turn-once-locked",
+      "file": "runtime/connection.ts",
+      "find": "    this.leaveQueue();\n    this.stopForLock('unlock');",
+      "put": "    this.stopForLock('unlock');",
+      "test": {
+        "file": "runtime/connection-pacing.test.ts",
+        "name": "a first connection takes its turn > waiting its turn as this browser has to unlock again: says that, and leaves its turn to the next"
+      }
+    },
+    {
+      "id": "press-shown-late",
+      "file": "lock/core.ts",
+      "find": "    this.secretsToGo = true;\n    this.draw();\n",
+      "put": "    this.secretsToGo = true;\n",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock of 30 days in a page that no one told > a press ends it by itself, and takes the secrets, whoever else hears of the press"
+      }
+    },
+    {
+      "id": "press-leaves-the-secrets",
+      "file": "lock/core.ts",
+      "find": "    }).catch(() => {});\n    this.reload();\n",
+      "put": "    }).catch(() => {});\n",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock of 30 days in a page that no one told > a press ends it by itself, and takes the secrets, whoever else hears of the press"
+      }
+    },
+    {
+      "id": "press-takes-a-later-pass",
+      "file": "lock/core.ts",
+      "find": "if (kept?.outs === this.outs) await store.dropMe(accountId, kept);",
+      "put": "if (kept !== null) await store.dropMe(accountId, kept);",
+      "test": {
+        "file": "lock/trust.test.ts",
+        "name": "an unlock of 30 days in a page that no one told > a press in a page from before a sign-out leaves the pass of the sign-in since"
       }
     }
   ]

@@ -17,6 +17,7 @@ import { leavePage } from '@/lib/sharing';
 import type { LockView } from '@/lock/keeper';
 import { newRendererOn, RENDERER_KEY } from '@/runtime/renderer-pref';
 import { notifierFor } from '@/runtime/notify';
+import { delegatedLine, markDelegated } from '@/lib/own-tab';
 import { fakeLock, type FakeLock } from '@/test-lock';
 import { fakeApi } from '@/test-notify';
 import { at as standing, known, split } from '@/test-lock-screens';
@@ -80,7 +81,7 @@ function renderWith({
   agentView = false,
   lock = fakeLock(),
   endsAt = null,
-  stopTrusting = async () => {},
+  stopTrusting = () => {},
 }: {
   page?: SettingsPageId;
   address?: string;
@@ -97,7 +98,7 @@ function renderWith({
   agentView?: boolean;
   lock?: FakeLock;
   endsAt?: number | null;
-  stopTrusting?: () => Promise<void>;
+  stopTrusting?: () => void;
 } = {}) {
   const lem = {
     api: { sessions, relayUsage, disconnectIdentity } as unknown as Api,
@@ -546,12 +547,24 @@ describe('Settings: whether this browser is trusted', () => {
   const at = new Date(TONIGHT).toLocaleTimeString(undefined, { timeStyle: 'short' });
 
   it('trusted: says so, and Stop trusting works at once', async () => {
-    const stopTrusting = vi.fn(async () => {});
+    const stopTrusting = vi.fn();
     renderWith({ page: 'security', stopTrusting });
     expect(screen.getByText('You trust this browser.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Stop trusting' }));
     expect(stopTrusting).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('link', { name: 'Trust this browser' })).toBeNull();
+  });
+
+  it('no longer trusted, and not confirmed: what was opened in its own tab is named while it can go on', () => {
+    const lock = fakeLock({ trusted: false });
+    const waiting = 'You stopped trusting this browser. Waiting for that to be confirmed.';
+    renderWith({ page: 'security', lock });
+    expect(screen.getByText(waiting)).toBeTruthy();
+    cleanup();
+    markDelegated(localStorage, Math.floor(Date.now() / 1000) + 86_400);
+    renderWith({ page: 'security', lock });
+    expect(screen.getByText(`${waiting} ${delegatedLine(localStorage)}`)).toBeTruthy();
+    localStorage.clear();
   });
 
   it('not trusted: says until when, and trusting goes through the provider', () => {

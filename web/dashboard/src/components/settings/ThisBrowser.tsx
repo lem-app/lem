@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { CircleNotchIcon, SignOutIcon } from '@phosphor-icons/react';
+import { SignOutIcon } from '@phosphor-icons/react';
 import { useState } from 'react';
 import { useLem, useLock, useSignInEnd } from '@/app-context';
 import { NOT_TRUSTED } from '@/components/TrustQuestion';
 import { Button } from '@/components/ui/button';
 import { Alert } from '@/components/ui/card';
+import { delegatedLine } from '@/lib/own-tab';
 import { settingsPath } from '@/lib/settings-pages';
 import { tabStorage } from '@/lib/sharing';
 import { clock } from '@/lib/utils';
@@ -17,16 +18,8 @@ export function ThisBrowser() {
   const { session, signOut, stopTrusting } = useLem();
   const endsAt = useSignInEnd();
   const { trusted } = useLock();
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const stop = () => {
-    setBusy(true);
-    setError(null);
-    stopTrusting()
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : 'Failed.'))
-      .finally(() => setBusy(false));
-  };
   const start = () => {
     if (!pressTrust(tabStorage(), session, settingsPath('security'))) setError(NOT_TRUSTED);
   };
@@ -38,12 +31,16 @@ export function ThisBrowser() {
           ? `You're signed in here until ${clock(endsAt)}, or until you close this browser.`
           : trusted
             ? 'You trust this browser.'
-            : 'You stopped trusting this browser. Waiting for that to be confirmed.'}
+            : [
+                'You stopped trusting this browser. Waiting for that to be confirmed.',
+                delegatedLine(localStorage),
+              ]
+                .filter((line) => line !== null)
+                .join(' ')}
       </p>
       <div className="flex flex-wrap gap-2">
         {endsAt === null ? (
-          <Button variant="outline" size="sm" disabled={busy} onClick={stop}>
-            {busy && <CircleNotchIcon className="animate-spin" aria-hidden="true" />}
+          <Button variant="outline" size="sm" onClick={stopTrusting}>
             Stop trusting
           </Button>
         ) : (

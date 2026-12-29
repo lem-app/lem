@@ -42,7 +42,7 @@ import { SignInEnd } from '@/session/end';
 import { assertOwnOrigin } from '@/session/me';
 import { PageSignIn, pageTeardown } from '@/session/page';
 import { CLEAR_KEY, pendingClears } from '@/session/origins';
-import { trustNow } from '@/lock/trust';
+import { owesUntrust, oweUntrust, trustNow } from '@/lock/trust';
 import { ToldTrust } from '@/session/told';
 import { clearUntrusted } from '@/session/lock-left';
 import {
@@ -66,7 +66,7 @@ import {
   type SessionProbe,
   type SignOutDeps,
 } from '@/session/signout';
-import { askOnReturn, endOf, owesNo, sayNo, toAsk } from '@/session/trust';
+import { askOnReturn, endOf, owesNo, sayNo, sendUntrust, toAsk } from '@/session/trust';
 import type { AddTrip } from '@/session/add-press';
 import { takeTrip, waitingTrip, type PressedFor, type Trip } from '@/session/step-up';
 import { pressHolds, pressTrust } from '@/session/trust-press';
@@ -555,12 +555,19 @@ export function App({
       workspace.current = p.workspace;
       workspaceSync.current = p.sync;
       p.sync.start();
+      const tellStop = () =>
+        void sendUntrust(p.told.now().session, p.api, () => p.ended).then(() => lookAgain.current(true));
+      // This answer may be from before a press in this browser that has been heard since.
+      if (owesUntrust(p.told.now().session)) tellStop();
+      else if (p.told.now().is !== trustNow(p.userId, p.told.now()).is) void lookAgain.current();
       pressedStop.current = () => {
         const at = Date.now();
+        oweUntrust(p.told.now().session);
         p.lock.endPass();
         const short_session = { ends_at: at + SHORT_LIFE * 1000 };
         const now = sessionId.current === null ? {} : { session_id: sessionId.current };
         follow(p, { ...session, ...now, short_session }, at, false);
+        tellStop();
       };
       const notices = new NoticesStore(p.api, {
         notices: session.notices ?? [],
@@ -742,10 +749,7 @@ export function App({
           await boot.api.logoutAll();
           signOutRef.current();
         },
-        stopTrusting: async () => {
-          pressedStop.current();
-          await boot.api.untrustBrowser().finally(() => lookAgain.current(true));
-        },
+        stopTrusting: () => pressedStop.current(),
         takePressedFor: () => {
           const what = pressedFor.current;
           pressedFor.current = null;
