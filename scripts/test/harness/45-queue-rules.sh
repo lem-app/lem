@@ -40,10 +40,11 @@ case "$1 $2" in
       "flake-watch.yml "*) [ -z "${QU_FLAKE:-}" ] || echo "$QU_FLAKE"; exit 0 ;;
       "gate.yml merge_group") [ -z "${QU_MG:-}" ] || echo "$QU_MG"; exit 0 ;;
     esac ;;
-  "run view")
+  "api --paginate")
     # The green Gate's own jobs, or a queue run's failed ones.
-    case "$*" in *'.conclusion + " "'*) sed 's/^/success /' <<<"$QU_JOBS" ;; *--log-failed*) cat "$QU/log" 2>/dev/null ;; *) cat "$QU/jobs" 2>/dev/null ;; esac
+    case "$*" in *'.conclusion + " "'*) sed 's/^/success /' <<<"$QU_JOBS" ;; *) cat "$QU/jobs" 2>/dev/null ;; esac
     exit 0 ;;
+  "run view") cat "$QU/log" 2>/dev/null; exit 0 ;;
 esac
 exec "$QU/bin/gh" "$@"
 EOF

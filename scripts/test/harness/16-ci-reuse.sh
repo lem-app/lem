@@ -15,6 +15,7 @@
 CR=/tmp/cr
 CRF="$CR/fix"
 mkdir -p "$CR/bin"
+cp -r scripts/lib "$CR/"
 cat >"$CR/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 [ "$1" = api ] || exit 1
@@ -62,12 +63,12 @@ CR_FULL='plan;license-headers;go (gate);gate;runtime (chromium 1/8);runtime (chr
 CR_GATEONLY='plan;license-headers;go (gate);gate;runtime (chromium 1/8);runtime (chromium 2/8);runtime (chromium 3/8);runtime (chromium 4/8);runtime (chromium 5/8);runtime (chromium 6/8);runtime (chromium 7/8);runtime (chromium 8/8)'
 cr_jobs() { # id, the green job names joined by ';' (the others skipped), [all job names]
   # One jq for them all: some hundreds of these lists are made here.
-  fx "repos/$CR_REPO/actions/runs/$1/jobs?filter=latest&per_page=100" "$(
+  fx "repos/$CR_REPO/actions/runs/$1/jobs?filter=latest&per_page=50" "$(
     jq -n --arg all "${3:-$CR_FULL}" --arg green "$2" '($green | split(";")) as $g |
       {jobs: [$all | split(";")[] | . as $n | {name: $n, conclusion: (if ($g | index($n)) != null then "success" else "skipped" end)}]}')"
 }
 cr_conclude() { # job, conclusion: that job of run 101's latest attempt ends so
-  local f="$CRF/$(fxp "repos/$CR_REPO/actions/runs/101/jobs?filter=latest&per_page=100")"
+  local f="$CRF/$(fxp "repos/$CR_REPO/actions/runs/101/jobs?filter=latest&per_page=50")"
   jq -c --arg n "$1" --arg c "$2" '.jobs |= map(if .name == $n then .conclusion = $c else . end)' "$f" >"$f.x" && mv "$f.x" "$f"
 }
 cr_run_bound() { # id conclusion: a queue run on S, every suite green
@@ -231,7 +232,7 @@ gate_red() { cr_jobs 101 "${CR_FULL/;gate;/;}"; }
 secure "the run's gate job not green" gate gate_red
 
 cr_also() { # job, conclusion: one more job in run 101
-  local f="$CRF/$(fxp "repos/$CR_REPO/actions/runs/101/jobs?filter=latest&per_page=100")"
+  local f="$CRF/$(fxp "repos/$CR_REPO/actions/runs/101/jobs?filter=latest&per_page=50")"
   jq -c --arg n "$1" --arg c "$2" '.jobs += [{name: $n, conclusion: $c}]' "$f" >"$f.x" && mv "$f.x" "$f"
 }
 job_red() { cr_also 'go-full / go (a job of no name here)' failure; }
@@ -251,7 +252,7 @@ cr_conclude 'runtime (chromium 7/8)' failure
 check "ci-reuse: one of gate.yml's own Chromium shards failed beside runtime's other engines green: runs" unproven runtime
 cr_base
 # Past 100 jobs: --paginate's second page holds the suite.
-f="$CRF/$(fxp "repos/$CR_REPO/actions/runs/101/jobs?filter=latest&per_page=100")"
+f="$CRF/$(fxp "repos/$CR_REPO/actions/runs/101/jobs?filter=latest&per_page=50")"
 jq -c '{jobs: .jobs[0:10]}' "$f" >"$f.1" && jq -c '{jobs: .jobs[10:]}' "$f" >"$f.2" && cat "$f.1" "$f.2" >"$f" && rm -f "$f.1" "$f.2"
 check "ci-reuse: the jobs on two pages (--paginate): reused" proven go
 cr_base
@@ -269,7 +270,7 @@ fxdrop "repos/$CR_REPO/actions/runs/101/artifacts?per_page=100"
 check "ci-reuse: a run that recorded no tested tree: runs" unproven go
 
 cr_base
-fxdrop "repos/$CR_REPO/actions/runs/101/jobs?filter=latest&per_page=100"
+fxdrop "repos/$CR_REPO/actions/runs/101/jobs?filter=latest&per_page=50"
 check "ci-reuse: an API error (no job list): runs" unproven go
 apierr_kept() { reuse go | grep '^reason=no job list for run 101: gh: Not Found (HTTP 404)' >/dev/null; }
 check "ci-reuse: ... and the reason keeps the API's error" apierr_kept
@@ -310,7 +311,7 @@ fg_shards() { # workflow: the jobs its run holds beside the ones the table names
 fg_rows() { # run id, [filter: latest and all if none]; stdin: name<TAB>conclusion a job (- for none), exactly these
   local r f
   r="$(jq -R -n '[inputs | split("\t") | {name: .[0], conclusion: (if .[1] == "-" then null else .[1] end)}] | {jobs: .}')"
-  for f in ${2:-latest all}; do fx "repos/$CR_REPO/actions/runs/$1/jobs?filter=$f&per_page=100" "$r"; done
+  for f in ${2:-latest all}; do fx "repos/$CR_REPO/actions/runs/$1/jobs?filter=$f&per_page=50" "$r"; done
 }
 fg_suite() { # workflow, its shards' conclusion, [its listed jobs' conclusion (- drops them)], [filter]: its run, its reuse job green
   local s

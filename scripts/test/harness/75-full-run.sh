@@ -10,6 +10,7 @@
 FR=/tmp/full-run
 FRF="$FR/fix"
 mkdir -p "$FR/bin"
+cp -r scripts/lib "$FR/"
 cat >"$FR/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 [ "$1" = api ] || exit 1
@@ -58,7 +59,7 @@ fr_release() { # [tag]
     [ ! -e "$FR/unreadable" ] || continue
     for f in all latest; do
       awk -F'\t' -v id="$id" '$1 == id' "$FR_JOBS" | jq -R -s '{jobs: [split("\n")[] | select(. != "") | split("\t") | {name: .[1], conclusion: .[2]}]}' |
-        frx "repos/lem-app/lem/actions/runs/$id/jobs?filter=$f&per_page=100"
+        frx "repos/lem-app/lem/actions/runs/$id/jobs?filter=$f&per_page=50"
     done
   done
   PATH="$FR/bin:$PATH" REPO=lem-app/lem REUSE=/bin/false bash "${FR_FG:-scripts/ci-full-green.sh}" "$FR_S" "${1:-v0.9.0}" >"$FR/out" 2>&1

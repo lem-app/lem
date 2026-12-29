@@ -80,8 +80,9 @@ case "$*" in
     if [ "$last" -gt 1 ] && take going; then st="in_progress -"; fi
     echo "1 completed success 2026-01-01T01:00:00Z"
     [ "$last" = 1 ] || echo "$last $st 2026-01-01T02:00:00Z" ;;
-  "run view "*'.conclusion + " "'*)
-    if [ "$(cat "$QG/on.$3" 2>/dev/null)" = "$(cat "$QG/main")" ]; then jq -r "$q" "$QG/ran.new"; else jq -r "$q" "$QG/ran"; fi ;;
+  "api --paginate "*'.conclusion + " "'*)
+    run="${3#*/runs/}"
+    if [ "$(cat "$QG/on.${run%%/*}" 2>/dev/null)" = "$(cat "$QG/main")" ]; then jq -r "$q" "$QG/ran.new"; else jq -r "$q" "$QG/ran"; fi ;;
   "api repos/"*"/commits/main "*) jq -n --arg s "$(cat "$QG/main")" '{sha: $s}' | jq -r "$q" ;;
   "api repos/"*"/commits/merge-"*) s="${2##*/merge-}"; jq -n --arg s "$s" '{parents: [{sha: $s}, {sha: "head"}]}' | jq -r "$q" ;;
   "api repos/"*"/actions/runs/"*) jq -n --arg s "merge-$(cat "$QG/on.${2##*/}")" '{referenced_workflows: [{sha: $s}]}' | jq -r "$q" ;;

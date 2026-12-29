@@ -57,7 +57,7 @@ for c in $entries; do
   echo "queue-entries: pull request $n: Gate run $id ($created) is newer than its last change of base ($changed)"
   jobs="$("$(dirname "$0")/ci-paths.sh" --jobs "$p1" "$c")" || no "the jobs pull request $n needs could not be told"
   [ -n "$jobs" ] || continue
-  green="$(gh_retry gh api --paginate "repos/$REPO/actions/runs/$id/jobs?filter=latest&per_page=100" \
+  green="$(gh_retry run_jobs "$REPO" "$id" latest \
     --jq '.jobs[] | select(.conclusion == "success") | .name')" || no "the jobs of Gate run $id could not be read"
   lacks="$(grep -vxF -f <(printf '%s\n' "$green") <<<"$jobs" || true)"
   [ -z "$lacks" ] || no "pull request $n's Gate run $id left out what its change needs (scripts/ci-table.txt): $(paste -sd';' - <<<"$lacks"). Close and reopen the pull request for a run that has them, then queue it again."

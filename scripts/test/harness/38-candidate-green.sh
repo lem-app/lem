@@ -17,6 +17,7 @@ declare -F not >/dev/null || not() { ! "$@"; }
 CG=/tmp/cg
 CGF="$CG/fix"
 mkdir -p "$CG/bin"
+cp -r scripts/lib "$CG/"
 cat >"$CG/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 [ "$1" = api ] || exit 1
@@ -39,7 +40,7 @@ cgx() { printf '%s\n' "$2" >"$CGF/$(cgp "$1")"; }
 cgdrop() { rm -f -- "$CGF/$(cgp "$1")"; }
 CG_ACT="repos/$CG_R/activity?ref=refs/heads/main&activity_type=merge_queue_merge&per_page=100"
 CG_GATE_RUNS="repos/$CG_R/actions/workflows/gate.yml/runs?head_sha=$CG_S&per_page=100"
-CG_JOBS="repos/$CG_R/actions/runs/201/jobs?filter=latest&per_page=100"
+CG_JOBS="repos/$CG_R/actions/runs/201/jobs?filter=latest&per_page=50"
 CG_MAIN_RUNS="repos/$CG_R/actions/runs?head_sha=$CG_S&per_page=100"
 cg_push() { # [type] [after]
   cgx "$CG_ACT" "[{\"before\":\"$CG_B\",\"after\":\"${2:-$CG_S}\",\"ref\":\"refs/heads/main\",\"activity_type\":\"${1:-merge_queue_merge}\"}]"
@@ -87,7 +88,7 @@ cg_main() { # [status] [conclusion] [workflow it applies to, else all]: main's p
   done
   cgx "$CG_MAIN_RUNS" "{\"workflow_runs\":[$(IFS=,; echo "${rows[*]}")]}"
   # Each run's jobs: one still going.
-  for i in $(seq 601 $((600 + i))); do cgx "repos/$CG_R/actions/runs/$i/jobs?filter=latest&per_page=100" '{"jobs":[{"name":"a job","conclusion":null}]}'; done
+  for i in $(seq 601 $((600 + i))); do cgx "repos/$CG_R/actions/runs/$i/jobs?filter=latest&per_page=50" '{"jobs":[{"name":"a job","conclusion":null}]}'; done
 }
 cg_base() {
   rm -rf "$CGF" && mkdir -p "$CGF"
@@ -142,7 +143,7 @@ check "candidate: the newest gate.yml run on the commit is a pull request's: ref
 cg_base
 cg_set dashboard skipped
 cg_main completed success dashboard.yml
-for f in latest all; do cgx "repos/$CG_R/actions/runs/608/jobs?filter=$f&per_page=100" '{"jobs":[{"name":"dashboard","conclusion":"success"}]}'; done
+for f in latest all; do cgx "repos/$CG_R/actions/runs/608/jobs?filter=$f&per_page=50" '{"jobs":[{"name":"dashboard","conclusion":"success"}]}'; done
 check "candidate: the queue skipped the dashboard, main's dashboard.yml run green: passes" cand
 check "candidate: ... the same with a stable tag: refused (the other suites' main runs still going)" not cand v0.2.0
 
@@ -225,15 +226,15 @@ cg_base
 cg_main completed cancelled go.yml
 check "candidate: main's go.yml run on the commit cancelled: refused" not fg
 cg_base
-cgx "repos/$CG_R/actions/runs/602/jobs?filter=latest&per_page=100" '{"jobs":[{"name":"e2e (firefox:1/3 webkit:1/3)","conclusion":"failure"},{"name":"e2e (cut)","conclusion":null}]}'
+cgx "repos/$CG_R/actions/runs/602/jobs?filter=latest&per_page=50" '{"jobs":[{"name":"e2e (firefox:1/3 webkit:1/3)","conclusion":"failure"},{"name":"e2e (cut)","conclusion":null}]}'
 check "candidate: main's e2e.yml run still going, one of its jobs failed: refused" not fg
 check "candidate: ... and without that check it would pass" cg_fg_without 's/^.*# red-while-running$/:/'
 cg_base
-cgdrop "repos/$CG_R/actions/runs/602/jobs?filter=latest&per_page=100"
+cgdrop "repos/$CG_R/actions/runs/602/jobs?filter=latest&per_page=50"
 check "candidate: the jobs of main's e2e.yml run unreadable: refused" not fg
 for body in '' '{"total_count":0}' '{"jobs":null}'; do
   cg_base
-  cgx "repos/$CG_R/actions/runs/602/jobs?filter=latest&per_page=100" "$body"
+  cgx "repos/$CG_R/actions/runs/602/jobs?filter=latest&per_page=50" "$body"
   check "candidate: the jobs of main's e2e.yml run answered with no jobs list ('$body'): refused" not fg
 done
 # A merge whose message skips CI starts none of main's runs; the queue's run
@@ -247,7 +248,7 @@ f="$CGF/$(cgp "$CG_MAIN_RUNS")"
 jq -c '.workflow_runs |= map(select(.path != ".github/workflows/e2e.yml"))' "$f" >"$f.x" && mv "$f.x" "$f"
 check "candidate: main has no e2e.yml run of the commit: refused" not fg
 jq -c '.workflow_runs += [{"path":".github/workflows/e2e.yml","id":690,"event":"schedule","status":"in_progress","conclusion":null,"created_at":"2026-12-16T01:00:00Z"}]' "$f" >"$f.x" && mv "$f.x" "$f"
-cgx "repos/$CG_R/actions/runs/690/jobs?filter=latest&per_page=100" '{"jobs":[{"name":"a job","conclusion":null}]}'
+cgx "repos/$CG_R/actions/runs/690/jobs?filter=latest&per_page=50" '{"jobs":[{"name":"a job","conclusion":null}]}'
 check "candidate: ... only a scheduled e2e.yml run: refused (main's push starts the runs)" not fg
 cg_base
 cgdrop "$CG_MAIN_RUNS"
