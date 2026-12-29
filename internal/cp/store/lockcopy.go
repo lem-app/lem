@@ -1,0 +1,263 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package store
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"errors"
+	"slices"
+
+	"github.com/lem-app/lem/internal/protocol/lock"
+)
+
+var (
+	ErrLockFork = errors.New("store: the copy of this lock has another statement in that place")
+	ErrLockFull = errors.New("store: the copy of this lock has no room for more")
+)
+
+// MaxLockCopy is how many bytes are kept of one lock. The machines keep the rest themselves.
+const MaxLockCopy = 4 << 20
+
+// LockPart is what a machine hands over of the lock it is on, each signed statement as it holds it,
+// and the head it is at after them. First and Genesis may be left out once the copy has them.
+type LockPart struct {
+	LockID  [32]byte
+	Genesis []byte
+	First   []byte
+	Changes [][]byte
+	Head    [32]byte
+}
+
+type lockStatement struct {
+	raw    []byte
+	signed lock.Signed
+	head   [32]byte
+	locked bool
+}
+
+// Statements are by sequence number, less one.
+type lockCopy struct {
+	genesis    []byte
+	statements []lockStatement
+}
+
+// Set by tests only: runs between AddLockPart's check and its write.
+var lockRace func()
+
+// AddLockPart keeps what the copy lacks, all or none, and records how far the machine has got. A
+// refusal of the statements themselves is a lock.Refusal; ErrNotFound is a machine that is not active.
+func (d *DB) AddLockPart(ctx context.Context, machineID, rpID string, p LockPart) error {
+	for {
+		err := d.addLockPart(ctx, machineID, rpID, p)
+		// Another machine's part was written meanwhile, so this one is judged again.
+		if !errors.Is(err, ErrConflict) {
+			return err
+		}
+	}
+}
+
+func (d *DB) addLockPart(ctx context.Context, machineID, rpID string, p LockPart) error {
+	m, err := d.MachineByID(ctx, machineID)
+	if err != nil {
+		return err
+	}
+	owner := m.OwnerUserID
+	// Verified before the write lock is taken: a long chain has over a thousand signatures.
+	have, err := readLockCopy(ctx, d.db, owner, p.LockID)
+	if err != nil {
+		return err
+	}
+	next, seq, err := have.with(owner, rpID, p)
+	if err != nil {
+		return err
+	}
+	if lockRace != nil {
+		lockRace()
+	}
+	return d.tx(ctx, func(tx *sql.Tx) error {
+		if err := have.stillNewest(ctx, tx, owner, p.LockID); err != nil {
+			return err
+		}
+		for i := len(have.statements); i < len(next.statements); i++ {
+			s := next.statements[i]
+			var genesis []byte
+			if i == 0 {
+				genesis = next.genesis
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO lock_statements (owner_user_id, lock_id, seq, genesis, signed, head, locked)
+				VALUES (?, ?, ?, ?, ?, ?, ?)`, owner, p.LockID[:], i+1, genesis, s.raw, s.head[:], s.locked); err != nil {
+				return err
+			}
+		}
+		res, err := tx.ExecContext(ctx, `INSERT INTO lock_machines (machine_id, owner_user_id, lock_id, seq)
+			SELECT id, owner_user_id, ?, ? FROM machines WHERE id = ? AND status = 'active'
+			ON CONFLICT (machine_id) DO UPDATE SET lock_id = excluded.lock_id, seq = excluded.seq`,
+			p.LockID[:], seq, machineID)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			if err == nil {
+				err = ErrNotFound
+			}
+			return err
+		}
+		return dropUnusedLocks(ctx, tx, owner)
+	})
+}
+
+// LeaveLock is for a machine that says it has no lock any more.
+func (d *DB) LeaveLock(ctx context.Context, machineID string) error {
+	return d.tx(ctx, func(tx *sql.Tx) error { return dropLockMachine(ctx, tx, machineID) })
+}
+
+func dropLockMachine(ctx context.Context, tx *sql.Tx, machineID string) error {
+	var owner string
+	err := tx.QueryRowContext(ctx, `DELETE FROM lock_machines WHERE machine_id = ? RETURNING owner_user_id`, machineID).Scan(&owner)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return dropUnusedLocks(ctx, tx, owner)
+}
+
+// A lock is kept while a machine is on it that has not taken the statement that turns it off.
+func dropUnusedLocks(ctx context.Context, tx *sql.Tx, owner string) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM lock_statements WHERE owner_user_id = ?1 AND lock_id NOT IN
+		(SELECT m.lock_id FROM lock_machines m JOIN lock_statements s USING (owner_user_id, lock_id, seq)
+			WHERE m.owner_user_id = ?1 AND s.locked = 1)`, owner)
+	return err
+}
+
+func readLockCopy(ctx context.Context, q rowsQueryer, owner string, lockID [32]byte) (lockCopy, error) {
+	rows, err := q.QueryContext(ctx, `SELECT genesis, signed, head, locked FROM lock_statements
+		WHERE owner_user_id = ? AND lock_id = ? ORDER BY seq`, owner, lockID[:])
+	if err != nil {
+		return lockCopy{}, err
+	}
+	defer rows.Close()
+	var c lockCopy
+	for rows.Next() {
+		var s lockStatement
+		var genesis, head []byte
+		if err := rows.Scan(&genesis, &s.raw, &head, &s.locked); err != nil {
+			return lockCopy{}, err
+		}
+		if genesis != nil {
+			c.genesis = genesis
+		}
+		copy(s.head[:], head)
+		if s.signed, err = lock.DecodeSigned(s.raw); err != nil {
+			return lockCopy{}, err
+		}
+		c.statements = append(c.statements, s)
+	}
+	return c, rows.Err()
+}
+
+func (c lockCopy) stillNewest(ctx context.Context, tx *sql.Tx, owner string, lockID [32]byte) error {
+	var head []byte
+	err := tx.QueryRowContext(ctx, `SELECT head FROM lock_statements WHERE owner_user_id = ? AND lock_id = ?
+		ORDER BY seq DESC LIMIT 1`, owner, lockID[:]).Scan(&head)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	var was []byte
+	if n := len(c.statements); n > 0 {
+		was = c.statements[n-1].head[:]
+	}
+	if !bytes.Equal(head, was) {
+		return ErrConflict
+	}
+	return nil
+}
+
+func (c lockCopy) size() int {
+	n := len(c.genesis)
+	for _, s := range c.statements {
+		n += len(s.raw)
+	}
+	return n
+}
+
+// with is the copy with what p adds, verified from its first statement on, and the sequence number of
+// the state p ends at.
+func (c lockCopy) with(owner, rpID string, p LockPart) (next lockCopy, seq int, err error) {
+	next = lockCopy{genesis: c.genesis, statements: slices.Clone(c.statements)}
+	if p.First == nil && len(c.statements) == 0 {
+		return lockCopy{}, 0, lock.ErrNoState
+	}
+	if p.First != nil {
+		signed, err := lock.DecodeSigned(p.First)
+		if err != nil {
+			return lockCopy{}, 0, err
+		}
+		if len(c.statements) == 0 {
+			next.genesis, next.statements = p.Genesis, []lockStatement{{raw: p.First, signed: signed, locked: true}}
+		} else if !bytes.Equal(signed.Statement, c.statements[0].signed.Statement) {
+			return lockCopy{}, 0, ErrLockFork
+		}
+	}
+	for _, raw := range p.Changes {
+		signed, err := lock.DecodeSigned(raw)
+		if err != nil {
+			return lockCopy{}, 0, err
+		}
+		change, err := changeOf(signed)
+		if err != nil {
+			return lockCopy{}, 0, err
+		}
+		n := len(next.statements)
+		if seq := int(change.Seq); seq <= n {
+			if !bytes.Equal(signed.Statement, next.statements[seq-1].signed.Statement) {
+				return lockCopy{}, 0, ErrLockFork
+			}
+			continue
+		}
+		next.statements[n-1].head = change.Prev
+		next.statements = append(next.statements, lockStatement{raw: raw, signed: signed, locked: change.Locked})
+	}
+	n := len(next.statements)
+	if n == len(c.statements) {
+		i := slices.IndexFunc(c.statements, func(s lockStatement) bool { return s.head == p.Head })
+		if i < 0 {
+			return lockCopy{}, 0, lock.ErrHead
+		}
+		return c, i + 1, nil
+	}
+	if next.size() > MaxLockCopy {
+		return lockCopy{}, 0, ErrLockFull
+	}
+	next.statements[n-1].head = p.Head
+	return next, n, next.verify(owner, rpID, p)
+}
+
+func (c lockCopy) verify(owner, rpID string, p LockPart) error {
+	run := make([]lock.Signed, 0, len(c.statements)-1)
+	for _, s := range c.statements[1:] {
+		run = append(run, s.signed)
+	}
+	state, err := lock.Start(p.LockID, c.statements[0].signed, c.genesis, run, p.Head)
+	if err != nil {
+		return err
+	}
+	switch t := state.Trust(); {
+	case t.AccountID != owner:
+		return lock.ErrOtherAccount
+	case t.RPID != rpID:
+		return lock.ErrRPID
+	}
+	return nil
+}
+
+func changeOf(s lock.Signed) (lock.Change, error) {
+	if both, err := lock.DecodeChangeWithPass(s.Statement); err == nil {
+		return both.Change, nil
+	}
+	return lock.DecodeChange(s.Statement)
+}

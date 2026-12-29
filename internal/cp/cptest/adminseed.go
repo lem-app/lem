@@ -172,6 +172,8 @@ func SeedAdmin(t testing.TB, db *sql.DB, now time.Time) AdminSeed {
 		s.Tenants[0], s.Users[0], secret(4096), at(-3*time.Minute))
 	exec(`INSERT INTO sealed_wraps (tenant_id, user_id, generation, machine_id, wrap) VALUES (?, ?, 1, ?, ?)`,
 		s.Tenants[0], s.Users[0], s.Machines[0], secret(60))
+	exec(`INSERT INTO lock_statements (owner_user_id, lock_id, seq, genesis, signed, head, locked) VALUES (?, ?, 1, ?, ?, ?, 1)`,
+		s.Users[0], secret(32), secret(129), secret(700), secret(32))
 	exec(`INSERT INTO shares (id, owner_user_id, tenant_id, machine_id, resource_id, resource_kind, role, state, lifetime,
 		created_at, invite_expires_at, shared_name) VALUES ('shr_01SEEDSHARE000000000000000', ?, ?, ?, 'trm_01SEEDTERMINAL000000000000',
 		'terminal', 'terminal.viewer', 'invited', 3600, ?, ?, ?)`, s.Users[0], s.Tenants[0], s.Machines[0], at(-time.Hour),

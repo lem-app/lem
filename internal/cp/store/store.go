@@ -913,6 +913,9 @@ func (d *DB) revokeMachine(ctx context.Context, id string, seenSince func(*sql.T
 		if err := dropWraps(ctx, tx, id, now); err != nil {
 			return err
 		}
+		if err := dropLockMachine(ctx, tx, id); err != nil {
+			return err
+		}
 		ev.MachineID = id
 		return insertAudit(ctx, tx, now, ev)
 	})

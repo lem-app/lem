@@ -50,6 +50,9 @@ type Passkey struct {
 
 func NewPasskey() *Passkey { return &Passkey{id: random(16), key: newKey()} }
 
+// NewLongPasskey has a credential ID as long as WebAuthn allows.
+func NewLongPasskey() *Passkey { return &Passkey{id: random(1023), key: newKey()} }
+
 // Credential is its ID and its private key, for an authenticator that is to hold it.
 func (p *Passkey) Credential() (id, pkcs8 []byte, err error) {
 	pkcs8, err = x509.MarshalPKCS8PrivateKey(p.key)
