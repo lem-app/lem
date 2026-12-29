@@ -734,6 +734,7 @@ export type FrameIn =
     }
   | { v: 1; t: 'copy_ask' }
   | { v: 1; t: 'copy_supported' }
+  | { v: 1; t: 'kept'; on: boolean }
   | { v: 1; t: 'keys'; has: boolean }
   | { v: 1; t: 'focus_out' }
   | { v: 1; t: 'view_size'; cid: string; cols: number; rows: number }

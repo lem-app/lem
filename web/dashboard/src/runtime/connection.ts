@@ -115,6 +115,8 @@ export interface ConnSnapshot {
   // Forgeable by the app's script: display only.
   content?: 'loading' | 'loaded' | 'failed';
   reconnecting?: true;
+  // The terminal still shows the last connection's screen. Forgeable by its frame: display only.
+  kept?: true;
   // The frame left a ping unanswered. Only ever while open.
   unresponsive?: true;
   // The frame went silent and was loaded again, by the dashboard and not by a click.
@@ -466,6 +468,8 @@ export class ResourceConnection {
       next.status === 'open' &&
       document.visibilityState === 'visible';
     if (!watched) delete next.unresponsive;
+    // The document that kept it is gone.
+    if (!this.initPosted) delete next.kept;
     this.snap = next;
     if (watched) this.liveness.start();
     else this.liveness.stop();
@@ -1686,6 +1690,10 @@ export class ResourceConnection {
       case 'copy_supported':
         if (this.d.resource.ref.kind === 'terminal' && this.initPosted && !this.closed)
           this.d.copy?.supported(this.d.machineId);
+        return;
+      case 'kept':
+        if (this.d.resource.ref.kind === 'terminal' && this.initPosted && !this.closed)
+          this.set({ kept: m.on ? true : undefined });
         return;
       default:
         return;

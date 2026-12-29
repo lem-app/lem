@@ -167,6 +167,26 @@ describe('ResourceConnection', () => {
     copy2.close();
   });
 
+  it('kept: a terminal still on its last screen, for its own document only; an app cannot say it', async () => {
+    const s = await connected(base);
+    s.frame({ v: 1, t: 'state', cid: base.cid, s: 'open' });
+    s.frame({ v: 1, t: 'kept', on: true });
+    expect(s.conn.snapshot).toMatchObject({ status: 'open', kept: true });
+    s.frame({ v: 1, t: 'kept', on: false });
+    expect(s.conn.snapshot.kept).toBeUndefined();
+    s.frame({ v: 1, t: 'kept', on: true });
+    void s.conn.reloadFrame();
+    expect(s.conn.snapshot.kept, 'outlived its document').toBeUndefined();
+    s.frame({ v: 1, t: 'kept', on: true });
+    expect(s.conn.snapshot.kept, 'taken from a document not begun').toBeUndefined();
+    s.conn.close();
+
+    const app = await connected(base, { kind: 'app' });
+    app.frame({ v: 1, t: 'kept', on: true });
+    expect(app.conn.snapshot.kept).toBeUndefined();
+    app.conn.close();
+  });
+
   it('a frame build mismatch reloads the frame once, then refuses', async () => {
     const s = setup(base);
     let reloads = 0;

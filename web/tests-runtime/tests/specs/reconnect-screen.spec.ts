@@ -6,8 +6,9 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { HOST_API, RES, activateFrame, hostLog, hostPrint, open, reconnect, resourceFrame, signIn } from '../lib/rt.ts';
+import { HOST_API, RES, activateFrame, closeConnections, hostLog, hostPrint, open, reconnect, resourceFrame, setGlobalHooks, signIn, tab } from '../lib/rt.ts';
 import { GRID, ROWS_ON } from '../lib/screen.ts';
+import { live, shellAt, tabRt } from '../lib/tab-shell.ts';
 
 const T = RES.termA;
 const OLD = 'words of the old screen';
@@ -136,12 +137,75 @@ test.describe('the new screen held back', () => {
       const f = await heldBack(page);
       await reconnected(page);
       await expect(rows(f)).toContainText(OLD);
+      await expect(page.getByText('Connecting to')).toBeVisible();
       await host(`do=${how}`);
       await expect(rows(f)).toContainText('[session ended]');
       await expect(rows(f)).not.toContainText(OLD);
       await expect(terminal(f)).not.toHaveClass(/lem-kept/);
+      await expect(page.getByText('Connecting to')).toBeHidden();
     });
 });
+
+/** Whether the page has shown the words there, each change from now on: '' for not. */
+async function said(page: Page, selector: string, words: string): Promise<() => Promise<string[]>> {
+  await page.evaluate(([selector, words]) => {
+    const w = window as unknown as { __said: string[] };
+    w.__said = [];
+    const look = () => {
+      const shown = [...document.querySelectorAll(selector)].some((e) => e.checkVisibility() && e.textContent?.includes(words));
+      const now = shown ? words : '';
+      if (w.__said.at(-1) !== now) w.__said.push(now);
+      requestAnimationFrame(look);
+    };
+    look();
+  }, [selector, words] as const);
+  return () => page.evaluate(() => (window as unknown as { __said: string[] }).__said);
+}
+
+for (const [name, width, height] of [['phone', 390, 844], ['desktop', 1280, 800]] as const)
+  test.describe(`the status over a kept screen, ${name}`, () => {
+    test.use({ viewport: { width, height } });
+    test.skip(ROWS_ON, 'a stream of frames is not held back here');
+    test.afterEach(async () => {
+      await host('do=off');
+      await setGlobalHooks([]);
+    });
+
+    /** From the loss of the connection until the screen is drawn, held back meanwhile, and no longer. */
+    async function heldThrough(page: Page, f: Frame, status: () => Promise<string[]>, words: string): Promise<void> {
+      await host('do=hold');
+      const t0 = Date.now();
+      await closeConnections(page);
+      await expect.poll(() => syns(t0), { timeout: 30_000 }).toBe(1);
+      await page.waitForTimeout(1500); // wait-ok: that the status stays has no event to wait for
+      await expect(terminal(f)).toHaveClass(/lem-kept/);
+      expect(await status()).toEqual(['', words]);
+      await hostPrint(T, 'the new screen');
+      await expect(terminal(f)).not.toHaveClass(/lem-kept/);
+      await expect.poll(status).toEqual(['', words, '']);
+    }
+
+    test('in the Workspace', async ({ page }) => {
+      const f = await openTerminal(page);
+      const status = await said(page, '[role=status]', 'Connecting to');
+      await heldThrough(page, f, status, 'Connecting to');
+      await expect(tab(page, T)).toHaveAttribute('data-status', 'open');
+    });
+
+    test('in a tab of its own', async ({ page, context }) => {
+      await setGlobalHooks(['own-tab', 'lem-shell']);
+      await tabRt('reset');
+      await signIn(page);
+      const p = await shellAt(context, T);
+      await live(p);
+      const frameOf = () => p.frames().find((x) => x.url().endsWith('/__bb/term'));
+      await expect.poll(() => frameOf() !== undefined).toBe(true);
+      const f = frameOf() as Frame;
+      await expect(rows(f)).toContainText('$');
+      const status = await said(p, '[data-testid=tab-status]', 'Connecting…');
+      await heldThrough(page, f, status, 'Connecting…');
+    });
+  });
 
 for (const by of ['bytes', 'frames'])
   test(`a stream of ${by}, with no snapshot: never a blank screen either`, async ({ page }) => {

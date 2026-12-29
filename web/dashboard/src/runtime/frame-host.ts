@@ -122,6 +122,7 @@ const F_TO_D = new Set([
   'state',
   'copy_ask',
   'copy_supported',
+  'kept',
   'view_size',
   'stream_end',
   'content',

@@ -372,9 +372,12 @@ describe("ResourceConnection: a guest's view (view_size, stream_end: display onl
     ended.conn.close();
 
     const told = await viewing();
+    told.frame({ v: 1, t: 'kept', on: true });
+    expect(told.conn.snapshot.kept).toBe(true);
     told.signal(base.cid, revoked);
     await flush();
     expect(told.blanks()).toBe(1);
+    expect(told.conn.snapshot.kept).toBeUndefined();
     told.conn.close();
 
     const gone = await viewing();

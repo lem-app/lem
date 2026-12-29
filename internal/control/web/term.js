@@ -3314,8 +3314,10 @@ function terminal(frame, trip, early) {
     // The grid shows the screen of a connection that is gone, until the next one's comes.
     let kept = false;
     const keep = (on) => {
+        if (on === kept) return;
         kept = on;
         el.classList.toggle('lem-kept', on);
+        frame.post({ v: 1, t: 'kept', on });
     };
     const resetGrid = () => {
         dropMarkers(term);
