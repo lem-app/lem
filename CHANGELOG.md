@@ -18,6 +18,15 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 ### Security
 
 - When access to a shared terminal or app is removed, what it last showed is taken off the guest's screen.
+- The control plane no longer stores the names a machine gives its terminals and apps unless they are
+  encrypted. A machine on an engine older than 0.3.0 still sends them readable: they are dropped, and its
+  terminals and apps show as "Terminal" and "App" until you update it. Those stored before are erased from
+  the database when the control plane is upgraded; backups keep them until they expire. What you share has a
+  name of its own, which stays readable, as the people you share it with see it. A share that is open now may
+  have taken that name from the terminal or app itself, and keeps it until the share ends. Self-hosters: the
+  database moves forward (migration 23) and is written anew once, which needs free disk
+  ([upgrading](./docs/operations/upgrade.md)); the control plane cannot be rolled back by swapping the image.
+  Back up with `lem-backup` first; a rollback is a restore.
 
 ## [0.3.2] - 2026-12-28
 
@@ -65,12 +74,6 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   sent again until it has.
 - **Stop trusting** also ends an unlock made while the browser was not trusted, which could last up to 12
   hours more, and Settings no longer says that you trust a browser before the answer to your press is in.
-- The control plane no longer stores a readable name of a terminal or app. A machine on an engine older than
-  0.3.0 still sends them readable: they are dropped, and its terminals and apps show as "Terminal" and "App"
-  until you update it. Names stored before are erased from the database when the control plane is upgraded;
-  backups keep them until they expire. The name you give something you share is still readable, as the people
-  you share it with see it. Self-hosters: the database moves forward (migration 23), and the control plane
-  cannot be rolled back by swapping the image. Back up with `lem-backup` first; a rollback is a restore.
 
 ## [0.3.1] - 2026-12-26
 

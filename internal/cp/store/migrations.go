@@ -10,6 +10,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
 )
 
 type migration struct {
@@ -786,16 +789,46 @@ func migrate(ctx context.Context, db *sql.DB, steps []migration) error {
 }
 
 // VACUUM cannot run in applyOne's transaction. It comes before the step is recorded, so that one cut
-// short is done again. Its copy is held in memory: the container's /tmp is smaller than a database can be.
+// short is done again.
 func erase(ctx context.Context, db *sql.DB, m migration) error {
-	if _, err := db.ExecContext(ctx, m.sql+`
-		PRAGMA temp_store = MEMORY;
-		VACUUM;
-		PRAGMA temp_store = DEFAULT;
-		PRAGMA wal_checkpoint(TRUNCATE);`); err != nil {
+	fail := func(err error) error {
 		return fmt.Errorf("store: migration %d (%s): erase: %w", m.version, m.name, err)
 	}
-	return nil
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return fail(err)
+	}
+	defer conn.Close()
+	var file string
+	if err := conn.QueryRowContext(ctx, `SELECT file FROM pragma_database_list WHERE name = 'main'`).Scan(&file); err != nil {
+		return fail(err)
+	}
+	// VACUUM's copy is as large as the database: too large for the container's memory or its /tmp.
+	dir := strings.ReplaceAll(filepath.Dir(file), "'", "''")
+	if _, err := conn.ExecContext(ctx, m.sql+`
+		PRAGMA temp_store_directory = '`+dir+`';
+		VACUUM;
+		PRAGMA temp_store_directory = '';`); err != nil {
+		return fail(err)
+	}
+	// A reader is waited for by the busy timeout. Another checkpoint is not: it answers busy at once.
+	for start := time.Now(); ; {
+		var busy, frames, moved int
+		if err := conn.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &frames, &moved); err != nil {
+			return fail(err)
+		}
+		if busy == 0 {
+			return nil
+		}
+		if time.Since(start) >= openRetries*openRetryEvery {
+			return fail(errors.New("another process is reading the database, so its WAL still has the old values: end it and start again"))
+		}
+		select {
+		case <-ctx.Done():
+			return fail(ctx.Err())
+		case <-time.After(openRetryEvery):
+		}
+	}
 }
 
 func applyOne(ctx context.Context, db *sql.DB, m migration) error {

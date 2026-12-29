@@ -5,6 +5,7 @@ package store_test
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,23 @@ import (
 	"github.com/lem-app/lem/internal/canary"
 	"github.com/lem-app/lem/internal/cp/store"
 )
+
+func databaseFiles(t *testing.T, path string) map[string][]byte {
+	t.Helper()
+	files, err := filepath.Glob(path + "*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string][]byte{}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[filepath.Base(f)] = b
+	}
+	return out
+}
 
 func TestMigration23LeavesNoReadableName(t *testing.T) {
 	ctx := context.Background()
@@ -36,31 +54,15 @@ func TestMigration23LeavesNoReadableName(t *testing.T) {
 	put("m_0", list(strings.Repeat(earlier, 2000)))
 	put("m_0", list(last))
 	put("m_2", `[{"label":"`+broken+`"`)
-	kept := func() map[string][]byte {
-		t.Helper()
-		files, err := filepath.Glob(path + "*")
-		if err != nil {
-			t.Fatal(err)
-		}
-		out := map[string][]byte{}
-		for _, f := range files {
-			b, err := os.ReadFile(f)
-			if err != nil {
-				t.Fatal(err)
-			}
-			out[filepath.Base(f)] = b
-		}
-		return out
-	}
 	for _, name := range []string{earlier, last, broken} {
-		if len(canary.In(kept(), name)) == 0 {
+		if len(canary.In(databaseFiles(t, path), name)) == 0 {
 			t.Fatalf("the search does not find %q before the migration", name)
 		}
 	}
 
 	db := open(t, path)
 	for _, name := range []string{earlier, last, broken} {
-		if in := canary.In(kept(), name); len(in) != 0 {
+		if in := canary.In(databaseFiles(t, path), name); len(in) != 0 {
 			t.Errorf("%q is still in %v", name, in)
 		}
 	}
@@ -69,5 +71,61 @@ func TestMigration23LeavesNoReadableName(t *testing.T) {
 		if inv, err := db.InventoryOf(ctx, machine); err != nil || string(inv.Resources) != want {
 			t.Errorf("%s: %s %v, want %s", machine, inv.Resources, err, want)
 		}
+	}
+}
+
+// A reader keeps what it can still read in the WAL: until it is gone the names are too, and the
+// migration is not done.
+func TestMigration23IsNotDoneWhileAReaderKeepsTheNames(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "cp.db")
+	old := at19(t, path)
+	if err := store.Migrate(ctx, old, store.Migrations()[:22]); err != nil {
+		t.Fatal(err)
+	}
+	const name = "canary-kept-4c17"
+	if _, err := old.Exec(`UPDATE inventories SET resources = ? WHERE machine_id = 'm_0'`,
+		`[{"ref":{"kind":"terminal","id":"`+term1+`"},"label":"`+name+`"}]`); err != nil {
+		t.Fatal(err)
+	}
+	connect := func(params string) *sql.DB {
+		t.Helper()
+		db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(100)"+params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Close() })
+		return db
+	}
+	reader, err := connect("").Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Rollback() //nolint:errcheck // a no-op after the test's own
+	var n int
+	if err := reader.QueryRow(`SELECT count(*) FROM inventories`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+
+	db := connect("&_txlock=immediate")
+	if err := store.Migrate(ctx, db, store.Migrations()); err == nil || !strings.Contains(err.Error(), "another process is reading the database") {
+		t.Fatalf("with a reader: %v", err)
+	}
+	var version int
+	if err := db.QueryRow(`SELECT max(version) FROM schema_migrations`).Scan(&version); err != nil || version != 22 {
+		t.Fatalf("with a reader the database is at %d %v", version, err)
+	}
+	if len(canary.In(databaseFiles(t, path), name)) == 0 {
+		t.Fatal("the reader kept no name: this proves nothing")
+	}
+
+	if err := reader.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Migrate(ctx, db, store.Migrations()); err != nil {
+		t.Fatalf("once the reader is gone: %v", err)
+	}
+	if in := canary.In(databaseFiles(t, path), name); len(in) != 0 {
+		t.Fatalf("the name is still in %v", in)
 	}
 }
