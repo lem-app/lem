@@ -18,12 +18,14 @@ import {
   menusSettled,
   open,
   originOf,
+  reconnect,
   resourceFrame,
   signIn,
   paneItem,
 } from '../lib/rt.ts';
 import { shell } from '../lib/local-link.ts';
 import { viewer } from '../lib/file-viewer.ts';
+import { ROWS_ON } from '../lib/screen.ts';
 
 const since = async (kind: 'list' | 'read' | 'stdin' | 'resize', t0: number, terminal: string = RES.termA.id) =>
   (await hostLog(kind)).filter((l) => l.at >= t0 && l.terminal === terminal);
@@ -280,6 +282,30 @@ test('Insert path types the path, relative and quoted, with no Enter; a planted 
     await expect.poll(() => typed(t1)).toBe('/home/rt/planted/-rf ');
   } finally {
     await moveTo('/home/rt/dev/api');
+  }
+});
+
+test('Insert path while the last screen is kept through a reconnect: refused and said, not lost', async ({ page, browserName }) => {
+  test.fixme(browserName === 'firefox', 'Firefox: a second connection in one origin gathers no candidates in this harness (web/tests-runtime/README.md, Skips)');
+  test.skip(ROWS_ON, 'a stream of frames is not held back here');
+  const f = await shell(page);
+  await openFiles(page, f);
+  const t0 = Date.now();
+  const hold = async (how: 'hold' | 'off') => expect((await fetch(`${HOST_API}/snapshot?do=${how}`)).status).toBe(200);
+  await hold('hold');
+  try {
+    await reconnect(page, RES.termA);
+    await expect.poll(async () => (await hostLog('syn')).filter((l) => l.at >= t0 && l.resource === RES.termA.id && l.type === 'terminal').length, { timeout: 30_000 }).toBe(1);
+    await expect(f.locator('#terminal')).toHaveClass(/lem-kept/);
+    await activateFrame(page, f);
+    await act(f, 'README.md', 'Insert path');
+    await expect(f.locator('.lem-note')).toHaveText('The connection dropped');
+    await hostPrint(RES.termA, '$ ');
+    await expect(f.locator('#terminal')).not.toHaveClass(/lem-kept/);
+    await f.getByRole('button', { name: 'Insert path', exact: true }).click();
+    await expect.poll(() => typed(t0)).toBe('README.md ');
+  } finally {
+    await hold('off');
   }
 });
 

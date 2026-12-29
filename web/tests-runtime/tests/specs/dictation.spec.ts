@@ -339,6 +339,32 @@ test.describe('dictation on iOS', () => {
     await sent(t0, 'echo keptb', 'after the reconnect');
   });
 
+  test('words said over the last screen, kept through a reconnect, are typed only by a key at the new one', { tag: '@security' }, async ({ page }) => {
+    test.skip(ROWS_ON, 'a stream of frames is not held back here');
+    const f = await shell(page);
+    const hold = async (how: 'hold' | 'off') => expect((await fetch(`${HOST_API}/snapshot?do=${how}`)).status).toBe(200);
+    const t0 = Date.now();
+    await hold('hold');
+    try {
+      await reconnect(page, RES.termA);
+      await expect.poll(async () => (await hostLog('syn')).filter((l) => l.at >= t0 && l.resource === RES.termA.id).length, { timeout: 30_000 }).toBeGreaterThan(0);
+      await expect(f.locator('#terminal')).toHaveClass(/lem-kept/);
+      await activateFrame(page, f, { tap: true });
+      await f.locator('.xterm').tap();
+      await says(f, 'rm x');
+      await passes(QUIET);
+      await expect(shown(f)).toHaveText('rm x');
+      await hostPrint(RES.termA, 'the new screen ');
+      await expect(f.locator('#terminal')).not.toHaveClass(/lem-kept/);
+      await passes(QUIET);
+      expect(await typedSince(t0), 'typed with no key pressed').toBe('');
+      await page.keyboard.press('b');
+      await sent(t0, 'rm xb', 'at the new screen');
+    } finally {
+      await hold('off');
+    }
+  });
+
   test('the words start at the cursor, take the rows they need, and stay on the screen', async ({ page }) => {
     const f = await shell(page);
     await says(f, 'a');

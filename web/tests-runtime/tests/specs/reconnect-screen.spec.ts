@@ -6,7 +6,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { HOST_API, RES, activateFrame, hostLog, open, reconnect, resourceFrame, signIn } from '../lib/rt.ts';
+import { HOST_API, RES, activateFrame, hostLog, hostPrint, open, reconnect, resourceFrame, signIn } from '../lib/rt.ts';
 import { GRID, ROWS_ON } from '../lib/screen.ts';
 
 const T = RES.termA;
@@ -39,6 +39,14 @@ async function openTerminal(page: Page): Promise<Frame> {
   await activateFrame(page, f);
   await f.locator('.xterm').click();
   return f;
+}
+
+/** Reconnected to a stream that is answered and sent no screen yet. */
+async function reconnected(page: Page): Promise<void> {
+  await host('do=hold');
+  const t0 = Date.now();
+  await reconnect(page, T);
+  await expect.poll(() => syns(t0), { timeout: 30_000 }).toBe(1);
 }
 
 interface Seen {
@@ -90,12 +98,6 @@ test.describe('the new screen held back', () => {
     await host(`do=output&text=${encodeURIComponent(`\x1b[?1000h${OLD}`)}`);
     await expect(rows(f)).toContainText(OLD);
     return f;
-  }
-  async function reconnected(page: Page): Promise<void> {
-    await host('do=hold');
-    const t0 = Date.now();
-    await reconnect(page, T);
-    await expect.poll(() => syns(t0), { timeout: 30_000 }).toBe(1);
   }
 
   test('the old screen stays, dimmed, takes nothing, and gives way to the new one whole', { tag: '@security' }, async ({ page }) => {
@@ -165,3 +167,28 @@ for (const by of ['bytes', 'frames'])
     await page.keyboard.type('k');
     await expect.poll(() => heard(t0)).toEqual(['k']);
   });
+
+test.describe('a stream of bytes held back', () => {
+  test.skip(ROWS_ON, 'every stream here is of frames');
+  test.afterEach(() => host('do=off'));
+
+  test('what the first output asks is answered, and no key typed or pressed on the key bar before it is sent', { tag: '@security' }, async ({ page }) => {
+    const f = await openTerminal(page);
+    await reconnected(page);
+    await expect(terminal(f)).toHaveClass(/lem-kept/);
+    const t0 = Date.now();
+    await activateFrame(page, f);
+    await f.locator('.xterm').click();
+    await page.keyboard.type('x\r');
+    const bar = (key: string) => f.locator(`.lem-keybar [data-key="${key}"]`).evaluate((b) => (b as HTMLElement).click());
+    await bar('esc');
+    await bar('slash');
+    await hostPrint(T, '\x1b[6nthe new screen');
+    await expect(rows(f)).toContainText('the new screen');
+    await expect(terminal(f)).not.toHaveClass(/lem-kept/);
+    await bar('slash');
+    await page.keyboard.type('k');
+    await expect.poll(() => heard(t0)).toContain('k');
+    expect(await heard(t0)).toEqual(['\x1b[1;1R', '/', 'k']);
+  });
+});

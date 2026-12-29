@@ -264,7 +264,8 @@ test("an app shared Can use by email: the guest uses it on his own label, as a h
   await expect(state.getByRole('button', { name: 'Try again' })).toHaveCount(0);
   // The host's close is when a reconnect would be asked for.
   await expect(tab(grantee, r)).toHaveAttribute('data-status', 'closed', { timeout: 30_000 });
-  expect(await theirs.evaluate(async () => fetch('/whoami').then((x) => x.status, () => 0)), "the guest's frame still reaches the app").not.toBe(200);
+  await expect.poll(() => theirs.isDetached(), { message: "the app is still in the guest's page" }).toBe(true);
+  expect(grantee.frames().map((x) => x.url()).filter((u) => u.startsWith(theirOrigin)), "a frame of the app's origin is left").toEqual([]);
   expect(permits.length, "the guest's tab reconnected after the owner stopped sharing").toBe(before);
   await expect(tab(grantee, r)).toHaveAttribute('data-status', 'closed');
 

@@ -22,7 +22,7 @@ import (
 
 var snapshotOn atomic.Bool
 
-// A stream opened meanwhile is answered and sent no screen: do=fresh sends it one.
+// A stream opened meanwhile is answered and sent no screen: do=fresh sends it one, or /print to a stream of bytes.
 var snapshotHeld atomic.Bool
 
 type snapRef struct {

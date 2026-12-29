@@ -3401,7 +3401,9 @@ function terminal(frame, trip, early) {
     // snapshot stream neither those nor scrolls.
     const send = (tag, bytes) => {
         if (stream === null || (viewMode && !viewSends(tag)) || (stream.snapshot && !snapshotSends(tag))) return;
-        if (kept && (tag === TAG_STDIN || tag === TAG_SCROLL || tag === TAG_HISTORY)) return;
+        // The new screen's first output may ask before it is drawn: that answer goes (parseWatch).
+        const answers = tag === TAG_STDIN && parseWatch.parsing && !dictated;
+        if (kept && !answers && (tag === TAG_STDIN || tag === TAG_SCROLL || tag === TAG_HISTORY)) return;
         if (tag === TAG_STDIN && holdsKeys() && !ownReport()) return;
         if (tag === TAG_STDIN && !ownReport()) {
             personTyped = true;
@@ -4056,7 +4058,7 @@ function terminal(frame, trip, early) {
     async function insertPath(path) {
         if (inserting) return;
         const s = stream;
-        if (!listOn()) {
+        if (!listOn() || kept) {
             say(listFailure('disconnected'));
             return;
         }
@@ -4068,7 +4070,7 @@ function terminal(frame, trip, early) {
         } catch (e) {
         }
         inserting = false;
-        if (stream !== s || !listOn()) {
+        if (stream !== s || !listOn() || kept) {
             say(listFailure('disconnected'));
             return;
         }
