@@ -89,9 +89,6 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: trans
 }
 /* Find is at the top too. */
 body:has(.lem-find:not([hidden])) .lem-notice { top: auto; bottom: 104px; }
-/* The last connection's screen, until the next one's comes. Not the element around it: the stripes
-   behind a smaller grid would show through. */
-#terminal.lem-kept :is(.xterm-screen, .lem-rows) { opacity: 0.4; filter: grayscale(1); }
 /* A snapshot is drawn whole or not at all. Not by visibility: the field that takes the keys is in
    there, and Firefox takes the keys from a hidden one. */
 #terminal.lem-loading .xterm-screen { opacity: 0; }

@@ -1317,6 +1317,11 @@ type FrameAgentSetup struct {
 	On bool `json:"on"`
 }
 
+type FrameKept struct {
+	FrameEnvelope
+	On bool `json:"on"`
+}
+
 type FrameAgent struct {
 	FrameEnvelope
 	State  string `json:"state"`

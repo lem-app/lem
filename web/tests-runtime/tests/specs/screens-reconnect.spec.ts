@@ -4,7 +4,7 @@
 // Screenshots for design review, not a test: scripts/preview.sh screens-reconnect.
 
 import { expect, test } from '../lib/fixtures.ts';
-import { HOST_API, RES, open, reconnect, resourceFrame, signIn } from '../lib/rt.ts';
+import { HOST_API, RES, open, reconnect, resourceFrame, signIn, tab } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 
@@ -40,7 +40,7 @@ for (const [name, width, height] of [['phone', 390, 844], ['desktop', 1280, 800]
     await expect(f.locator('#terminal')).toHaveClass(/lem-kept/);
     await shot('2-connecting');
     go();
-    await expect(page.getByText('Connecting to')).toBeHidden({ timeout: 30_000 });
+    await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
     await shot('3-connected-no-screen-yet');
     await host('do=fresh');
     await expect(f.locator('#terminal')).not.toHaveClass(/lem-kept/);

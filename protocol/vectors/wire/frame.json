@@ -1956,6 +1956,57 @@
       "note": "one version per channel"
     },
     {
+      "id": "kept-on",
+      "name": "kept",
+      "json": "{\"v\":1,\"t\":\"kept\",\"on\":true}",
+      "ok": true
+    },
+    {
+      "id": "kept-unknown-member",
+      "name": "kept",
+      "json": "{\"v\":1,\"t\":\"kept\",\"on\":true,\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "kept-missing-v",
+      "name": "kept",
+      "json": "{\"t\":\"kept\",\"on\":true}",
+      "ok": false
+    },
+    {
+      "id": "kept-missing-t",
+      "name": "kept",
+      "json": "{\"v\":1,\"on\":true}",
+      "ok": false
+    },
+    {
+      "id": "kept-missing-on",
+      "name": "kept",
+      "json": "{\"v\":1,\"t\":\"kept\"}",
+      "ok": false
+    },
+    {
+      "id": "kept-case-folded-duplicate",
+      "name": "kept",
+      "json": "{\"v\":1,\"t\":\"kept\",\"on\":true,\"On\":true}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "kept-other-version",
+      "name": "kept",
+      "json": "{\"v\":2,\"t\":\"kept\",\"on\":true}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "kept-off",
+      "name": "kept",
+      "json": "{\"v\":1,\"t\":\"kept\",\"on\":false}",
+      "ok": true
+    },
+    {
       "id": "agent_started-typed",
       "name": "agent_started",
       "json": "{\"v\":1,\"t\":\"agent_started\",\"is\":\"typed\"}",
@@ -4393,6 +4444,13 @@
       "json": "{\"v\":1,\"t\":\"agent_setup\",\"on\":true,\"path\":\"/home/u\"}",
       "ok": false,
       "note": "whether there is something to ask, and nothing of the machine"
+    },
+    {
+      "id": "kept-screen",
+      "name": "kept",
+      "json": "{\"v\":1,\"t\":\"kept\",\"on\":true,\"screen\":\"~ % \"}",
+      "ok": false,
+      "note": "whether a screen is kept, and nothing of what is on it"
     },
     {
       "id": "files-path",

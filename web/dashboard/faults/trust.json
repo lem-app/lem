@@ -1510,7 +1510,7 @@
     {
       "id": "pane-stuck-on-a-certificate",
       "file": "runtime/connection.ts",
-      "find": "      this.fpWaiter?.('');\n",
+      "find": "    this.fpWaiter?.('');\n",
       "put": "",
       "test": {
         "file": "runtime/connection-lock.test.ts",

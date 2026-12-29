@@ -120,7 +120,8 @@ export const reconnecting = (s: TabSnapshot): boolean => s.status === 'open' && 
 export const unresponsive = (s: TabSnapshot): boolean => s.status === 'open' && s.unresponsive === true;
 
 // Nothing about the connection that the user need be told.
-export const fine = (s: TabSnapshot): boolean => s.status === 'open' && !reconnecting(s) && !unresponsive(s);
+export const fine = (s: TabSnapshot): boolean =>
+  s.status === 'open' && !reconnecting(s) && !unresponsive(s) && !connecting(s);
 
 export const HELD_TEXT = 'The dashboard stopped unexpectedly; shared apps were not restarted';
 
@@ -144,13 +145,10 @@ export function useCardPane(tabs: readonly Tab[], selected: string): string | nu
 export function tone(s: TabSnapshot): Tone {
   if (s.lock === 'unlock') return 'amber';
   if (s.reauth === true) return 'amber';
-  if (reconnecting(s) || unresponsive(s)) return 'amber';
+  if (reconnecting(s) || unresponsive(s) || connecting(s)) return 'amber';
   switch (s.status) {
     case 'open':
       return 'green';
-    case 'loading':
-    case 'connecting':
-      return 'amber';
     case 'closed':
     case 'idle':
     case 'offline':
@@ -162,7 +160,9 @@ export function tone(s: TabSnapshot): Tone {
   }
 }
 
-export const connecting = (s: TabSnapshot): boolean => s.status === 'loading' || s.status === 'connecting';
+// Until the new connection's screen is drawn, a terminal takes no input: it is not there yet.
+export const connecting = (s: TabSnapshot): boolean =>
+  s.status === 'loading' || s.status === 'connecting' || (s.status === 'open' && s.kept === true);
 
 export const WAIT_TEXT = {
   title: 'Waiting to connect',
@@ -182,12 +182,12 @@ export function pathWord(s: TabSnapshot): string | null {
 export function statusLabel(s: TabSnapshot): string {
   if (unresponsive(s)) return 'Not responding';
   if (reconnecting(s)) return 'Reconnecting…';
+  if (inQueue(s)) return WAIT_TEXT.title;
+  if (connecting(s)) return 'Connecting…';
   if (s.status === 'open') {
     const p = pathWord(s);
     return p === null ? 'Connected' : `Connected · ${p}`;
   }
-  if (inQueue(s)) return WAIT_TEXT.title;
-  if (connecting(s)) return 'Connecting…';
   if (s.reauth === true) return 'Sign-in needed';
   if (s.lock === 'unlock') return 'Passkey needed';
   if (s.status === 'failed') return "Couldn't connect";
@@ -233,7 +233,7 @@ export function overText(share: ShareItem): string {
 }
 
 export function connWords(s: TabSnapshot): string {
-  if (s.status !== 'open' || reconnecting(s) || unresponsive(s)) return statusLabel(s);
+  if (!fine(s)) return statusLabel(s);
   if (s.path === 'direct') return 'Connected directly';
   if (s.path === 'relay')
     return s.transport === 'relay'

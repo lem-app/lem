@@ -12,8 +12,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ### Changed
 
-- A terminal that reconnects keeps its last screen up, dimmed, until the new one is there. What is typed
-  meanwhile is not sent.
+- A terminal that reconnects keeps its last screen up until the new one is there, and says that it is
+  connecting for as long. What is typed meanwhile is not sent.
 
 ### Security
 

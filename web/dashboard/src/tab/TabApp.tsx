@@ -616,7 +616,7 @@ function Bar({
     snap.detail !== '' && snap.lock === undefined
       ? `${statusLabel(snap)}. ${snap.detail}`
       : statusLabel(snap);
-  const path = snap.status === 'open' && !reconnecting(snap) ? pathWord(snap) : null;
+  const path = snap.status === 'open' && !reconnecting(snap) && !connecting(snap) ? pathWord(snap) : null;
   const shared = me.share_id !== undefined;
   const ownerName = plain(me.owner_name ?? '');
   const people = usePresenceOf(source, me.resource, true)?.people ?? [];
@@ -913,7 +913,7 @@ function Detail({ conn }: { conn: ResourceConnection }) {
     (fn) => conn.subscribe(fn),
     () => conn.snapshot,
   );
-  if (!connecting(snap) || snap.detail === '') return null;
+  if (snap.status === 'open' || !connecting(snap) || snap.detail === '') return null;
   return (
     <p
       className="shrink-0 border-b border-border bg-background px-2 py-1 text-xs text-muted-foreground"

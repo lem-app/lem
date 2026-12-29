@@ -507,7 +507,7 @@ export function PaneState({
         {RESTARTED_TEXT}
       </Note>
     );
-  if (s.status === 'open')
+  if (s.status === 'open' && !connecting(s))
     return tab.conn !== null && tab.ref.kind === 'app' ? (
       <StillLoading conn={tab.conn} label={tab.label} className={at} style={area} />
     ) : null;

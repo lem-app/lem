@@ -53,6 +53,8 @@
  *           agent_started  a terminal: what became of agent_start (agent-start.js)
  *           copy_supported  a terminal: its engine carries program copies
  *                    (the SYN reply said so); D shows the machine's setting
+ *           kept       a terminal (term.js): its screen is the last connection's,
+ *                    until the next one's is drawn; display only
  *           view_size  a view (term.js): the size it draws at, display only
  *           stream_end a view: its stream was refused or ended, display only
  *           focus_out  a terminal (term.js): the user pressed the pane-mode
