@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log"
 	"math/rand/v2"
+	"net/netip"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -59,6 +60,7 @@ type hooks struct {
 	listAddresses               func() ([]*transport.Interface, error)
 	onNewPeerConnection         func()
 	onGathered                  func(*webrtc.ICECandidate)
+	onSend                      func(b []byte, to netip.AddrPort)
 	maxOperations               int
 	maxConns                    int
 	beforeOffer                 func()

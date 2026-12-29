@@ -81,7 +81,7 @@ func (hc *hostConn) restart(servers []wire.ICEServer) (string, error) {
 	hc.mu.Lock()
 	hc.restarting, hc.restartAt, hc.pingN = true, now, ""
 	hc.offerSent, hc.offerGoing, hc.localICE, hc.remoteSet, hc.pendingICE = false, false, nil, false, nil
-	hc.iceIn, hc.iceOut = 0, 0
+	hc.iceIn, hc.iceOut, hc.remoteDone = 0, 0, false
 	hc.mu.Unlock()
 	hc.a.logf("connection %s: restart begun", hc.cid)
 	go func() {
@@ -127,6 +127,7 @@ func (hc *hostConn) restartGather(pc *webrtc.PeerConnection, tiers [][]wire.ICES
 	if err != nil {
 		return err
 	}
+	hc.path.follow(pc)
 	if err := hc.sendOffer(sdp); err != nil {
 		return err
 	}
