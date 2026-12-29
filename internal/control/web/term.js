@@ -2507,6 +2507,14 @@ function terminal(frame, trip, early) {
         allowProposedApi: true,
     });
     const fit = new FitAddon.FitAddon();
+    // As xterm.js 6.1's scrollbar.showScrollbar: false, which 6.0.0 has not: a touch screen draws no
+    // scrollbar (term.css), and the columns take the width the addon keeps for one.
+    const proposed = fit.proposeDimensions.bind(fit);
+    fit.proposeDimensions = () => {
+        const p = proposed();
+        if (p === undefined || !coarse()) return p;
+        return { ...p, cols: Math.max(2, Math.floor(el.clientWidth / term._core._renderService.dimensions.css.cell.width)) };
+    };
     term.loadAddon(fit);
     const el = document.getElementById('terminal');
     term.open(el);
