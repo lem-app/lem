@@ -943,6 +943,7 @@ var (
 	sealedSecret = b64(bytesOf("sealed secret", protocol.SecretSealedLen))
 	lockShown    = b64(bytesOf("lock shown", 1200))
 	lockAsk      = b64(append(append([]byte{4}, bytesOf("lock epk", 64)...), 0, 0, 0, 0))
+	lockSigned   = b64(bytesOf("lock signed", 900))
 	lockReport   = b64(bytesOf("lock report", 2400))
 )
 
@@ -1506,6 +1507,16 @@ func examples() map[string][]example {
 			exV(wire.VersionLockNames, "names", wire.LockRequestMsg{Envelope: env(), Request: lockAsk, Permit: permit, Names: true})},
 		"control/lock.result": {exV(wire.VersionLock, "ok", wire.LockResult{Envelope: env(), RequestID: reqID, Sealed: lockReport, Sig: b64sig("lock sig")}),
 			exV(wire.VersionLock, "refused", wire.LockResult{Envelope: env(), RequestID: reqID, Reason: "signature"})},
+		"control/lock.place": {exV(wire.VersionLockCopy, "on", wire.LockPlace{Envelope: env(), State: wire.LockOn, LockID: b32("lock id"), Head: b32("head"), Seq: 3}),
+			exV(wire.VersionLockCopy, "off", wire.LockPlace{Envelope: env(), State: wire.LockOff, LockID: b32("lock id"), Head: b32("head"), Seq: 4}),
+			exV(wire.VersionLockCopy, "joining", wire.LockPlace{Envelope: env(), State: wire.LockJoining, LockID: b32("lock id"), Head: b32("head")}),
+			exV(wire.VersionLockCopy, "none", wire.LockPlace{Envelope: env(), State: wire.LockNone}),
+			exV(wire.VersionLockCopy, "unknown", wire.LockPlace{Envelope: env(), State: wire.LockUnknown})},
+		"control/lock.ask": {exV(wire.VersionLockCopy, "after", wire.LockAsk{Envelope: env(), LockID: b32("lock id"), Seq: 2, Head: b32("head")}),
+			exV(wire.VersionLockCopy, "from-the-first", wire.LockAsk{Envelope: env(), LockID: b32("lock id")})},
+		"control/lock.changes": {exV(wire.VersionLockCopy, "ok", wire.LockChanges{Envelope: env(), LockID: b32("lock id"), Head: b32("head"), Changes: []string{lockSigned}}),
+			exV(wire.VersionLockCopy, "full", wire.LockChanges{Envelope: env(), LockID: b32("lock id"), Head: b32("head"), Changes: slices.Repeat([]string{lockSigned}, 64)}),
+			exV(wire.VersionLockCopy, "from-the-first", wire.LockChanges{Envelope: env(), LockID: b32("lock id"), Head: b32("head"), First: lockSigned, Genesis: b64(bytesOf("genesis", 129)), Changes: []string{}})},
 		"control/secret.request": {exV(wire.VersionLock, "lock", wire.SecretRequestMsg{Envelope: env(), EPK: b64(append([]byte{4}, bytesOf("epk", 64)...)), Permit: permit, Lock: lockShown}), exV(wire.VersionSealed, "ok", wire.SecretRequestMsg{Envelope: env(), EPK: b64(append([]byte{4}, bytesOf("epk", 64)...)), Permit: permit})},
 		"control/secret.result": {exV(wire.VersionSealed, "ok", wire.SecretResult{Envelope: env(), RequestID: reqID, Sealed: sealedSecret, Epoch: 1, Sig: b64sig("secret sig")}),
 			exV(wire.VersionSealed, "refused", wire.SecretResult{Envelope: env(), RequestID: reqID, Reason: "signature"}),
@@ -1972,6 +1983,18 @@ func handRejects(channel string) []Case {
 			rj("dup-escaped", "heartbeat", `{"type":"heartbeat",`+e+`,"ts":1,"\u0074s":2}`, "a duplicate written as an escape"),
 			rj("agent-view-at-v6", "agent_view", `{"type":"agent_view","v":6,"id":"`+msgID+`","on":true}`, "agent_view is version 7"),
 			rj("agent-view-string", "agent_view", `{"type":"agent_view","v":7,"id":"`+msgID+`","on":"true"}`, "on is a boolean"),
+			rj("lock-place-at-v15", "lock.place", `{"type":"lock.place","v":15,"id":"`+msgID+`","state":"none"}`, "lock.place is version 16"),
+			rj("lock-place-on-without-a-head", "lock.place", `{"type":"lock.place","v":16,"id":"`+msgID+`","state":"on","lock_id":"`+b32("lock id")+`","seq":1}`, "a machine on a lock says where"),
+			rj("lock-place-off-without-a-head", "lock.place", `{"type":"lock.place","v":16,"id":"`+msgID+`","state":"off"}`, "a lock that was turned off is named: only none names nothing"),
+			rj("lock-place-unknown-with-a-head", "lock.place", `{"type":"lock.place","v":16,"id":"`+msgID+`","state":"unknown","lock_id":"`+b32("lock id")+`","head":"`+b32("head")+`"}`, "a machine that cannot read its lock says nothing of it"),
+			rj("lock-place-unreadable", "lock.place", `{"type":"lock.place","v":16,"id":"`+msgID+`","state":"unreadable"}`, ""),
+			rj("lock-ask-head-without-seq", "lock.ask", `{"type":"lock.ask","v":16,"id":"`+msgID+`","lock_id":"`+b32("lock id")+`","head":"`+b32("head")+`"}`, ""),
+			rj("lock-changes-names-key", "lock.changes", `{"type":"lock.changes","v":16,"id":"`+msgID+`","lock_id":"`+b32("lock id")+`","head":"`+b32("head")+`","changes":["`+lockSigned+`"],"names_key":"`+b32("names key")+`"}`, "the CP reads this message, and never the key to the names"),
+			rj("lock-changes-without-a-lock-id", "lock.changes", `{"type":"lock.changes","v":16,"id":"`+msgID+`","head":"`+b32("head")+`","changes":["`+lockSigned+`"]}`, "a machine takes them by their lock ID"),
+			rj("lock-changes-none", "lock.changes", `{"type":"lock.changes","v":16,"id":"`+msgID+`","lock_id":"`+b32("lock id")+`","head":"`+b32("head")+`","changes":[]}`, "without a first, one Change at least"),
+			rj("lock-changes-first-without-genesis", "lock.changes", `{"type":"lock.changes","v":16,"id":"`+msgID+`","lock_id":"`+b32("lock id")+`","head":"`+b32("head")+`","first":"`+lockSigned+`","changes":[]}`, ""),
+			rj("lock-changes-65", "lock.changes", `{"type":"lock.changes","v":16,"id":"`+msgID+`","lock_id":"`+b32("lock id")+`","head":"`+b32("head")+`","changes":["`+strings.Repeat(`AAAAAAAAAAAAAA","`, 64)+`AAAAAAAAAAAAAA"]}`, "at most 64"),
+			rj("lock-changes-oversize", "lock.changes", `{"type":"lock.changes","v":16,"id":"`+msgID+`","lock_id":"`+b32("lock id")+`","head":"`+b32("head")+`","changes":["`+strings.Repeat(strings.Repeat("A", 30720)+`","`, 4)+strings.Repeat("A", 30720)+`"]}`, "over the 128 KiB cap"),
 			rj("cid-stray-bits", "lease.extend", `{"type":"lease.extend",`+e+`,"cid":"`+cid[:21]+`B"}`, "16 bytes exactly"),
 			rj("cid-padded", "lease.extend", `{"type":"lease.extend",`+e+`,"cid":"`+cid+`=="}`, ""),
 			rj("disconnect-code", "disconnect", `{"type":"disconnect",`+e+`,"code":1000,"reason":""}`, "only Lem's close codes"),

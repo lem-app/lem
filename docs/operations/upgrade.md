@@ -65,6 +65,10 @@ The control plane upgrades first; engines may lag one release.
    wait until `get-instance-snapshot` says `available`. Self-hosted: a `lem-backup` copy
    ([`backup-restore.md`](backup-restore.md)). A release that migrates the database cannot be
    rolled back without it.
+   Migration 23 writes the database anew, so it needs free disk for two more copies of it: compare
+   `sudo du -ch /var/lib/lem/control/control.db*` with `df -h /var/lib/lem/control`. The new image's
+   `lem-admin` migrates too, as `lem-control` does. If either says that another process is reading the
+   database, the migration is not done: end that process, and it runs at the next start.
 3. On the CP instance, keep a copy of the variables file (`sudo cp -p /etc/lem/lem.env
    /etc/lem/lem.env.pre-vX.Y.Z`), bring the bundle to the same tag if it changed (`git archive … |
    tar`, as in [`deploy.md`](deploy.md) "Provisioning"; keep `/etc/lem` as it is; check `git diff

@@ -10,6 +10,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
 )
 
 type migration struct {
@@ -695,7 +698,43 @@ ALTER TABLE tab_sessions ADD COLUMN run_hash BLOB;
 -- go on signing people in.
 ALTER TABLE sessions ADD COLUMN untrusts INTEGER NOT NULL DEFAULT 0;
 `, "bd36b815d8cba453b07886ea62b8a7a22ffa023bf72fffb4caa14bc897a4958e"},
+	{23, "inventories: no readable name", `
+-- What a machine calls its terminals and apps is kept only as it sealed it.
+UPDATE inventories SET resources = CASE WHEN json_valid(resources) THEN (
+	SELECT json_group_array(json_set(e.value, '$.label',
+		CASE json_extract(e.value, '$.ref.kind') WHEN 'app' THEN 'App' ELSE 'Terminal' END))
+	FROM json_each(inventories.resources) e WHERE e.type = 'object') ELSE '[]' END;
+`, "65823d0f749366b0563a689fae4163c5ef400c3a770aa7ac2fdba33dd1c390ba"},
+	{24, "a copy of each lock's signed statements", `
+-- What the owner's machines hold of a lock, byte for byte, for those that were
+-- off. The key has no place for a second history of one lock. head and locked
+-- are read out of the statement once it is verified.
+CREATE TABLE lock_statements (
+	owner_user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+	lock_id       BLOB NOT NULL CHECK (length(lock_id) = 32),
+	seq           INTEGER NOT NULL CHECK (seq >= 1),
+	genesis       BLOB CHECK ((genesis IS NOT NULL) = (seq = 1)),
+	signed        BLOB NOT NULL,
+	head          BLOB NOT NULL CHECK (length(head) = 32),
+	locked        INTEGER NOT NULL CHECK (locked IN (0, 1)),
+	PRIMARY KEY (owner_user_id, lock_id, seq)
+) STRICT;
+-- The statement each machine has got to. A machine on another history of the lock
+-- has no place here: it stays at the last one that both share.
+CREATE TABLE lock_machines (
+	machine_id    TEXT PRIMARY KEY REFERENCES machines (id) ON DELETE CASCADE,
+	owner_user_id TEXT NOT NULL,
+	lock_id       BLOB NOT NULL,
+	seq           INTEGER NOT NULL,
+	FOREIGN KEY (owner_user_id, lock_id, seq)
+		REFERENCES lock_statements (owner_user_id, lock_id, seq) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX lock_machines_statement ON lock_machines (owner_user_id, lock_id, seq);
+`, "f49d2994709ac6649006402a1ded668b62b341f8caf373551e2042142c720c23"},
 }
+
+// Steps whose old values must not stay in the file's free pages either. Each can run twice.
+var erasing = map[int]bool{23: true}
 
 func checksum(m migration) []byte {
 	if m.shipped == "" {
@@ -763,11 +802,59 @@ func migrate(ctx context.Context, db *sql.DB, steps []migration) error {
 			}
 			continue
 		}
+		if erasing[m.version] {
+			if err := erase(ctx, db, m); err != nil {
+				return err
+			}
+		}
 		if err := applyOne(ctx, db, m); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// VACUUM cannot run in applyOne's transaction. It comes before the step is recorded, so that one cut
+// short is done again.
+func erase(ctx context.Context, db *sql.DB, m migration) error {
+	fail := func(err error) error {
+		return fmt.Errorf("store: migration %d (%s): erase: %w", m.version, m.name, err)
+	}
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return fail(err)
+	}
+	defer conn.Close()
+	var file string
+	if err := conn.QueryRowContext(ctx, `SELECT file FROM pragma_database_list WHERE name = 'main'`).Scan(&file); err != nil {
+		return fail(err)
+	}
+	// VACUUM's copy is as large as the database: too large for the container's memory or its /tmp.
+	dir := strings.ReplaceAll(filepath.Dir(file), "'", "''")
+	if _, err := conn.ExecContext(ctx, m.sql+`
+		PRAGMA temp_store_directory = '`+dir+`';
+		VACUUM;
+		PRAGMA temp_store_directory = '';`); err != nil {
+		return fail(err)
+	}
+	// A reader is waited for by the busy timeout. Another checkpoint is not: it answers busy at once.
+	for start := time.Now(); ; {
+		var busy, frames, moved int
+		if err := conn.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &frames, &moved); err != nil {
+			return fail(err)
+		}
+		if busy == 0 {
+			return nil
+		}
+		if time.Since(start) >= openRetries*openRetryEvery {
+			return fail(errors.New("another process is reading the database, so its WAL still has the old values: end it and start again"))
+		}
+		select {
+		case <-ctx.Done():
+			return fail(ctx.Err())
+		case <-time.After(openRetryEvery):
+		}
+	}
 }
 
 func applyOne(ctx context.Context, db *sql.DB, m migration) error {

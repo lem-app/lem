@@ -185,7 +185,7 @@ func TestAppSharingNegotiatesV4(t *testing.T) {
 			t.Fatalf("apps off %v: me %+v", off, me)
 		}
 	}
-	if !slices.Equal(live.SupportedProto, []int{1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15}) {
+	if !slices.Equal(live.SupportedProto, []int{1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15, 16}) {
 		t.Fatalf("offered %v", live.SupportedProto)
 	}
 }
@@ -218,7 +218,7 @@ func TestAppShareCreate(t *testing.T) {
 	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, false)
 	sv, _ := w.invite(app1, use, cptest.Bob.Email)
-	if sv.Resource != app1 || sv.Role != use || sv.Lifetime != 7*24*3600 || sv.ResourceLabel != "vite" ||
+	if sv.Resource != app1 || sv.Role != use || sv.Lifetime != 7*24*3600 || sv.ResourceLabel != "App" ||
 		sv.Upstream == nil || *sv.Upstream != (wire.FrameUpstream{Port: 5173, Family: "v4"}) {
 		t.Fatalf("the invitation %+v", sv)
 	}
@@ -408,7 +408,7 @@ func TestAppGuestConnection(t *testing.T) {
 		} else {
 			v, _ = w.sharedView(b, s.ID)
 		}
-		if v.Upstream == nil || *v.Upstream != (wire.FrameUpstream{Port: 5173, Family: "v4"}) || v.ResourceLabel != "vite" {
+		if v.Upstream == nil || *v.Upstream != (wire.FrameUpstream{Port: 5173, Family: "v4"}) || v.ResourceLabel != "App" {
 			t.Errorf("%s's view %+v", who, v)
 		}
 	}
@@ -522,10 +522,9 @@ func TestAppLifecycle(t *testing.T) {
 	parallel(t)
 	w := appSetup(t, wire.VersionAppSharing, false)
 	s := w.share(app1, use)
-	w.apps[0].Label = "renamed"
 	w.snap(item(s))
-	if v := w.ownerView(s.ID); v.State != "active" || v.ResourceLabel != "renamed" {
-		t.Fatalf("after a rename %+v", v)
+	if v := w.ownerView(s.ID); v.State != "active" {
+		t.Fatalf("with the app still there %+v", v)
 	}
 	w.h.Clock.Advance(time.Minute) // past the grace of a grant just given
 	w.apps = w.apps[1:]

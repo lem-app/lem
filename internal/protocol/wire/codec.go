@@ -56,7 +56,9 @@ const (
 	VersionTerminals = 14
 	// The engine admits a connection permit for the machine's list of sessions alone.
 	VersionSessionsList = 15
-	MaxVersion          = VersionSessionsList
+	// The control plane's copy of a lock's signed Changes: lock.place, lock.ask and lock.changes.
+	VersionLockCopy = 16
+	MaxVersion      = VersionLockCopy
 )
 
 // From here a machine may connect to another. Nobody offers it, and the schema has nothing at it.
@@ -116,6 +118,7 @@ func init() {
 		{"operation.request", OperationRequestMsg{}}, {"operation.result", OperationResult{}},
 		{"secret.request", SecretRequestMsg{}}, {"secret.result", SecretResult{}},
 		{"lock.request", LockRequestMsg{}}, {"lock.result", LockResult{}},
+		{"lock.place", LockPlace{}}, {"lock.ask", LockAsk{}}, {"lock.changes", LockChanges{}},
 		{"policy.revoke", PolicyRevoke{}}, {"lease.extend", LeaseExtend{}},
 		{"connection.request", ConnectionRequest{}}, {"connection.offer", ConnectionOffer{}},
 		{"connection.answer", ConnectionAnswer{}}, {"connection.ice", ConnectionICE{}},

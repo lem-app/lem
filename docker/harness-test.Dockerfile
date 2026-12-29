@@ -46,6 +46,7 @@ COPY --chown=10001:10001 deploy/bin /work/repo/deploy/bin
 COPY --chown=10001:10001 deploy/control/control.json.template /work/repo/deploy/control/
 COPY --chown=10001:10001 deploy/control/issuers /work/repo/deploy/control/issuers
 COPY --chown=10001:10001 web/dashboard/scripts/check-rules.mjs /work/repo/web/dashboard/scripts/check-rules.mjs
+COPY --chown=10001:10001 web/dashboard/faults /work/repo/web/dashboard/faults
 # What installer-plant.sh changes (scripts/test/harness/70-installer-plants.sh).
 COPY --chown=10001:10001 install.sh /work/plants/
 COPY --chown=10001:10001 internal/install/*.go /work/plants/internal/install/

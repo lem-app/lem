@@ -72,8 +72,7 @@ func TestGuestsSeeTheSharesOwnName(t *testing.T) {
 		t.Fatalf("confirm: %d %s", r.Status, r.Body)
 	}
 	act := cptest.Body[wire.ShareResponse](t, r, "share.response").Share
-	// The owner goes on seeing their own names.
-	if act.ResourceLabel != label || act.MachineAlias != alias {
+	if act.ResourceLabel != name || act.MachineAlias != alias {
 		t.Fatalf("the owner's view %+v", act)
 	}
 	named(later)
@@ -89,7 +88,7 @@ func TestGuestsSeeTheSharesOwnName(t *testing.T) {
 	}
 	om := cptest.Body[wire.TabMeResponse](t, land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, app1, "", "")).
 		do(http.MethodGet, "/__lem/tab/me", nil, nil), "tab.me.response")
-	if om.ResourceLabel != later || om.MachineAlias != alias {
+	if om.ResourceLabel != "App" || om.MachineAlias != alias {
 		t.Fatalf("the owner's own tab %+v", om)
 	}
 
@@ -105,7 +104,7 @@ func TestGuestsSeeTheSharesOwnName(t *testing.T) {
 	}
 }
 
-func TestSharedNameGivenOrTheLabel(t *testing.T) {
+func TestSharedNameGivenOrTheKind(t *testing.T) {
 	parallel(t)
 	w := sharingSetup(t, false)
 	// As every dashboard before this one sends it.
@@ -113,7 +112,7 @@ func TestSharedNameGivenOrTheLabel(t *testing.T) {
 	if r.Status != http.StatusCreated {
 		t.Fatalf("no name: %d %s", r.Status, r.Body)
 	}
-	if s := w.stored(cptest.Body[wire.ShareCreateResponse](t, r, "share.create.response").Share.ID); s.SharedName != "shell" {
+	if s := w.stored(cptest.Body[wire.ShareCreateResponse](t, r, "share.create.response").Share.ID); s.SharedName != "Terminal" {
 		t.Fatalf("shared with no name as %q", s.SharedName)
 	}
 	for _, bad := range []any{"", "   ", "a#b", "a\nb", "a\u202eb", strings.Repeat("x", 65), 7} {

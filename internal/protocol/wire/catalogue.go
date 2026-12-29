@@ -239,13 +239,14 @@ func Catalogue() []byte {
 	w("The names of machines, terminals, apps and workspaces, and the layout, sealed by the user's machines and\n")
 	w("browsers. `/v1/sealed` stores the documents and the wraps, and from v%d the CP takes the names in an engine's\n", VersionNames)
 	w("inventory sealed. No browser sends any yet, and the names of machines and workspaces and the layout are still\n")
-	w("stored in the clear, as are the names an engine from before v%d reports.\n", VersionNames)
+	w("stored in the clear.\n")
 	w("\n")
 	w("**In an inventory item** `name` is the sealed name, of kind terminal or app and the ref's id, and `label` is a\n")
 	w("constant, `%s` or `%s`. It is there only because a dashboard loaded before there were sealed names\n", ConstantLabel("terminal"), ConstantLabel("app"))
 	w("refuses an item without a label, and a member has a first version here but no last. An engine that seals names\n")
 	w("sends the constant at every version: a control plane that chose a lower one gets no name, not a readable one.\n")
-	w("From v%d the CP stores the constant whatever came as the label. That dashboard would also refuse a member it\n", VersionNames)
+	w("The CP stores the constant whatever came as the label, at every version: an engine from before v%d has its\n", VersionNames)
+	w("terminals and apps listed without their names. That dashboard would also refuse a member it\n")
 	w("does not know, so `name` is in `resource.list.response` only for a page that asks with `?names=1`.\n")
 	w("Where the names of all the items do not fit in one message, the engine, and the CP in its answer, leave them\n")
 	w("off first the terminals that ended, the longest ago first, and then the items longest unchanged.\n")
@@ -314,7 +315,12 @@ func Catalogue() []byte {
 	w("A machine with Lock on admits a browser by a pass and a proof, `lock_shown`, and the CP's word\n")
 	w("admits nobody. What is in it, and what the machine checks, is docs/protocol/lock.md. The CP\n")
 	w("relays it, keeps none of it and learns no more from it than that it is there; a `lock_code` tells\n")
-	w("it, as it tells the browser, why a machine refused.\n\n")
+	w("it, as it tells the browser, why a machine refused. What the CP does keep of a lock comes from the\n")
+	w("owner's machines alone, from v%d: docs/protocol/lock.md, \"The control plane's copy\". No engine\n", VersionLockCopy)
+	w("offers that version yet.\n\n")
+	w("- **Limits of the copy**: 4 MiB of one lock, and 30 `lock.changes` a minute from a machine, 60 from an\n")
+	w("  account's machines together, checked one after another. What is past them, or has waited 3 s for\n")
+	w("  the others, is dropped, and the session stays.\n")
 	w("- A machine with Lock off reads no `lock` and behaves as if it were not there.\n")
 	w("- An older browser sends no `lock` and is told no code: it gets the plain refusal at once.\n")
 
@@ -1100,6 +1106,7 @@ var versionNames = map[int]string{
 	VersionLockNames:    "the names of a lock's passkeys: a browser asks for the key that opens them, as the machine sealed it",
 	VersionTerminals:    "restarting terminals left running from an older release, and what they lack",
 	VersionSessionsList: "a permit for the machine's list of agent sessions and nothing else",
+	VersionLockCopy:     "the control plane's copy of a lock's signed Changes",
 }
 
 // What a version brings that no message shows: a permit the engine admits from then on.

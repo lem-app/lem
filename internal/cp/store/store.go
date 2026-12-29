@@ -47,6 +47,8 @@ var (
 type DB struct {
 	db  *sql.DB
 	now func() time.Time
+
+	lockTurns turns
 }
 
 func (d *DB) SetClock(now func() time.Time) { d.now = now }
@@ -911,6 +913,9 @@ func (d *DB) revokeMachine(ctx context.Context, id string, seenSince func(*sql.T
 		}
 		changed = true
 		if err := dropWraps(ctx, tx, id, now); err != nil {
+			return err
+		}
+		if err := dropLockMachine(ctx, tx, id); err != nil {
 			return err
 		}
 		ev.MachineID = id

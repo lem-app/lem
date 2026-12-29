@@ -30,7 +30,7 @@ import (
 // only those is refused, and one that offers 7 too connects at 7 and is asked only to update.
 var SupportedProto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart,
 	wire.VersionUpdate, wire.VersionAgentView, wire.VersionSealed, wire.VersionLock,
-	wire.VersionNames, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList}
+	wire.VersionNames, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList, wire.VersionLockCopy}
 
 func negotiate(supported, offered []int) (int, bool) {
 	best := 0
@@ -45,6 +45,7 @@ func negotiate(supported, offered []int) (int, bool) {
 type engineSession struct {
 	p          *peer
 	machineID  string
+	ownerID    string
 	tenantID   string
 	keyVersion uint32
 	msgs       *ratelimit.Window
@@ -56,6 +57,10 @@ type engineSession struct {
 	proto int
 	// Set before attach, never changed. A degraded engine's inventory says nothing of what was deleted.
 	degraded bool
+	// Set before attach, never changed.
+	engineVersion string
+	online        sync.Once
+	place         lockPlace
 
 	mu       sync.Mutex
 	isRouted bool
@@ -81,9 +86,6 @@ func (a *engineSession) lock(shown string) string {
 
 // Engines at 2 and 3 accept an app's grant and guest permit without the controls sharing an app needs.
 func (a *engineSession) appSharing() bool { return a.proto >= wire.VersionAppSharing }
-
-// An engine from here on seals what the user calls things; what it sends as a label names nothing.
-func (a *engineSession) sealsNames() bool { return a.proto >= wire.VersionNames }
 
 func (a *engineSession) agentView() bool { return a.proto >= wire.VersionAgentView }
 
@@ -268,7 +270,7 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSess
 		h.audit(ctx, audit.Event{Type: audit.MachineCloneAlert, MachineID: m.ID, TenantID: m.TenantID,
 			ClientIP: ip, Reason: "continuity"})
 	}
-	a := &engineSession{p: p, machineID: m.ID, tenantID: m.TenantID, keyVersion: m.KeyVersion, epochV: m.PolicyEpoch,
+	a := &engineSession{p: p, machineID: m.ID, ownerID: m.OwnerUserID, tenantID: m.TenantID, keyVersion: m.KeyVersion, epochV: m.PolicyEpoch,
 		msgs: ratelimit.New(MessagesPerMinute, time.Minute)}
 	var anchors []wire.Anchor
 	for kid, pub := range h.signer.Anchors() {
@@ -310,34 +312,42 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSess
 	if !ok {
 		return nil, fail(p, &closeErr{wire.CloseVersion, "no common version"}, 0)
 	}
-	if p.closed() {
-		return nil, errRefused
-	}
 	// The resource-origin configuration rides the authenticated channel: enrollment does not carry it.
 	// seq is taken with hello_ack, so the newer session is the one whose handshake completed later.
 	a.seq = h.acks.Add(1)
-	p.send(&wire.HelloAck{Envelope: env(), Proto: proto, ServerTime: h.now().UnixMilli(), PolicyEpoch: a.epoch(),
-		OriginSuffix: h.cfg.OriginSuffix, OriginPort: h.cfg.OriginPort})
-	p.proto.Store(int32(proto))
+	if err := p.acknowledge(&wire.HelloAck{Envelope: env(), Proto: proto, ServerTime: h.now().UnixMilli(), PolicyEpoch: a.epoch(),
+		OriginSuffix: h.cfg.OriginSuffix, OriginPort: h.cfg.OriginPort}); err != nil {
+		return nil, fail(p, err, wire.CloseReauth)
+	}
 	a.proto = proto
 	a.degraded = hello.Degraded != ""
 	p.keepalive = true
-	if f := h.beforeAttach.Load(); f != nil {
-		(*f)()
-	}
-	// Revocations go first: the session is not routable yet, so nothing else can be queued ahead of them.
-	h.sendPendingGrantRevocations(ctx, a)
-	if a.agentView() {
-		p.send(&wire.AgentView{Envelope: env(), On: h.ents.AgentView(ctx, m.OwnerUserID)})
-	}
-	// Written after attach, so a slow write does not hold the session unroutable, and only by a
-	// registered session: a superseded, older engine must not overwrite it.
-	if h.attach(ctx, a) {
-		if err := h.db.RecordHello(ctx, m.ID, hello.EngineVersion, h.now()); err != nil {
-			slog.Warn("cp: presence", "err", err)
-		}
+	a.engineVersion = hello.EngineVersion
+	if !h.keepsLock(a) {
+		h.goOnline(ctx, a)
 	}
 	return a, nil
+}
+
+// goOnline makes the session routable, once.
+func (h *Hub) goOnline(ctx context.Context, a *engineSession) {
+	a.online.Do(func() {
+		if f := h.beforeAttach.Load(); f != nil {
+			(*f)()
+		}
+		// Revocations go first: the session is not routable yet, so nothing can be asked of the machine ahead of them.
+		h.sendPendingGrantRevocations(ctx, a)
+		if a.agentView() {
+			a.p.send(&wire.AgentView{Envelope: env(), On: h.ents.AgentView(ctx, a.ownerID)})
+		}
+		// Written after attach, so a slow write does not hold the session unroutable, and only by a
+		// registered session: a superseded, older engine must not overwrite it.
+		if h.attach(ctx, a) {
+			if err := h.db.RecordHello(ctx, a.machineID, a.engineVersion, h.now()); err != nil {
+				slog.Warn("cp: presence", "err", err)
+			}
+		}
+	})
 }
 
 // The newer session is the one whose hello_ack came later (seq), not the one reaching attach later.
@@ -385,8 +395,11 @@ func (h *Hub) supersede(ctx context.Context, older *engineSession) {
 // handshake end, since it needs the signaling path that just closed.
 func (h *Hub) detach(a *engineSession) {
 	a.p.close(wire.CloseReauth, "session ended")
+	// Waits for a goOnline that has begun, and lets none begin.
+	a.online.Do(func() {})
 	a.p.drain()
 	h.mu.Lock()
+	delete(h.placed, a)
 	if h.engines[a.machineID] == a {
 		delete(h.engines, a.machineID)
 		delete(h.presence, a.machineID)
@@ -425,6 +438,10 @@ func (h *Hub) serveEngine(ctx context.Context, a *engineSession) {
 		case <-p.done:
 		}
 	}(a.p)
+	if h.keepsLock(a) {
+		late := time.AfterFunc(h.t.LockPlace, func() { h.goOnline(ctx, a) })
+		defer late.Stop()
+	}
 	for {
 		v, err := a.p.read(h.t.Idle)
 		if err != nil {
@@ -437,10 +454,14 @@ func (h *Hub) serveEngine(ctx context.Context, a *engineSession) {
 			a.p.close(wire.CloseProtocol, "message rate")
 			return
 		}
+		if _, place := v.(*wire.LockPlace); !place {
+			h.goOnline(ctx, a)
+		}
 		if !h.engineMessage(ctx, a, v) {
 			a.p.close(wire.CloseProtocol, "unexpected message")
 			return
 		}
+		h.goOnline(ctx, a)
 	}
 }
 
@@ -470,6 +491,10 @@ func (h *Hub) engineMessage(ctx context.Context, a *engineSession, v any) bool {
 		h.secretResult(ctx, a, m)
 	case *wire.LockResult:
 		h.lockResult(ctx, a, m)
+	case *wire.LockPlace:
+		h.lockPlaced(ctx, a, m)
+	case *wire.LockChanges:
+		h.lockHanded(ctx, a, m)
 	case *wire.ConnectionOffer:
 		if c, tell := h.ownConn(a, m.CID); tell != nil && h.take(&c.offers, MaxSDPPerCID) {
 			tell(&wire.ConnectionOffer{Envelope: env(), CID: m.CID, SDP: m.SDP, HP: m.HP})
