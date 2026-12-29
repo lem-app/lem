@@ -394,7 +394,7 @@ func (h *Hub) detach(a *engineSession) {
 	var cut []*conn
 	if h.engines[a.machineID] == nil {
 		for cid, c := range h.conns {
-			if c.machineID == a.machineID && c.browser != nil && !c.established {
+			if c.machineID == a.machineID && c.holder.opened() && !c.established {
 				delete(h.conns, cid)
 				cut = append(cut, c)
 			}
@@ -404,7 +404,9 @@ func (h *Hub) detach(a *engineSession) {
 	var ids []string
 	for _, c := range cut {
 		ids = append(ids, c.jti)
-		c.browser.p.send(&wire.BrowserConnectionError{Envelope: env(), CID: c.cid, Code: "rejected"})
+		if tell := c.holder.to(); tell != nil {
+			tell(&wire.BrowserConnectionError{Envelope: env(), CID: c.cid, Code: "rejected"})
+		}
 	}
 	h.revokePermits(a.machineID, ids)
 	if err := h.db.TouchMachine(context.Background(), a.machineID, h.now()); err != nil {
@@ -442,15 +444,15 @@ func (h *Hub) serveEngine(ctx context.Context, a *engineSession) {
 	}
 }
 
-// Read under the lock a restart re-homes the connection under; an orphan's holder is nil.
-func (h *Hub) ownConn(a *engineSession, cid string) (*conn, *browserSession) {
+// Read under the lock a restart re-homes the connection under.
+func (h *Hub) ownConn(a *engineSession, cid string) (c *conn, tell func(msg any) bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	c := h.conns[cid]
-	if c == nil || c.machineID != a.machineID || c.browser == nil {
+	c = h.conns[cid]
+	if c == nil || c.machineID != a.machineID || !c.holder.opened() {
 		return nil, nil
 	}
-	return c, c.holder()
+	return c, c.holder.to()
 }
 
 func (h *Hub) engineMessage(ctx context.Context, a *engineSession, v any) bool {
@@ -469,25 +471,24 @@ func (h *Hub) engineMessage(ctx context.Context, a *engineSession, v any) bool {
 	case *wire.LockResult:
 		h.lockResult(ctx, a, m)
 	case *wire.ConnectionOffer:
-		if c, b := h.ownConn(a, m.CID); b != nil && h.take(&c.offers, MaxSDPPerCID) {
-			b.p.send(&wire.ConnectionOffer{Envelope: env(), CID: m.CID, SDP: m.SDP, HP: m.HP})
+		if c, tell := h.ownConn(a, m.CID); tell != nil && h.take(&c.offers, MaxSDPPerCID) {
+			tell(&wire.ConnectionOffer{Envelope: env(), CID: m.CID, SDP: m.SDP, HP: m.HP})
 		}
 	case *wire.ConnectionICE:
-		if c, b := h.ownConn(a, m.CID); b != nil && h.take(&c.engineICE, MaxICEPerCID) {
-			b.p.send(&wire.ConnectionICE{Envelope: env(), CID: m.CID, Candidate: m.Candidate})
+		if c, tell := h.ownConn(a, m.CID); tell != nil && h.take(&c.engineICE, MaxICEPerCID) {
+			tell(&wire.ConnectionICE{Envelope: env(), CID: m.CID, Candidate: m.Candidate})
 		}
 	case *wire.EngineConnectionError:
-		if c, b := h.ownConn(a, m.CID); c != nil {
+		if c, tell := h.ownConn(a, m.CID); c != nil {
 			h.forget(c.cid)
 			// The reason stays in the audit; the browser gets the uniform code.
-			h.audit(ctx, audit.Event{Type: audit.PermitRejectedByHost, MachineID: a.machineID, ActorID: c.userID,
-				SessionSID: c.sid, Reason: m.Reason})
-			if b != nil {
-				b.p.send(&wire.BrowserConnectionError{Envelope: env(), CID: m.CID, Code: "rejected", Lock: c.lockCode(m.Lock)})
+			h.audit(ctx, c.holder.actor(audit.Event{Type: audit.PermitRejectedByHost, MachineID: a.machineID, Reason: m.Reason}))
+			if tell != nil {
+				tell(&wire.BrowserConnectionError{Envelope: env(), CID: m.CID, Code: "rejected", Lock: c.lockCode(m.Lock)})
 			}
 		}
 	case *wire.ConnectionEstablished:
-		if c, b := h.ownConn(a, m.CID); c != nil {
+		if c, tell := h.ownConn(a, m.CID); c != nil {
 			h.mu.Lock()
 			restarted := c.established && c.restarting
 			c.established = true
@@ -497,15 +498,15 @@ func (h *Hub) engineMessage(ctx context.Context, a *engineSession, v any) bool {
 			if restarted {
 				logRestart(m.CID, "established", "")
 			}
-			if b != nil {
-				b.p.send(&wire.ConnectionEstablished{Envelope: env(), CID: m.CID})
+			if tell != nil {
+				tell(&wire.ConnectionEstablished{Envelope: env(), CID: m.CID})
 			}
 		}
 	case *wire.ConnectionClosed:
-		if c, b := h.ownConn(a, m.CID); c != nil {
+		if c, tell := h.ownConn(a, m.CID); c != nil {
 			h.forget(c.cid)
-			if b != nil {
-				b.p.send(&wire.ConnectionClosed{Envelope: env(), CID: m.CID, Reason: m.Reason, Lock: c.lockCode(m.Lock)})
+			if tell != nil {
+				tell(&wire.ConnectionClosed{Envelope: env(), CID: m.CID, Reason: m.Reason, Lock: c.lockCode(m.Lock)})
 			}
 		}
 	case *wire.ConnectionDisconnected:

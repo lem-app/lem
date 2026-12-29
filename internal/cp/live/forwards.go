@@ -118,7 +118,7 @@ func (r *forwards) close() {
 func (h *Hub) inRound(c *conn, round int) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.conns[c.cid] == c && c.holder() != nil && c.round == round
+	return h.conns[c.cid] == c && c.holder.to() != nil && c.round == round
 }
 
 // forward passes on what c's browser sent, and never closes the engine's session over it.
@@ -130,5 +130,5 @@ func (h *Hub) forward(a *engineSession, c *conn, msg any) {
 	h.mu.Lock()
 	round := c.round
 	h.mu.Unlock()
-	a.p.forwards.add(c, round, c.pool(), b)
+	a.p.forwards.add(c, round, c.holder.pool(c), b)
 }
