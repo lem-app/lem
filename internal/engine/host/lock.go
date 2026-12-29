@@ -100,6 +100,22 @@ func (a *Engine) recheckAll() {
 	}
 }
 
+// lockMoved is for after whatever may have changed the lock.
+func (a *Engine) lockMoved() {
+	a.recheckAll()
+	if c := a.session(); c != nil {
+		c.sendPlace()
+	}
+}
+
+func (a *Engine) lockTaken(from, refused string) {
+	a.lockMoved()
+	if st := a.gate.Status(); refused == "" && st.Trust != nil {
+		a.logf("lock: state %d, epoch %s, on %t, %d passkeys", st.Trust.Seq, hex.EncodeToString(st.Trust.Epoch[:8]), st.On, len(st.Trust.Passkeys))
+	}
+	a.logf("%s: changes taken: %t %s", from, refused == "", refused)
+}
+
 // A refusal of the gate's, signed by nobody: the browser takes it for a hint of what to do before
 // it asks again. One that sent no lock would not know the member.
 func (a *Engine) refuseLocked(m *wire.OperationRequestMsg, err error) {
@@ -165,11 +181,11 @@ func (a *Engine) startLock(m *wire.OperationRequestMsg, sl protocol.Sealing, raw
 		return
 	default:
 		// Whatever is on disk now is what counts: a lock that is there ends the sessions too.
-		a.recheckAll()
+		a.lockMoved()
 		fail(resource.ErrStateUnavailable, "the lock could not be written")
 		return
 	}
-	a.recheckAll()
+	a.lockMoved()
 	target := wire.Ref{Kind: string(doc.Target.Kind), ID: doc.Target.ID}
 	a.answerSealed(m, sl, raw, wire.OperationReply{Key: doc.Key, State: string(resource.OpSucceeded), Target: &target})
 }
@@ -319,12 +335,8 @@ func (a *Engine) onLockRequest(m *wire.LockRequestMsg) {
 			refused = "refused"
 		} else {
 			refused = a.gate.Take(t)
-			a.recheckAll()
-			if st := a.gate.Status(); refused == "" && st.Trust != nil {
-				a.logf("lock: state %d, epoch %s, on %t, %d passkeys", st.Trust.Seq, hex.EncodeToString(st.Trust.Epoch[:8]), st.On, len(st.Trust.Passkeys))
-			}
 		}
-		a.logf("lock request %s: changes taken: %t %s", m.ID, refused == "", refused)
+		a.lockTaken("lock request "+m.ID, refused)
 	}
 	report, err := a.gate.Report(req.From, refused, a.lockShares(), m.Names)
 	if err != nil {

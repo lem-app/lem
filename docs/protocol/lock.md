@@ -606,10 +606,11 @@ The browser that adds a machine names the lock's ID and head in its sealed reply
 only if it checked the chain itself. The machine writes both down before it is enrolled. From its
 first moment it lets nobody in, with the code `machine_behind`, until it holds the chain up to that head: a
 control plane that brings a chain cut short could otherwise have it trust a passkey that was
-removed. Its report says `joining`, with that ID and head and nothing of a chain. Any browser of the
-owner's that asks it brings the chain: `first` and `genesis` with the first Changes, and the rest in as many
-parts as they take. A page whose hand-over failed does not ask again by itself. An engine from before Lock does
-not read a reply that names a lock, and is not added.
+removed. Its report says `joining`, with that ID and head and nothing of a chain. The control
+plane's [copy](#the-control-planes-copy) brings the chain, or any browser of the owner's that asks it: `first`
+and `genesis` with the first Changes, and the rest in as many parts as they take. A page whose
+hand-over failed does not ask again by itself. An engine from before Lock does not read a reply that names a
+lock, and is not added.
 
 A lock may have two true histories, where two browsers changed it at once. The machine writes nothing
 down before the chain holds the head it was added with, which need not be the last. It answers `gap` to
@@ -719,10 +720,9 @@ the installer goes back to no engine that cannot read it.
 
 ## The control plane's copy
 
-No engine offers control version 16, so the control plane holds no copy of a lock. This section is what it and a
-machine do on that version: the control plane keeps the First, its genesis and the signed Changes, so that a machine
-that was off gets a Change it missed as it connects, with no browser open. They travel in `lock.place`, `lock.ask`
-and `lock.changes` ([messages](messages.md)).
+From control version 16 the control plane keeps the First, its genesis and the signed Changes of a lock, so that a
+machine that was off gets a Change it missed as it connects, with no browser open. They travel in `lock.place`,
+`lock.ask` and `lock.changes` ([messages](messages.md)). With an engine below that version nothing of this happens.
 
 - **Only the owner's machines hand it anything or get anything of it**, each on the connection it keeps to the
   control plane. A browser, a guest and another account do neither.
@@ -735,11 +735,12 @@ and `lock.changes` ([messages](messages.md)).
 - **It is bounded**: 4 MiB for one lock. The machines keep what is past that, and browsers bring it. The parts of
   one account are checked one after another. One that has waited 3 seconds for the others is dropped.
 
-**What a machine has to do:**
+**What a machine does:**
 
 - It sends `lock.place` as its first message, and again after every change of where it stands. That includes every
-  turn-off: `off` after a Change that turns Lock off, and `none` after `lem lock off`, which drops the chain. The
-  copy is not deleted without it. With a `lock.json` that it cannot read or write it says `unknown`, never `none`.
+  turn-off: `off` after a Change that turns Lock off, and `none` after `lem lock off`, which drops the chain and is
+  seen at the next ping of the session. The copy is not deleted without it. With a `lock.json` that it cannot read
+  or write it says `unknown`, never `none`.
 - It answers `lock.ask` from its own chain alone, with Changes it has taken, and only where that chain has the head
   the copy ends at. Otherwise it sends nothing. An answer is one `lock.changes` of at most 64 Changes and 128 KiB
   as sent. It holds as many as fit, and the control plane asks for the rest. One that is larger ends the session, so
@@ -764,14 +765,17 @@ and `lock.changes` ([messages](messages.md)).
 - of each pass that came with a statement, the browser's public key, and when the pass starts and ends;
 - the genesis: a public key that was used once, and its signature.
 
+Beside the copy it keeps, for each machine, the lock it is on and the number of the last statement it is known to
+have, so whoever has the database or a backup can see which machine may still accept a removed passkey.
+
 **What it cannot read:** a passkey's name, which is [sealed](#names) and shows only that there is one and when it
 changed. The names key and the machines' secrets are not in the copy, nor is any private key, and nothing in it
 admits anybody.
 
 **When it is deleted:** once no machine is known to be on the lock. A machine is no longer on it when it says that
-its lock is off or that it has none, or when the owner removes it. One that says `unknown` still counts. The rows
-then go from the database. What they held can stay in the free space of the database file until it is written over,
-and in a backup until that expires.
+its lock is off, that it has none or that it is on another, or when the owner removes it. One that says `unknown`
+still counts. The rows then go from the database. What they held can stay in the free space of the database file
+until it is written over, and in a backup until that expires.
 
 ## What Lock does not do
 
