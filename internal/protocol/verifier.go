@@ -893,8 +893,9 @@ func grantFrom(p Principal, c PermitClaims, s Scope) Grant {
 type ConnectionLease struct {
 	v     *PermitVerifier
 	grant Grant
-	// Of the machine that asks, where one does.
+	// Of the machine that asks, where one does; the key is the one its answer proved.
 	peerVersion uint32
+	peerKey     KeyID
 	cid         string
 	cnf         Fingerprint
 	permitHash  [32]byte
@@ -971,8 +972,8 @@ func (l *ConnectionLease) machine() bool { return l.grant.Principal.Machine != "
 func (l *ConnectionLease) viaLive() bool {
 	switch {
 	case l.machine():
-		_, ok := l.v.grantLive(l.grant, l.peerVersion)
-		return ok
+		mg, ok := l.v.grantLive(l.grant, l.peerVersion)
+		return ok && (!l.answered || mg.KeyID == l.peerKey)
 	case l.grant.Via != "":
 		return l.v.shareLive(l.grant)
 	}
@@ -1002,6 +1003,7 @@ func (l *ConnectionLease) checkPeer(s PeerSignature) error {
 	}, s); err != nil {
 		return reject(ReasonLease, "the machine's proof: "+err.Error())
 	}
+	l.peerKey = mg.KeyID
 	return nil
 }
 

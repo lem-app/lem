@@ -530,6 +530,7 @@ func TestMachineLeaseEndsWithItsGrant(t *testing.T) {
 		"it is removed":               {func(m *machineFixture) { m.grants.remove() }, 0},
 		"it ends sooner":              {func(m *machineFixture) { m.grant.NotAfter = m.now.Add(10 * time.Second); m.grants.put(m.grant) }, 10 * time.Second},
 		"it is another key's":         {func(m *machineFixture) { m.grant.KeyVersion++; m.grants.put(m.grant) }, 0},
+		"it is given another key":     {func(m *machineFixture) { m.grant.KeyID[0] ^= 1; m.grants.put(m.grant) }, 0},
 		"it is another service's":     {func(m *machineFixture) { m.grant.Resource.ID = "svc_other"; m.grants.put(m.grant) }, 0},
 		"the session has no machines": {func(m *machineFixture) { m.negotiated(false) }, 0},
 	} {
