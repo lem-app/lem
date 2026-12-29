@@ -75,6 +75,7 @@ async function loadedAgain(page: Page): Promise<Frame> {
 async function showsNothing(page: Page, words: string): Promise<void> {
   const f = await resourceFrame(page, T);
   await expect.poll(() => f.evaluate(() => document.readyState)).toBe('complete');
+  // wait-ok: that nothing is drawn has no event to wait for.
   await page.waitForTimeout(1500);
   await expect(rows(f)).not.toContainText(words);
   await expect(terminal(f)).not.toHaveClass(/lem-kept/);
@@ -264,6 +265,7 @@ test('Stop trusting, with a second tab open: gone, and neither tab writes anothe
   await expect.poll(() => onDisk(page)).toEqual([]);
   await hostPrint(T, 'more');
   await expect(rows(f)).toContainText('more');
+  // wait-ok: that nothing is written has no event to wait for: a screen is taken 2 s after output.
   await other.waitForTimeout(3000);
   expect(await onDisk(page)).toEqual([]);
   await cutOff(context);
@@ -280,6 +282,7 @@ test('a browser that is not trusted: none is ever kept', { tag: '@security' }, a
   const words = needle();
   await hostPrint(T, words);
   await expect(rows(await resourceFrame(page, T))).toContainText(words);
+  // wait-ok: as above.
   await page.waitForTimeout(3000);
   expect(await onDisk(page)).toEqual([]);
 });
@@ -339,6 +342,7 @@ for (const typist of [false, true])
       parent.postMessage({ v: 1, t: 'screen_keep', at: Date.now(), sealed: 'A'.repeat(38) }, origin);
     }, D);
     if (typist) await hostPrint(T, 'for the guest');
+    // wait-ok: as above.
     await page.waitForTimeout(3000);
     expect(await onDisk(page)).toEqual([]);
   });

@@ -69,6 +69,7 @@ export class SavedScreens {
   private readonly unwatch: (() => void)[];
   private inv: InventoryState | null = null;
   private swept = '';
+  private closed = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(d: Deps) {
@@ -93,6 +94,7 @@ export class SavedScreens {
   }
 
   close(): void {
+    this.closed = true;
     for (const fn of this.unwatch) fn();
     if (this.timer !== null) clearTimeout(this.timer);
   }
@@ -133,10 +135,12 @@ export class SavedScreens {
     void this.sweep();
   }
 
-  private sweep(fresh?: { at: ScreenPlace; screen: KeptScreen }): Promise<void> {
+  private async sweep(fresh?: { at: ScreenPlace; screen: KeptScreen }): Promise<void> {
+    const oldest = await this.d.store.keepScreens(this.stays, SCREENS_MAX, fresh);
     if (this.timer !== null) clearTimeout(this.timer);
-    this.timer = setTimeout(() => void this.sweep(), SCREEN_HOLD_MS);
-    return this.d.store.keepScreens(this.stays, SCREENS_MAX, fresh);
+    this.timer = null;
+    if (oldest === null || this.closed) return;
+    this.timer = setTimeout(() => void this.sweep(), oldest + SCREEN_HOLD_MS - Date.now());
   }
 
   private async lockRead(): Promise<void> {

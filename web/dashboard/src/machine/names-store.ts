@@ -296,12 +296,13 @@ export class AccountStore {
   }
 
   // Which may stay is asked once the transaction has begun, of the new one too (as in keepNameKey), and
-  // only the newest `most` do.
+  // only the newest `most` do. Says when the oldest left was taken.
   async keepScreens(
     stays: (at: ScreenPlace, s: KeptScreen) => boolean,
     most: number,
     fresh?: { at: ScreenPlace; screen: KeptScreen },
-  ): Promise<void> {
+  ): Promise<number | null> {
+    let oldest: number | null = null;
     try {
       await withStore((s) => {
         const keys = s.getAllKeys();
@@ -319,13 +320,15 @@ export class AccountStore {
           for (const [k, screen] of [...all].sort(([, x], [, y]) => (y?.at ?? 0) - (x?.at ?? 0))) {
             const key = JSON.parse(k) as [string, ...ScreenPlace];
             const [, machineId, terminalId] = key;
-            if (screen === null || !stays([machineId, terminalId], screen) || left-- <= 0) s.delete(key);
+            if (screen !== null && stays([machineId, terminalId], screen) && left-- > 0) oldest = screen.at;
+            else s.delete(key);
           }
         };
       }, SCREENS);
     } catch {
       // Not kept, or still there: it is shown only where it may be, and goes at the next load.
     }
+    return oldest;
   }
 
   async dropScreen(at: ScreenPlace): Promise<void> {

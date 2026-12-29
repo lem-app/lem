@@ -134,10 +134,11 @@ half for as long as you are signed in. It keeps neither, and is never sent a scr
 open none once the session is over; while you are signed in, whoever can use your browser profile can
 see them, as they can open the terminals.
 
-They go at sign-out, when you stop trusting the browser, when Lock shuts it out, when another account signs
-in, when the machine is removed or the terminal ends, and when you turn them off under **Settings**,
-**Security**. A screen that shows after a refresh is there before the machine has answered: it can show
-briefly for a machine that then refuses. Nothing typed on it is sent.
+They go after that hour (with no page of the dashboard open, at its next visit), at sign-out, when you
+stop trusting the browser, when Lock shuts it out, when another account signs in, when the machine is
+removed or the terminal ends, and when you turn them off under **Settings**, **Security**. A screen that
+shows after a refresh is there before the machine has answered: it can show briefly for a machine that
+then refuses. Nothing typed on it is sent.
 
 ### A lost or copied machine key
 

@@ -66,7 +66,8 @@ function page({ first = told(), id = account.id, lock = fakeLock(), half = HALF 
     },
   };
 }
-const settle = () => new Promise((r) => setTimeout(r, 20));
+// The fake IndexedDB works in microtasks alone.
+const settle = () => new Promise((r) => setImmediate(r));
 const onDisk = () =>
   [...(idb.dbs.get(NAMES_DB)?.get('screens') ?? new Map<unknown, unknown>())] as [string[], KeptScreen][];
 
@@ -247,19 +248,25 @@ describe('is gone, and not shown', () => {
   });
 
   it('an hour after it was taken, with a page open and without', async () => {
-    await saveOn(page().screens.of(M, T), Date.now() - SCREEN_HOLD_MS + 400);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const first = page();
+    await saveOn(first.screens.of(M, T));
+    first.screens.close();
+    await vi.advanceTimersByTimeAsync(SCREEN_HOLD_MS - 1);
     expect((await page().screens.of(M, T).open())?.saved).toBeDefined();
-    await new Promise((r) => setTimeout(r, 400));
+    vi.setSystemTime(Date.now() + 1);
     await gone();
 
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-    const p = page();
-    const s = p.screens.of(M, T);
-    await s.open();
-    s.keep(Date.now(), SEALED);
-    await vi.waitFor(() => expect(onDisk()).toHaveLength(1));
-    await vi.advanceTimersByTimeAsync(SCREEN_HOLD_MS);
-    await vi.waitFor(() => expect(onDisk()).toEqual([]));
+    const { screens } = page();
+    await saveOn(screens.of(M, T));
+    await vi.advanceTimersByTimeAsync(SCREEN_HOLD_MS / 2);
+    await saveOn(screens.of(M, T2));
+    await vi.advanceTimersByTimeAsync(SCREEN_HOLD_MS / 2);
+    await settle();
+    expect(
+      onDisk().map(([k]) => k[2]),
+      'the other is not due yet',
+    ).toEqual([T2]);
   });
 
   it('that says it was taken later than now', async () => {
