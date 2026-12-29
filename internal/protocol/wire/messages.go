@@ -1364,6 +1364,23 @@ type FrameAgentPush struct {
 	Key      string `json:"key"`
 }
 
+type SavedScreen struct {
+	At     int64  `json:"at"`
+	Sealed string `json:"sealed"`
+}
+
+type FrameScreen struct {
+	FrameEnvelope
+	Key   string       `json:"key"`
+	Saved *SavedScreen `json:"saved,omitempty"`
+}
+
+type FrameScreenKeep struct {
+	FrameEnvelope
+	At     int64  `json:"at"`
+	Sealed string `json:"sealed,omitempty"`
+}
+
 type FrameAgentUnpush struct {
 	FrameEnvelope
 	Endpoint string `json:"endpoint"`

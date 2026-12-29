@@ -20,6 +20,7 @@ import { appHashError, appPathError, LOOPBACK, sanitizeText } from './lem-wire.j
 import { childOf, folderNote, homeShort, otherKind, parentOf, seenEntries, sortedEntries } from './folder.js';
 import { nameFrom, quotePath } from './paths.js';
 import { agentNames } from './agent-names.js';
+import { LastScreen, screenOf, screenText } from './saved-screen.js';
 import { READ, byteSize, createFileView, downloadName, sizeText, viewParts } from './viewer.js';
 
 const TAG_STDIN = 0;
@@ -2381,6 +2382,7 @@ export class EarlyHooks {
             onSessionsAsk: hold('onSessionsAsk'),
             onOpenAnswer: (...args) => this.real?.onOpenAnswer?.(...args),
             onAgentPush: hold('onAgentPush'),
+            onScreen: hold('onScreen'),
             onAgentStart: hold('onAgentStart'),
             // Not held, and it ends a held subscription: there is no machine to tell yet.
             onAgentUnpush: (...args) => {
@@ -2603,7 +2605,7 @@ function terminal(frame, trip, early) {
     // else's program's, so it asks, and a link to the machine opens on this device as any other.
     function openLink(event, uri) {
         // A touch's own mouse events: the tap has asked already.
-        if (performance.now() - touchedAt < 1000) return;
+        if (kept || performance.now() - touchedAt < 1000) return;
         const local = localLink(uri);
         const href = local === null ? safeLink(uri) : local.href;
         if (href === null) return;
@@ -2636,6 +2638,7 @@ function terminal(frame, trip, early) {
         mouseTo(x, y + h < r.bottom ? y + h : y - h);
     }
     function tapLink(x, y, event) {
+        if (kept) return;
         if (rowsView?.on) {
             // The rows find their own links: a tap on one asks.
             const uri = rowsView.linkAt(x, y) ?? '';
@@ -3311,10 +3314,14 @@ function terminal(frame, trip, early) {
     });
 
     let stream = null;
-    // The grid shows the screen of a connection that is gone, until the next one's comes.
+    // The grid shows the screen of a connection that is gone, or of the page before this one, until the
+    // next one's comes.
     let kept = false;
+    let keptUntil = 0;
     const keep = (on) => {
         if (on === kept) return;
+        clearTimeout(keptUntil);
+        keptUntil = 0;
         kept = on;
         el.classList.toggle('lem-kept', on);
         frame.post({ v: 1, t: 'kept', on });
@@ -3339,6 +3346,22 @@ function terminal(frame, trip, early) {
         keep(false);
         agentStart?.step();
     };
+    // The rows draw no screen of xterm.js's, and leave none in it to keep.
+    const lastScreen = new LastScreen({
+        take: () => (stream === null || !stream.drawn || stream.loading || kept || viewMode || rowsOn ? null : screenOf(term)),
+        show: (screen, ms) => {
+            if (lastSession !== null || rowsOn) return;
+            resetGrid();
+            term.write(screenText(screen, term));
+            keep(true);
+            keptUntil = setTimeout(dropKept, ms);
+        },
+        post: (m) => frame.post(m),
+    });
+    term.onWriteParsed(() => lastScreen.output());
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') void lastScreen.save();
+    });
     const snapshot = () => stream !== null && stream.snapshot;
     const rowsMake = () => (rowsView ??= new rowsMod.RowsView({
         term, el, send: (tag, bytes) => send(tag, bytes),
@@ -3926,7 +3949,7 @@ function terminal(frame, trip, early) {
     // A path pressed with Ctrl (Cmd on a Mac), or tapped: the viewer opens at its line.
     function openPath(event, link) {
         // A touch's own mouse events: the tap has opened it already.
-        if (performance.now() - touchedAt < 1000) return;
+        if (kept || performance.now() - touchedAt < 1000) return;
         if (event?.isTrusted !== true || linkAction(event, { mac, touch: coarse(), view: viewMode }) === null) return;
         openFile(link, { fromText: true });
     }
@@ -6218,6 +6241,7 @@ function terminal(frame, trip, early) {
             snapshotEnd(false);
             dropKept();
             stream = null;
+            lastScreen.ended();
             ended('\r\n[session ended]\r\n');
             dictationOver();
         }
@@ -6384,6 +6408,9 @@ function terminal(frame, trip, early) {
         onAgentUnpush(endpoint) {
             if (agentPush?.endpoint === endpoint) agentPush = null;
             agentView?.unpush(endpoint);
+        },
+        onScreen(msg) {
+            void parseWatch.checked.then(() => lastScreen.given(msg));
         },
         onSessionsAsk(on) {
             askSessions(on);
@@ -6596,6 +6623,7 @@ function terminal(frame, trip, early) {
                 snapshotEnd(false);
                 dropKept();
                 stream = null;
+                lastScreen.ended();
                 ended('\r\n[session ended]\r\n');
                 dictationOver();
             }

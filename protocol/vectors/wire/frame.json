@@ -1071,6 +1071,57 @@
       "ok": true
     },
     {
+      "id": "screen-key",
+      "name": "screen",
+      "json": "{\"v\":1,\"t\":\"screen\",\"key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}",
+      "ok": true
+    },
+    {
+      "id": "screen-unknown-member",
+      "name": "screen",
+      "json": "{\"v\":1,\"t\":\"screen\",\"key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "screen-missing-v",
+      "name": "screen",
+      "json": "{\"t\":\"screen\",\"key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}",
+      "ok": false
+    },
+    {
+      "id": "screen-missing-t",
+      "name": "screen",
+      "json": "{\"v\":1,\"key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}",
+      "ok": false
+    },
+    {
+      "id": "screen-missing-key",
+      "name": "screen",
+      "json": "{\"v\":1,\"t\":\"screen\"}",
+      "ok": false
+    },
+    {
+      "id": "screen-case-folded-duplicate",
+      "name": "screen",
+      "json": "{\"v\":1,\"t\":\"screen\",\"key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"Key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "screen-other-version",
+      "name": "screen",
+      "json": "{\"v\":2,\"t\":\"screen\",\"key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "screen-saved",
+      "name": "screen",
+      "json": "{\"v\":1,\"t\":\"screen\",\"key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"saved\":{\"at\":1753500000000,\"sealed\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}}",
+      "ok": true
+    },
+    {
       "id": "agent_push-ok",
       "name": "agent_push",
       "json": "{\"v\":1,\"t\":\"agent_push\",\"endpoint\":\"https://web.push.apple.com/QGuQyavXutnMH9FwMSjWslCzIrgJUYo0ET0eUQVxTW2A\",\"p256dh\":\"BC1xFkK3JrBEAWJ8qfusMvXIUw-xkDzE2wIlhxeSGkiBofzkNjhU_4iM_0uOeHXWAMJoI5BBKoz3mzfQsRFIsPo\",\"auth\":\"AAECAwQFBgcICQoLDA0ODw\",\"key\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\"}",
@@ -1290,6 +1341,57 @@
       "id": "go-hash",
       "name": "go",
       "json": "{\"v\":1,\"t\":\"go\",\"path\":\"/\",\"hash\":\"#/settings\"}",
+      "ok": true
+    },
+    {
+      "id": "screen_keep-ok",
+      "name": "screen_keep",
+      "json": "{\"v\":1,\"t\":\"screen_keep\",\"at\":1753500000000,\"sealed\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}",
+      "ok": true
+    },
+    {
+      "id": "screen_keep-unknown-member",
+      "name": "screen_keep",
+      "json": "{\"v\":1,\"t\":\"screen_keep\",\"at\":1753500000000,\"sealed\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "screen_keep-missing-v",
+      "name": "screen_keep",
+      "json": "{\"t\":\"screen_keep\",\"at\":1753500000000,\"sealed\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}",
+      "ok": false
+    },
+    {
+      "id": "screen_keep-missing-t",
+      "name": "screen_keep",
+      "json": "{\"v\":1,\"at\":1753500000000,\"sealed\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}",
+      "ok": false
+    },
+    {
+      "id": "screen_keep-missing-at",
+      "name": "screen_keep",
+      "json": "{\"v\":1,\"t\":\"screen_keep\",\"sealed\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}",
+      "ok": false
+    },
+    {
+      "id": "screen_keep-case-folded-duplicate",
+      "name": "screen_keep",
+      "json": "{\"v\":1,\"t\":\"screen_keep\",\"at\":1753500000000,\"sealed\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"Sealed\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "screen_keep-other-version",
+      "name": "screen_keep",
+      "json": "{\"v\":2,\"t\":\"screen_keep\",\"at\":1753500000000,\"sealed\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "screen_keep-none",
+      "name": "screen_keep",
+      "json": "{\"v\":1,\"t\":\"screen_keep\",\"at\":1753500000000}",
       "ok": true
     },
     {
@@ -3478,6 +3580,34 @@
       "json": "{\"v\":1,\"t\":\"agent_push\",\"endpoint\":\"https://web.push.apple.com/abc\",\"p256dh\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\",\"auth\":\"AAECAwQFBgcICQoLDA0ODw\",\"key\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\"}",
       "ok": false,
       "note": "p256dh is a public key"
+    },
+    {
+      "id": "screen-no-key",
+      "name": "screen",
+      "json": "{\"v\":1,\"t\":\"screen\",\"saved\":{\"at\":1,\"sealed\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}}",
+      "ok": false,
+      "note": "key is required"
+    },
+    {
+      "id": "screen-saved-text",
+      "name": "screen",
+      "json": "{\"v\":1,\"t\":\"screen\",\"key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"saved\":{\"at\":1,\"sealed\":\"ls -la: a screen in the clear, with its spaces\"}}",
+      "ok": false,
+      "note": "sealed is base64url"
+    },
+    {
+      "id": "screen-keep-short",
+      "name": "screen_keep",
+      "json": "{\"v\":1,\"t\":\"screen_keep\",\"at\":1,\"sealed\":\"AAAA\"}",
+      "ok": false,
+      "note": "an IV and a tag at least"
+    },
+    {
+      "id": "screen-keep-title",
+      "name": "screen_keep",
+      "json": "{\"v\":1,\"t\":\"screen_keep\",\"at\":1,\"title\":\"vim\"}",
+      "ok": false,
+      "note": "no other member"
     },
     {
       "id": "agent-unpush-another-host",

@@ -32,6 +32,8 @@ const (
 	pushSigning  = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA"
 )
 
+const screenKey = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+
 func main() {
 	root := flag.String("root", ".", "repository root")
 	flag.Parse()
@@ -1853,6 +1855,10 @@ func examples() map[string][]example {
 			ex("untitled", frameSessions(false, wire.FrameSession{Terminal: termID, State: "idle"})),
 			ex("cannot", wire.FrameSessions{FrameEnvelope: fenv(), S: "cannot"}), ex("ended", wire.FrameSessions{FrameEnvelope: fenv(), S: "ended"})},
 		"frame/agent_layout": {ex("agent", wire.FrameAgentLayout{FrameEnvelope: fenv(), Layout: "agent"}), ex("terminal", wire.FrameAgentLayout{FrameEnvelope: fenv(), Layout: "terminal"}), ex("both", wire.FrameAgentLayout{FrameEnvelope: fenv(), Layout: "both"})},
+		"frame/screen": {ex("key", wire.FrameScreen{FrameEnvelope: fenv(), Key: screenKey}),
+			ex("saved", wire.FrameScreen{FrameEnvelope: fenv(), Key: screenKey, Saved: &wire.SavedScreen{At: 1753500000000, Sealed: strings.Repeat("A", 38)}})},
+		"frame/screen_keep": {ex("ok", wire.FrameScreenKeep{FrameEnvelope: fenv(), At: 1753500000000, Sealed: strings.Repeat("A", 38)}),
+			ex("none", wire.FrameScreenKeep{FrameEnvelope: fenv(), At: 1753500000000})},
 		"frame/agent_push":   {ex("ok", wire.FrameAgentPush{FrameEnvelope: fenv(), Endpoint: pushEndpoint, P256DH: pushP256DH, Auth: pushAuth, Key: pushSigning})},
 		"frame/agent_unpush": {ex("ok", wire.FrameAgentUnpush{FrameEnvelope: fenv(), Endpoint: pushEndpoint})},
 		"frame/timings_ask":  {ex("ok", wire.FrameTimingsAsk{FrameEnvelope: fenv()}), ex("reset", wire.FrameTimingsAsk{FrameEnvelope: fenv(), Reset: ptr(true)})},
@@ -2254,6 +2260,10 @@ func handRejects(channel string) []Case {
 			rj("agent-push-extra", "agent_push", `{"v":1,"t":"agent_push","endpoint":"https://web.push.apple.com/abc","p256dh":"`+pushP256DH+`","auth":"`+pushAuth+`","key":"`+pushSigning+`","text":"hi"}`, "no other member"),
 			rj("agent-push-no-key", "agent_push", `{"v":1,"t":"agent_push","endpoint":"https://web.push.apple.com/abc","p256dh":"`+pushP256DH+`","auth":"`+pushAuth+`"}`, "key is required"),
 			rj("agent-push-private-for-public", "agent_push", `{"v":1,"t":"agent_push","endpoint":"https://web.push.apple.com/abc","p256dh":"`+pushSigning+`","auth":"`+pushAuth+`","key":"`+pushSigning+`"}`, "p256dh is a public key"),
+			rj("screen-no-key", "screen", `{"v":1,"t":"screen","saved":{"at":1,"sealed":"`+strings.Repeat("A", 38)+`"}}`, "key is required"),
+			rj("screen-saved-text", "screen", `{"v":1,"t":"screen","key":"`+screenKey+`","saved":{"at":1,"sealed":"ls -la: a screen in the clear, with its spaces"}}`, "sealed is base64url"),
+			rj("screen-keep-short", "screen_keep", `{"v":1,"t":"screen_keep","at":1,"sealed":"AAAA"}`, "an IV and a tag at least"),
+			rj("screen-keep-title", "screen_keep", `{"v":1,"t":"screen_keep","at":1,"title":"vim"}`, "no other member"),
 			rj("agent-unpush-another-host", "agent_unpush", `{"v":1,"t":"agent_unpush","endpoint":"https://evil.example/abc"}`, "not the push service"),
 			rj("agent-unpush-keys", "agent_unpush", `{"v":1,"t":"agent_unpush","endpoint":"https://web.push.apple.com/abc","key":"`+pushSigning+`"}`, "the endpoint alone"),
 			rj("init-rows-string", "init", `{"v":1,"t":"init","kind":"terminal","user_id":"u","machine_id":"m","resource_id":"`+termID+`","rows":"on"}`, "rows is a boolean"),
