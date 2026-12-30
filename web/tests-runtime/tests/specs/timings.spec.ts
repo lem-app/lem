@@ -8,7 +8,7 @@
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { ROWS_ON } from '../lib/screen.ts';
-import { RES, activateFrame, open, originOf, resourceFrame, signIn, paneItem } from '../lib/rt.ts';
+import { RES, activateFrame, hostPrint, open, originOf, resourceFrame, signIn, paneItem } from '../lib/rt.ts';
 
 interface Timing {
   n: number;
@@ -112,6 +112,38 @@ test('a key typed at rest gives a plausible figure, the page its opening, and th
     { n: 0, p50: 0, p95: 0 },
     { n: 0, p50: 0, p95: 0 },
   ]);
+});
+
+/** Holds the frame's clock still: performance.now(), its events' and its animation frames'. What
+ * comes back moves it on, by ms. */
+async function clockHeld(f: Frame): Promise<(ms: number) => Promise<void>> {
+  await f.evaluate(() => {
+    const w = window as unknown as { __now: number };
+    w.__now = performance.now();
+    performance.now = () => w.__now;
+    Object.defineProperty(Event.prototype, 'timeStamp', { get: () => w.__now });
+    const frame = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (fn) => frame(() => fn(w.__now));
+  });
+  return (ms) => f.evaluate((ms) => void ((window as unknown as { __now: number }).__now += ms), ms);
+}
+
+test('a key typed just after output that nothing waited for adds no figure, and one typed at rest does', async ({ page }) => {
+  const f = await terminal(page);
+  const rows = f.locator('.lem-test-rows');
+  const pass = await clockHeld(f);
+  await pass(1000);
+  await hostPrint(RES.termA, 'by-itself ');
+  await expect(rows).toContainText('by-itself');
+  await figures(page, f, true);
+  await pass(100);
+  await page.keyboard.press('x');
+  await expect(rows).toContainText('by-itself x');
+  expect((await figures(page, f)).key.n, 'the key just after output counted').toBe(0);
+  await pass(1000);
+  await page.keyboard.press('y');
+  await expect(rows).toContainText('by-itself xy');
+  await expect.poll(async () => (await figures(page, f)).key.n, { message: 'the key typed at rest counted' }).toBe(1);
 });
 
 test('a malformed ask is ignored, and a well-formed one is answered', async ({ page }) => {

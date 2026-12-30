@@ -6,6 +6,7 @@
 // 'auto' reaches by falling back to relay only after 10 s. Either way 'auto' must open within
 // AUTO_OPEN_MS, and over the browser's relay within RELAYED_OPEN_MS.
 
+import { answeredIn, cpAnswered } from '../lib/answered.ts';
 import { test, expect } from '../lib/fixtures.ts';
 import {
   D,
@@ -41,6 +42,17 @@ async function onlineC(page: Page): Promise<string> {
     .toBe(true);
   return machineId(page, 'c');
 }
+
+// What lib/committed.ts goes by before it asks for a page again.
+test("the edge's log says which addresses were answered, wholly and since when", async ({ page }) => {
+  const at = `${D}/?answered=${Date.now()}`;
+  const since = Date.now();
+  expect(await cpAnswered(since)).not.toContain(at);
+  await page.goto(at);
+  await expect.poll(() => cpAnswered(since), { message: 'the line nginx wrote' }).toContain(at);
+  const lines = ['1000.000 OK https://a.test/before', '1000.500  https://a.test/cut-short', '1000.500 OK https://a.test/whole?q=1', ''].join('\n');
+  expect(answeredIn(lines, 1_000_250)).toEqual(['https://a.test/whole?q=1']);
+});
 
 for (const udp of ['open', 'blocked'] as const) {
   test(`a VM behind NAT out of the browser's reach, its UDP ${udp}: an auto terminal opens over the relay by itself`, async ({ page, browserName }) => {
