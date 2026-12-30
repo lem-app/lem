@@ -139,6 +139,21 @@ type Inventory struct {
 	Grants        []wire.ShareItem
 	AttachedBy    []wire.Attachment
 	TerminalsLack []string
+
+	AccessRev     string
+	MachineGrants []wire.MachineGrantItem
+	Links         []resources.NamedLink
+}
+
+// MachineKeeper is who holds the access of the owner's machines to each other.
+type MachineKeeper interface {
+	protocol.GrantStore
+	MachineAccess(id string) (notAfter, after int64, held bool)
+	AccessRev() string
+	// LookForEnds writes down what has ended by itself, which replaces the rev.
+	LookForEnds()
+	RevokeMachineGrants(ids []string) error
+	SetProven(p resources.Proven)
 }
 
 type Sharer interface {
@@ -182,9 +197,23 @@ func (r managerResources) Hello(ctx context.Context) HelloInfo {
 }
 
 func (r managerResources) Snapshot() (Inventory, bool) {
-	s, ok := r.m.Snapshot()
-	return Inventory{StateID: s.StateID, Seq: s.Seq, Items: s.Resources, Grants: s.Grants, AttachedBy: s.AttachedBy, TerminalsLack: s.TerminalsLack}, ok
+	s, links, ok := r.m.Inventory()
+	return Inventory{StateID: s.StateID, Seq: s.Seq, Items: s.Resources, Grants: s.Grants, AttachedBy: s.AttachedBy, TerminalsLack: s.TerminalsLack,
+		AccessRev: s.AccessRev, MachineGrants: s.MachineGrants, Links: links}, ok
 }
+
+func (r managerResources) MachineGrant(id string) (protocol.MachineGrant, bool) {
+	return r.m.MachineGrant(id)
+}
+func (r managerResources) MachineAccess(id string) (int64, int64, bool) {
+	return r.m.MachineAccess(id)
+}
+func (r managerResources) AccessRev() string { return r.m.AccessRev() }
+func (r managerResources) LookForEnds()      { r.m.LookForEnds() }
+func (r managerResources) RevokeMachineGrants(ids []string) error {
+	return r.m.RevokeMachineGrants(ids)
+}
+func (r managerResources) SetProven(p resources.Proven) { r.m.SetProven(p) }
 
 func (r managerResources) Share(id string) (protocol.Share, bool) { return r.m.Share(id) }
 func (r managerResources) OnSharesChanged(f func())               { r.m.OnSharesChanged(f) }

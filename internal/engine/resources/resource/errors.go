@@ -26,6 +26,8 @@ const (
 	ErrTooLarge            Code = "too_large"
 	ErrNameTaken           Code = "name_taken"
 	ErrInternal            Code = "internal"
+	// Something was taken away or altered since the operation was made.
+	ErrChanged Code = "changed"
 )
 
 // Message is fixed text, safe to send; Detail stays in the local journal.

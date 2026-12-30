@@ -104,6 +104,12 @@ func (h *harness) result(id string) *wire.OperationResult {
 // and sealed for it.
 func (h *harness) opened(m *wire.OperationRequestMsg, r *wire.OperationResult) wire.OperationReply {
 	h.t.Helper()
+	return h.openedUnder(h.secret(), h.binding(), m, r)
+}
+
+// openedUnder is opened for a request sealed to a secret that may have been replaced since.
+func (h *harness) openedUnder(km protocol.MachineSecret, bind protocol.OpBinding, m *wire.OperationRequestMsg, r *wire.OperationResult) wire.OperationReply {
+	h.t.Helper()
 	if r.Sealed == "" || r.State != "" || r.Error != nil || r.Key != "" {
 		h.t.Fatalf("not a sealed reply: %+v", r)
 	}
@@ -117,10 +123,10 @@ func (h *harness) opened(m *wire.OperationRequestMsg, r *wire.OperationResult) w
 	}
 	request, _ := protocol.DecodeBase64URL(m.Request)
 	pub := h.key.Public()
-	if !protocol.VerifySealedReply(pub[:], h.binding(), request, sealed, sig) {
+	if !protocol.VerifySealedReply(pub[:], bind, request, sealed, sig) {
 		h.t.Fatal("the reply is not the machine's")
 	}
-	pt, err := h.secret().OpenReply(h.binding(), request, sealed)
+	pt, err := km.OpenReply(bind, request, sealed)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -469,8 +475,8 @@ func TestEngineOffersItsVersions(t *testing.T) {
 // hello is frozen and holds 8 versions, so the engine that offers one more leaves another out.
 func TestHelloHasRoomForTheNewestVersion(t *testing.T) {
 	offered := slices.Clone(supportedProto)
-	if !slices.Contains(offered, wire.MaxVersion) {
-		offered = append(offered, wire.MaxVersion)
+	if !slices.Contains(offered, wire.NewestOffered) {
+		offered = append(offered, wire.NewestOffered)
 	}
 	hello := &wire.Hello{Envelope: env(), EngineVersion: "1.0.0", Proto: offered, MachineID: "m_1", StateID: "AAAAAAAAAAAAAAAAAAAAAA",
 		Capabilities: []wire.Capability{}}

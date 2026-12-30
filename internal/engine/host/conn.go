@@ -574,8 +574,7 @@ func (hc *hostConn) watch() {
 	}
 }
 
-// The lease checks run before SetRemoteDescription. No message brings a peer yet, so whoever owes
-// one is refused.
+// The lease checks run before SetRemoteDescription. peer is a requesting machine's proof.
 func (a *Engine) onAnswer(m *wire.ConnectionAnswer, peer *protocol.PeerSignature) {
 	hc := a.conn(m.CID)
 	if hc == nil {

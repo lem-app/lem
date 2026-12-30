@@ -175,9 +175,9 @@ func TestVerifiedOperationRunsOnce(t *testing.T) {
 	}
 }
 
-// The verifier passes the operations on a machine's grants and links. This engine runs none of
-// them: each is not found, and leaves nothing in the state.
-func TestLinkOperationsAreNotRun(t *testing.T) {
+// Below the version for machines the operations on their access are ones this engine does not know: each is
+// not found, and leaves nothing in the state.
+func TestLinkOperationsAreNotRunBelowTheirVersion(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
 	ve := newVerifier(t, e)
@@ -199,7 +199,7 @@ func TestLinkOperationsAreNotRun(t *testing.T) {
 			t.Fatalf("%s: %v", c.kind, err)
 		}
 		want := Outcome{Key: "K", State: resource.OpFailed, Error: resource.NotFound()}
-		if o := e.m.ApplyOperation(context.Background(), vop, wire.MaxVersion); !reflect.DeepEqual(o, want) {
+		if o := e.m.ApplyOperation(context.Background(), vop, wire.VersionMachines-1); !reflect.DeepEqual(o, want) {
 			t.Errorf("%s: %+v, want %+v", c.kind, o, want)
 		}
 	}
@@ -512,7 +512,7 @@ func TestNewerSchemaStateDegrades(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
 	id := e.createTerminal("t")
-	newer := []byte(`{"schema":4,"resources":"opaque"}`)
+	newer := []byte(`{"schema":5,"resources":"opaque"}`)
 	if err := os.WriteFile(e.dir+"/"+state.FileName, newer, 0o600); err != nil {
 		t.Fatal(err)
 	}

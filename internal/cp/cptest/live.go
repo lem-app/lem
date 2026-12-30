@@ -247,8 +247,8 @@ func (s *Socket) Drain() {
 func (s *Socket) Close() { _ = s.ws.Close() }
 
 // A page's answer.
-func Answer(cid string) *wire.ConnectionAnswer {
-	return &wire.ConnectionAnswer{Envelope: env(), CID: cid, SDP: "v=0\r\n"}
+func Answer(cid string) *wire.BrowserConnectionAnswer {
+	return &wire.BrowserConnectionAnswer{Envelope: env(), CID: cid, SDP: "v=0\r\n"}
 }
 
 func env() wire.Envelope { return wire.Envelope{ID: token.ULID(time.Now())} }

@@ -182,7 +182,7 @@ func TestStateDeletedAfterEnrollmentIsStateLoss(t *testing.T) {
 
 func TestNewerSchemaNeverRewritten(t *testing.T) {
 	d := dir(t)
-	newer := []byte(`{"schema": 4, "state_id": "x", "resources": {"incompatible": true}, "future": [1,2,3]}`)
+	newer := []byte(`{"schema": 5, "state_id": "x", "resources": {"incompatible": true}, "future": [1,2,3]}`)
 	path := filepath.Join(d, FileName)
 	if err := os.WriteFile(path, newer, 0o600); err != nil {
 		t.Fatal(err)
@@ -363,7 +363,7 @@ func TestJournalPruneAndMode(t *testing.T) {
 
 func FuzzOpenState(f *testing.F) {
 	f.Add([]byte(`{"schema":1,"state_id":"AAAAAAAAAAAAAAAAAAAAAA","inventory_seq":0,"policy_epoch_max":0,"revoked":[],"resources":[],"operations":[]}`))
-	f.Add([]byte(`{"schema":4,"resources":{}}`))
+	f.Add([]byte(`{"schema":5,"resources":{}}`))
 	f.Add([]byte(`{"schema":1,"resources":[{"ref":{"kind":"app","id":"x"}}]}`))
 	f.Add([]byte(`[]`))
 	f.Fuzz(func(t *testing.T, b []byte) {

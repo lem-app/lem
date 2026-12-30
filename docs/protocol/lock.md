@@ -559,6 +559,33 @@ for a day: the owner invites the person again. For a held app share the browser 
 with `repin`, and that is all. The end in it must be the very one the machine holds, which the report
 gives and the control plane's own record may not.
 
+### Access between your machines
+
+No control plane or engine offers this yet.
+
+A machine may be given access to a service on another of the owner's machines. Both ends write it down:
+the one with the service whom it lets in, by that machine's key, and the other which machine it trusts
+for the service. Both records come from operations sealed to the machine. With Lock on they are the owner's
+alone. With Lock off the control plane can get the machine's secret and make them itself.
+
+Under Lock either record counts as a share does: under the lock and epoch it was proven in, and until the
+end the owner proved, by the machine's own clock. Turning Lock on and a new epoch end them all, and the
+owner proves again each they keep. No renewal does that unasked.
+
+Something taken away is not remembered by its ID, as a share is. Each machine has an access revision
+instead, 16 random bytes in memory alone, which it replaces whenever something is taken away, altered or
+has ended, for an ID taken away that it never had too. An end counts by the control plane's time and, with
+Lock on, by the machine's own clock too. An operation that gives or renews access names the
+revision its maker saw, and the machine compares it in the write to its list. So what the control plane
+held back until after that does nothing.
+
+The record is written before its entry in `lock.json`, and is taken away before it. An entry with no
+record lets nobody in; the next write of the file drops it. Until then no grant is given under its ID, and
+no record of another machine's service is made under it before the entry has ended.
+
+The report has both lists for a browser that asks for them, each row whole but for its names, which are
+sealed as a machine's other names are.
+
 ### The report
 
 `lock.request` holds a one-time P-256 key, the last sequence number the browser holds as `u32`, and
@@ -577,9 +604,9 @@ head, `refused` when it does not verify, `ended` when they are of a lock that wa
 A machine that cannot read its lock never reports `off`. It reports `unreadable` when the file is
 damaged, and `unwritable` when its disk or memory fails and it has not read the lock before.
 
-The shares come once the browser has the whole chain. A part that brings some of the chain may leave
+The shares, and the lists of access between machines, come once the browser has the whole chain. A part that brings some of the chain may leave
 them to the next; one that brings none never says `more`. What does not fit there
-is cut from the shares, `shares_cut` says so, and the shares that let somebody in come first. A part
+is cut, `shares_cut` and its like for the other lists say so, and what lets somebody in comes first. A part
 with `more` therefore says nothing of the shares; only in the last does a missing `shares` mean that the
 machine could not read them.
 
@@ -710,7 +737,7 @@ Turning Lock off ends nothing and keeps the chain, for the owner's other machine
 
 | File             | Holds                                                                                               |
 | ---------------- | --------------------------------------------------------------------------------------------------- |
-| `lock.json`      | the lock ID, First, Changes, head and when it came on; every lock ID turned off; the least epoch of the secret; the lock a machine was added with; the shares in force, and for a day those that ended; the names key |
+| `lock.json`      | the lock ID, First, Changes, head and when it came on; every lock ID turned off; the least epoch of the secret; the lock a machine was added with; the shares and the access between machines in force, and for a day the shares that ended; the names key |
 | `lock.exists`    | nothing: it is there once `lock.json` was, so that a file gone missing admits nobody                |
 | `lock-used.json` | the key of each operation that ran, until 30 seconds past its end, and the latest end it has forgotten |
 | `lock-told.json` | the lock ID and the head up to which the owner was told what changed. How far each start since then told it, three at most. Without it, the news begins with the next Change |
