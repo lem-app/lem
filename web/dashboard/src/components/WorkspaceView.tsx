@@ -13,6 +13,7 @@ import { useCreateResource } from '@/components/dialogs/create';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertRow } from '@/components/ui/card';
 import { Reminder } from '@/components/lock/Reminder';
+import { ToolbarColour } from '@/components/shell/ToolbarColour';
 import { FullBar } from '@/components/workspace/FullBar';
 import { useBackdrop } from '@/components/workspace/agent-bar';
 import { giveTab, type BesideAction } from '@/components/workspace/Panes';
@@ -431,6 +432,8 @@ export function WorkspaceView({
       data-layout={view.layout}
       data-typing={typing && !full ? 'true' : undefined}
     >
+      {/* Not after the panes, which cut what reaches below them where anything follows (Tiling). */}
+      {!browserFull && <ToolbarColour colour={backdrop} />}
       {full && (
         <FullBar
           tab={fullTab}

@@ -7,8 +7,9 @@
 import type { Frame, Page } from '@playwright/test';
 import { STORY, agent, layoutButton, state, view } from '../lib/agent.ts';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, activateFrame, hostPrint, open, paneItem, resourceFrame, setTheme, signIn } from '../lib/rt.ts';
+import { RES, activateFrame, go, hostPrint, open, paneItem, resourceFrame, safariKeyboard, setTheme, signIn } from '../lib/rt.ts';
 import { ROWS_ON, shown } from '../lib/screen.ts';
+import { taken } from '../lib/toolbar.ts';
 import { Finger } from '../lib/touch.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 
@@ -203,6 +204,58 @@ test.describe('on a phone', () => {
     expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeGreaterThanOrEqual(pane.y + pane.height);
     await page.evaluate(() => scrollTo(0, 100));
     await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+  });
+});
+
+test.describe("the colour under Safari's toolbar", () => {
+  const PHONE = { width: 390, height: 844 };
+  test.use({ viewport: PHONE, hasTouch: true, isMobile: async ({ browserName }, use) => use(browserName !== 'firefox') });
+  test.afterEach(() => agent.off());
+
+  const INK = 'rgb(26, 27, 38)';
+  const SOLARIZED = 'rgb(253, 246, 227)';
+  const PAGE = 'rgb(252, 251, 247)';
+
+  test('is the terminal\'s, follows its theme and its view, and is no other page\'s', async ({ page }) => {
+    await agent.on();
+    await signIn(page);
+    await setTheme(page, 'Tokyo Night');
+    await open(page, RES.termA);
+    const f = await resourceFrame(page, RES.termA);
+    await expect(f.locator('.lem-test-rows')).toContainText('$');
+    await expect.poll(() => taken(page)).toBe(INK);
+    await agent.session();
+    await agent.say(...STORY);
+    await layoutButton(f, 'Agent').click();
+    await expect.poll(() => taken(page), { message: 'the Agent view' }).toBe(PAGE);
+    await layoutButton(f, 'Terminal').click();
+    await expect.poll(() => taken(page), { message: 'the terminal again' }).toBe(INK);
+    await page.setViewportSize({ width: PHONE.height, height: PHONE.width });
+    await page.setViewportSize(PHONE);
+    await expect.poll(() => taken(page), { message: 'turned on its side and back' }).toBe(INK);
+    await safariKeyboard(page, 500);
+    await safariKeyboard(page, null);
+    await expect.poll(() => taken(page), { message: 'after the keyboard' }).toBe(INK);
+    await setTheme(page, 'Solarized Light');
+    await expect.poll(() => taken(page), { message: 'another theme' }).toBe(SOLARIZED);
+    await go(page, '/settings/appearance');
+    await expect.poll(() => taken(page), { message: 'a page of the dashboard' }).toBe('the page');
+  });
+
+  test('takes nothing from the terminal: not a row, a pixel or a press', async ({ page }) => {
+    await signIn(page);
+    await setTheme(page, 'Tokyo Night');
+    await open(page, RES.termA);
+    const f = await resourceFrame(page, RES.termA);
+    await expect(f.locator('.lem-test-rows')).toContainText('$');
+    const { cols, rows } = await shown(f);
+    await hostPrint(RES.termA, NO_CURSOR + ALTERNATE + paint(rows, DARK));
+    const strip = { x: 0, y: PHONE.height - 20, width: PHONE.width, height: 20 };
+    await expect.poll(() => coloursIn(page, strip, { all: { ...strip, y: 0 } })).toEqual({ all: [DARK] });
+    expect(await page.evaluate(() => document.elementFromPoint(innerWidth / 2, innerHeight - 4)?.tagName)).toBe('IFRAME');
+    await page.getByTestId('toolbar-colour').evaluate((e) => e.remove());
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    expect(await shown(f), 'the same without it').toMatchObject({ cols, rows });
   });
 });
 
