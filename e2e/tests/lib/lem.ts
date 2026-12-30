@@ -113,12 +113,13 @@ export async function relayIdle(page: Page, timeoutMs = 120_000): Promise<void> 
   await page.goto(at);
 }
 
-/** Every action asked for, in order (leave.ts). */
-export const asked: string[] = [];
+/** Every action asked for, in order, and when it was done. */
+export const asked: { action: string; done: number }[] = [];
 
 /** scripts/e2e.sh acts only on its own fixed list of actions. */
 export async function ask(action: string, timeoutMs = 120_000): Promise<void> {
-  asked.push(action);
+  const entry = { action, done: Infinity };
+  asked.push(entry);
   const dir = `${LOGS}/ctl`;
   mkdirSync(dir, { recursive: true });
   const id = `${Date.now()}-${randomBytes(4).toString('hex')}`;
@@ -131,6 +132,7 @@ export async function ask(action: string, timeoutMs = 120_000): Promise<void> {
   }
   const res = readFileSync(`${dir}/${id}.done`, 'utf8').trim();
   if (res !== 'ok') throw new Error(`harness: ${action}: ${res}`);
+  entry.done = Date.now();
 }
 
 /** The link machine m's lem enroll shows on its terminal (e2e/config/machine-engine.sh, interactive). */

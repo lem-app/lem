@@ -6,7 +6,7 @@
 // close while their browser still runs, and the browser goes once the relay holds nothing.
 
 import { chromium, firefox, webkit, expect, type Browser, type BrowserContext, type TestInfo } from '@playwright/test';
-import { ask, asked, relaySessions, sleep } from './lem.ts';
+import { ask, asked, log, relaySessions, sleep } from './lem.ts';
 
 const RELEASE_MS = 30_000;
 /** What a cut lost is not coming: only what still can be given back is waited for. */
@@ -14,24 +14,46 @@ const RELEASE_AFTER_CUT_MS = 5_000;
 /** An Allocate that a block stopped is sent again every 1.6 s at most (pion/turn, maxRtxInterval),
  * though its connection has closed: the first after the block is made for nobody. */
 const REPEATED_MS = 2_000;
-/** These end one side of a connection, or its way to the relay, before it can give anything back. */
-const CUTS = /^(cut|outage|udp-block|stop|restart|reenrol) /;
+/** Each takes machine c's way to the relay, so that c cannot give back what it holds, and what gives it again. */
+const CUTS: Record<string, string> = { 'cut c': 'uncut c', 'outage c': 'uncut c', 'udp-block c': 'udp-open c' };
+const MACHINE_C = `remote ${process.env.LEM_E2E_NET}.4:`;
 
 type CloseOptions = Parameters<BrowserContext['close']>[0];
 
 const leave = (c: BrowserContext, o?: CloseOptions) => Promise.all(c.pages().map((p) => p.close(o)));
 
-/** What is still held when the time is up; nothing once the relay has held nothing for `quiet` ms. */
-async function relayEmpties(timeout: number, quiet = 0): Promise<string[]> {
-  const deadline = Date.now() + timeout;
-  let since = Date.now();
+/** Held when the test began: another's, already failed for it. */
+let earlier = new Set<string>();
+
+const lastOf = (session: string, what: string): string =>
+  log('coturn.log')
+    .split('\n')
+    .filter((l) => l.includes(what) && l.endsWith(`(session ${session})`))
+    .at(-1) ?? '';
+
+const madeBy = (session: string, at: number) => Date.parse(`${lastOf(session, ' allocation new, ').slice(0, 23)}Z`) <= at;
+
+/** What the test still holds when the time is up; nothing once that has been nothing for `quiet` ms.
+ * Where all of it was made by `back`, when a cut ended, the time is short. */
+async function relayEmpties({ quiet = 0, back = 0 } = {}): Promise<string[]> {
+  const from = Date.now();
+  let since = from;
   for (;;) {
-    const { held } = relaySessions();
-    if (held.size > 0) since = Date.now();
+    const held = [...relaySessions().held].filter((s) => !earlier.has(s));
+    if (held.length > 0) since = Date.now();
     else if (Date.now() - since >= quiet) return [];
-    if (Date.now() > deadline) return [...held];
+    const timeout = held.every((s) => madeBy(s, back)) ? RELEASE_AFTER_CUT_MS : RELEASE_MS;
+    if (Date.now() - from > timeout) return held;
     await sleep(100);
   }
+}
+
+/** When machine c last had its way to the relay again, after a cut in these. */
+function pathBack(did: typeof asked): number {
+  return Math.max(0, ...did.flatMap(({ action }, i) => {
+    const undo = CUTS[action];
+    return undo === undefined ? [] : [did.slice(i).find((a) => a.action === undo)?.done ?? Date.now()];
+  }));
 }
 
 // A browser a test launches itself: its close is the end of its process.
@@ -42,7 +64,7 @@ for (const type of [chromium, firefox, webkit]) {
     const close = b.close.bind(b);
     b.close = async (why) => {
       await Promise.all(b.contexts().map((c) => leave(c)));
-      await relayEmpties(RELEASE_MS);
+      await relayEmpties();
       await close(why);
     };
     return b;
@@ -53,7 +75,7 @@ for (const type of [chromium, firefox, webkit]) {
     const close = c.close.bind(c);
     c.close = async (why) => {
       await leave(c, why);
-      await relayEmpties(RELEASE_MS);
+      await relayEmpties();
       await close(why);
     };
     return c;
@@ -63,6 +85,7 @@ for (const type of [chromium, firefox, webkit]) {
 /** Closing a context closes its pages at once, and the context itself when the test ends. */
 export async function leavesTheRelay(browser: Browser, testInfo: TestInfo, use: () => Promise<void>): Promise<void> {
   const before = asked.length;
+  earlier = relaySessions().held;
   const closes: (() => Promise<void>)[] = [];
   const end = async (c: BrowserContext, o?: CloseOptions) => {
     // Playwright takes its own as the context closes, when these are gone.
@@ -90,18 +113,21 @@ export async function leavesTheRelay(browser: Browser, testInfo: TestInfo, use: 
     browser.newContext = make;
   }
   await Promise.all(browser.contexts().map((c) => end(c)));
-  const did = asked.slice(before);
-  const cut = did.filter((a) => CUTS.test(a));
-  let left = await relayEmpties(cut.length > 0 ? RELEASE_AFTER_CUT_MS : RELEASE_MS);
-  if (did.includes('udp-block c')) {
+  const back = pathBack(asked.slice(before));
+  let left = await relayEmpties({ back });
+  if (asked.slice(before).some((a) => a.action === 'udp-block c')) {
     await ask('udp-open c');
-    left = await relayEmpties(RELEASE_AFTER_CUT_MS, REPEATED_MS);
+    left = await relayEmpties({ back: pathBack(asked.slice(before)), quiet: REPEATED_MS });
   }
+  let stuck: string[] = [];
   if (left.length > 0) {
     await ask(`relay-cancel ${left.join(' ')}`);
-    await relayEmpties(RELEASE_MS);
-    console.log(`relay: cancelled what "${testInfo.title}" left (${cut.join(', ') || 'nothing was cut'}): ${left.join(' ')}`);
+    stuck = await relayEmpties();
+    console.log(`relay: cancelled what "${testInfo.title}" left: ${left.map((s) => lastOf(s, ' closed (2nd stage), ')).join('; ')}`);
   }
   await Promise.all(closes.map((close) => close()));
-  if (cut.length === 0) expect(left, `relay allocations still held ${RELEASE_MS / 1000} s after the pages of "${testInfo.title}" closed`).toEqual([]);
+  expect(stuck, `relay allocations that "${testInfo.title}" left and coturn did not cancel`).toEqual([]);
+  // A cut explains what machine c held as it began or took while it lasted, and nothing else.
+  const explained = (s: string) => madeBy(s, pathBack(asked.slice(before))) && lastOf(s, ' closed (2nd stage), ').includes(MACHINE_C);
+  expect(left.filter((s) => !explained(s)), `relay allocations still held after the pages of "${testInfo.title}" closed`).toEqual([]);
 }
