@@ -32,8 +32,7 @@ import {
 } from './model';
 import { normalise, pruneLeaves, share } from './normalise';
 
-export type Refusal =
-  'workspaces' | 'panes' | 'leaves' | 'empty' | 'duplicate' | 'name' | 'weights' | 'missing';
+export type Refusal = 'workspaces' | 'panes' | 'leaves' | 'empty' | 'name' | 'weights' | 'missing';
 
 export type Edit = { ok: true; layout: Layout } | { ok: false; why: Refusal };
 
@@ -110,19 +109,6 @@ export function openPane(l: Layout, p: PaneDoc, into: string, newWorkspace: stri
     return { ok: true, layout: l, pane: had.id, workspace: w?.id ?? into };
   }
   return place(l, p, into, newWorkspace);
-}
-
-export function duplicatePane(
-  l: Layout,
-  paneId: string,
-  id: string,
-  into: string,
-  newWorkspace: string,
-): Opened {
-  const p = l.panes.find((x) => x.id === paneId);
-  if (p === undefined) return { ok: false, why: 'missing' };
-  if (p.kind !== 'app' || p.share_id !== undefined) return { ok: false, why: 'duplicate' };
-  return place(l, { ...p, id }, into, newWorkspace);
 }
 
 function place(l: Layout, p: PaneDoc, into: string, newWorkspace: string): Opened {

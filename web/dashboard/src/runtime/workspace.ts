@@ -315,7 +315,6 @@ export const REFUSED: Record<Refusal, string> = {
   panes: `The workspaces hold at most ${MAX_TABS} panes. Close one to open another.`,
   leaves: 'A workspace holds at most 8 panes.',
   empty: 'This workspace already has an empty pane.',
-  duplicate: 'Only your own apps can be in two panes.',
   name: 'That name cannot be used. Use at most 32 bytes, with no control characters.',
   weights: 'Those sizes cannot be used.',
   missing: 'That is no longer there.',
