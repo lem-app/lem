@@ -51,6 +51,8 @@ type Config struct {
 type pairRead func(*webrtc.ICECandidatePair, error) (*webrtc.ICECandidatePair, error)
 
 type hooks struct {
+	// The versions this engine offers, in place of supportedProto.
+	offers                      []int
 	disablePionFingerprintCheck bool
 	afterSetRemote              func()
 	afterVerdict                func()
@@ -207,6 +209,13 @@ func New(cfg Config) (*Engine, error) {
 	if sh, ok := cfg.Resources.(Sharer); ok {
 		sh.OnSharesChanged(v.PolicyChanged)
 		sh.RefuseShares(g.ShareGone)
+	}
+	if mk, ok := cfg.Resources.(MachineKeeper); ok {
+		mk.SetProven(g)
+		g.ListedBy(func(id string) bool {
+			_, _, held := mk.MachineAccess(id)
+			return held
+		})
 	}
 	ops := maxOperations
 	if cfg.hooks.maxOperations > 0 {

@@ -12,6 +12,7 @@ import (
 	"log"
 	"net/http"
 	"reflect"
+	"slices"
 	"sync"
 	"time"
 
@@ -161,6 +162,7 @@ type Manager struct {
 	shMu          sync.Mutex
 	sharesChanged func()
 	shareGone     func(id string, listed bool) bool
+	proven        Proven
 
 	who    map[string]map[uint64]presence
 	whoSeq uint64
@@ -294,6 +296,7 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 		opens: opens{pages: map[string]map[lease]*OpenPage{}, asks: map[string]*openAsk{},
 			spent: map[string]openBudget{}},
 	}
+	cfg.Store.OnEnded(m.machinesEnded)
 	m.agents = agent.NewHub(m.agentView)
 	m.agents.OnAttention(cfg.Attention)
 	if cfg.Push != nil {
@@ -395,15 +398,25 @@ func (m *Manager) pruneExpiredShares() {
 	for _, t := range st.ShareTombstones {
 		due = due || !t.NotAfter.After(now)
 	}
-	if !due {
+	if !due && !m.cfg.Store.MachinesDue() {
 		return
 	}
 	if err := m.cfg.Store.Update(func(*state.State) error { return nil }); err != nil {
 		log.Printf("resources: prune expired shares: %v", err)
 		return
 	}
+	if due {
+		m.notify()
+		m.endRevokedGuests()
+	}
+}
+
+// LookForEnds is the look the loop takes every ReconcileInterval, for a caller that cannot wait for it.
+func (m *Manager) LookForEnds() { m.pruneExpiredShares() }
+
+func (m *Manager) machinesEnded() {
 	m.notify()
-	m.endRevokedGuests()
+	m.sharesDidChange()
 }
 
 func (m *Manager) Changes() <-chan struct{} { return m.changes }
@@ -442,16 +455,21 @@ func (m *Manager) update(fn func(*state.State) error) error {
 	if m.isClosed() {
 		return errClosed
 	}
-	changed, sharesChanged := false, false
+	changed, accessChanged := false, false
 	err := m.cfg.Store.Update(func(st *state.State) error {
-		before, beforeShares := m.items(st), append([]state.Share(nil), st.Shares...)
+		before, beforeShares, rev := m.items(st), append([]state.Share(nil), st.Shares...), st.AccessRev
+		grants, links := slices.Clone(st.MachineGrants), slices.Clone(st.Links)
 		if err := fn(st); err != nil {
 			return err
 		}
-		// Store.Update prunes ended resources' shares after fn; do it here too so this write's comparison sees it.
+		// Store.Update prunes after fn; do it here too so this write's comparison sees it.
 		st.PruneShares()
-		sharesChanged = !reflect.DeepEqual(beforeShares, append([]state.Share(nil), st.Shares...))
-		if sharesChanged || !reflect.DeepEqual(before, m.items(st)) {
+		st.PruneMachines()
+		accessChanged = !reflect.DeepEqual(beforeShares, append([]state.Share(nil), st.Shares...))
+		if !slices.Equal(grants, st.MachineGrants) || !slices.EqualFunc(links, st.Links, sameLink) {
+			accessChanged = true
+		}
+		if accessChanged || rev != st.AccessRev || !reflect.DeepEqual(before, m.items(st)) {
 			st.InventorySeq++
 			changed = true
 		}
@@ -460,11 +478,13 @@ func (m *Manager) update(fn func(*state.State) error) error {
 	if err == nil && changed {
 		m.notify()
 	}
-	if err == nil && sharesChanged {
+	if err == nil && accessChanged {
 		m.sharesDidChange()
 	}
 	return err
 }
+
+func sameLink(a, b state.Link) bool { return a.ID == b.ID && a.NotAfter.Equal(b.NotAfter) && a.Same(b) }
 
 func (m *Manager) journal(e state.Entry) {
 	if m.cfg.Journal == nil || m.isClosed() {
@@ -563,7 +583,7 @@ func active(r state.Resource) bool {
 	if r.Terminal != nil {
 		return !r.Terminal.Status.State.Ended()
 	}
-	return r.App != nil
+	return r.App != nil || r.Service != nil
 }
 
 // With closeStreams marking the resource gone under the same lock, a stream admitted before

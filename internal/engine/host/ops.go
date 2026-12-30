@@ -75,7 +75,8 @@ func (a *Engine) onOperation(m *wire.OperationRequestMsg, version int) {
 		a.refuseClear(m, a.refusal(m, err))
 		return
 	}
-	share := op.Document().Kind == protocol.ActShareGrant
+	kind := op.Document().Kind
+	share, machines := kind == protocol.ActShareGrant, resource.OpKind(kind).Links() && version >= wire.VersionMachines
 	// With Lock off a share.grant is the control plane's, in the clear.
 	grant := share && off
 	// Two copies can pass the verifier at once; one of them runs.
@@ -89,7 +90,11 @@ func (a *Engine) onOperation(m *wire.OperationRequestMsg, version int) {
 	}
 	if !off {
 		if e := a.ranBefore(op); e != nil {
-			a.answerSealed(m, sl, raw, wire.OperationReply{Key: op.Document().Key, State: string(resource.OpFailed), Error: e.Wire()})
+			r := wire.OperationReply{Key: op.Document().Key, State: string(resource.OpFailed), Error: e.Wire()}
+			if machines {
+				r.Rev = a.accessRev()
+			}
+			a.answerSealed(m, sl, raw, r)
 			return
 		}
 		if share && a.shorten(op) != nil {
@@ -109,6 +114,9 @@ func (a *Engine) onOperation(m *wire.OperationRequestMsg, version int) {
 	if share && r.State == string(resource.OpSucceeded) && a.shared(op, sl.Binding.Epoch) != nil {
 		r.State, r.OpID, r.Target = string(resource.OpFailed), "", nil
 		r.Error = resource.Errorf(resource.ErrStateUnavailable, "the machine could not write the share down: a new one lets nobody in, and one it had ends when it did; give it again", "").Wire()
+	}
+	if machines {
+		a.accessProven(op, sl.Binding.Epoch, &r)
 	}
 	if grant {
 		a.send(&wire.OperationResult{Envelope: env(), RequestID: m.ID, Key: r.Key, OpID: r.OpID, State: r.State,

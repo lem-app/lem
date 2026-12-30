@@ -4,6 +4,7 @@
 package resources
 
 import (
+	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
@@ -13,8 +14,23 @@ func (m *Manager) Snapshot() (wire.InventorySnapshot, bool) {
 	if st == nil {
 		return wire.InventorySnapshot{}, false
 	}
+	return m.snapshotOf(st), true
+}
+
+// Inventory is the snapshot and, of the same moment, the services of other machines this one uses, whose
+// names are not sealed yet.
+func (m *Manager) Inventory() (inv wire.InventorySnapshot, links []NamedLink, ok bool) {
+	st := m.cfg.Store.Snapshot()
+	if st == nil {
+		return inv, nil, false
+	}
+	return m.snapshotOf(st), namedLinks(st), true
+}
+
+func (m *Manager) snapshotOf(st *state.State) wire.InventorySnapshot {
 	return wire.InventorySnapshot{StateID: st.StateID, Seq: st.InventorySeq, Resources: m.items(st),
-		Grants: m.shareItems(st), AttachedBy: m.attachedBy(), TerminalsLack: m.terminalsLack()}, true
+		Grants: m.shareItems(st), AttachedBy: m.attachedBy(), TerminalsLack: m.terminalsLack(),
+		AccessRev: st.AccessRev, MachineGrants: machineGrantItems(st)}
 }
 
 // An allowlist built field by field: nothing else (cwd, session names, PIDs, pins, addresses)
@@ -50,13 +66,11 @@ func (m *Manager) items(st *state.State) []wire.InventoryItem {
 				u := true
 				it.Unavailable = &u
 			}
+		case r.Service != nil:
+			it.Upstream = upstreamItem(r.Service.Spec.Upstream)
 		case r.App != nil:
-			fam := "v4"
-			if r.App.Spec.Upstream.Addr.Addr().Is6() {
-				fam = "v6"
-			}
 			pub := true
-			it.Upstream = &wire.Upstream{Kind: string(r.App.Spec.Upstream.Kind), Port: int(r.App.Spec.Upstream.Addr.Port()), Family: fam}
+			it.Upstream = upstreamItem(r.App.Spec.Upstream)
 			it.Published = &pub
 			it.Reachability = string(r.App.Reachability)
 			if it.Reachability == "" {
@@ -66,4 +80,12 @@ func (m *Manager) items(st *state.State) []wire.InventoryItem {
 		out = append(out, it)
 	}
 	return out
+}
+
+func upstreamItem(u resource.Upstream) *wire.Upstream {
+	fam := "v4"
+	if u.Addr.Addr().Is6() {
+		fam = "v6"
+	}
+	return &wire.Upstream{Kind: string(u.Kind), Port: int(u.Addr.Port()), Family: fam}
 }

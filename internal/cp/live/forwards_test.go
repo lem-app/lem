@@ -364,7 +364,7 @@ func TestGuestsDoNotHoldUpTheOwner(t *testing.T) {
 		cptest.Expect[wire.ConnectionEstablished](t, sig, 10*time.Second)
 		askRestart(sig, cr.CID)
 		cptest.Expect[wire.ConnectionRestarting](t, sig, 10*time.Second)
-		sig.Send(&wire.ConnectionAnswer{Envelope: cptest.Env(), CID: cr.CID, SDP: strings.Repeat("a", 64<<10)})
+		sig.Send(&wire.BrowserConnectionAnswer{Envelope: cptest.Env(), CID: cr.CID, SDP: strings.Repeat("a", 64<<10)})
 		for range live.MaxICEPerCID {
 			sig.Send(&wire.ConnectionICE{Envelope: cptest.Env(), CID: cr.CID, Candidate: longest})
 		}
@@ -377,7 +377,7 @@ func TestGuestsDoNotHoldUpTheOwner(t *testing.T) {
 	sig := w.alice.Signal()
 	cr := cptest.Body[wire.ConnectionCreateResponse](t, w.alice.Connections(w.m.ID, trm, "auto"), "connection.create.response")
 	sig.Send(&wire.ConnectionOpen{Envelope: cptest.Env(), CID: cr.CID})
-	sig.Send(&wire.ConnectionAnswer{Envelope: cptest.Env(), CID: cr.CID, SDP: strings.Repeat("a=x\r\n", 200)})
+	sig.Send(&wire.BrowserConnectionAnswer{Envelope: cptest.Env(), CID: cr.CID, SDP: strings.Repeat("a=x\r\n", 200)})
 	for range 20 {
 		sig.Send(&wire.ConnectionICE{Envelope: cptest.Env(), CID: cr.CID, Candidate: flushCandidate})
 	}
@@ -418,10 +418,10 @@ func TestWhatWaitedIsFreedWithTheSession(t *testing.T) {
 	}
 	stop.Store(true)
 	for _, c := range cids {
-		own.Send(&wire.ConnectionAnswer{Envelope: cptest.Env(), CID: c, SDP: strings.Repeat("a", 64<<10)})
+		own.Send(&wire.BrowserConnectionAnswer{Envelope: cptest.Env(), CID: c, SDP: strings.Repeat("a", 64<<10)})
 	}
 	allRead(t, own, cids[0])
-	sig.Send(&wire.ConnectionAnswer{Envelope: cptest.Env(), CID: cid, SDP: strings.Repeat("a", 64<<10)})
+	sig.Send(&wire.BrowserConnectionAnswer{Envelope: cptest.Env(), CID: cid, SDP: strings.Repeat("a", 64<<10)})
 	allRead(t, sig, cid)
 	if own, shared := waiting(); own == 0 || shared < 64<<10 || shared > 65<<10 {
 		t.Fatalf("%d bytes of the owner's and %d of the guest's wait for a machine that does not read, want some and the guest's answer", own, shared)

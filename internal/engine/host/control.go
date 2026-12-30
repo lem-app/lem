@@ -82,6 +82,13 @@ type ctrl struct {
 	placed  wire.LockPlace
 }
 
+func (a *Engine) offered() []int {
+	if o := a.cfg.hooks.offers; o != nil {
+		return o
+	}
+	return supportedProto
+}
+
 func (c *ctrl) version() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -229,7 +236,7 @@ func (c *ctrl) handshake() error {
 	if err := c.send(&wire.Hello{
 		Envelope:      env(),
 		EngineVersion: a.cfg.EngineVersion,
-		Proto:         supportedProto,
+		Proto:         a.offered(),
 		MachineID:     enr.MachineID,
 		StateID:       hi.StateID,
 		InventorySeq:  hi.InventorySeq,
@@ -247,7 +254,7 @@ func (c *ctrl) handshake() error {
 	if !isAck {
 		return violation("expected hello_ack")
 	}
-	if !slices.Contains(supportedProto, ack.Proto) {
+	if !slices.Contains(a.offered(), ack.Proto) {
 		return &protoError{code: wire.CloseVersion, reason: "hello_ack.proto was not offered"}
 	}
 	c.mu.Lock()
@@ -335,7 +342,11 @@ func (c *ctrl) dispatch(v any) error {
 	case *wire.ConnectionRequest:
 		a.onConnectionRequest(m)
 	case *wire.ConnectionAnswer:
-		a.onAnswer(m, nil)
+		var peer *protocol.PeerSignature
+		if m.Peer != nil {
+			peer = &protocol.PeerSignature{Alg: m.Peer.Alg, Key: m.Peer.Key, Sig: m.Peer.Sig}
+		}
+		a.onAnswer(m, peer)
 	case *wire.ConnectionICE:
 		a.onRemoteICE(m)
 	case *wire.ConnectionRestart:
@@ -543,6 +554,10 @@ func (c *ctrl) snapshot() {
 	if items == nil {
 		items = []wire.InventoryItem{}
 	}
+	if c.version() < wire.VersionMachines {
+		items = slices.DeleteFunc(items, func(it wire.InventoryItem) bool { return it.Ref.Kind == string(protocol.KindService) })
+		inv.AttachedBy = slices.DeleteFunc(inv.AttachedBy, func(at wire.Attachment) bool { return at.Machine != "" })
+	}
 	snap := &wire.InventorySnapshot{Envelope: env(), StateID: inv.StateID, Seq: inv.Seq, Resources: items}
 	if c.version() >= wire.VersionSharing {
 		snap.Grants, snap.AttachedBy = inv.Grants, inv.AttachedBy
@@ -560,6 +575,9 @@ func (c *ctrl) snapshot() {
 	// At every version: a control plane that wanted the names would choose one without sealed ones.
 	for i := range items {
 		items[i].Label = wire.ConstantLabel(items[i].Ref.Kind)
+	}
+	if c.version() >= wire.VersionMachines {
+		snap.AccessRev, snap.MachineGrants, snap.Links = inv.AccessRev, inv.MachineGrants, c.a.names.sealLinks(inv.Links)
 	}
 	c.fitNames(snap)
 	if err := c.send(snap); err != nil {
@@ -580,9 +598,18 @@ func (c *ctrl) fitNames(snap *wire.InventorySnapshot) {
 	if err != nil {
 		return
 	}
-	left := wire.LeaveOffNames(snap.Resources, len(b)-maxControlBytes)
+	over, left := len(b)-maxControlBytes, 0
+	// First those of other machines' services, which the signed report has as well.
+	for i := range snap.Links {
+		if l := &snap.Links[i]; over > 0 && l.Name != "" {
+			over -= len(`"name":"",`) + len(l.Name)
+			l.Name = ""
+			left++
+		}
+	}
+	left += wire.LeaveOffNames(snap.Resources, over)
 	if left != c.unnamed {
-		c.a.logf("inventory: %d of %d names left off, to fit in one message", left, len(snap.Resources))
+		c.a.logf("inventory: %d of %d names left off, to fit in one message", left, len(snap.Resources)+len(snap.Links))
 	}
 	c.unnamed = left
 }
@@ -620,15 +647,19 @@ func (a *Engine) onRevoke(m *wire.PolicyRevoke) {
 		a.closeAll(closeReason{wire: "revoked", audit: protocol.ReasonRevoked})
 		return
 	}
-	if len(m.Grants) > 0 {
-		sh, ok := a.cfg.Resources.(Sharer)
-		if ok {
-			if err := errors.Join(a.gate.Revoke(m.Grants), sh.RevokeShares(m.Grants, now)); err != nil {
-				a.logf("policy.revoke: persist grants: %v; closing every connection", err)
-				a.closeAll(closeReason{wire: "revoked", audit: protocol.ReasonRevoked})
-				return
-			}
-		}
+	// Each list, whether or not the other could be written.
+	var err error
+	if sh, ok := a.cfg.Resources.(Sharer); ok && len(m.Grants) > 0 {
+		err = errors.Join(a.gate.Revoke(m.Grants), sh.RevokeShares(m.Grants, now))
+	}
+	if mk, ok := a.cfg.Resources.(MachineKeeper); ok && len(m.MachineGrants) > 0 {
+		err = errors.Join(err, mk.RevokeMachineGrants(m.MachineGrants))
+		a.accessWithdrawn()
+	}
+	if err != nil {
+		a.logf("policy.revoke: persist grants: %v; closing every connection", err)
+		a.closeAll(closeReason{wire: "revoked", audit: protocol.ReasonRevoked})
+		return
 	}
 	a.policyGen.Add(1)
 	a.verifier.PolicyChanged()

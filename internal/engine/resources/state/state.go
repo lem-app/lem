@@ -19,9 +19,9 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// Schemas 2 (shares) and 3 (app program pins) are written only while needed, so an older engine
-// that would not enforce them runs degraded instead of reading them.
-const SchemaVersion = SchemaAppShares
+// Schemas 2 (shares), 3 (app program pins) and 4 (services and machines' access) are written only while
+// needed, so an older engine that would not enforce them runs degraded instead of reading them.
+const SchemaVersion = SchemaMachines
 
 // Every engine writes schema 1 until it holds a share, so an update to this release asks no
 // format consent and curl | sh still goes through.
@@ -31,6 +31,7 @@ const (
 	schemaBase      = 1
 	SchemaShares    = 2
 	SchemaAppShares = 3
+	SchemaMachines  = 4
 )
 
 const MaxShares = 256
@@ -117,6 +118,7 @@ type Resource struct {
 	resource.Meta
 	Terminal *TerminalRecord `json:"terminal,omitempty"`
 	App      *AppRecord      `json:"app,omitempty"`
+	Service  *ServiceRecord  `json:"service,omitempty"`
 }
 
 type State struct {
@@ -130,6 +132,12 @@ type State struct {
 	Operations      []resource.Operation
 	Shares          []Share
 	ShareTombstones []ShareTombstone
+	MachineGrants   []MachineGrant
+	Links           []Link
+
+	// Which state of those two lists this is, in memory alone: new at each start, and whenever something
+	// was taken away or altered. An operation names the one its maker saw.
+	AccessRev string
 }
 
 type file struct {
@@ -142,9 +150,13 @@ type file struct {
 	Operations      []resource.Operation `json:"operations"`
 	Shares          []Share              `json:"shares,omitempty"`
 	ShareTombstones []ShareTombstone     `json:"share_tombstones,omitempty"`
+	MachineGrants   []MachineGrant       `json:"machine_grants,omitempty"`
+	Links           []Link               `json:"links,omitempty"`
 }
 
-func NewStateID() string {
+func NewStateID() string { return random16() }
+
+func random16() string {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		panic(fmt.Sprintf("state: crypto/rand failed: %v", err))
@@ -166,9 +178,12 @@ func (st *State) Marshal() ([]byte, error) {
 			schema = SchemaAppShares
 		}
 	}
+	if st.holdsMachines() {
+		schema = SchemaMachines
+	}
 	f := file{Schema: schema, StateID: st.StateID, InventorySeq: st.InventorySeq, PolicyEpochMax: st.PolicyEpochMax,
 		Revoked: st.Revoked, Operations: st.Operations, Resources: []json.RawMessage{},
-		Shares: st.Shares, ShareTombstones: st.ShareTombstones}
+		Shares: st.Shares, ShareTombstones: st.ShareTombstones, MachineGrants: st.MachineGrants, Links: st.Links}
 	if f.Revoked == nil {
 		f.Revoked = []Revoked{}
 	}
@@ -195,6 +210,11 @@ func (st *State) Clone() *State {
 		c.Shares[i].Program = clonePtr(c.Shares[i].Program)
 	}
 	c.ShareTombstones = append([]ShareTombstone(nil), st.ShareTombstones...)
+	c.MachineGrants = append([]MachineGrant(nil), st.MachineGrants...)
+	c.Links = append([]Link(nil), st.Links...)
+	for i := range c.Links {
+		c.Links[i].Listen = clonePtr(c.Links[i].Listen)
+	}
 	c.Quarantined = append([]json.RawMessage(nil), st.Quarantined...)
 	c.Resources = make([]Resource, len(st.Resources))
 	for i, r := range st.Resources {
@@ -210,6 +230,7 @@ func (st *State) Clone() *State {
 			a := *r.App
 			r.App = &a
 		}
+		r.Service = clonePtr(r.Service)
 		c.Resources[i] = r
 	}
 	c.Operations = make([]resource.Operation, len(st.Operations))
@@ -267,11 +288,14 @@ func Decode(b []byte) (*State, []error, error) {
 	if dec.More() {
 		return nil, nil, fmt.Errorf("state: trailing data")
 	}
-	if f.Schema != schemaBase && f.Schema != SchemaShares && f.Schema != SchemaAppShares {
+	if f.Schema < schemaBase || f.Schema > SchemaVersion {
 		return nil, nil, fmt.Errorf("state: schema %d", f.Schema)
 	}
 	if f.Schema == schemaBase && (f.Shares != nil || f.ShareTombstones != nil) {
 		return nil, nil, fmt.Errorf("state: shares in a schema-1 state")
+	}
+	if f.Schema < SchemaMachines && (f.MachineGrants != nil || f.Links != nil) {
+		return nil, nil, fmt.Errorf("state: machines' access in a schema-%d state", f.Schema)
 	}
 	if !validStateID(f.StateID) {
 		return nil, nil, fmt.Errorf("state: bad state_id")
@@ -300,6 +324,9 @@ func Decode(b []byte) (*State, []error, error) {
 		}
 	}
 	st.boundTombstones()
+	for _, id := range st.decodeMachines(f) {
+		bad = append(bad, fmt.Errorf("machine access %q dropped", id))
+	}
 	seen := map[string]bool{}
 	for _, raw := range f.Resources {
 		var r Resource
@@ -311,6 +338,9 @@ func Decode(b []byte) (*State, []error, error) {
 		}
 		if err == nil && seen[r.Ref.ID] {
 			err = fmt.Errorf("duplicate id %s", r.Ref.ID)
+		}
+		if err == nil && r.Service != nil && f.Schema < SchemaMachines {
+			err = fmt.Errorf("a service in a schema-%d state", f.Schema)
 		}
 		if err != nil {
 			bad = append(bad, err)
@@ -337,7 +367,7 @@ func Validate(r Resource) error {
 	}
 	switch r.Ref.Kind {
 	case resource.KindTerminal:
-		if r.Terminal == nil || r.App != nil {
+		if r.Terminal == nil || r.App != nil || r.Service != nil {
 			return fmt.Errorf("terminal row without its terminal part")
 		}
 		switch r.Terminal.Status.State {
@@ -353,10 +383,20 @@ func Validate(r Resource) error {
 			return fmt.Errorf("terminal cwd not allowed")
 		}
 	case resource.KindApp:
-		if r.App == nil || r.Terminal != nil {
+		if r.App == nil || r.Terminal != nil || r.Service != nil {
 			return fmt.Errorf("app row without its app part")
 		}
 		if err := resource.ValidateUpstream(r.App.Spec.Upstream); err != nil {
+			return err
+		}
+	case resource.KindService:
+		if r.Service == nil || r.Terminal != nil || r.App != nil {
+			return fmt.Errorf("service row without its service part")
+		}
+		if !resource.ValidTypedName(r.Label) {
+			return fmt.Errorf("a service's name is not one to type")
+		}
+		if err := resource.ValidateUpstream(r.Service.Spec.Upstream); err != nil {
 			return err
 		}
 	}

@@ -279,7 +279,7 @@ func (w *walk) answers() string {
 		s = append(s, fmt.Sprintf("guest %d: %s, %v, gone %v %v", i, w.text(err), w.g.ShareGood(id), w.g.ShareGone(id, true), w.g.ShareGone(id, false)))
 		listed[i] = wire.LockShare{ID: id, Resource: "trm_01J00000000000000000000001", Grantee: "u_guest", Role: "terminal.viewer", NotAfter: 1}
 	}
-	b, err := w.g.Report(200, "", listed, true)
+	b, err := w.g.Report(200, "", listed, true, nil)
 	var rep wire.LockReport
 	if err != nil || json.Unmarshal(b, &rep) != nil {
 		w.t.Fatalf("report: %s %v", b, err)

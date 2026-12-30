@@ -63,6 +63,8 @@ type Gate struct {
 	epoch     uint32
 	key       *ecdh.PrivateKey
 	setSecret func(protocol.MachineSecret, uint32)
+	// Whether the machine's list has the machine's access of this ID (ListedBy).
+	listed func(id string) bool
 
 	// Runs once a new lock is on disk and before anything acts on it; for tests of a crash there.
 	afterWrite func()

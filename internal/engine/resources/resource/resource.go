@@ -21,6 +21,7 @@ type Ref = protocol.Ref
 const (
 	KindTerminal       = protocol.KindTerminal
 	KindApp            = protocol.KindApp
+	KindService        = protocol.KindService
 	KindMachine        = protocol.KindMachine
 	KindOperation Kind = "operation"
 )
@@ -139,9 +140,23 @@ const (
 	OpMachineUpdate OpKind = "machine.update"
 	// The owner's alone: it ends every terminal of the machine.
 	OpTerminalsRestart OpKind = "terminals.restart"
+	// The access of the owner's other machines to services here, and this machine's to theirs.
+	OpLinkGrant  OpKind = "link.grant"
+	OpLinkRenew  OpKind = "link.renew"
+	OpLinkRevoke OpKind = "link.revoke"
+	OpLinkSet    OpKind = "link.set"
+	OpLinkRemove OpKind = "link.remove"
 )
 
 func (k OpKind) Action() protocol.Action { return protocol.Action(k) }
+
+func (k OpKind) Links() bool {
+	switch k {
+	case OpLinkGrant, OpLinkRenew, OpLinkRevoke, OpLinkSet, OpLinkRemove:
+		return true
+	}
+	return false
+}
 
 func (k OpKind) Creates() bool { return k == OpTerminalCreate || k == OpAppCreate }
 

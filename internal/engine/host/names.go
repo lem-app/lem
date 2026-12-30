@@ -6,6 +6,7 @@ package host
 import (
 	"sync"
 
+	"github.com/lem-app/lem/internal/engine/resources"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
@@ -19,7 +20,7 @@ type sealedNames struct {
 	mu    sync.Mutex
 	names *protocol.Names
 	// One key seals only so many names, so a name is sealed when it is new and not at each report.
-	kept map[wire.Ref]sealedName
+	kept, keptLinks map[wire.Ref]sealedName
 
 	// Has one once the secret was replaced: the browsers open nothing reported before.
 	replaced chan struct{}
@@ -44,7 +45,7 @@ func (s *sealedNames) setSecret(km protocol.MachineSecret, epoch uint32) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.names, s.kept = names, nil
+	s.names, s.kept, s.keptLinks = names, nil, nil
 	return err
 }
 
@@ -66,18 +67,38 @@ func (s *sealedNames) seal(items []wire.InventoryItem) *protocol.Names {
 	kept := make(map[wire.Ref]sealedName, len(items))
 	for i := range items {
 		it := &items[i]
-		n, ok := s.kept[it.Ref]
-		if !ok || n.name != it.Label {
-			n = sealedName{name: it.Label}
-			if s.names != nil {
-				n.sealed, _ = s.names.Seal(nil, protocol.NameKind(it.Ref.Kind), it.Ref.ID, it.Label)
-			}
-		}
+		n := s.sealed(s.kept, it.Ref, it.Label)
 		kept[it.Ref] = n
 		it.Name = n.sealed
 	}
 	s.kept = kept
 	return s.names
+}
+
+func (s *sealedNames) sealed(kept map[wire.Ref]sealedName, ref wire.Ref, name string) sealedName {
+	n, ok := kept[ref]
+	if !ok || n.name != name {
+		n = sealedName{name: name}
+		if s.names != nil {
+			n.sealed, _ = s.names.Seal(nil, protocol.NameKind(ref.Kind), ref.ID, name)
+		}
+	}
+	return n
+}
+
+// sealLinks puts in each its name's sealed form, or none.
+func (s *sealedNames) sealLinks(links []resources.NamedLink) []wire.LinkItem {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	kept, out := make(map[wire.Ref]sealedName, len(links)), make([]wire.LinkItem, 0, len(links))
+	for _, l := range links {
+		ref := wire.Ref{Kind: string(protocol.NameLink), ID: l.Item.ID}
+		kept[ref] = s.sealed(s.keptLinks, ref, l.Name)
+		l.Item.Name = kept[ref].sealed
+		out = append(out, l.Item)
+	}
+	s.keptLinks = kept
+	return out
 }
 
 func (s *sealedNames) current() *protocol.Names {
