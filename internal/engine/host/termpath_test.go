@@ -38,7 +38,14 @@ type realTerminals struct {
 
 func (h *harness) realResources(store *state.Store, opened state.Opened) Resources {
 	t := h.t
-	hold := holdertest.Start(t)
+	var hold *holdertest.Holder
+	if h.real != nil {
+		// A restart: the terminals run on.
+		h.real.m.Close()
+		hold = h.real.hold
+	} else {
+		hold = holdertest.Start(t)
+	}
 	cfg := resources.Config{
 		MachineID: testMachine, Owner: h.cp.owner,
 		CPNow: func() (time.Time, bool) { return h.cp.cpNow(), true },

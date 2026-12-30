@@ -145,6 +145,8 @@ type Sharer interface {
 	protocol.ShareStore
 	RevokeShares(ids []string, cpNow time.Time) error
 	OnSharesChanged(f func())
+	// gone is asked in the write that a share.grant makes to the list: whether that share ended for good.
+	RefuseShares(gone func(id string, listed bool) bool)
 }
 
 type AttachMode string
@@ -186,6 +188,8 @@ func (r managerResources) Snapshot() (Inventory, bool) {
 
 func (r managerResources) Share(id string) (protocol.Share, bool) { return r.m.Share(id) }
 func (r managerResources) OnSharesChanged(f func())               { r.m.OnSharesChanged(f) }
+
+func (r managerResources) RefuseShares(gone func(string, bool) bool) { r.m.RefuseShares(gone) }
 
 func (r managerResources) RevokeShares(ids []string, cpNow time.Time) error {
 	return r.m.RevokeShares(ids, cpNow)

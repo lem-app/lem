@@ -234,6 +234,8 @@ func (r *fakeResources) OnSharesChanged(f func()) {
 	r.sharesChanged = f
 }
 
+func (r *fakeResources) RefuseShares(func(string, bool) bool) {}
+
 func (r *fakeResources) setShare(s protocol.Share) {
 	r.mu.Lock()
 	r.shares[s.ID] = s

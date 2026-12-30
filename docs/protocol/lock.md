@@ -524,6 +524,18 @@ one in the report. Given again with an earlier end, a share is shortened there b
 of shares changes, and with a later one after it, so that if a write fails between the two the earlier
 end holds.
 
+A share that ended is not given again. The machine writes down each revocation it is told of, for a
+share it never had too, and refuses a later `share.grant` with that ID. It refuses one as well for a
+share it let somebody in on that is no longer in its list, whatever took it off. It looks in the write
+that would add or renew the share, so a revocation that comes while a grant runs counts too. So a grant
+the control plane held back brings back no share the machine had, once the report is without it.
+
+The machine keeps these for a day by its own clock, from the last revocation, and a grant can be run for
+10 minutes and 30 seconds. It keeps 8192 of them. The control plane can name IDs that nobody ever had, and
+one revocation that does not fit makes a new secret: that opens no grant sealed before, and ends the
+owner's sessions, but not the shares in force. A new epoch or lock starts afresh, and its secret opens no
+earlier grant either.
+
 A guest carries no pass. For its term a share admits whoever the control plane names as its guest.
 
 The owner's browser gives a share by a `share.grant` of its own, sealed and proven as every operation
@@ -541,9 +553,11 @@ none past the role's longest.
 The control plane's own `share.grant` changes nothing while Lock is on. It succeeds only when it
 names a share the owner has proven, with the same grantee, resource and role, so that the control
 plane can record it as active. For a new share, then, the browser asks for the confirmation, is told
-`machine_locked`, proves the share to the machine and asks again within two minutes. For a held app
-share it proves a `share.grant` with `repin`, and that is all. The end in it must be the very one the
-machine holds, which the report gives and the control plane's own record may not.
+`machine_locked`, proves the share to the machine and asks again within two minutes. The control
+plane revokes a share that is not recorded soon after that, and the machine then refuses that invitation
+for a day: the owner invites the person again. For a held app share the browser proves a `share.grant`
+with `repin`, and that is all. The end in it must be the very one the machine holds, which the report
+gives and the control plane's own record may not.
 
 ### The report
 
@@ -696,7 +710,7 @@ Turning Lock off ends nothing and keeps the chain, for the owner's other machine
 
 | File             | Holds                                                                                               |
 | ---------------- | --------------------------------------------------------------------------------------------------- |
-| `lock.json`      | the lock ID, First, Changes, head and when it came on; every lock ID turned off; the least epoch of the secret; the lock a machine was added with; the shares in force; the names key |
+| `lock.json`      | the lock ID, First, Changes, head and when it came on; every lock ID turned off; the least epoch of the secret; the lock a machine was added with; the shares in force, and for a day those that ended; the names key |
 | `lock.exists`    | nothing: it is there once `lock.json` was, so that a file gone missing admits nobody                |
 | `lock-used.json` | the key of each operation that ran, until 30 seconds past its end, and the latest end it has forgotten |
 | `lock-told.json` | the lock ID and the head up to which the owner was told what changed. How far each start since then told it, three at most. Without it, the news begins with the next Change |
@@ -843,6 +857,14 @@ until it is written over, and in a backup until that expires.
 - A share admits whoever the control plane names as its guest, until the end the owner proved. To end
   it sooner is a message that the control plane has to deliver, and it can keep it back. A new epoch
   ends every share for certain, on each machine that has the Change.
+- The control plane can hold back the owner's `share.grant` itself. When it also keeps back the
+  revocation, a share the machine never had can start after a report without it, and one that a new
+  epoch ended can start again. That can happen for as long as the grant can be run: 10 minutes and 30
+  seconds at most, and longer by as much as the browser's clock is ahead.
+- A share given again with an earlier end can get a later one back in the same way, from a grant the
+  owner made before.
+- A grant from a browser whose clock is about a day ahead or more can outlast the day for which the
+  machine keeps a revocation.
 - The first key a browser sees a machine with is the control plane's word. One that lies then can show a
   machine of its own as locked, until a person compares the fingerprint. It is 100 bits: all of it must
   match.

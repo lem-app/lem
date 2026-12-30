@@ -37,8 +37,8 @@ var allAnswers = flag.Bool("all-answers", false, "TestAnswersAreAsRecorded makes
 var printAnswers = flag.String("print-answers", "", "of TestAnswersAreAsRecorded: a seed prints what is done and answered there, to be compared with another tree's; all prints "+answersFile+" anew, for a change that is meant to answer otherwise")
 
 // Everything the gate says after each step of a walk drawn from a seed: to the owner, to guests, to the
-// sessions it let in, and in its report. One hash a seed, in answersFile, of what it said before the
-// rules about a share became one.
+// sessions it let in, and in its report. One hash a seed, in answersFile, of what it said when that was
+// last recorded.
 func TestAnswersAreAsRecorded(t *testing.T) {
 	if seed, err := strconv.ParseInt(*printAnswers, 10, 64); err == nil {
 		fmt.Println(strings.Join(answersOf(t, seed), "\n"))
@@ -92,12 +92,19 @@ type walk struct {
 	rnd   *rand.Rand
 	locks []*seededLock
 	in    []Admission
+	// The shares revoked with Lock on: at which epoch, and when last.
+	revoked map[string]revocation
 	// The lock file as it was before it was damaged.
 	whole []byte
 }
 
+type revocation struct {
+	epoch uint32
+	at    time.Time
+}
+
 func answersOf(t *testing.T, seed int64) []string {
-	w := &walk{rig: newRig(t), rnd: rand.New(rand.NewSource(seed))}
+	w := &walk{rig: newRig(t), rnd: rand.New(rand.NewSource(seed)), revoked: map[string]revocation{}}
 	letters := func(n int) string {
 		var b strings.Builder
 		for range n {
@@ -124,7 +131,7 @@ func answersOf(t *testing.T, seed int64) []string {
 func (w *walk) step(i int) string {
 	k := w.locks[max(0, w.rnd.Intn(len(w.locks)+2)-2)]
 	id := shareNo(w.rnd.Intn(2))
-	switch n := w.rnd.Intn(20); {
+	switch n := w.rnd.Intn(22); {
 	// A walk with no lock says little.
 	case n < 3 || i == 0 && n < 14:
 		at := w.rnd.Intn(len(k.at))
@@ -179,8 +186,29 @@ func (w *walk) step(i int) string {
 		return fmt.Sprint("time ", by)
 	case n < 19:
 		return w.restart()
+	case n < 20:
+		return w.damage()
 	}
-	return w.damage()
+	// The last of them was never given.
+	id = shareNo(w.rnd.Intn(3))
+	on := !w.g.Off()
+	err := w.g.Revoke([]string{id})
+	if on && err == nil {
+		w.revoked[id] = revocation{w.g.epoch, w.now}
+	}
+	return fmt.Sprintf("revoke %s: %s", id, w.text(err))
+}
+
+// kept fails the walk where a revoked share is good, or would be given, under the secret it was revoked
+// under and within the day.
+func (w *walk) kept(id string) {
+	r, ok := w.revoked[id]
+	if !ok || r.epoch != w.g.epoch || w.g.Off() || w.g.Problem() != nil || w.now.Sub(r.at) >= 24*time.Hour {
+		return
+	}
+	if w.g.ShareGood(id) || !w.g.ShareGone(id, true) || !w.g.ShareGone(id, false) {
+		w.t.Errorf("%s was revoked %v ago, and a grant brings it back", id, w.now.Sub(r.at))
+	}
 }
 
 func (w *walk) restart() string {
@@ -247,7 +275,8 @@ func (w *walk) answers() string {
 	for i := range listed {
 		id := shareNo(i)
 		_, err := w.g.Connection(conn(), id, "")
-		s = append(s, fmt.Sprintf("guest %d: %s, %v", i, w.text(err), w.g.ShareGood(id)))
+		w.kept(id)
+		s = append(s, fmt.Sprintf("guest %d: %s, %v, gone %v %v", i, w.text(err), w.g.ShareGood(id), w.g.ShareGone(id, true), w.g.ShareGone(id, false)))
 		listed[i] = wire.LockShare{ID: id, Resource: "trm_01J00000000000000000000001", Grantee: "u_guest", Role: "terminal.viewer", NotAfter: 1}
 	}
 	b, err := w.g.Report(200, "", listed, true)
