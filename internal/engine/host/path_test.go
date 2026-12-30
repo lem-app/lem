@@ -424,6 +424,19 @@ func TestWhatIsHeldBack(t *testing.T) {
 			t.Errorf("%s: held back %v, want %v", c.name, got, c.want)
 		}
 	}
+	waiting := &path{now: new(fakeClock).Now, pair: pathPair{local: home, remote: relay, relay: true}, until: directWait}
+	for _, c := range []struct {
+		name string
+		b    []byte
+		want bool
+	}{
+		{"a check for a direct path", check, true},
+		{"an answer on a direct path", answer, false},
+	} {
+		if got := waiting.holdsBack(c.b, other, direct); got != c.want {
+			t.Errorf("relayed after a lost direct path: %s: held back %v, want %v", c.name, got, c.want)
+		}
+	}
 }
 
 // The planted order: the library takes a relay's address for a direct one, and its candidate comes
@@ -511,6 +524,29 @@ func TestOnlyALostDirectPathIsWaitedFor(t *testing.T) {
 	p.relay()
 	if p.looks() {
 		t.Error("a direct path is looked for at once after one was lost")
+	}
+}
+
+func TestAWaitRunsOnlyFromALoss(t *testing.T) {
+	p := newPath()
+	for range 4 {
+		p.direct()
+		p.lose()
+		p.waited(t)
+	}
+	p.direct()
+	p.clock.Advance(10 * time.Second)
+	p.none()
+	p.relay()
+	if got := p.waited(t); got != 0 {
+		t.Errorf("after a restart that was no loss: looked for again after %s, want at once", got)
+	}
+	p.direct()
+	p.none()
+	p.direct()
+	p.lose()
+	if got := p.waited(t); got != directWaitMost {
+		t.Errorf("the next loss: looked for again after %s, want %s", got, directWaitMost)
 	}
 }
 

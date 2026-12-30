@@ -27,8 +27,10 @@ type path struct {
 	mu     sync.RWMutex
 	pair   pathPair
 	relays map[netip.AddrPort]bool
-	// When a direct path was last taken or lost, and how long from its loss none is tried.
-	since, wait time.Duration
+	// When the pair was taken or, if later, last stopped answering.
+	since time.Duration
+	// The wait that the last loss of a direct path began, and when it is over.
+	wait, until time.Duration
 }
 
 type pathPair struct {
@@ -75,10 +77,7 @@ func (p *path) take(pair pathPair) {
 		return
 	}
 	p.forgive()
-	p.pair = pair
-	if p.direct() {
-		p.since = p.now()
-	}
+	p.pair, p.since = pair, p.now()
 }
 
 // disconnected notes a direct path that died. A restart alone says nothing of the path: signaling
@@ -91,6 +90,7 @@ func (p *path) disconnected() {
 	}
 	p.forgive()
 	p.since, p.wait = p.now(), min(max(2*p.wait, directWait), directWaitMost)
+	p.until = p.since + p.wait
 }
 
 func (p *path) forgive() {
@@ -118,7 +118,7 @@ func (p *path) holdsBack(b []byte, from, to netip.AddrPort) bool {
 	}
 	direct := p.direct()
 	if isCheck(b) {
-		return direct || p.relays[to] || p.now()-p.since < p.wait
+		return direct || p.relays[to] || p.now() < p.until
 	}
 	return direct && p.relays[to]
 }

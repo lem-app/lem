@@ -58,9 +58,10 @@ const (
 	// How soon after one move, or after the start, the library may take another pair. It looks for
 	// one with each of its keepalives.
 	renominationInterval = 500 * time.Millisecond
-	// How long after a direct path is lost none is tried, doubled with each further loss up to
-	// directWaitMost, until one has held for directHolds. Each loss stops the output for some
-	// seconds and spends a restart, of which a connection has few in the control plane's 5 minutes.
+	// Each lost direct path stops the output for some seconds and spends a restart, of which the
+	// control plane gives a connection few in 5 minutes. So a relayed connection does not move to
+	// another until directWait after the loss, doubled with each further one up to directWaitMost.
+	// A direct path that has held for directHolds starts this over.
 	directWait     = 30 * time.Second
 	directWaitMost = 5 * time.Minute
 	directHolds    = 5 * time.Minute
