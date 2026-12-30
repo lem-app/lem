@@ -5,8 +5,9 @@
 // paints its own background has no border in the theme's, and a shell has the theme's all round.
 
 import type { Frame, Page } from '@playwright/test';
+import { STORY, agent, layoutButton, state, view } from '../lib/agent.ts';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, activateFrame, hostPrint, open, resourceFrame, setTheme, signIn } from '../lib/rt.ts';
+import { RES, activateFrame, hostPrint, open, paneItem, resourceFrame, setTheme, signIn } from '../lib/rt.ts';
 import { ROWS_ON, shown } from '../lib/screen.ts';
 import { Finger } from '../lib/touch.ts';
 import { openAsViewer } from '../lib/viewer.ts';
@@ -55,13 +56,17 @@ async function paneOf(f: Frame): Promise<Box> {
   return pane as unknown as Box;
 }
 
+/** The part of the pane that is on the page: a phone's terminal reaches below it. */
+async function visible(f: Frame): Promise<Box> {
+  const pane = await paneOf(f);
+  return { ...pane, height: Math.min(pane.height, (await f.page().evaluate(() => innerHeight)) - pane.y) };
+}
+
 /** Between the grid and each edge of the pane; corner: the bottom right one. */
 async function ring(page: Page): Promise<Colours> {
   const f = await resourceFrame(page, RES.termA);
   const { box: g } = await shown(f);
-  const pane = await paneOf(f);
-  // The frame of a phone's terminal reaches below the page.
-  pane.height = Math.min(pane.height, (await page.evaluate(() => innerHeight)) - pane.y);
+  const pane = await visible(f);
   const right = { x: g.left + g.width, width: pane.width - g.left - g.width };
   const bottom = { y: g.top + g.height, height: pane.height - g.top - g.height };
   return coloursIn(page, pane, {
@@ -256,3 +261,88 @@ test('the page is told nothing of the colours at the edges', { tag: '@security' 
 });
 
 const said = (page: Page) => page.evaluate(() => (window as unknown as { __said: string[] }).__said.map((m) => JSON.parse(m) as Record<string, unknown>));
+
+test.describe('on a phone, below the page', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: async ({ browserName }, use) => use(browserName !== 'firefox') });
+  const THEME = '#1a1b26';
+  test.afterEach(() => agent.off());
+
+  /** What the frame shows below its pane, the whole page moved up to bring it into sight. */
+  async function below(page: Page): Promise<string[]> {
+    const strip = { x: 0, y: 844 - 100, width: 390, height: 100 };
+    await page.evaluate(() => { document.querySelector<HTMLElement>('#root > div')!.style.transform = 'translateY(-120px)'; });
+    const { all } = await coloursIn(page, strip, { all: { ...strip, y: 0 } });
+    await page.evaluate(() => { document.querySelector<HTMLElement>('#root > div')!.style.transform = ''; });
+    return all as string[];
+  }
+  const themed = async (page: Page): Promise<Frame> => {
+    await signIn(page);
+    await setTheme(page, 'Tokyo Night');
+    await open(page, RES.termA);
+    const f = await resourceFrame(page, RES.termA);
+    await expect(f.locator('.lem-test-rows')).toContainText('$');
+    return f;
+  };
+
+  test('the Agent view goes on in its own colour', async ({ page }) => {
+    await agent.on();
+    const f = await themed(page);
+    await agent.session();
+    await agent.say(...STORY);
+    await layoutButton(f, 'Agent').click();
+    await expect(view(f)).toBeVisible();
+    await expect.poll(() => below(page)).toEqual(['#fcfbf7']);
+    // The question is the terminal's to show, and the bar that says so ends the pane.
+    await agent.say(state('waiting', { waiting_for: 'permission' }));
+    await expect(f.locator('.lem-agent-under')).toBeVisible();
+    await expect.poll(() => below(page), { message: 'and the bar of a question in its' }).toEqual(['#f6f4ee']);
+    await agent.say(state('busy'));
+    await expect(f.locator('.lem-agent-ask')).toBeHidden();
+    await layoutButton(f, 'Terminal').click();
+    await expect.poll(() => below(page), { message: 'and the terminal in its' }).toEqual([ROWS_ON ? '#000000' : THEME]);
+  });
+
+  test('the Files panel and a file go on in theirs', async ({ page }) => {
+    const f = await themed(page);
+    await activateFrame(page, f, { tap: true });
+    // A program's colour, which is neither the panel's nor the file's.
+    await hostPrint(RES.termA, ALTERNATE + paint((await shown(f)).rows, BAR));
+    await paneItem(page, RES.termA, 'Files');
+    await expect(f.locator('.lem-files')).toBeVisible();
+    await expect.poll(() => below(page)).toEqual([THEME]);
+    await f.locator('.lem-files-open', { hasText: 'README.md' }).tap();
+    await expect(f.locator('.lem-viewer')).toBeVisible();
+    await expect.poll(() => below(page)).toEqual(['#111111']);
+    // On a wider screen the file lies on the terminal, which is dimmed to the end.
+    await page.setViewportSize({ width: 700, height: 844 });
+    await expect.poll(async () => (await below(page)).every((c) => c < BAR), { message: 'dimmed' }).toBe(true);
+  });
+
+  test('a bar at the end of the pane goes on in its own', async ({ page }) => {
+    const f = await themed(page);
+    for (const [bar, colour] of [['lem-start', '#2a2a2a'], ['lem-keybar', '#111111']] as const) {
+      await f.evaluate((name) => {
+        const el = document.createElement('div');
+        el.className = name;
+        el.id = 'rt-bar';
+        document.body.append(el);
+      }, bar);
+      await expect.poll(() => below(page), { message: bar }).toEqual([colour]);
+      await f.evaluate(() => document.getElementById('rt-bar')?.remove());
+    }
+  });
+
+  test('round a guest\'s grid the pattern goes to the edges and on', async ({ page }) => {
+    await signIn(page);
+    await setTheme(page, 'Tokyo Night');
+    await openAsViewer(page);
+    const f = await resourceFrame(page, RES.termA);
+    await expect(f.locator('body')).toHaveClass(/lem-view/);
+    // At the very edge is the page's line for what is shared.
+    await expect.poll(async () => {
+      const pane = await visible(f);
+      const { all } = await coloursIn(page, pane, { all: { x: 2, y: 2, width: 2, height: pane.height - 4 } });
+      return [...(await below(page)), ...(all as string[])].filter((c) => !/^#(..)\1\1$/.test(c) || c > '#171717');
+    }, { message: 'greys of the pattern alone' }).toEqual([]);
+  });
+});

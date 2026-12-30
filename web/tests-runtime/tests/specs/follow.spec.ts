@@ -81,7 +81,8 @@ function grid(f: Frame): Promise<Grid> {
       cols: t.cols, rows: t.rows, font: t.options.fontSize, lines,
       corner: ok && Math.abs(s.left - p.left) <= 1 && Math.abs(s.top - p.top) <= 1,
       inside: ok && s.left >= p.left - 0.5 && s.right <= p.right + 0.5 && s.top >= p.top - 0.5 && s.bottom <= p.bottom + 0.5,
-      hatched: getComputedStyle(document.getElementById('terminal') as Element).backgroundImage.includes('gradient'),
+      hatched: [getComputedStyle(document.getElementById('terminal') as Element), getComputedStyle(document.getElementById('stage') as Element, '::before')]
+        .some((c) => c.backgroundImage.includes('gradient')),
       scaled: (document.querySelector('.xterm') as HTMLElement | null)?.style.transform.includes('scale') ?? false,
     };
   });

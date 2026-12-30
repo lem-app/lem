@@ -648,7 +648,14 @@ export function Tiling({
 
   const src = grab === null ? null : 'pane' in grab.src ? grab.src.pane : null;
   return (
-    <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col', full !== null && 'p-0')}>
+    <div
+      className={cn(
+        'flex min-h-0 min-w-0 flex-1 flex-col',
+        // A frame that reaches below its pane covers nothing the page has there.
+        '[&:not(:last-child)]:overflow-clip',
+        full !== null && 'p-0',
+      )}
+    >
       {!narrow && cramped && full === null && tiles.zoom === null && !typing && (
         <PaneChips tiles={tiles} compact={compact} settling={settling} />
       )}

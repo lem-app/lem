@@ -737,7 +737,7 @@ function ViewEnded({
 export interface TiledSlot {
   style: CSSProperties;
   edge: boolean;
-  // Nothing lies below it but the end of the page.
+  // No other pane lies below it.
   last: boolean;
   share: boolean;
   active: boolean;

@@ -398,7 +398,9 @@ export function WorkspaceView({
   const [prefs] = useViewPrefs();
   const flush = edgeToEdge(prefs);
   const alone = view.full ?? (narrow ? view.tiles?.selected : undefined);
-  const over = useOverhang();
+  const below = useOverhang();
+  // The browser's rules hold what it has full screen to the screen, with no toolbar over it.
+  const over = browserFull ? 0 : below;
   const backdrop = useBackdrop(view.tabs.find((t) => t.id === alone) ?? null);
   if (view.tiles === null) return null;
   return (
