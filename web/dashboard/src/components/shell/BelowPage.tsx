@@ -10,6 +10,10 @@ export function BelowPage() {
   const over = useOverhang();
   if (over === 0) return null;
   return (
-    <div aria-hidden="true" className="invisible absolute top-0 w-px" style={{ height: `calc(100lvh + ${over}px)` }} />
+    <div
+      aria-hidden="true"
+      className="invisible absolute top-0 w-px"
+      style={{ height: `calc(100lvh + ${over}px)` }}
+    />
   );
 }
