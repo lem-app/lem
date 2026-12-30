@@ -77,11 +77,12 @@ export function relayHeld(handle: string): number {
   return relaySessions(handle).held.size;
 }
 
-/** From coturn's log: every session allocated so far (seen), and those not closed yet (held). */
-export function relaySessions(handle: string): { seen: Set<string>; held: Set<string> } {
+/** From coturn's log: every session allocated so far (seen), and those not closed yet (held), of
+ * one handle or of all. */
+export function relaySessions(handle?: string): { seen: Set<string>; held: Set<string> } {
   const seen = new Set<string>();
   const held = new Set<string>();
-  const mine = `:${handle}>`;
+  const mine = handle === undefined ? '' : `:${handle}>`;
   for (const l of log('coturn.log').split('\n')) {
     // A coturn restart drops what it held without logging a close.
     if (l.includes(' Coturn Version ')) held.clear();
@@ -112,8 +113,12 @@ export async function relayIdle(page: Page, timeoutMs = 120_000): Promise<void> 
   await page.goto(at);
 }
 
+/** Every action asked for, in order (leave.ts). */
+export const asked: string[] = [];
+
 /** scripts/e2e.sh acts only on its own fixed list of actions. */
 export async function ask(action: string, timeoutMs = 120_000): Promise<void> {
+  asked.push(action);
   const dir = `${LOGS}/ctl`;
   mkdirSync(dir, { recursive: true });
   const id = `${Date.now()}-${randomBytes(4).toString('hex')}`;
@@ -126,23 +131,6 @@ export async function ask(action: string, timeoutMs = 120_000): Promise<void> {
   }
   const res = readFileSync(`${dir}/${id}.done`, 'utf8').trim();
   if (res !== 'ok') throw new Error(`harness: ${action}: ${res}`);
-}
-
-/** Leaves the page while its browser still runs, and waits for its allocations to end. One that a
- * closing browser does not give back is held for up to 10 min, longer than relayIdle waits. */
-export async function leaveRelay(page: Page, handle: string): Promise<void> {
-  await page.goto('about:blank');
-  await expect
-    .poll(() => relayHeld(handle), { timeout: 30_000, intervals: [500], message: 'the relay allocations of the page just left to end' })
-    .toBe(0);
-}
-
-/** Reopens UDP only once the page is gone and its allocations given back: a retransmitted
- * Allocate reaching coturn after its connection closed is held by nobody for 2 min, which the
- * next spec's relayIdle would wait out. */
-export async function udpOpenAfter(page: Page, handle: string): Promise<void> {
-  await leaveRelay(page, handle).catch(() => {});
-  await ask('udp-open c');
 }
 
 /** The link machine m's lem enroll shows on its terminal (e2e/config/machine-engine.sh, interactive). */
