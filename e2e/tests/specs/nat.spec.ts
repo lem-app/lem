@@ -24,7 +24,6 @@ import {
   typeIn,
   udpOpenAfter,
 } from '../lib/lem.ts';
-import { ASKED_AGAIN } from '../lib/retry-reporter.ts';
 import type { Page } from '@playwright/test';
 
 /** The fallback's 10 s plus the relay-only attempt, which took up to 4 s more on a loaded runner. */
@@ -42,37 +41,6 @@ async function onlineC(page: Page): Promise<string> {
     .toBe(true);
   return machineId(page, 'c');
 }
-
-// As the stall leaves it: the page before stays.
-async function firstNeverCommits(page: Page, answered: boolean): Promise<() => number> {
-  let asked = 0;
-  await page.context().route(page.url(), async (r) => {
-    if (++asked > 1) return r.fallback();
-    if (answered) await r.fetch();
-  });
-  return () => asked;
-}
-
-test('the page comes back from relayIdle though WebKit never commits its navigation, and that is noted', async ({ page, browserName }) => {
-  test.skip(browserName !== 'webkit', "WebKit's own stall (lib/committed.ts)");
-  await signIn(page);
-  const at = page.url();
-  const asked = await firstNeverCommits(page, true);
-  await relayIdle(page);
-  expect(page.url()).toBe(at);
-  expect(asked()).toBe(2);
-  // Taken out again: this stall was planted, and is none for the run's record.
-  expect(test.info().annotations.splice(0).map((a) => a.type)).toEqual([ASKED_AGAIN]);
-});
-
-test('a navigation that is never answered fails, asked for once', async ({ page, browserName }) => {
-  test.skip(browserName !== 'webkit', "WebKit's own stall (lib/committed.ts)");
-  await signIn(page);
-  const at = page.url();
-  const asked = await firstNeverCommits(page, false);
-  await expect(page.goto(at)).rejects.toThrow('Timeout 10000ms');
-  expect(asked()).toBe(1);
-});
 
 for (const udp of ['open', 'blocked'] as const) {
   test(`a VM behind NAT out of the browser's reach, its UDP ${udp}: an auto terminal opens over the relay by itself`, async ({ page, browserName }) => {

@@ -111,7 +111,6 @@ readonly -a BITBANG_DERIVED=(
   'internal/engine/auth/pin.go'
   'internal/engine/auth/pin_test.go'
   'internal/engine/bytestream/bytestream.go'
-  'internal/engine/bytestream/bytestream_test.go'
   'internal/engine/protocol/swsp.go'
   'internal/engine/protocol/swsp_test.go'
   'internal/engine/session/access_test.go'

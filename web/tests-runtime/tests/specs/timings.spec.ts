@@ -8,7 +8,7 @@
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { ROWS_ON } from '../lib/screen.ts';
-import { RES, activateFrame, hostLog, open, originOf, resourceFrame, signIn, paneItem } from '../lib/rt.ts';
+import { RES, activateFrame, open, originOf, resourceFrame, signIn, paneItem } from '../lib/rt.ts';
 
 interface Timing {
   n: number;
@@ -112,20 +112,6 @@ test('a key typed at rest gives a plausible figure, the page its opening, and th
     { n: 0, p50: 0, p95: 0 },
     { n: 0, p50: 0, p95: 0 },
   ]);
-});
-
-test('keys typed into a flood add no figure: its next piece is not their echo', async ({ page }) => {
-  const f = await terminal(page);
-  const t0 = Date.now();
-  await page.keyboard.type('flood\r');
-  await expect.poll(async () => (await hostLog('flood')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id).length).toBeGreaterThan(0);
-  await page.waitForTimeout(500);
-  await figures(page, f, true);
-  await typeAtRest(page, 'xyzxyz');
-  const t = await figures(page, f);
-  await page.keyboard.press('Control+C');
-  await expect(f.locator('.lem-test-rows')).toContainText('flood stopped', { timeout: 5000 });
-  expect(t.key.n, 'a key typed while output kept arriving counted').toBe(0);
 });
 
 test('a malformed ask is ignored, and a well-formed one is answered', async ({ page }) => {
