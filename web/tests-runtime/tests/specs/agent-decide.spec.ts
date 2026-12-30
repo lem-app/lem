@@ -934,9 +934,9 @@ test.describe('on a tall phone', () => {
       await field(f).tap();
       // Chrome's keyboard on Android: the page itself is laid out shorter, and tall again.
       await page.setViewportSize({ width: 390, height: 506 });
-      await expect.poll(() => f.evaluate(() => innerHeight)).toBeLessThan(506);
+      await expect.poll(() => f.evaluate(() => document.body.clientHeight)).toBeLessThan(506);
       await page.setViewportSize({ width: 390, height: 844 });
-      await expect.poll(() => f.evaluate(() => innerHeight)).toBeGreaterThan(700);
+      await expect.poll(() => f.evaluate(() => document.body.clientHeight)).toBeGreaterThan(700);
       await first('c2');
     });
   }

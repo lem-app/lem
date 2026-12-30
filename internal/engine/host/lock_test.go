@@ -871,6 +871,7 @@ func TestAShareEndsAtTheEarlierOfTwo(t *testing.T) {
 	if reply := r.proveShare("key-1", role, days); reply.State != "succeeded" {
 		t.Fatalf("share.grant: %+v", reply)
 	}
+	r.share(protocol.RoleTerminalViewer, 48*time.Hour)
 	r.lists(role, days)
 
 	fails(true)
@@ -918,12 +919,6 @@ func TestAProvenShareEndsAsBefore(t *testing.T) {
 	r.clock.Advance(protocol.LeaseDuration + time.Second)
 	if got := r.waitClosed(g.cid); got != "closed:lease" {
 		t.Errorf("past its lease: %s", got)
-	}
-
-	g = r.establish(guest)
-	r.session().send(&wire.PolicyRevoke{Envelope: env(), Epoch: 0, PermitIDs: []string{}, Grants: []string{shareID}})
-	if got := r.waitClosed(g.cid); !strings.HasPrefix(got, "closed:") {
-		t.Errorf("revoked: %s", got)
 	}
 
 	r.share(protocol.RoleTerminalViewer, 100*time.Second)

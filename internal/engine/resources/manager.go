@@ -160,6 +160,7 @@ type Manager struct {
 
 	shMu          sync.Mutex
 	sharesChanged func()
+	shareGone     func(id string, listed bool) bool
 
 	who    map[string]map[uint64]presence
 	whoSeq uint64

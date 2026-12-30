@@ -42,12 +42,13 @@ import {
   statusLabel,
   tone,
 } from '@/components/workspace/conn';
+import { BelowPage } from '@/components/shell/BelowPage';
 import { StillLoading } from '@/components/workspace/StillLoading';
 import { useArming, useSeenToEnd } from '@/lib/arming';
 import { PresenceContext, usePresenceOf } from '@/lib/presence-store';
 import { plain, toastName } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
-import { useKeyboardLayout, useNarrow } from '@/lib/viewport';
+import { useKeyboardLayout, useNarrow, useOverhang } from '@/lib/viewport';
 import { STOP_TEXT } from '@/lock/stop';
 import { guestText, type ConnSnapshot, type ResourceConnection } from '@/runtime/connection';
 import { keysBack } from '@/runtime/focus-guard';
@@ -538,6 +539,7 @@ function Live({
 }) {
   const area = useRef<HTMLDivElement>(null);
   const { kb } = useKeyboardLayout();
+  const over = useOverhang();
   useEffect(() => {
     // Once per connection: a second start would post init (an app's path with it) and connect
     // again.
@@ -548,11 +550,15 @@ function Live({
   return (
     <PresenceContext.Provider value={shell.presence}>
       <div
-        className={cn(
-          'fixed inset-x-0 top-0 flex h-dvh flex-col',
-          kb === null && 'pb-[env(safe-area-inset-bottom)]',
-        )}
-        style={kb !== null ? { top: kb.top, height: kb.height } : undefined}
+        className="fixed inset-x-0 top-0 flex flex-col"
+        style={
+          kb !== null
+            ? { top: kb.top, height: kb.height + over, paddingBottom: over }
+            : {
+                height: `calc(100dvh + ${over}px)`,
+                paddingBottom: `calc(${over}px + env(safe-area-inset-bottom))`,
+              }
+        }
         data-testid="tab-shell"
       >
         <Bar shell={shell} me={me} conn={conn} workspace={workspace} />
@@ -573,6 +579,7 @@ function Live({
           )}
         </div>
       </div>
+      <BelowPage />
     </PresenceContext.Provider>
   );
 }

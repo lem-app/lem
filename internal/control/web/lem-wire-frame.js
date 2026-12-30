@@ -419,6 +419,17 @@ export const FRAME_CONTRACT = Object.freeze({
           },
           "when": "a terminal's: the engine withdrew an open_ask the frame had posted, as the program that asked no longer waits. D takes the question down unless another ask is on it, and answers nothing"
         },
+        "overhang": {
+          "dir": "D→frame",
+          "fields": {
+            "px": {
+              "max": 1000,
+              "min": 0,
+              "type": "integer"
+            }
+          },
+          "when": "a terminal's: how far the frame's element reaches below the pane, in CSS pixels, under what a phone's browser and system draw over the page's end: the grid and every control stay above it, and the frame only paints it, as it does its padding. 0, or no message: none. Sent after each init where there is any, and when it changes. The page's own layout, and nothing else"
+        },
         "ping": {
           "dir": "D→frame",
           "fields": {},

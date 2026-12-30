@@ -56,8 +56,9 @@ type content struct {
 	// Set until the chain reaches the state this machine was added with. Until then nobody comes in:
 	// a chain cut short before it could still trust a passkey that was removed.
 	Joining *joining `json:"joining,omitempty"`
-	// The shares good under the lock ID and epoch in force, each until it ends, in milliseconds. A
-	// share that is not here admits nobody, whoever added it and whether Lock is on now or not.
+	// The shares good under the lock ID and epoch in force, each until it ends, in milliseconds, and
+	// those that ended, for a day. A share that is not here admits nobody, whoever added it and whether
+	// Lock is on now or not.
 	Shares map[string]int64 `json:"shares,omitempty"`
 	// The secret's epoch when every share was last ended: a guest let in before it is out.
 	SharesFrom uint32 `json:"shares_from,omitempty"`

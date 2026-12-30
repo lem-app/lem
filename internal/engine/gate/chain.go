@@ -398,20 +398,72 @@ func (g *Gate) Shared(id string, notAfter int64, epoch uint32) error {
 		if err := g.shut(); err != nil {
 			return err
 		}
-		if epoch != g.epoch {
+		if epoch != g.epoch || g.gone(id, true) {
 			return errShare
 		}
 		c := g.content
-		c.Shares = map[string]int64{id: notAfter}
-		// A day over, for with Lock off a share's end is on the control plane's clock.
-		over := g.cfg.Now().Add(-24 * time.Hour).UnixMilli()
-		for k, end := range g.content.Shares {
-			if k != id && end > over {
-				c.Shares[k] = end
+		c.Shares = g.sharesKept()
+		c.Shares[id] = notAfter
+		return g.commit(c)
+	})
+}
+
+// sharesKept is a copy of the shares without those a day over, for with Lock off a share's end is on the
+// control plane's clock.
+func (g *Gate) sharesKept() map[string]int64 {
+	over := g.cfg.Now().Add(-24 * time.Hour).UnixMilli()
+	kept := maps.Clone(g.content.Shares)
+	if kept == nil {
+		kept = map[string]int64{}
+	}
+	maps.DeleteFunc(kept, func(_ string, end int64) bool { return end <= over })
+	return kept
+}
+
+// Revoke ends shares now, those this machine never had too: the owner's grant of one may be held back,
+// and ShareGone refuses it when it comes. With more than are kept, a new secret opens no such grant.
+func (g *Gate) Revoke(ids []string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.off() {
+		return nil
+	}
+	return g.change(func() error {
+		if g.broken != nil {
+			return g.broken
+		}
+		if !g.on {
+			return nil
+		}
+		now := g.cfg.Now().UnixMilli()
+		c := g.content
+		c.Shares = g.sharesKept()
+		for _, id := range ids {
+			if protocol.ValidShareID(id) {
+				c.Shares[id] = now
 			}
+		}
+		if len(c.Shares) > maxUsed {
+			maps.DeleteFunc(c.Shares, func(_ string, end int64) bool { return end <= now })
+			c.SecretEpoch = g.epoch + 1
 		}
 		return g.commit(c)
 	})
+}
+
+// ShareGone is whether a share ended here under the lock in force, so that no grant brings it back.
+// listed is whether the machine's list of shares has it: the control plane sets the clock for that list,
+// and can have a share dropped from it with no revocation.
+func (g *Gate) ShareGone(id string, listed bool) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.sync()
+	return g.gone(id, listed)
+}
+
+func (g *Gate) gone(id string, listed bool) bool {
+	end, ok := g.content.Shares[id]
+	return g.on && ok && (!listed || g.cfg.Now().UnixMilli() >= end)
 }
 
 // Shorten brings the end of a proven share forward, before the list of shares does; a later end comes

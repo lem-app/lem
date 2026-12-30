@@ -578,6 +578,7 @@ func TestUnlockWinsOverAWriterThatWaits(t *testing.T) {
 	for what, write := range map[string]func() error{
 		"given":     func() error { return r.g.Shared(share, end, r.g.epoch) },
 		"shortened": func() error { return r.g.Shorten(share, end-1) },
+		"revoked":   func() error { return r.g.Revoke([]string{share}) },
 	} {
 		r.turnOn()
 		if err := r.g.Shared(share, end, r.g.epoch); err != nil {

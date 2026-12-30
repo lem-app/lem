@@ -623,7 +623,7 @@ func (a *Engine) onRevoke(m *wire.PolicyRevoke) {
 	if len(m.Grants) > 0 {
 		sh, ok := a.cfg.Resources.(Sharer)
 		if ok {
-			if err := sh.RevokeShares(m.Grants, now); err != nil {
+			if err := errors.Join(a.gate.Revoke(m.Grants), sh.RevokeShares(m.Grants, now)); err != nil {
 				a.logf("policy.revoke: persist grants: %v; closing every connection", err)
 				a.closeAll(closeReason{wire: "revoked", audit: protocol.ReasonRevoked})
 				return
