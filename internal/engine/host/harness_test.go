@@ -1428,7 +1428,15 @@ func (h *harness) newBrowser(o browserOpts) *browser {
 				cand = o.mangleCandidate(cand)
 			}
 		} else if o.last != nil {
-			<-o.last
+			// The library can call this from inside SetLocalDescription, whose answer must not wait.
+			go func() {
+				select {
+				case <-o.last:
+					h.session().send(&wire.ConnectionICE{Envelope: env(), CID: b.cid})
+				case <-t.Context().Done():
+				}
+			}()
+			return
 		}
 		h.session().send(&wire.ConnectionICE{Envelope: env(), CID: b.cid, Candidate: cand})
 	})

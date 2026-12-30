@@ -128,15 +128,20 @@ export async function ask(action: string, timeoutMs = 120_000): Promise<void> {
   if (res !== 'ok') throw new Error(`harness: ${action}: ${res}`);
 }
 
+/** Leaves the page while its browser still runs, and waits for its allocations to end. One that a
+ * closing browser does not give back is held for up to 10 min, longer than relayIdle waits. */
+export async function leaveRelay(page: Page, handle: string): Promise<void> {
+  await page.goto('about:blank');
+  await expect
+    .poll(() => relayHeld(handle), { timeout: 30_000, intervals: [500], message: 'the relay allocations of the page just left to end' })
+    .toBe(0);
+}
+
 /** Reopens UDP only once the page is gone and its allocations given back: a retransmitted
  * Allocate reaching coturn after its connection closed is held by nobody for 2 min, which the
  * next spec's relayIdle would wait out. */
 export async function udpOpenAfter(page: Page, handle: string): Promise<void> {
-  await page.goto('about:blank').catch(() => {});
-  await expect
-    .poll(() => relayHeld(handle), { timeout: 30_000, intervals: [500] })
-    .toBe(0)
-    .catch(() => {});
+  await leaveRelay(page, handle).catch(() => {});
   await ask('udp-open c');
 }
 

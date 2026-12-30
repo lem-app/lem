@@ -12,10 +12,12 @@ import {
   activateFrame,
   ask,
   createTerminal,
+  leaveRelay,
   listRequests,
   log,
   machineId,
   machines,
+  relayHandle,
   relayIdle,
   resourceFrame,
   signIn,
@@ -106,11 +108,12 @@ async function bothWaysThrough(page: Page, f: Frame, during: () => Promise<void>
   return longest;
 }
 
-test.afterEach(async ({}, testInfo) => {
+test.afterEach(async ({ page }, testInfo) => {
   if (testInfo.status !== testInfo.expectedStatus) {
     for (const name of ['c-engine.log', 'coturn.log']) await testInfo.attach(name, { body: log(name), contentType: 'text/plain' });
   }
   await ask('nodirect c');
+  await leaveRelay(page, await relayHandle(page));
 });
 
 test('a terminal works over the relay, moves to a direct path that opens later and leaves the relay, comes back to it when that path dies, and is on a direct path again after a wait', async ({
