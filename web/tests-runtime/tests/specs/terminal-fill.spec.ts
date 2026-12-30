@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+// The grid reaches its padding on every side, but for what is left of a cell; a desktop also keeps
+// the width of the scrollbar, which a touch screen draws none of.
+
+import { expect, test } from '../lib/fixtures.ts';
+import { RES, open, resourceFrame, signIn } from '../lib/rt.ts';
+import { shown } from '../lib/screen.ts';
+
+const PAD = 4;
+const SCROLLBAR = 14;
+
+for (const c of [
+  { name: 'a phone', viewport: { width: 390, height: 844 }, touch: true, bar: 0 },
+  { name: 'a desktop', viewport: { width: 1280, height: 720 }, touch: false, bar: SCROLLBAR },
+]) {
+  test.describe(c.name, () => {
+    test.use({
+      viewport: c.viewport,
+      hasTouch: c.touch,
+      deviceScaleFactor: c.touch ? 3 : 1,
+      // Firefox has no isMobile; hasTouch alone gives it a coarse pointer.
+      isMobile: async ({ browserName }, use) => use(c.touch && browserName !== 'firefox'),
+    });
+
+    test('the terminal fills its pane', async ({ page }) => {
+      await signIn(page);
+      await open(page, RES.termA);
+      const f = await resourceFrame(page, RES.termA);
+      await expect(f.locator('.lem-test-rows')).toContainText('$');
+      // The workspace is still laid out as the terminal's first text shows.
+      await expect(async () => {
+        const pane = await f.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+        const { box, cols, rows } = await shown(f);
+        const right = pane.width - box.left - box.width - PAD - c.bar;
+        const bottom = pane.height - box.top - box.height - PAD;
+        expect({ left: box.left, top: box.top }).toEqual({ left: PAD, top: PAD });
+        expect(right, 'left over on the right').toBeGreaterThanOrEqual(0);
+        expect(right, 'left over on the right').toBeLessThan(box.width / cols);
+        expect(bottom, 'left over at the bottom').toBeGreaterThanOrEqual(0);
+        expect(bottom, 'left over at the bottom').toBeLessThan(box.height / rows);
+      }).toPass({ timeout: 15_000 });
+      expect(await f.evaluate(() => getComputedStyle(document.querySelector('.xterm-scrollable-element > .scrollbar.vertical')!).display === 'none')).toBe(c.touch);
+    });
+  });
+}

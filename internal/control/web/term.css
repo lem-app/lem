@@ -235,6 +235,10 @@ body.lem-keybar-on .lem-live { bottom: calc(12px + var(--lem-keybar-space, 0px))
     #terminal.lem-bell::after { background: none; box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.35); }
 }
 
+@media (pointer: coarse) {
+    #terminal .xterm .xterm-scrollable-element > .scrollbar { display: none; }
+}
+
 /* No scrollbar over the grid: xterm 6 draws its own over the last columns. */
 body.lem-view #terminal {
     display: flex; align-items: center; justify-content: center;
