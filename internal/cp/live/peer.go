@@ -40,6 +40,7 @@ type peer struct {
 	once     sync.Once
 	wmu      sync.Mutex
 	pong     chan struct{}
+	answer   func(ping string) error
 	nonce    atomic.Pointer[string]
 	// Off for the engine until hello_ack: pings must not hold an
 	// unauthenticated socket open. Only the reading goroutine touches it.
@@ -75,6 +76,7 @@ func (p *peer) attach(ws *websocket.Conn) {
 		}
 		return nil
 	})
+	p.answer = ws.PingHandler()
 	p.wmu.Lock()
 	p.ws = ws
 	if p.closeLater {
@@ -268,9 +270,7 @@ func (p *peer) read(deadline time.Duration) (any, error) {
 		if extend && !p.closed() {
 			_ = p.ws.SetReadDeadline(time.Now().Add(deadline))
 		}
-		p.wmu.Lock()
-		defer p.wmu.Unlock()
-		return p.ws.WriteControl(websocket.PongMessage, []byte(data), time.Now().Add(time.Second))
+		return p.answer(data)
 	})
 	typ, r, err := p.ws.NextReader()
 	if err != nil {

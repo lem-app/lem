@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -39,12 +40,18 @@ func (w *sworld) slowLink(rate int) (stop *atomic.Bool) {
 			return
 		}
 		defer down.Close()
-		up, err := net.Dial("tcp", strings.TrimPrefix(real, "http://"))
+		// Before it connects: a smaller buffer than the window it has offered drops the acknowledgements of what it sends.
+		small := net.Dialer{Control: func(_, _ string, c syscall.RawConn) (err error) {
+			if cerr := c.Control(func(fd uintptr) { err = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_RCVBUF, 16<<10) }); cerr != nil {
+				return cerr
+			}
+			return err
+		}}
+		up, err := small.Dial("tcp", strings.TrimPrefix(real, "http://"))
 		if err != nil {
 			return
 		}
 		defer up.Close()
-		_ = up.(*net.TCPConn).SetReadBuffer(16 << 10)
 		go func() { _, _ = io.Copy(up, down); up.Close() }()
 		buf := make([]byte, rate/50)
 		free := time.Now() // when the link has carried what it was given
@@ -200,6 +207,35 @@ func TestAnEngineThatDoesNotReadIsClosed(t *testing.T) {
 				time.Sleep(10 * time.Millisecond)
 			}
 		})
+	}
+}
+
+// An engine pings on a timer, so also while what is written to it waits for its link.
+func TestASlowEngineIsHeardAfterItsPing(t *testing.T) {
+	parallel(t)
+	w := restartSetup(t, noLeaseRounds)
+	stop := w.slowLink(100 * megabit)
+	w.snap()
+	waiting, _ := w.h.Core.Hub.EngineHeld(t, w.m.ID)
+	sig := w.alice.Signal()
+	ended, _ := w.own(sig, "auto")
+	var cids []string
+	for range 8 {
+		cr, _ := w.opened(sig, w.alice.Connections(w.m.ID, trm2, "auto"), false)
+		cids = append(cids, cr.CID)
+	}
+	stop.Store(true)
+	for _, cid := range cids {
+		sig.Send(&wire.ConnectionAnswer{Envelope: cptest.Env(), CID: cid, SDP: strings.Repeat("a", 64<<10)})
+	}
+	allRead(t, sig, ended)
+	if own, _ := waiting(); own == 0 {
+		t.Fatal("nothing waits for the link: the test shows nothing")
+	}
+	w.ctl.Ping()
+	w.ctl.Send(&wire.ConnectionClosed{Envelope: cptest.Env(), CID: ended, Reason: "peer"})
+	if m := cptest.Expect[wire.ConnectionClosed](t, sig, 5*time.Second); m.CID != ended {
+		t.Errorf("connection.closed %+v", m)
 	}
 }
 
@@ -360,7 +396,6 @@ func TestGuestsDoNotHoldUpTheOwner(t *testing.T) {
 		sig.Send(&wire.ConnectionOpen{Envelope: cptest.Env(), CID: cr.CID})
 		allRead(t, sig, cr.CID)
 		w.ctl.Send(&wire.ConnectionEstablished{Envelope: cptest.Env(), CID: cr.CID})
-		// The machine's messages are not read while a pong waits for the link.
 		cptest.Expect[wire.ConnectionEstablished](t, sig, 10*time.Second)
 		askRestart(sig, cr.CID)
 		cptest.Expect[wire.ConnectionRestarting](t, sig, 10*time.Second)
