@@ -6,6 +6,7 @@
 // 'auto' reaches by falling back to relay only after 10 s. Either way 'auto' must open within
 // AUTO_OPEN_MS, and over the browser's relay within RELAYED_OPEN_MS.
 
+import { answeredIn, cpAnswered } from '../lib/answered.ts';
 import { test, expect } from '../lib/fixtures.ts';
 import {
   D,
@@ -24,7 +25,6 @@ import {
   typeIn,
   udpOpenAfter,
 } from '../lib/lem.ts';
-import { ASKED_AGAIN } from '../lib/retry-reporter.ts';
 import type { Page } from '@playwright/test';
 
 /** The fallback's 10 s plus the relay-only attempt, which took up to 4 s more on a loaded runner. */
@@ -43,35 +43,15 @@ async function onlineC(page: Page): Promise<string> {
   return machineId(page, 'c');
 }
 
-// As the stall leaves it: the page before stays.
-async function firstNeverCommits(page: Page, answered: boolean): Promise<() => number> {
-  let asked = 0;
-  await page.context().route(page.url(), async (r) => {
-    if (++asked > 1) return r.fallback();
-    if (answered) await r.fetch();
-  });
-  return () => asked;
-}
-
-test('the page comes back from relayIdle though WebKit never commits its navigation, and that is noted', async ({ page, browserName }) => {
-  test.skip(browserName !== 'webkit', "WebKit's own stall (lib/committed.ts)");
-  await signIn(page);
-  const at = page.url();
-  const asked = await firstNeverCommits(page, true);
-  await relayIdle(page);
-  expect(page.url()).toBe(at);
-  expect(asked()).toBe(2);
-  // Taken out again: this stall was planted, and is none for the run's record.
-  expect(test.info().annotations.splice(0).map((a) => a.type)).toEqual([ASKED_AGAIN]);
-});
-
-test('a navigation that is never answered fails, asked for once', async ({ page, browserName }) => {
-  test.skip(browserName !== 'webkit', "WebKit's own stall (lib/committed.ts)");
-  await signIn(page);
-  const at = page.url();
-  const asked = await firstNeverCommits(page, false);
-  await expect(page.goto(at)).rejects.toThrow('Timeout 10000ms');
-  expect(asked()).toBe(1);
+// What lib/committed.ts goes by before it asks for a page again.
+test("the edge's log says which addresses were answered, wholly and since when", async ({ page }) => {
+  const at = `${D}/?answered=${Date.now()}`;
+  const since = Date.now();
+  expect(await cpAnswered(since)).not.toContain(at);
+  await page.goto(at);
+  await expect.poll(() => cpAnswered(since), { message: 'the line nginx wrote' }).toContain(at);
+  const lines = ['1000.000 OK https://a.test/before', '1000.500  https://a.test/cut-short', '1000.500 OK https://a.test/whole?q=1', ''].join('\n');
+  expect(answeredIn(lines, 1_000_250)).toEqual(['https://a.test/whole?q=1']);
 });
 
 for (const udp of ['open', 'blocked'] as const) {

@@ -25,7 +25,6 @@ import {
   closePaneIn,
   closeWorkspace,
   createWorkspace,
-  duplicatePane,
   fillEmpty,
   insertPane,
   movePane,
@@ -96,7 +95,7 @@ describe('workspaces: create, rename, close, reorder', () => {
   });
 });
 
-describe('panes: open, duplicate, split, close, move, swap, resize', () => {
+describe('panes: open, split, close, move, swap, resize', () => {
   it('opening shows a resource’s pane if it has one: one terminal, one shared app by resource, one share', () => {
     const l = layoutOf(L(1), L(2));
     l.panes = [tpane(1), apane(2, 7, 1, { share_id: shareId(1) })];
@@ -134,15 +133,6 @@ describe('panes: open, duplicate, split, close, move, swap, resize', () => {
     // With an empty pane to fill, no workspace is needed.
     const room = ok(splitPane(twenty, pid(0), 'right'));
     expect(openPane(room, tpane(77), wid(0), wid(777)).ok).toBe(true);
-  });
-
-  it('duplicates the user’s own app only', () => {
-    const l = layoutOf(L(1), L(2), L(3));
-    l.panes = [apane(1), tpane(2), apane(3, 3, 1, { share_id: shareId(3) })];
-    const d = duplicatePane(l, pid(1), pid(9), wid(0), wid(9));
-    expect(d.ok).toBe(true);
-    expect(duplicatePane(l, pid(2), pid(9), wid(0), wid(9))).toEqual({ ok: false, why: 'duplicate' });
-    expect(duplicatePane(l, pid(3), pid(9), wid(0), wid(9))).toEqual({ ok: false, why: 'duplicate' });
   });
 
   it('splits beside a pane, halving it; refused at 8 leaves or while the empty pane is there', () => {
