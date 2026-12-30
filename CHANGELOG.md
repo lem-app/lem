@@ -46,6 +46,9 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   this engine. The machine checks each change as it does one from a browser, so the control plane can hold one
   back but cannot make one up. [SECURITY.md](./SECURITY.md#the-control-plane) says what the control plane can
   read in the copy. Self-hosters: the database moves forward again (migration 24).
+- A security issue in sharing with Lock on is fixed: update Lem Engine on your machines. With Lock on, an
+  invitation whose **Give access** is not finished within about two minutes is now refused for a day:
+  invite the person again.
 
 ## [0.3.2] - 2026-12-28
 

@@ -206,6 +206,7 @@ func New(cfg Config) (*Engine, error) {
 	}
 	if sh, ok := cfg.Resources.(Sharer); ok {
 		sh.OnSharesChanged(v.PolicyChanged)
+		sh.RefuseShares(g.ShareGone)
 	}
 	ops := maxOperations
 	if cfg.hooks.maxOperations > 0 {
