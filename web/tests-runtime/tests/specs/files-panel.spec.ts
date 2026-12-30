@@ -171,6 +171,8 @@ test('hidden files are shown once turned on, and that is remembered', async ({ p
   await page.reload();
   const g = await resourceFrame(page, RES.termA);
   await expect(g.locator('.lem-test-rows')).toContainText('$');
+  // Its last screen, shown until the live one is there, has no files to list.
+  await expect(g.locator('#terminal')).not.toHaveClass(/lem-kept/);
   await openFiles(page, g);
   await expect(toggle(g)).toHaveAttribute('aria-pressed', 'true');
   await expect(row(g, '.env')).toBeVisible();

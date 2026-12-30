@@ -130,6 +130,7 @@ test('two windows typing in one terminal: the one not in use draws the terminal 
     // Smaller every way: the desktop keeps its own font for it.
     expect(p.cols < d.cols && p.rows < d.rows, `the phone's size ${p.cols}x${p.rows} is not inside the desktop's ${d.cols}x${d.rows}`).toBe(true);
     await expect(desk.locator('.lem-test-rows')).toContainText(`screen ${p.cols}x${p.rows}`);
+    await expect(desk.locator('.lem-edges'), 'the edges of the grid cover the pattern').toBeHidden();
     await shot(page, 'desktop-following-phone');
     // The desktop draws the phone's terminal at its own font, in its top left corner, and the
     // rest of the window is no part of the grid.

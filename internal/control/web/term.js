@@ -3180,7 +3180,6 @@ function terminal(frame, trip, early) {
         const background = edgesOf({ ...grid, pad, page: parseInt(theme.background.slice(1), 16) });
         if (background === edgesDrawn) return;
         edgesDrawn = background;
-        edges.style.inset = `${-pad}px ${-pad}px calc(${-pad}px - var(--lem-overhang, 0px))`;
         edges.style.background = background;
     };
     term.onRender(drawEdges);
@@ -6350,6 +6349,7 @@ function terminal(frame, trip, early) {
         term.options.fontWeight = l.fontWeight;
         term.options.lineHeight = l.lineHeight;
         el.style.inset = `${l.pad}px`;
+        edges.style.inset = `${-l.pad}px ${-l.pad}px calc(${-l.pad}px - var(--lem-overhang, 0px))`;
         clearTimeout(lookWait);
         lookWait = 0;
         const lay = () => {

@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { edgesOf } from '../edges.js';
+import { edgesOf, xtermEdges } from '../edges.js';
 
 const PAGE = '#fdf6e3', BAR = '#3465a4', DARK = '#0a0a0a';
 const rgb = (css) => parseInt(css.slice(1), 16);
@@ -36,4 +36,30 @@ test('on the primary screen a row painted in part does not reach up or down', ()
 
 test('a default background the program set is not the page\'s, and is drawn', () => {
     assert.match(drawn(['..', '..'], { base: DARK }), new RegExp(DARK));
+});
+
+// What xterm.js holds of a screen: a cell's background and foreground, each 'default', { palette } or { rgb }.
+function xterm(rows) {
+    const cell = ({ bg = 'default', fg = 'default', inverse = false }) => ({
+        isInverse: () => (inverse ? 1 : 0),
+        isFgRGB: () => fg.rgb !== undefined, isFgPalette: () => fg.palette !== undefined, getFgColor: () => fg.rgb ?? fg.palette ?? -1,
+        isBgRGB: () => bg.rgb !== undefined, isBgPalette: () => bg.palette !== undefined, getBgColor: () => bg.rgb ?? bg.palette ?? -1,
+    });
+    const colour = (rgb) => ({ rgba: rgb * 256 + 255 });
+    return {
+        cols: rows[0].length, rows: rows.length,
+        buffer: { active: { type: 'normal', viewportY: 7, getNullCell: () => ({}), getLine: (y) => ({ getCell: (x) => cell(rows[y - 7][x]) }) } },
+        _core: {
+            _renderService: { dimensions: { css: { canvas: { width: 10, height: 20 } } } },
+            _themeService: { colors: { background: colour(0xfdf6e3), foreground: colour(0x657b83), ansi: Array.from({ length: 256 }, (_, i) => colour(0xa00000 + i)) } },
+        },
+    };
+}
+
+test('a cell of xterm.js has the background it is drawn with', () => {
+    const { colour } = xtermEdges(xterm([[
+        {}, { bg: { rgb: 0x0a0b0c } }, { bg: { palette: 4 } },
+        { inverse: true }, { inverse: true, fg: { palette: 2 } }, { inverse: true, fg: { rgb: 0x123456 }, bg: { rgb: 0x0a0b0c } },
+    ]]));
+    assert.deepEqual([0, 1, 2, 3, 4, 5].map((x) => colour(x, 0)), [0xfdf6e3, 0x0a0b0c, 0xa00004, 0x657b83, 0xa00002, 0x123456]);
 });

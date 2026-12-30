@@ -19,8 +19,10 @@ body { height: calc(100% - var(--lem-overhang, 0px)); contain: layout; }
 #stage { position: absolute; inset: 0; }
 #terminal { position: absolute; inset: 4px; }
 /* What edges.js draws round the grid: over xterm.js's own ground, which is as wide as the pane. */
-.lem-edges { position: absolute; pointer-events: none; }
-#terminal.lem-loading .lem-edges, body:is([data-agent="agent"], .lem-view, .lem-follow, :has(.lem-history:not([hidden]))) .lem-edges { display: none; }
+.lem-edges { position: absolute; inset: -4px -4px calc(-4px - var(--lem-overhang, 0px)); pointer-events: none; }
+#terminal.lem-loading .lem-edges, body:is([data-agent="agent"], .lem-view, .lem-follow) .lem-edges { display: none; }
+/* The history lies on the grid, and its ground goes on round it. The grid's edges are in the style. */
+body:has(.lem-history:not([hidden])) .lem-edges { background: #000 !important; }
 #terminal { touch-action: none; }
 #terminal { -webkit-touch-callout: none; }
 

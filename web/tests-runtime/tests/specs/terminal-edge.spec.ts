@@ -4,10 +4,12 @@
 // Between the grid and the edge of its pane the colours of the cells beside it go on: a program that
 // paints its own background has no border in the theme's, and a shell has the theme's all round.
 
-import type { Page } from '@playwright/test';
+import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, hostPrint, open, resourceFrame, setTheme, signIn } from '../lib/rt.ts';
+import { RES, activateFrame, hostPrint, open, resourceFrame, setTheme, signIn } from '../lib/rt.ts';
 import { ROWS_ON, shown } from '../lib/screen.ts';
+import { Finger } from '../lib/touch.ts';
+import { openAsViewer } from '../lib/viewer.ts';
 
 const DARK = '#0a0a0a';
 const LIGHT = '#fafafa';
@@ -45,12 +47,19 @@ async function coloursIn(page: Page, clip: Box, parts: Record<string, Box>): Pro
   );
 }
 
+/** The terminal's frame on the page, once it is laid out: one drawn anew has no width at first. */
+async function paneOf(f: Frame): Promise<Box> {
+  const el = await f.frameElement();
+  let pane: Box | null = null;
+  await expect.poll(async () => (pane = await el.boundingBox())?.width ?? 0, { message: 'the terminal is laid out' }).toBeGreaterThan(0);
+  return pane as unknown as Box;
+}
+
 /** Between the grid and each edge of the pane; corner: the bottom right one. */
 async function ring(page: Page): Promise<Colours> {
   const f = await resourceFrame(page, RES.termA);
   const { box: g } = await shown(f);
-  const pane = await (await f.frameElement()).boundingBox();
-  if (pane === null) throw new Error('the terminal is not laid out');
+  const pane = await paneOf(f);
   // The frame of a phone's terminal reaches below the page.
   pane.height = Math.min(pane.height, (await page.evaluate(() => innerHeight)) - pane.y);
   const right = { x: g.left + g.width, width: pane.width - g.left - g.width };
@@ -100,10 +109,39 @@ for (const c of [
         await looks('its bar in the last row', {
           ...all(t.program), bottom: [BAR], corner: [BAR], left: [BAR, t.program].sort(), right: [BAR, t.program].sort(),
         });
-        await hostPrint(RES.termA, `\x1b[0m\x1b[?1049l\x1b[2J\x1b[${rows};1H${sgr(BAR)} ~ \x1b[0m > `);
+        await hostPrint(RES.termA, '\x1b[0m\x1b[?1049l\x1b[2J');
+        await looks('the shell it was started from', all(t.ground));
+        await hostPrint(RES.termA, `\x1b[${rows};1H${sgr(BAR)} ~ \x1b[0m > `);
         await looks('a prompt with a colour, on the last row', { ...all(t.ground), left: [BAR, t.ground].sort() });
       });
     }
+
+    test('an open history has its own ground to the edges', async ({ page, browserName }) => {
+      await signIn(page);
+      await setTheme(page, 'Solarized Light');
+      await open(page, RES.termA);
+      const f = await resourceFrame(page, RES.termA);
+      await expect(f.locator('.lem-test-rows')).toContainText('$');
+      await activateFrame(page, f, { tap: c.touch });
+      await (c.touch ? f.locator('.xterm').tap() : f.locator('.xterm').click());
+      // The fake host's tmux keeps the shell on the alternate screen; the rows have their own scrollback.
+      await page.keyboard.type(ROWS_ON ? 'scrollback\r' : 'alt\r');
+      await expect(f.locator('.lem-test-rows')).toContainText(ROWS_ON ? 'history-1500' : 'alt screen');
+      const { box } = await shown(f);
+      const x = box.left + box.width / 2;
+      if (c.touch) await (await Finger.on(page, f, browserName)).drag({ x, y: box.top + 40 }, { x, y: box.top + 160 });
+      else {
+        const pane = await paneOf(f);
+        await page.mouse.move(pane.x + x, pane.y + box.top + 40);
+        await page.mouse.wheel(0, -120);
+      }
+      await expect(f.locator('.lem-history')).toBeVisible();
+      // At the right and the bottom are the way back to the live screen and a phone's keys.
+      await expect.poll(async () => {
+        const seen = await ring(page);
+        return { top: seen.top, left: seen.left, themes: Object.values(seen).flat().includes('#fdf6e3') };
+      }).toEqual({ top: ['#000000'], left: ['#000000'], themes: false });
+    });
   });
 }
 
@@ -127,10 +165,8 @@ test.describe("a phone's home indicator", () => {
       await open(page, RES.termA);
       const f = await resourceFrame(page, RES.termA);
       await expect(f.locator('.lem-test-rows')).toContainText('$');
-      const el = await f.frameElement();
       const { box, rows } = await shown(f);
-      const pane = await el.boundingBox();
-      if (pane === null) throw new Error('the terminal is not laid out');
+      const pane = await paneOf(f);
       const end = pane.y + box.top + box.height;
       expect(end, 'the last row is clear of the indicator').toBeLessThanOrEqual(PAGE.height - INDICATOR);
       expect(end, 'and no row is missing above it').toBeGreaterThan(PAGE.height - INDICATOR - 4 - box.height / rows);
@@ -157,12 +193,66 @@ test.describe('on a phone', () => {
   test('the document is as long as the terminal, and does not scroll', async ({ page }) => {
     await signIn(page);
     await open(page, RES.termA);
-    const el = await (await resourceFrame(page, RES.termA)).frameElement();
-    const pane = await el.boundingBox();
-    if (pane === null) throw new Error('the terminal is not laid out');
+    const pane = await paneOf(await resourceFrame(page, RES.termA));
     expect(pane.y + pane.height, 'it reaches below the page').toBeGreaterThan(844 + 100);
     expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeGreaterThanOrEqual(pane.y + pane.height);
     await page.evaluate(() => scrollTo(0, 100));
     await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
   });
 });
+
+test('a colour a program names is drawn as a colour, whatever it sends', { tag: '@security' }, async ({ page }) => {
+  test.skip(ROWS_ON, 'the fake host draws the rows, and reads no OSC 11');
+  await signIn(page);
+  await setTheme(page, 'Solarized Light');
+  await open(page, RES.termA);
+  const f = await resourceFrame(page, RES.termA);
+  await expect(f.locator('.lem-test-rows')).toContainText('$');
+  const drawn = () => f.locator('.lem-edges').evaluate((e) => (e as HTMLElement).style.background);
+  await hostPrint(RES.termA, '\x1b[2J\x1b[2;2H\x1b]11;rgb:0a/0b/0c\x07$ ');
+  await expect.poll(drawn).toContain('rgb(10, 11, 12)');
+  const was = await drawn();
+  await hostPrint(RES.termA, '\x1b]11;url(https://out.test/x)\x07\x1b]11;red\x07\x1b[3;2Hsent');
+  await expect(f.locator('.lem-test-rows')).toContainText('sent');
+  expect(await drawn()).toBe(was);
+  expect(was.replace(/rgb\(10, 11, 12\)/g, ''), 'the one colour, and lengths').not.toMatch(/rgb|#|url|var/);
+});
+
+test('round a guest\'s grid, which is not the pane\'s, no edge is drawn', async ({ page }) => {
+  await openAsViewer(page);
+  const f = await resourceFrame(page, RES.termA);
+  await expect(f.locator('body')).toHaveClass(/lem-view/);
+  await expect(f.locator('.lem-edges')).toBeHidden();
+});
+
+test('the page is told nothing of the colours at the edges', { tag: '@security' }, async ({ page }) => {
+  await page.addInitScript(() => {
+    if (window.top !== window) return;
+    const w = window as unknown as { __said: string[] };
+    w.__said = [];
+    window.addEventListener('message', (e) => w.__said.push(JSON.stringify(e.data)));
+  });
+  await signIn(page);
+  await open(page, RES.termA);
+  const f = await resourceFrame(page, RES.termA);
+  await expect(f.locator('.lem-test-rows')).toContainText('$');
+  const { rows } = await shown(f);
+  const drawn = () => f.locator('.lem-edges').evaluate((e) => (e as HTMLElement).style.background);
+  await hostPrint(RES.termA, NO_CURSOR + ALTERNATE);
+  for (const [hex, rgb] of [['#1b5e3a', 'rgb(27, 94, 58)'], ['#7a2c91', 'rgb(122, 44, 145)']] as const) {
+    await hostPrint(RES.termA, paint(rows, hex));
+    await expect.poll(drawn).toContain(rgb);
+  }
+  // The page keeps the last screen, sealed, a while after it changed.
+  if (!ROWS_ON) await expect.poll(async () => (await said(page)).some((m) => m.t === 'screen_keep')).toBe(true);
+  const all = await said(page);
+  // docs/protocol/messages.md, what a terminal's frame may say to the page.
+  const known = [
+    'ready', 'fp', 'answer', 'ice', 'state', 'pong', 'timings', 'content', 'kept', 'screen_keep', 'view_size', 'stream_end', 'copy_ask', 'copy_supported',
+    'open_ask', 'open_gone', 'link', 'keys', 'focus_out', 'title', 'bell', 'status', 'agent', 'agent_setup', 'agent_started',
+  ];
+  expect(all.filter((m) => !known.includes(String(m.t)))).toEqual([]);
+  expect(all.filter((m) => /1b5e3a|7a2c91|27, ?94, ?58|122, ?44, ?145|27;94;58|122;44;145|1793594|8006801/i.test(JSON.stringify(m)))).toEqual([]);
+});
+
+const said = (page: Page) => page.evaluate(() => (window as unknown as { __said: string[] }).__said.map((m) => JSON.parse(m) as Record<string, unknown>));
