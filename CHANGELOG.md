@@ -22,9 +22,14 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   colour round it, on a phone or a computer. A shell looks as it did.
 - A terminal that reconnects keeps its last screen up until the new one is there, and says that it is
   connecting for as long. What is typed meanwhile is not sent.
+- Several terminals that lose their path at once come back over the relay more often in Chrome: where UDP
+  works, each asks the relay for one address and not three.
 - A terminal or app that opens over the relay moves to a direct path as soon as one works, without a
   break, and the machine then sends nothing through the relay. It used to stay relayed. One whose direct
-  path dies comes back over whichever path works first; if that is the relay, it stays there.
+  path dies comes back over whichever path works first. If that is the relay, it tries for a direct path
+  again after 30 seconds, and after twice as long each time another is lost, up to 5 minutes. One that has
+  held for 5 minutes starts this over. A machine that has moved to another network offers its new addresses
+  when a connection is restored.
 
 ### Security
 

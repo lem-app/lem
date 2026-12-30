@@ -23,8 +23,10 @@ import {
   onEngineB,
   permitRequests,
   reconnectsLeft,
+  relayHandle,
   relayIdle,
   relayOnly,
+  relaySessions,
   resourceFrame,
   signIn,
   tab,
@@ -178,6 +180,8 @@ for (const relay of [false, true]) {
     const left = await reconnectsLeft(page, t);
     const permits = permitRequests(page);
     const at = log(ENGINE_LOG).length;
+    const handle = await relayHandle(page);
+    const allocated = relaySessions(handle).seen;
 
     try {
       const { seq, from, cutAt } = await typedWithNoPath(page, tap, f, cid, 'cut c', mark);
@@ -198,6 +202,11 @@ for (const relay of [false, true]) {
       await expect(tab(page, t)).toHaveAttribute('data-status', 'open');
       await expect(tab(page, t)).toHaveAttribute('data-path', 'relay');
 
+      if (!relay) {
+        // Only the relay reaches the machine here, so the browser gathers all it was given.
+        const more = [...relaySessions(handle).seen].filter((id) => !allocated.has(id)).length;
+        expect(more, 'the restart asks for one allocation at most, beside those the connection still holds').toBeLessThanOrEqual(1);
+      }
       expect(permits, 'no permit was asked for').toEqual([]);
       expect(
         after(sig, from).filter((s) => s.dir === 'out' && s.type === 'connection.open' && ofPane(s)),

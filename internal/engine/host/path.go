@@ -23,10 +23,14 @@ type path struct {
 	// Held while follow asks the library, which can wait for a write that waits for mu.
 	following sync.Mutex
 
+	now    func() time.Duration
 	mu     sync.RWMutex
 	pair   pathPair
 	relays map[netip.AddrPort]bool
-	losses int
+	// When the pair was taken or, if later, last stopped answering.
+	since time.Duration
+	// The wait that the last loss of a direct path began, and when it is over.
+	wait, until time.Duration
 }
 
 type pathPair struct {
@@ -63,28 +67,46 @@ func (p *path) follow(pc *webrtc.PeerConnection) {
 			now.local = addrPort(pair.Local.Address, pair.Local.Port)
 		}
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.pair = now
+	p.take(now)
 }
 
-// disconnected counts a direct path that died. A restart alone says nothing of the path: signaling
+func (p *path) take(pair pathPair) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if pair == p.pair {
+		return
+	}
+	p.forgive()
+	p.pair, p.since = pair, p.now()
+}
+
+// disconnected notes a direct path that died. A restart alone says nothing of the path: signaling
 // that came back asks for one too.
 func (p *path) disconnected() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.pair.remote.IsValid() && !p.onRelay() {
-		p.losses++
+	if !p.direct() {
+		return
+	}
+	p.forgive()
+	p.since, p.wait = p.now(), min(max(2*p.wait, directWait), directWaitMost)
+	p.until = p.since + p.wait
+}
+
+func (p *path) forgive() {
+	if p.direct() && p.now()-p.since >= directHolds {
+		p.wait = 0
 	}
 }
 
 func (p *path) onRelay() bool { return p.pair.relay || p.relays[p.pair.remote] }
 
-// moves says whether the pair is relayed and a direct one is still looked for.
-func (p *path) moves() (pathPair, bool) {
+func (p *path) direct() bool { return p.pair.remote.IsValid() && !p.onRelay() }
+
+func (p *path) relayed() (pathPair, bool) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return p.pair, p.onRelay() && p.losses < directLosses
+	return p.pair, p.onRelay()
 }
 
 func (p *path) holdsBack(b []byte, from, to netip.AddrPort) bool {
@@ -94,9 +116,9 @@ func (p *path) holdsBack(b []byte, from, to netip.AddrPort) bool {
 	if !p.pair.remote.IsValid() || ofPair {
 		return false
 	}
-	direct := !p.onRelay()
+	direct := p.direct()
 	if isCheck(b) {
-		return direct || p.relays[to] || p.losses >= directLosses
+		return direct || p.relays[to] || p.now() < p.until
 	}
 	return direct && p.relays[to]
 }
@@ -163,7 +185,7 @@ func (c *pathConn) WriteToAddrPort(b []byte, to netip.AddrPort) (int, error) {
 // With renomination on, the library checks the chosen pair twice each time it looks: once to keep it
 // alive, once among all pairs.
 func (c *pathConn) checksAgain(b []byte, to netip.AddrPort) bool {
-	if pair, _ := c.net.path.moves(); to != pair.remote || !isCheck(b) || nominates(b) {
+	if pair, _ := c.net.path.relayed(); to != pair.remote || !isCheck(b) || nominates(b) {
 		return false
 	}
 	now := time.Now().UnixNano()

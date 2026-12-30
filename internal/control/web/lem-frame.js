@@ -571,8 +571,11 @@ export class ResourceFrame {
         // TURN URLs only, so a restart takes one allocation as the first
         // round does. The PeerConnection stays (no re-gather on another),
         // so the tier is the one it was left on.
-        const gather = iceServersFor(msg.ice_servers.map((s) => ({ ...s, urls: [...s.urls] })), this.relay, this.tier);
+        const all = msg.ice_servers.map((s) => ({ ...s, urls: [...s.urls] }));
+        const gather = iceServersFor(all, this.relay, this.tier);
         try {
+            if (!this.relay && relayTiers(all) !== null && await this.udpAnswers(all)) gather.servers = relayTiers(all)[0];
+            if (pc !== this.pc) return;
             pc.setConfiguration({
                 ...pc.getConfiguration(),
                 iceServers: gather.servers,
@@ -687,6 +690,32 @@ export class ResourceFrame {
         for (const c of this.remoteSeen) pc.addIceCandidate(iceCandidateInit(c)).catch(() => {});
         this.remoteQueue = [];
         await pc.setLocalDescription(await pc.createAnswer());
+    }
+
+    // Whether a STUN server answers over UDP. An auto connection's restart
+    // then asks for the relay over UDP alone: it allocates while the
+    // connection still holds what it had, and coturn's user-quota counts both.
+    // Asked first, since a restart cannot gather twice; a question allocates
+    // nothing.
+    udpAnswers(servers) {
+        const urls = servers.flatMap((s) => s.urls).filter((u) => relayUrlTier(u) === 0);
+        if (urls.length === 0) return Promise.resolve(false);
+        const pc = new this.rtc.RTCPeerConnection({ certificates: [this.cert], iceServers: [{ urls }] });
+        return new Promise((resolve) => {
+            const timer = setTimeout(() => done(false), this.relayFallbackMs);
+            const done = (answers) => {
+                clearTimeout(timer);
+                pc.onicecandidate = null;
+                pc.close();
+                resolve(answers);
+            };
+            pc.onicecandidate = (e) => {
+                if (!e.candidate) done(false);
+                else if (/ typ srflx( |$)/.test(e.candidate.candidate)) done(true);
+            };
+            pc.createDataChannel('');
+            pc.createOffer().then((o) => pc.setLocalDescription(o)).catch(() => done(false));
+        });
     }
 
     // Whether pc gathers a relay candidate within relayFallbackMs: false at

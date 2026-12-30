@@ -3,7 +3,7 @@
 
 // The path of a terminal on machine c, which sits behind a router that carries nothing to the
 // browser until `direct c`: over the relay while there is no other, over a direct path as soon as
-// one works, with nothing left on the relay, and over the relay from then on when the direct one dies.
+// one works, with nothing left on the relay, and over the relay for a wait when the direct one dies.
 
 import { test, expect } from '../lib/fixtures.ts';
 import {
@@ -12,10 +12,12 @@ import {
   activateFrame,
   ask,
   createTerminal,
+  leaveRelay,
   listRequests,
   log,
   machineId,
   machines,
+  relayHandle,
   relayIdle,
   resourceFrame,
   signIn,
@@ -27,6 +29,8 @@ import type { Frame, Page } from '@playwright/test';
 
 /** Longer than either end lets a path go unanswered before it says disconnected (5 s). */
 const WINDOW_MS = 10_000;
+/** From the loss of a direct path until the next is tried (directWait in internal/engine/host). */
+const WAIT_MS = 30_000;
 /** A keepalive every 2 s from either end, and its answer, with room for the page's own traffic. */
 const IDLE_RELAY_PACKETS = 60;
 /** Chromium and WebKit go on checking the relayed pair a few times by themselves. */
@@ -104,14 +108,15 @@ async function bothWaysThrough(page: Page, f: Frame, during: () => Promise<void>
   return longest;
 }
 
-test.afterEach(async ({}, testInfo) => {
+test.afterEach(async ({ page }, testInfo) => {
   if (testInfo.status !== testInfo.expectedStatus) {
     for (const name of ['c-engine.log', 'coturn.log']) await testInfo.attach(name, { body: log(name), contentType: 'text/plain' });
   }
   await ask('nodirect c');
+  await leaveRelay(page, await relayHandle(page));
 });
 
-test('a terminal works over the relay, moves to a direct path that opens later and leaves the relay, and comes back to it for good when that path dies', async ({
+test('a terminal works over the relay, moves to a direct path that opens later and leaves the relay, comes back to it when that path dies, and is on a direct path again after a wait', async ({
   page,
   browserName,
 }) => {
@@ -165,23 +170,28 @@ test('a terminal works over the relay, moves to a direct path that opens later a
   expect(after[1] - before[1], 'packets the browser sent over the relay after the move').toBeLessThanOrEqual(BROWSERS_OWN_CHECKS);
   expect(await signalled('connection.restart'), 'no restart up to here').toBe(restarts);
 
+  let lost = 0;
   const gone = await bothWaysThrough(page, f, async () => {
     await ask('nodirect c');
+    lost = Date.now();
     await expect(path).toHaveAttribute('data-path', 'relay', { timeout: 40_000 });
   });
   console.log(`MEASURE path: ${browserName}: the direct path died: ${gone} ms without output`);
   expect(await signalled('connection.restart'), 'one restart brought it back').toBe(restarts + 1);
 
-  await bothWaysThrough(page, f, async () => {
+  let back = 0;
+  const again = await bothWaysThrough(page, f, async () => {
+    // wait-ok: the browser can be on the relay while the restart still takes a direct path.
+    await page.waitForTimeout(5_000);
     await ask('direct c');
-    // wait-ok: the assertion is that a path that comes and goes no longer moves it.
-    await page.waitForTimeout(WINDOW_MS);
-    await expect(path, 'on the relay once it has lost a direct path').toHaveAttribute('data-path', 'relay');
-    await ask('nodirect c');
-    // wait-ok: the assertion is that nothing happens.
-    await page.waitForTimeout(WINDOW_MS);
+    // wait-ok: the assertion is that nothing moves it during the wait.
+    await page.waitForTimeout(Math.max(0, lost + WAIT_MS - Date.now()));
+    await expect(path, 'on the relay until the wait is over').toHaveAttribute('data-path', 'relay');
+    await expect(path).toHaveAttribute('data-path', 'direct', { timeout: 30_000 });
+    back = Date.now() - lost;
   });
-  expect(await signalled('connection.restart'), 'no restart for a path that comes and goes').toBe(restarts + 1);
+  console.log(`MEASURE path: ${browserName}: direct again ${back} ms after the path died; ${again} ms without output meanwhile`);
+  expect(await signalled('connection.restart'), 'no restart to be on the direct path again').toBe(restarts + 1);
   expect(await signalled('connection.open'), 'no new connection was opened').toBe(opened);
 });
 

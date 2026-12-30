@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pion/ice/v4"
@@ -57,9 +58,13 @@ const (
 	// How soon after one move, or after the start, the library may take another pair. It looks for
 	// one with each of its keepalives.
 	renominationInterval = 500 * time.Millisecond
-	// How many direct paths a connection may lose before it stays on the relay. Each loss stops the
-	// output for some seconds and spends a restart, of which a connection has few.
-	directLosses = 1
+	// Each lost direct path stops the output for some seconds and spends a restart, of which the
+	// control plane gives a connection few in 5 minutes. So a relayed connection does not move to
+	// another until directWait after the loss, doubled with each further one up to directWaitMost.
+	// A direct path that has held for directHolds starts this over.
+	directWait     = 30 * time.Second
+	directWaitMost = 5 * time.Minute
+	directHolds    = 5 * time.Minute
 	// Two checks of one pair closer than this are of one look. The library looks every 200 ms at
 	// the most.
 	sameLook = 100 * time.Millisecond
@@ -140,6 +145,7 @@ type hostConn struct {
 	// before mu, never inside it.
 	pcUse sync.Mutex
 	path  path
+	ifs   atomic.Pointer[[]*transport.Interface]
 
 	asGuest bool
 
@@ -186,7 +192,7 @@ func (a *Engine) onConnectionRequest(m *wire.ConnectionRequest) {
 	}
 	_, scope, via := lease.Asked()
 	hc := &hostConn{a: a, cid: m.CID, lease: lease, relay: lease.Transport() == protocol.TransportRelay, startGen: a.policyGen.Load(),
-		lists: hasAction(scope.Actions, protocol.ActSessionsList), done: make(chan struct{})}
+		lists: hasAction(scope.Actions, protocol.ActSessionsList), done: make(chan struct{}), path: path{now: a.cfg.Clock.Now}}
 	if hasAction(scope.Actions, protocol.ActServiceConnect) {
 		hc.link = via
 	}
@@ -368,15 +374,10 @@ func (hc *hostConn) ended() error {
 func (hc *hostConn) newPeerConnection(cert webrtc.Certificate, servers []wire.ICEServer) (*webrtc.PeerConnection, error) {
 	a := hc.a
 	se := webrtc.SettingEngine{}
-	// A relayed connection offers no address of this machine, so it does not wait for them.
-	var ifs []*transport.Interface
-	if !hc.relay {
-		var err error
-		if ifs, err = a.addresses.get(hc.lease.Done(), hc.done); err != nil {
-			return nil, err
-		}
+	if err := hc.takeAddresses(); err != nil {
+		return nil, err
 	}
-	listed := listedNet{Net: &stdnet.Net{}, ifs: ifs}
+	listed := listedNet{Net: &stdnet.Net{}, ifs: &hc.ifs}
 	if hc.relay {
 		se.SetNet(listed)
 		se.SetRelayAcceptanceMinWait(0)
@@ -446,6 +447,20 @@ func (hc *hostConn) newPeerConnection(cert webrtc.Certificate, servers []wire.IC
 		go hc.nameWhileRelayed()
 	})
 	return pc, nil
+}
+
+// takeAddresses lists the machine's addresses as they are now for the gathering that follows. A
+// relayed connection offers none, so it does not wait for them.
+func (hc *hostConn) takeAddresses() error {
+	if hc.relay {
+		return nil
+	}
+	ifs, err := hc.a.addresses.get(hc.lease.Done(), hc.done)
+	if err != nil {
+		return err
+	}
+	hc.ifs.Store(&ifs)
+	return nil
 }
 
 func (hc *hostConn) current(pc *webrtc.PeerConnection) bool {
@@ -703,8 +718,8 @@ func (hc *hostConn) nameReflexiveOnce(named map[string]bool) bool {
 // to a pair of host candidates, but weighs a peer-reflexive one against the relay by round trip
 // and can stay.
 func (hc *hostConn) nameWhileRelayed() {
-	pair, moves := hc.path.moves()
-	if hc.relay || !moves {
+	pair, relayed := hc.path.relayed()
+	if hc.relay || !relayed {
 		return
 	}
 	tick := time.NewTicker(renominationInterval)
@@ -716,7 +731,7 @@ func (hc *hostConn) nameWhileRelayed() {
 			return
 		case <-tick.C:
 		}
-		if now, _ := hc.path.moves(); now != pair {
+		if now, _ := hc.path.relayed(); now != pair {
 			return
 		}
 		hc.pcUse.Lock()

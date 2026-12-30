@@ -123,6 +123,9 @@ func (hc *hostConn) restartGather(pc *webrtc.PeerConnection, tiers [][]wire.ICES
 	hc.mu.Lock()
 	hc.tier = tier
 	hc.mu.Unlock()
+	if err := hc.takeAddresses(); err != nil {
+		return err
+	}
 	sdp, err := hc.setOffer(pc, hc.lease.HostProof().HostFingerprint, true)
 	if err != nil {
 		return err
