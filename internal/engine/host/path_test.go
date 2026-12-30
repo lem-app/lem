@@ -29,7 +29,8 @@ import (
 type walledNet struct {
 	*stdnet.Net
 	open    atomic.Bool
-	outward bool // the wall lets out what it does not let in
+	checks  atomic.Int32 // that came to the wall, let in or not
+	outward atomic.Bool  // the wall lets out what it does not let in
 	lag     time.Duration
 	arrived func(b []byte)
 }
@@ -60,6 +61,9 @@ func (c *walledConn) ReadFrom(b []byte) (int, net.Addr, error) {
 	for {
 		n, from, err := c.UDPConn.ReadFrom(b)
 		time.Sleep(c.wall.lag)
+		if err == nil && isCheck(b[:n]) {
+			c.wall.checks.Add(1)
+		}
 		if err == nil && c.wall.arrived != nil {
 			c.wall.arrived(b[:n])
 		}
@@ -70,7 +74,7 @@ func (c *walledConn) ReadFrom(b []byte) (int, net.Addr, error) {
 }
 
 func (c *walledConn) WriteTo(b []byte, to net.Addr) (int, error) {
-	if !c.wall.open.Load() && !c.wall.outward {
+	if !c.wall.open.Load() && !c.wall.outward.Load() {
 		return len(b), nil
 	}
 	return c.UDPConn.WriteTo(b, to)
@@ -180,7 +184,7 @@ func movesAndBack(t *testing.T, transport string) {
 	parallel(t)
 	var toRelay atomic.Int32
 	wall := walled(t)
-	h := newHarness(t, harnessOpts{cp: restartCP})
+	h := newHarness(t, harnessOpts{cp: restartCP, fakeClock: true})
 	b := h.establish(browserOpts{res: trmA, net: wall, browserICE: countedRelayServer(t, transport, &toRelay), mangleAnswer: withoutCandidates})
 	if _, reset := b.open(1, terminalSYN(trmA)); reset != nil {
 		t.Fatalf("stream refused: %+v", reset)
@@ -214,6 +218,7 @@ func movesAndBack(t *testing.T, transport string) {
 
 	// A path that comes and goes: moved each time, the session would stop at each loss until its
 	// restarts were spent. Two looks of the library find a path and take it.
+	checks := wall.checks.Load()
 	wall.open.Store(true)
 	for i := range 50 {
 		b.echoes(fmt.Sprint("stays", i))
@@ -222,25 +227,38 @@ func movesAndBack(t *testing.T, transport string) {
 		}
 		time.Sleep(100 * time.Millisecond) // wait-ok: nothing is to happen for a time
 	}
+	if n := wall.checks.Load() - checks; n != 0 {
+		t.Errorf("%d checks for a direct path during the wait", n)
+	}
+	h.clock.Advance(directWait)
+	waitFor(t, func() bool { return !relayed(h.pathOf(b)) }, "the move to the direct path after the wait")
+	b.echoes("direct again")
+	if n := h.established(b.cid); n != 2 {
+		t.Errorf("established %d times: the move after the wait took a restart", n)
+	}
 }
 
 // By round trip and kind the library would leave such a browser on a relay close to it. The
 // planted order of the second: the relay's candidate comes once its address is already in use.
 func TestARelayedConnectionMovesToABrowserHiddenBehindAnMDNSName(t *testing.T) {
-	for name, late := range map[string]time.Duration{"": 0, "its relay's candidate late": time.Second} {
+	for name, browser := range map[string]struct {
+		late time.Duration
+		lost bool
+	}{"": {}, "its relay's candidate late": {late: time.Second}, "after a lost direct path": {lost: true}} {
 		t.Run(name, func(t *testing.T) {
 			parallel(t)
 			var toRelay atomic.Int32
 			wall := walled(t)
-			wall.outward, wall.lag = true, 5*time.Millisecond
+			wall.lag = 5 * time.Millisecond
+			wall.outward.Store(true)
 			last := make(chan struct{})
-			h := newHarness(t, harnessOpts{cp: restartCP})
+			h := newHarness(t, harnessOpts{cp: restartCP, fakeClock: true})
 			b := h.establish(browserOpts{
 				res: trmA, net: wall, browserICE: countedRelayServer(t, "udp", &toRelay), mangleAnswer: withoutCandidates, last: last,
 				mangleCandidate: func(c string) string {
 					switch f := strings.Fields(c); {
 					case candidateType(c) == "relay":
-						time.Sleep(late) // wait-ok: the planted order
+						time.Sleep(browser.late) // wait-ok: the planted order
 						return c
 					default:
 						f[4] = "0a1b2c3d4e5f60718293a4b5c6d7e8f9.local"
@@ -248,11 +266,24 @@ func TestARelayedConnectionMovesToABrowserHiddenBehindAnMDNSName(t *testing.T) {
 					}
 				},
 			})
-			relay := func() bool { _, moves := h.engine.conn(b.cid).path.moves(); return moves }
+			relay := func() bool { _, relayed := h.engine.conn(b.cid).path.relayed(); return relayed }
 			waitFor(t, relay, "a path over the relay, known as one")
 			close(last)
 			wall.open.Store(true)
 			waitFor(t, func() bool { return !relay() }, "the move to the direct path")
+			if !browser.lost {
+				return
+			}
+			wall.outward.Store(false)
+			wall.open.Store(false)
+			waitFor(t, func() bool { return h.disconnected(b.cid) }, "the loss, as the machine sees it")
+			wall.outward.Store(true)
+			h.askRestart(b, nil)
+			b.pong(b.ping())
+			waitFor(t, relay, "the relay again")
+			wall.open.Store(true)
+			h.clock.Advance(directWait)
+			waitFor(t, func() bool { return !relay() }, "the move to the direct path after the wait")
 		})
 	}
 }
@@ -279,7 +310,7 @@ func TestARestartWaitsForItsOwnLastCandidate(t *testing.T) {
 	}
 	last <- struct{}{}
 	waitFor(t, done, "the restart's last candidate")
-	if hc.path.losses != 0 {
+	if hc.path.wait != 0 {
 		t.Error("a restart of a path that works counts as its loss")
 	}
 }
@@ -388,9 +419,22 @@ func TestWhatIsHeldBack(t *testing.T) {
 		{"a relay the library takes for direct: an answer to another relay", pathPair{local: home, remote: relay}, answer, home, relay2, false},
 		{"direct: a question to a STUN server", pathPair{local: home, remote: direct}, question, home, direct2, false},
 	} {
-		p := &path{pair: c.pair, relays: map[netip.AddrPort]bool{relay: true, relay2: true}}
+		p := &path{now: new(fakeClock).Now, pair: c.pair, relays: map[netip.AddrPort]bool{relay: true, relay2: true}}
 		if got := p.holdsBack(c.b, c.from, c.to); got != c.want {
 			t.Errorf("%s: held back %v, want %v", c.name, got, c.want)
+		}
+	}
+	waiting := &path{now: new(fakeClock).Now, pair: pathPair{local: home, remote: relay, relay: true}, until: directWait}
+	for _, c := range []struct {
+		name string
+		b    []byte
+		want bool
+	}{
+		{"a check for a direct path", check, true},
+		{"an answer on a direct path", answer, false},
+	} {
+		if got := waiting.holdsBack(c.b, other, direct); got != c.want {
+			t.Errorf("relayed after a lost direct path: %s: held back %v, want %v", c.name, got, c.want)
 		}
 	}
 }
@@ -402,35 +446,167 @@ func TestARelaysCandidateShowsThePathToBeRelayed(t *testing.T) {
 	p := &path{pair: pathPair{remote: candidateAddrPort(relay)}}
 	for _, c := range []string{"typ relay", "candidate:1 1 udp 1 203.0.113.9 99999 typ relay", strings.Replace(relay, "3478", "3479", 1)} {
 		p.addRelay(candidateAddrPort(c))
-		if _, relayed := p.moves(); relayed {
+		if _, relayed := p.relayed(); relayed {
 			t.Errorf("relayed by the candidate %q", c)
 		}
 	}
 	p.addRelay(candidateAddrPort(relay))
-	if _, relayed := p.moves(); !relayed {
+	if _, relayed := p.relayed(); !relayed {
 		t.Error("not relayed after its candidate")
 	}
 }
 
-func TestOnlyALostDirectPathEndsTheMoves(t *testing.T) {
-	at := netip.MustParseAddrPort
-	home, other, relay, direct := at("192.168.1.5:5000"), at("172.17.0.1:5001"), at("203.0.113.9:3478"), at("198.51.100.7:6000")
+// aPath is a path that direct, relay and none change as the library would.
+type aPath struct {
+	*path
+	clock *fakeClock
+}
+
+var (
+	pathHome   = netip.MustParseAddrPort("192.168.1.5:5000")
+	pathDirect = netip.MustParseAddrPort("198.51.100.7:6000")
+	pathRelay  = netip.MustParseAddrPort("203.0.113.9:3478")
+)
+
+func newPath() aPath {
+	c := &fakeClock{}
+	return aPath{&path{now: c.Now, relays: map[netip.AddrPort]bool{pathRelay: true}}, c}
+}
+
+func (p aPath) direct() { p.take(pathPair{local: pathHome, remote: pathDirect}) }
+func (p aPath) relay()  { p.take(pathPair{local: pathHome, remote: pathRelay, relay: true}) }
+func (p aPath) none()   { p.take(pathPair{}) }
+
+func (p aPath) looks() bool {
 	check := stun.MustBuild(stun.TransactionID, stun.BindingRequest, stun.NewUsername("a:b")).Raw
-	onRelay := pathPair{local: home, remote: relay, relay: true}
-	p := &path{pair: onRelay, relays: map[netip.AddrPort]bool{relay: true}}
+	return !p.holdsBack(check, pathHome, pathDirect)
+}
+
+// lose is a direct path that dies and the restart that comes back on the relay.
+func (p aPath) lose() {
 	p.disconnected()
-	if _, moves := p.moves(); !moves || p.holdsBack(check, other, direct) {
-		t.Error("the relay's loss ends the search for a direct path")
+	p.none()
+	p.relay()
+}
+
+// waited is how long after its loss a direct path is looked for again, to the second.
+func (p aPath) waited(t *testing.T) time.Duration {
+	t.Helper()
+	for d := time.Duration(0); d <= time.Hour; d += time.Second {
+		if p.looks() {
+			return d
+		}
+		p.clock.Advance(time.Second)
 	}
-	p.pair = pathPair{local: home, remote: direct}
+	t.Fatal("no direct path is looked for in an hour")
+	return 0
+}
+
+func TestOnlyALostDirectPathIsWaitedFor(t *testing.T) {
+	p := newPath()
+	p.relay()
+	p.lose()
+	if !p.looks() {
+		t.Error("the relay's loss holds back the search for a direct path")
+	}
+	p.direct()
+	p.none()
+	p.relay()
+	if !p.looks() {
+		t.Error("a restart of a path that works holds back the search for a direct path")
+	}
+	p.direct()
 	p.disconnected()
-	p.pair = pathPair{}
-	if p.holdsBack(check, other, direct) {
+	p.none()
+	if !p.looks() {
 		t.Error("the restart after a loss does not look for a direct path")
 	}
-	p.pair = onRelay
-	if _, moves := p.moves(); moves || !p.holdsBack(check, other, direct) {
-		t.Error("a direct path is looked for after one was lost")
+	p.relay()
+	if p.looks() {
+		t.Error("a direct path is looked for at once after one was lost")
+	}
+}
+
+func TestAWaitRunsOnlyFromALoss(t *testing.T) {
+	p := newPath()
+	for range 4 {
+		p.direct()
+		p.lose()
+		p.waited(t)
+	}
+	p.direct()
+	p.clock.Advance(10 * time.Second)
+	p.none()
+	p.relay()
+	if got := p.waited(t); got != 0 {
+		t.Errorf("after a restart that was no loss: looked for again after %s, want at once", got)
+	}
+	p.direct()
+	p.none()
+	p.direct()
+	p.lose()
+	if got := p.waited(t); got != directWaitMost {
+		t.Errorf("the next loss: looked for again after %s, want %s", got, directWaitMost)
+	}
+}
+
+func TestTheWaitForADirectPathDoublesUpToFiveMinutes(t *testing.T) {
+	p := newPath()
+	for i, want := range []time.Duration{30, 60, 120, 240, 300, 300, 300} {
+		p.direct()
+		p.lose()
+		if got := p.waited(t); got != want*time.Second {
+			t.Errorf("loss %d: looked for again after %s, want %s", i+1, got, want*time.Second)
+		}
+	}
+}
+
+func TestADirectPathThatHeldClearsTheWait(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		held func(aPath)
+		want time.Duration
+	}{
+		{"held for 5 minutes", func(p aPath) { p.clock.Advance(5 * time.Minute) }, 30 * time.Second},
+		{"held for a second less", func(p aPath) { p.clock.Advance(5*time.Minute - time.Second) }, 2 * time.Minute},
+		{"held for 5 minutes, then restarted by signaling", func(p aPath) {
+			p.clock.Advance(5 * time.Minute)
+			p.none()
+			p.direct()
+		}, 30 * time.Second},
+		{"lost, back by itself, and held for a second less", func(p aPath) {
+			p.clock.Advance(time.Minute)
+			p.disconnected()
+			p.clock.Advance(5*time.Minute - time.Second)
+		}, 4 * time.Minute},
+	} {
+		p := newPath()
+		for range 2 {
+			p.direct()
+			p.lose()
+			p.waited(t)
+		}
+		p.direct()
+		c.held(p)
+		p.lose()
+		if got := p.waited(t); got != c.want {
+			t.Errorf("%s: looked for again after %s, want %s", c.name, got, c.want)
+		}
+	}
+}
+
+// Each loss is a restart, and the control plane gives a connection 6 in 5 minutes.
+func TestAPathThatKeepsFailingSpendsFourRestartsInFiveMinutes(t *testing.T) {
+	p := newPath()
+	losses := 0
+	for p.direct(); p.clock.Now() < 5*time.Minute; p.direct() {
+		p.clock.Advance(5 * time.Second) // until the library says disconnected
+		p.lose()
+		losses++
+		p.waited(t)
+	}
+	if losses != 4 {
+		t.Errorf("%d losses in 5 minutes, want 4", losses)
 	}
 }
 

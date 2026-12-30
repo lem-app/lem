@@ -268,3 +268,29 @@ func TestUsefulAddressesFirst(t *testing.T) {
 		t.Fatalf("got  %q\nwant %q", got, want)
 	}
 }
+
+func TestARestartOffersTheAddressesOfNow(t *testing.T) {
+	parallel(t)
+	var back atomic.Bool
+	h := newHarness(t, harnessOpts{turn: true, cp: restartCP, hooks: hooks{listAddresses: func() ([]*transport.Interface, error) {
+		if !back.Load() {
+			return nil, nil
+		}
+		return listAddresses()
+	}}})
+	b := h.establish(browserOpts{res: trmA})
+	offered := func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return slices.ContainsFunc(h.log, func(v any) bool {
+			m, ok := v.(*wire.ConnectionICE)
+			return ok && m.CID == b.cid && candidateType(m.Candidate) == "host"
+		})
+	}
+	if offered() {
+		t.Fatal("an address offered of a machine that has none")
+	}
+	back.Store(true)
+	h.askRestart(b, nil)
+	waitFor(t, offered, "the machine's address among the restart's candidates")
+}

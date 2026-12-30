@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pion/transport/v5"
@@ -151,10 +152,15 @@ func usefulFirst(ifs []*transport.Interface) []*transport.Interface {
 // listedNet is the library's own network with a list of interfaces made beforehand.
 type listedNet struct {
 	*stdnet.Net
-	ifs []*transport.Interface
+	ifs *atomic.Pointer[[]*transport.Interface]
 }
 
-func (n listedNet) Interfaces() ([]*transport.Interface, error) { return n.ifs, nil }
+func (n listedNet) Interfaces() ([]*transport.Interface, error) {
+	if ifs := n.ifs.Load(); ifs != nil {
+		return *ifs, nil
+	}
+	return nil, nil
+}
 
 func (n listedNet) InterfaceByIndex(index int) (*transport.Interface, error) {
 	return n.find(func(i *transport.Interface) bool { return i.Index == index })
@@ -165,8 +171,9 @@ func (n listedNet) InterfaceByName(name string) (*transport.Interface, error) {
 }
 
 func (n listedNet) find(is func(*transport.Interface) bool) (*transport.Interface, error) {
-	if k := slices.IndexFunc(n.ifs, is); k >= 0 {
-		return n.ifs[k], nil
+	ifs, _ := n.Interfaces()
+	if k := slices.IndexFunc(ifs, is); k >= 0 {
+		return ifs[k], nil
 	}
 	return nil, transport.ErrInterfaceNotFound
 }
