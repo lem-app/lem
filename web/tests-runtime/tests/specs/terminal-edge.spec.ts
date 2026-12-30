@@ -51,6 +51,8 @@ async function ring(page: Page): Promise<Colours> {
   const { box: g } = await shown(f);
   const pane = await (await f.frameElement()).boundingBox();
   if (pane === null) throw new Error('the terminal is not laid out');
+  // The frame of a phone's terminal reaches below the page.
+  pane.height = Math.min(pane.height, (await page.evaluate(() => innerHeight)) - pane.y);
   const right = { x: g.left + g.width, width: pane.width - g.left - g.width };
   const bottom = { y: g.top + g.height, height: pane.height - g.top - g.height };
   return coloursIn(page, pane, {
@@ -106,19 +108,61 @@ for (const c of [
 }
 
 // Chromium only: CDP can set the insets env(safe-area-inset-*) reads.
-test("the space for a phone's home indicator is in the terminal's colour", async ({ page, browserName }) => {
-  test.skip(browserName !== 'chromium', 'CDP sets the safe-area insets');
-  await page.setViewportSize({ width: 390, height: 844 });
-  const cdp = await page.context().newCDPSession(page);
-  // (Not in Playwright's CDP types.)
-  await (cdp.send as (m: string, p: object) => Promise<unknown>)('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: 34 } });
-  await signIn(page);
-  await setTheme(page, 'Tokyo Night');
-  await open(page, RES.termA);
-  const f = await resourceFrame(page, RES.termA);
-  await expect(f.locator('.lem-test-rows')).toContainText('$');
-  const pane = await (await f.frameElement()).boundingBox();
-  expect(pane === null ? null : pane.y + pane.height, 'the terminal is clear of the indicator').toBe(844 - 34);
-  const strip = { x: 0, y: 844 - 34, width: 390, height: 34 };
-  await expect.poll(() => coloursIn(page, strip, { all: { ...strip, y: 0 } })).toEqual({ all: ['#1a1b26'] });
+test.describe("a phone's home indicator", () => {
+  const PAGE = { width: 390, height: 844 };
+  const INDICATOR = 34;
+  test.use({ viewport: PAGE, hasTouch: true, isMobile: async ({ browserName }, use) => use(browserName !== 'firefox') });
+  test.skip(({ browserName }) => browserName !== 'chromium', 'CDP sets the safe-area insets');
+
+  for (const t of [
+    { theme: 'Solarized Light', ground: ROWS_ON ? '#000000' : '#fdf6e3', program: DARK },
+    { theme: 'Tokyo Night', ground: ROWS_ON ? '#000000' : '#1a1b26', program: LIGHT },
+  ]) {
+    test(`${t.theme}: from the last row to the end of the page and below it is the terminal's, and no row is there`, async ({ page }) => {
+      const cdp = await page.context().newCDPSession(page);
+      // (Not in Playwright's CDP types.)
+      await (cdp.send as (m: string, p: object) => Promise<unknown>)('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: INDICATOR } });
+      await signIn(page);
+      await setTheme(page, t.theme);
+      await open(page, RES.termA);
+      const f = await resourceFrame(page, RES.termA);
+      await expect(f.locator('.lem-test-rows')).toContainText('$');
+      const el = await f.frameElement();
+      const { box, rows } = await shown(f);
+      const pane = await el.boundingBox();
+      if (pane === null) throw new Error('the terminal is not laid out');
+      const end = pane.y + box.top + box.height;
+      expect(end, 'the last row is clear of the indicator').toBeLessThanOrEqual(PAGE.height - INDICATOR);
+      expect(end, 'and no row is missing above it').toBeGreaterThan(PAGE.height - INDICATOR - 4 - box.height / rows);
+      const strip = { x: 0, y: Math.ceil(end), width: PAGE.width, height: PAGE.height - Math.ceil(end) };
+      const looks = (message: string, colour: string) =>
+        expect.poll(() => coloursIn(page, strip, { all: { ...strip, y: 0 } }), { message }).toEqual({ all: [colour] });
+      await hostPrint(RES.termA, '\x1b[2J\x1b[2;2H$ ');
+      await looks('a shell', t.ground);
+      await hostPrint(RES.termA, NO_CURSOR + ALTERNATE + paint(rows, t.program));
+      await looks('a program with a background of its own', t.program);
+      await hostPrint(RES.termA, paint(rows, t.program, BAR));
+      await looks('its bar in the last row', BAR);
+      // The part below the page, brought into sight.
+      await page.evaluate(() => { document.querySelector<HTMLElement>('#root > div')!.style.transform = 'translateY(-120px)'; });
+      await looks('and below the page', BAR);
+    });
+  }
+});
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: async ({ browserName }, use) => use(browserName !== 'firefox') });
+
+  // Safari on an iPhone cuts the terminal where the document ends.
+  test('the document is as long as the terminal, and does not scroll', async ({ page }) => {
+    await signIn(page);
+    await open(page, RES.termA);
+    const el = await (await resourceFrame(page, RES.termA)).frameElement();
+    const pane = await el.boundingBox();
+    if (pane === null) throw new Error('the terminal is not laid out');
+    expect(pane.y + pane.height, 'it reaches below the page').toBeGreaterThan(844 + 100);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeGreaterThanOrEqual(pane.y + pane.height);
+    await page.evaluate(() => scrollTo(0, 100));
+    await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+  });
 });

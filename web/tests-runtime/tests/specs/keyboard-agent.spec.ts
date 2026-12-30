@@ -61,7 +61,9 @@ async function past(page: Page, f: Frame, ms: number): Promise<{ shell: number; 
     const end = performance.now() + ms;
     while (performance.now() < end) {
       const vv = window.visualViewport!;
-      out.push(document.querySelector('#root > div')!.getBoundingClientRect().bottom - (vv.offsetTop + vv.height));
+      const shell = document.querySelector('#root > div')!;
+      // Its padding is what lies below the visible part.
+      out.push(shell.getBoundingClientRect().bottom - parseFloat(getComputedStyle(shell).paddingBottom) - (vv.offsetTop + vv.height));
       await new Promise((r) => requestAnimationFrame(r));
     }
     return out;

@@ -2356,6 +2356,8 @@ export class EarlyHooks {
         this.hooks = {
             onInit: hold('onInit'),
             onLook: hold('onLook'),
+            // Not the terminal's to wait for: its grid is measured in what is left.
+            onOverhang: (px) => document.documentElement.style.setProperty('--lem-overhang', `${px}px`),
             onCopy: hold('onCopy'),
             onFocus: (...args) => {
                 if (this.real !== null) return this.real.onFocus?.(...args);
@@ -3178,7 +3180,7 @@ function terminal(frame, trip, early) {
         const background = edgesOf({ ...grid, pad, page: parseInt(theme.background.slice(1), 16) });
         if (background === edgesDrawn) return;
         edgesDrawn = background;
-        edges.style.inset = `${-pad}px`;
+        edges.style.inset = `${-pad}px ${-pad}px calc(${-pad}px - var(--lem-overhang, 0px))`;
         edges.style.background = background;
     };
     term.onRender(drawEdges);
@@ -5139,7 +5141,7 @@ function terminal(frame, trip, early) {
         const ch = drawnRow();
         const above = y - ch / 2 - bh - 8;
         bar.style.left = `${Math.max(4, Math.min(innerWidth - bw - 4, x - bw / 2))}px`;
-        bar.style.top = `${Math.max(4, above >= 4 ? above : Math.min(y + ch / 2 + 8, innerHeight - bh - 4))}px`;
+        bar.style.top = `${Math.max(4, above >= 4 ? above : Math.min(y + ch / 2 + 8, document.body.clientHeight - bh - 4))}px`;
     };
     const openMenu = (x, y) => {
         if (viewMode) {
@@ -5188,7 +5190,7 @@ function terminal(frame, trip, early) {
         const below = r.top + (e[1] - top + 1) * ch + 32;
         const mid = r.left + (s[1] === e[1] ? (s[0] + e[0] + 1) / 2 : term.cols / 2) * cw;
         bar.style.left = `${Math.max(4, Math.min(innerWidth - bw - 4, mid - bw / 2))}px`;
-        bar.style.top = `${Math.max(4, above >= 4 ? above : Math.min(below, innerHeight - bh - 4))}px`;
+        bar.style.top = `${Math.max(4, above >= 4 ? above : Math.min(below, document.body.clientHeight - bh - 4))}px`;
     };
     term.onSelectionChange(() => {
         if (sel !== null && !term.hasSelection()) hideSel();

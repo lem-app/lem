@@ -208,7 +208,7 @@ const PATH_AGAIN_MS = 1000;
 /** A restart's session.ping n: 16 bytes, base64url without padding. */
 const PING_N = /^[A-Za-z0-9_-]{22}$/;
 
-export const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'files', 'agent_ask', 'agent_start', 'agent_layout', 'sessions_ask', 'open_answer', 'agent_push', 'agent_unpush', 'screen', 'screen_off', 'wheel', 'touch', 'look', 'go']);
+export const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'files', 'agent_ask', 'agent_start', 'agent_layout', 'overhang', 'sessions_ask', 'open_answer', 'agent_push', 'agent_unpush', 'screen', 'screen_off', 'wheel', 'touch', 'look', 'go']);
 
 /**
  * One resource frame. env carries what the browser provides, so the
@@ -230,6 +230,7 @@ export const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'cl
  *   onWheel(msg)            a terminal: the wheel was turned over its cover
  *   onTouch(msg)            a terminal: a finger on its cover
  *   onLook(look)            a terminal: this browser's appearance changed
+ *   onOverhang(px)          a terminal: how far the frame reaches below its pane
  *   onTimings(reset)        a terminal: D asks for its speed figures; returns
  *                           the timings message's members, or null
  *   onFiles()               a terminal: D asks it to open its Files panel
@@ -366,6 +367,7 @@ export class ResourceFrame {
         else if (t === 'wheel' && this.kind === 'terminal') this.hooks.onWheel?.(msg);
         else if (t === 'touch' && this.kind === 'terminal') this.hooks.onTouch?.(msg);
         else if (t === 'look' && this.kind === 'terminal') this.hooks.onLook?.(msg.look);
+        else if (t === 'overhang' && this.kind === 'terminal') this.hooks.onOverhang?.(msg.px);
         else if (t === 'files' && this.kind === 'terminal') this.hooks.onFiles?.();
         else if (t === 'agent_ask' && this.kind === 'terminal') this.hooks.onAgentAsk?.();
         else if (t === 'agent_start' && this.kind === 'terminal' && !this.viaTab) this.hooks.onAgentStart?.(msg.agent ?? 'claude-code', msg.do, msg.text ?? '', msg.again === true);

@@ -7,7 +7,11 @@
  * No background of its own until init's look: the frame shows its element's, the dashboard's
  * colour of the same look, so a terminal opens in its colours from the first frame.
  */
-html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; }
+html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: transparent; }
+html { overflow: hidden; }
+/* The pane, which the frame may reach below (onOverhang). Contained, so that what is fixed is so to
+   the pane. */
+body { height: calc(100% - var(--lem-overhang, 0px)); contain: layout; }
 /*
  * An inset, not padding: the fit addon counts padding in the element's size, and the last row ran
  * past the frame.
@@ -16,7 +20,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: trans
 #terminal { position: absolute; inset: 4px; }
 /* What edges.js draws round the grid: over xterm.js's own ground, which is as wide as the pane. */
 .lem-edges { position: absolute; pointer-events: none; }
-#terminal.lem-loading .lem-edges, body:is(.lem-view, .lem-follow, :has(.lem-history:not([hidden]))) .lem-edges { display: none; }
+#terminal.lem-loading .lem-edges, body:is([data-agent="agent"], .lem-view, .lem-follow, :has(.lem-history:not([hidden]))) .lem-edges { display: none; }
 #terminal { touch-action: none; }
 #terminal { -webkit-touch-callout: none; }
 

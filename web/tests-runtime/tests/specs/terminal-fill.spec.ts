@@ -31,7 +31,7 @@ for (const c of [
       await expect(f.locator('.lem-test-rows')).toContainText('$');
       // The workspace is still laid out as the terminal's first text shows.
       await expect(async () => {
-        const pane = await f.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+        const pane = await f.evaluate(() => ({ width: innerWidth, height: document.body.clientHeight }));
         const { box, cols, rows } = await shown(f);
         const right = pane.width - box.left - box.width - PAD - c.bar;
         const bottom = pane.height - box.top - box.height - PAD;

@@ -737,6 +737,8 @@ function ViewEnded({
 export interface TiledSlot {
   style: CSSProperties;
   edge: boolean;
+  // Nothing lies below it but the end of the page.
+  last: boolean;
   share: boolean;
   active: boolean;
   off: boolean;
@@ -787,7 +789,8 @@ export function FrameSlot({
   return (
     <div
       className={cn(
-        'relative flex min-h-0 flex-col overflow-hidden bg-surface',
+        'relative flex min-h-0 flex-col bg-surface',
+        !(t?.edge && t.last) && 'overflow-hidden',
         t === undefined && 'rounded-b-xl border border-t-0',
         t === undefined && (keys ? 'border-brand' : 'border-border'),
         // The padding a divider's hit area reaches over is the slot's own, so a press there is

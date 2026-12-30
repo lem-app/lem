@@ -7,8 +7,8 @@
     --fg: color-mix(in srgb, var(--lem-ask-text, #ddd) 45%, var(--lem-ask-ink, #fff));
     --mute: color-mix(in srgb, var(--fg) 72%, var(--lem-ask-bg, #161616));
     --edge: color-mix(in srgb, var(--fg) 22%, var(--lem-ask-bg, #161616));
-    box-sizing: border-box; width: min(560px, calc(100vw - 24px)); max-width: none; max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px);
-    margin: auto; padding: 0; border: 1px solid var(--edge); border-radius: 10px; outline: none;
+    box-sizing: border-box; width: min(560px, calc(100vw - 24px)); max-width: none; max-height: calc(100% - var(--lem-overhang, 0px) - 24px);
+    inset: 0 0 var(--lem-overhang, 0px); margin: auto; padding: 0; border: 1px solid var(--edge); border-radius: 10px; outline: none;
     background: var(--lem-ask-bg, #161616); color: var(--fg); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
     font: 14px/1.5 -apple-system, system-ui, sans-serif; -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
 }

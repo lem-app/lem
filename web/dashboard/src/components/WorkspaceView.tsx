@@ -45,6 +45,7 @@ import {
   useKeyboardUp,
   useKeyboardLayout,
   useNarrow,
+  useOverhang,
   watchPress,
 } from '@/lib/viewport';
 import { WorkspaceFull, frameAway, type Tab } from '@/runtime/workspace';
@@ -397,6 +398,7 @@ export function WorkspaceView({
   const [prefs] = useViewPrefs();
   const flush = edgeToEdge(prefs);
   const alone = view.full ?? (narrow ? view.tiles?.selected : undefined);
+  const over = useOverhang();
   const backdrop = useBackdrop(view.tabs.find((t) => t.id === alone) ?? null);
   if (view.tiles === null) return null;
   return (
@@ -410,18 +412,15 @@ export function WorkspaceView({
           ? cn(
               'fixed inset-0 z-40 gap-0 bg-background',
               'pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]',
-              kb === null && 'pb-[env(safe-area-inset-bottom)]',
             )
-          : cn(
-              !flush && 'md:gap-1.5',
-              // A phone's one pane, over the space <main> keeps for the home indicator.
-              narrow && kb === null && '-mb-[env(safe-area-inset-bottom)] pb-[env(safe-area-inset-bottom)]',
-            ),
+          : !flush && 'md:gap-1.5',
         visible ? '' : 'hidden',
       )}
       style={{
         backgroundColor: backdrop,
-        ...(full && kb !== null ? { top: kb.top, height: kb.height, bottom: 'auto' } : {}),
+        ...(full && { bottom: -over, paddingBottom: `calc(${over}px + env(safe-area-inset-bottom))` }),
+        ...(full &&
+          kb !== null && { top: kb.top, height: kb.height + over, bottom: 'auto', paddingBottom: over }),
       }}
       aria-label="Workspace"
       aria-keyshortcuts="Control+Shift+Space"

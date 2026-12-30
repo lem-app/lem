@@ -1014,6 +1014,57 @@
       "ok": true
     },
     {
+      "id": "overhang-ok",
+      "name": "overhang",
+      "json": "{\"v\":1,\"t\":\"overhang\",\"px\":160}",
+      "ok": true
+    },
+    {
+      "id": "overhang-unknown-member",
+      "name": "overhang",
+      "json": "{\"v\":1,\"t\":\"overhang\",\"px\":160,\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "overhang-missing-v",
+      "name": "overhang",
+      "json": "{\"t\":\"overhang\",\"px\":160}",
+      "ok": false
+    },
+    {
+      "id": "overhang-missing-t",
+      "name": "overhang",
+      "json": "{\"v\":1,\"px\":160}",
+      "ok": false
+    },
+    {
+      "id": "overhang-missing-px",
+      "name": "overhang",
+      "json": "{\"v\":1,\"t\":\"overhang\"}",
+      "ok": false
+    },
+    {
+      "id": "overhang-case-folded-duplicate",
+      "name": "overhang",
+      "json": "{\"v\":1,\"t\":\"overhang\",\"px\":160,\"Px\":160}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "overhang-other-version",
+      "name": "overhang",
+      "json": "{\"v\":2,\"t\":\"overhang\",\"px\":160}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "overhang-none",
+      "name": "overhang",
+      "json": "{\"v\":1,\"t\":\"overhang\",\"px\":0}",
+      "ok": true
+    },
+    {
       "id": "agent_layout-agent",
       "name": "agent_layout",
       "json": "{\"v\":1,\"t\":\"agent_layout\",\"layout\":\"agent\"}",
@@ -4109,6 +4160,20 @@
       "json": "{\"v\":1,\"t\":\"agent_started\",\"is\":\"done\",\"text\":\"hello\"}",
       "ok": false,
       "note": "agent_started carries no text"
+    },
+    {
+      "id": "overhang-negative",
+      "name": "overhang",
+      "json": "{\"v\":1,\"t\":\"overhang\",\"px\":-1}",
+      "ok": false,
+      "note": "a frame is never shorter than its pane"
+    },
+    {
+      "id": "overhang-colour",
+      "name": "overhang",
+      "json": "{\"v\":1,\"t\":\"overhang\",\"px\":160,\"colour\":\"#000000\"}",
+      "ok": false,
+      "note": "overhang is a length, and nothing else"
     },
     {
       "id": "agent-layout-asking",

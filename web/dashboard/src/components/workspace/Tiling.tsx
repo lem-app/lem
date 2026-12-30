@@ -745,6 +745,7 @@ export function Tiling({
                   paddingBottom: b.y + b.h - (f.y + f.h),
                 },
                 edge,
+                last: t.rect.y + t.rect.h >= size.h,
                 share: tab.guest !== undefined,
                 active: toneOf(tab.id) === 'active',
                 off: slotsOff,
