@@ -431,7 +431,11 @@ func TestGuestsDoNotHoldUpTheOwner(t *testing.T) {
 		sig.Send(&wire.ConnectionICE{Envelope: cptest.Env(), CID: cr.CID, Candidate: flushCandidate})
 	}
 	allRead(t, sig, cr.CID)
-	after, _ := waiting()
+	after, shared := waiting()
+	own := after - before
+	if others := before + shared; own == 0 || others <= 64<<10 {
+		t.Fatalf("%d bytes of the owner's and %d of the guests' wait for the link, want some and more than one answer: the test shows nothing", own, others)
+	}
 	stop.Store(false)
 	requested, guests := false, 0
 	for n := 0; n < 20; {
@@ -455,7 +459,6 @@ func TestGuestsDoNotHoldUpTheOwner(t *testing.T) {
 			t.Fatalf("%d of the owner's 20 candidates, and nothing for a minute", n)
 		}
 	}
-	own := after - before
 	t.Logf("%d bytes of the guests' went ahead of the owner's %d", guests, own)
 	if guests > own+64<<10 {
 		t.Errorf("%d bytes of the guests' went ahead of the owner's %d, want at most as many and one answer of 64 KiB", guests, own)
