@@ -14,6 +14,9 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: trans
  */
 #stage { position: absolute; inset: 0; }
 #terminal { position: absolute; inset: 4px; }
+/* What edges.js draws round the grid: over xterm.js's own ground, which is as wide as the pane. */
+.lem-edges { position: absolute; pointer-events: none; }
+#terminal.lem-loading .lem-edges, body:is(.lem-view, .lem-follow, :has(.lem-history:not([hidden]))) .lem-edges { display: none; }
 #terminal { touch-action: none; }
 #terminal { -webkit-touch-callout: none; }
 

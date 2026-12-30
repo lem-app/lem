@@ -18,6 +18,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ### Changed
 
+- A program that paints its own background reaches the edges of its terminal: no border in the theme's
+  colour round it, on a phone or a computer. A shell looks as it did.
 - A terminal that reconnects keeps its last screen up until the new one is there, and says that it is
   connecting for as long. What is typed meanwhile is not sent.
 - A terminal or app that opens over the relay moves to a direct path as soon as one works, without a

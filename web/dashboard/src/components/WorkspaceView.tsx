@@ -396,7 +396,8 @@ export function WorkspaceView({
   const granted = useSyncExternalStore(guard.subscribe, () => guard.granted);
   const [prefs] = useViewPrefs();
   const flush = edgeToEdge(prefs);
-  const backdrop = useBackdrop(fullTab ?? null);
+  const alone = view.full ?? (narrow ? view.tiles?.selected : undefined);
+  const backdrop = useBackdrop(view.tabs.find((t) => t.id === alone) ?? null);
   if (view.tiles === null) return null;
   return (
     <section
@@ -411,7 +412,11 @@ export function WorkspaceView({
               'pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]',
               kb === null && 'pb-[env(safe-area-inset-bottom)]',
             )
-          : !flush && 'md:gap-1.5',
+          : cn(
+              !flush && 'md:gap-1.5',
+              // A phone's one pane, over the space <main> keeps for the home indicator.
+              narrow && kb === null && '-mb-[env(safe-area-inset-bottom)] pb-[env(safe-area-inset-bottom)]',
+            ),
         visible ? '' : 'hidden',
       )}
       style={{

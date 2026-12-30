@@ -45,3 +45,24 @@ for (const c of [
     });
   });
 }
+
+// Chromium only: CDP can change the pointer of a page that is open.
+test('a pointer that changes with the page open is laid out for', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'CDP changes the pointer');
+  await signIn(page);
+  await open(page, RES.termA);
+  const f = await resourceFrame(page, RES.termA);
+  await expect(f.locator('.lem-test-rows')).toContainText('$');
+  const { cols } = await shown(f);
+  const touch = async (enabled: boolean) => {
+    for (const to of [page, f]) {
+      const cdp = await page.context().newCDPSession(to).catch(() => null);
+      await cdp?.send('Emulation.setTouchEmulationEnabled', { enabled });
+    }
+    await expect.poll(() => f.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(enabled);
+  };
+  await touch(true);
+  await expect.poll(async () => (await shown(f)).cols, 'the width of the scrollbar is not used').toBeGreaterThan(cols);
+  await touch(false);
+  await expect.poll(async () => (await shown(f)).cols, 'the scrollbar has no width of its own').toBe(cols);
+});
