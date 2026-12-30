@@ -77,6 +77,11 @@ body[data-agent="asking"] .lem-agent { bottom: auto; }
 body[data-agent="asking"] .lem-agent-under { top: auto; bottom: 0; }
 body[data-agent="asking"].lem-keybar-on .lem-agent-under { bottom: var(--lem-keybar-space, 0px); }
 body[data-agent="asking"] .lem-agent > :not(.lem-agent-ask) { display: none; }
+/* On below the pane, as it ends it (term.css). */
+body:is([data-agent="agent"], [data-agent="both"]) .lem-agent::after, body[data-agent="asking"] .lem-agent-under::after {
+    content: ''; position: absolute; top: 100%; left: 0; right: 0; height: var(--lem-overhang, 0px); background: var(--ag-bg);
+}
+body[data-agent="asking"] .lem-agent-under::after { background: var(--ag-fill); }
 /* A row each, so that the panel lies over the conversation alone, or beside all of them. */
 .lem-agent-scroll { grid-row: 1; }
 .lem-agent-foot { grid-row: 2; }

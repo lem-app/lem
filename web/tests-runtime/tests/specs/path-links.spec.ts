@@ -136,7 +136,7 @@ test.describe('on a phone', () => {
     await finger.fire('end', [at]);
     await expect(viewer(f)).toBeVisible({ timeout: 10_000 });
     // The frame's whole height: the sheet has no margin on a phone.
-    const [sheet, whole] = await viewer(f).evaluate((v) => [v.getBoundingClientRect().height, window.innerHeight]);
+    const [sheet, whole] = await viewer(f).evaluate((v) => [v.getBoundingClientRect().height, document.body.clientHeight]);
     expect(sheet).toBe(whole);
     await barOneRow(f);
   });

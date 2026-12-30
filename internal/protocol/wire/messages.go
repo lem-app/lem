@@ -1409,6 +1409,11 @@ type FrameAgentLayout struct {
 	Layout string `json:"layout"`
 }
 
+type FrameOverhang struct {
+	FrameEnvelope
+	Px int `json:"px"`
+}
+
 type FrameAgentPush struct {
 	FrameEnvelope
 	Endpoint string `json:"endpoint"`

@@ -171,6 +171,8 @@ test('hidden files are shown once turned on, and that is remembered', async ({ p
   await page.reload();
   const g = await resourceFrame(page, RES.termA);
   await expect(g.locator('.lem-test-rows')).toContainText('$');
+  // Its last screen, shown until the live one is there, has no files to list.
+  await expect(g.locator('#terminal')).not.toHaveClass(/lem-kept/);
   await openFiles(page, g);
   await expect(toggle(g)).toHaveAttribute('aria-pressed', 'true');
   await expect(row(g, '.env')).toBeVisible();
@@ -372,7 +374,7 @@ test.describe('on a phone', () => {
   test('the panel is the whole frame, its bar one row, its rows 44 px', async ({ page }) => {
     const f = await shell(page, { tap: true });
     await openFiles(page, f);
-    const [w, h, ww, wh] = await panel(f).evaluate((p) => [p.getBoundingClientRect().width, p.getBoundingClientRect().height, window.innerWidth, window.innerHeight]);
+    const [w, h, ww, wh] = await panel(f).evaluate((p) => [p.getBoundingClientRect().width, p.getBoundingClientRect().height, window.innerWidth, document.body.clientHeight]);
     expect([w, h]).toEqual([ww, wh]);
     await barOneRow(f);
     expect((await row(f, 'README.md').locator('.lem-files-open').boundingBox())?.height).toBe(44);
@@ -392,10 +394,10 @@ test.describe('on a phone', () => {
       await expect(go).toBeVisible();
       const box = await go.evaluate((b) => {
         const r = b.getBoundingClientRect();
-        return { height: r.height, inView: r.left >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight };
+        return { height: r.height, inView: r.left >= 0 && r.right <= window.innerWidth && r.bottom <= document.body.clientHeight };
       });
       expect(box).toEqual({ height: 44, inView: true });
-      expect(await panel(f).evaluate((p) => p.getBoundingClientRect().height === window.innerHeight)).toBe(true);
+      expect(await panel(f).evaluate((p) => p.getBoundingClientRect().height === document.body.clientHeight)).toBe(true);
       await go.tap();
       await expect(f.locator('.lem-files-name')).toHaveText('~/dev');
       await expect(go).toBeHidden();

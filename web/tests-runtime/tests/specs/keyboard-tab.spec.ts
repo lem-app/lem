@@ -82,7 +82,10 @@ async function reach(p: Page, ms: number): Promise<Reach> {
       const vv = window.visualViewport!;
       const foot = vv.offsetTop + vv.height;
       const area = document.querySelector('[data-testid="tab-frame"]')!.getBoundingClientRect();
-      const shell = document.querySelector('[data-testid="tab-shell"]')?.getBoundingClientRect() ?? document.querySelector('[data-testid="tab-frame"]')!.parentElement!.getBoundingClientRect();
+      const tab = document.querySelector('[data-testid="tab-shell"]') ?? document.querySelector('[data-testid="tab-frame"]')!.parentElement!;
+      const { top, bottom } = tab.getBoundingClientRect();
+      // Its padding is what lies below the visible part.
+      const shell = { top, bottom: bottom - parseFloat(getComputedStyle(tab).paddingBottom) };
       const bar = document.querySelector('[data-testid="tab-bar"]')!.getBoundingClientRect();
       r.frame = Math.max(r.frame, area.bottom - foot);
       r.shell = Math.max(r.shell, shell.bottom - foot);

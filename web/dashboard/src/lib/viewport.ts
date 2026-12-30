@@ -85,6 +85,26 @@ export function coarseNow(): boolean {
   return typeof window.matchMedia === 'function' && window.matchMedia(COARSE_QUERY).matches;
 }
 
+function subscribeCoarse(fn: () => void): () => void {
+  const q = typeof matchMedia === 'function' ? matchMedia(COARSE_QUERY) : null;
+  q?.addEventListener('change', fn);
+  return () => q?.removeEventListener('change', fn);
+}
+
+// How far a touch screen's page and the terminals at its end reach below the viewport: Safari on an
+// iPhone shows that under its floating toolbar. More than any toolbar is high. And more than 5 % of a
+// screen's height: over a fixed box no taller than that WebKit lays one colour, the box's own
+// (LocalFrameView::fixedContainerEdges), and a terminal's is its theme's.
+const OVERHANG = 160;
+
+export const overhangNow = (): number => (coarseNow() ? OVERHANG : 0);
+
+export const onOverhangChange = subscribeCoarse;
+
+export function useOverhang(): number {
+  return useSyncExternalStore(subscribeCoarse, overhangNow);
+}
+
 export const COMPACT_QUERY = '(max-width: 767.98px), (max-height: 499.98px)';
 
 function compactQuery(): MediaQueryList | null {

@@ -936,6 +936,24 @@ describe("FrameHost: a terminal's agent bar", () => {
   });
 });
 
+describe('FrameHost: below the page', () => {
+  it("a touch screen's terminal reaches there and is told how far, an app does neither", () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === '(pointer: coarse)' }));
+    try {
+      for (const kind of ['terminal', 'app'] as const) {
+        const f = frame(kind);
+        const post = vi.spyOn(f.host.el.contentWindow as Window, 'postMessage');
+        f.host.post(INIT);
+        const told = post.mock.calls.map((c) => c[0] as FrameOut).filter((m) => m.t === 'overhang');
+        expect(told).toEqual(kind === 'terminal' ? [{ v: 1, t: 'overhang', px: 160 }] : []);
+        expect(f.host.el.style.height).toBe(kind === 'terminal' ? 'calc(100% + 160px)' : '');
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe('FrameHost: a page a program asks to have opened', () => {
   const id = '0123456789abcdef0123456789abcdef';
   const ask = { v: 1, t: 'open_ask', id, url: 'https://github.com/login/device' };

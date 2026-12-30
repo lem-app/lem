@@ -495,10 +495,11 @@ export class AgentView {
         // Safari's keyboard covers the page and only the visual viewport shrinks.
         const room = () => {
             const v = window.visualViewport;
-            const below = v ? Math.max(0, Math.round(innerHeight - v.offsetTop - v.height)) : 0;
+            const pane = document.body.clientHeight;
+            const below = v ? Math.max(0, Math.round(pane - v.offsetTop - v.height)) : 0;
             this.pane.style.setProperty('--lem-agent-below', `${below}px`);
             // What is in sight above the keyboard: a question laid on the box stays within it.
-            this.pane.style.setProperty('--lem-agent-room', `${Math.round(v ? v.height : innerHeight)}px`);
+            this.pane.style.setProperty('--lem-agent-room', `${Math.round(Math.min(pane, v?.height ?? pane))}px`);
         };
         window.visualViewport?.addEventListener('resize', room);
         window.visualViewport?.addEventListener('scroll', room);

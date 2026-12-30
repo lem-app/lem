@@ -41,7 +41,8 @@ async function shell(page: Page): Promise<Frame> {
     const look = () => {
       const s = document.querySelector('[data-testid="panes"]')?.closest('main')?.getBoundingClientRect();
       const vv = window.visualViewport;
-      const i = document.activeElement?.getBoundingClientRect();
+      // The pane: a phone's frame reaches below it.
+      const i = document.activeElement?.parentElement?.getBoundingClientRect();
       if (s !== undefined && vv !== null && i !== undefined) r.samples.push({ at: Date.now(), gap: vv.offsetTop + vv.height - s.bottom, h: i.height });
     };
     // In a task after the animation frame: what was painted, ResizeObservers' work included.
@@ -66,7 +67,7 @@ async function shell(page: Page): Promise<Frame> {
     const look = () => {
       const s = document.querySelector('.lem-rows, .xterm:not(:has(.lem-rows)) .xterm-screen')?.getBoundingClientRect();
       const b = document.querySelector('.lem-keybar:not([hidden])')?.getBoundingClientRect();
-      if (s !== undefined) r.samples.push({ at: Date.now(), gap: (b?.top ?? innerHeight) - s.bottom, h: innerHeight });
+      if (s !== undefined) r.samples.push({ at: Date.now(), gap: (b?.top ?? document.body.clientHeight) - s.bottom, h: document.body.clientHeight });
     };
     const c = new MessageChannel();
     c.port1.onmessage = () => {

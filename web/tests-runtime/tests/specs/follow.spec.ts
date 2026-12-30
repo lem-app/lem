@@ -81,7 +81,8 @@ function grid(f: Frame): Promise<Grid> {
       cols: t.cols, rows: t.rows, font: t.options.fontSize, lines,
       corner: ok && Math.abs(s.left - p.left) <= 1 && Math.abs(s.top - p.top) <= 1,
       inside: ok && s.left >= p.left - 0.5 && s.right <= p.right + 0.5 && s.top >= p.top - 0.5 && s.bottom <= p.bottom + 0.5,
-      hatched: getComputedStyle(document.getElementById('terminal') as Element).backgroundImage.includes('gradient'),
+      hatched: [getComputedStyle(document.getElementById('terminal') as Element), getComputedStyle(document.getElementById('stage') as Element, '::before')]
+        .some((c) => c.backgroundImage.includes('gradient')),
       scaled: (document.querySelector('.xterm') as HTMLElement | null)?.style.transform.includes('scale') ?? false,
     };
   });
@@ -130,6 +131,7 @@ test('two windows typing in one terminal: the one not in use draws the terminal 
     // Smaller every way: the desktop keeps its own font for it.
     expect(p.cols < d.cols && p.rows < d.rows, `the phone's size ${p.cols}x${p.rows} is not inside the desktop's ${d.cols}x${d.rows}`).toBe(true);
     await expect(desk.locator('.lem-test-rows')).toContainText(`screen ${p.cols}x${p.rows}`);
+    await expect(desk.locator('.lem-edges'), 'the edges of the grid cover the pattern').toBeHidden();
     await shot(page, 'desktop-following-phone');
     // The desktop draws the phone's terminal at its own font, in its top left corner, and the
     // rest of the window is no part of the grid.

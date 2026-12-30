@@ -58,6 +58,11 @@ function markRows(d, cols, a, b) {
     for (let y = Math.floor(a / cols); y <= Math.floor((b - 1) / cols) && y < d.length; y++) d[y] |= 2;
 }
 
+/** A cell of CSS pixels in whole device pixels, never larger. */
+export const wholeCell = (c, scale) => ({
+    width: Math.max(1, Math.floor(c.width * scale + 1e-6)), height: Math.max(1, Math.floor(c.height * scale + 1e-6)),
+});
+
 export class RowRenderer {
     constructor(el, opts = {}) {
         this.opts = {
@@ -137,7 +142,7 @@ export class RowRenderer {
     sized(m) {
         const c = this.opts.cell?.();
         if (!c || !(c.width > 0) || !(c.height > 0)) return m;
-        const cw = Math.max(1, Math.floor(c.width * m.scale + 1e-6)), ch = Math.max(1, Math.floor(c.height * m.scale + 1e-6));
+        const { width: cw, height: ch } = wholeCell(c, m.scale);
         const box = m.ch, shift = Math.round((ch - box) / 2);
         const baseline = m.baseline + shift;
         const line = Math.max(1, Math.round(ch / 17));
@@ -616,6 +621,7 @@ export class RowRenderer {
         this.dirty.fill(0);
         this.all = false;
         this.stats.draws++;
+        this.opts.onPainted?.();
         const t1 = performance.now();
         this.stats.lastMs = t1 - t0;
         this.slowCheck(t1 - t0, t1);
