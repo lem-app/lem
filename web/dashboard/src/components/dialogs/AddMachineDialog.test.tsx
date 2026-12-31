@@ -10,6 +10,9 @@ import { ascii, concat, sha256 } from '@/machine/codec';
 import { ENROL_TEXT, linkKeys, seal } from '@/machine/link';
 import { machineReadsEnrolReply, must } from '@/test-machine';
 import { ARM_MS } from '@/lib/arming';
+import { UNSURE_TITLE } from '@/components/UnsureCard';
+import { LockStop } from '@/lock/keeper';
+import { fakeLock, type FakeLock } from '@/test-lock';
 import { leavePage } from '@/lib/sharing';
 import { backFrom, fakeWorkspace, machine, OpenDialog, renderSignedIn } from '@/test-utils';
 import { ADD_MACHINE_RESUME } from './AddMachineDialog';
@@ -72,6 +75,7 @@ function setup(
   opts: {
     listed?: MachineSummary[];
     stale?: boolean;
+    lock?: FakeLock;
     fails?: () => boolean;
     joins?: () => MachineSummary;
   } = {},
@@ -109,6 +113,7 @@ function setup(
   renderSignedIn(<OpenDialog request={{ kind: 'add-machine' }} />, {
     api,
     lem: {
+      ...(opts.lock === undefined ? {} : { lock: opts.lock }),
       workspace,
       cfg: { installCommand: INSTALL, cpOrigin: 'https://app.lem.test' },
       session: {
@@ -199,6 +204,24 @@ describe('AddMachineDialog', () => {
     expect(t.order).toEqual(['open']);
     await pressAdd();
     expect(await screen.findByText('Added to your machines', undefined, { timeout: 4000 })).toBeTruthy();
+  });
+
+  it('where Lock is not settled, a machine is removed over this dialog, and given up there it stays', async () => {
+    const lock = fakeLock({ offered: true });
+    lock.answer('look', async () => {
+      throw new LockStop('old');
+    });
+    const t = setup({ lock, listed: [machine('m_a', 'atlas', { online: false })] });
+    const line = (await screen.findByText(/lem1_/)).textContent ?? '';
+    t.answer((await machineHello(line, NOT_ENROLLED)).hello);
+    await pressAdd();
+    expect(await screen.findByRole('heading', { name: UNSURE_TITLE })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove atlas' }));
+    const over = await screen.findByRole('alertdialog', { name: 'Remove atlas?' });
+    fireEvent(over, new Event('cancel', { cancelable: true }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(screen.getByRole('dialog', { name: UNSURE_TITLE })).toBeTruthy();
+    expect(t.order).toEqual(['open']);
   });
 
   it('says where the added machine stands, as the list behind it does', async () => {

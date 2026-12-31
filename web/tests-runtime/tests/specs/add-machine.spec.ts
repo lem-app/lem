@@ -82,6 +82,35 @@ test('the install line: copied from the dialog, run on the machine, and the mach
   await nothingCarries(spellings(rid, secret));
 });
 
+test('where no machine is online to say whether Lock is on, each is named; Escape out of removing one leaves the question', async ({ page }) => {
+  await signIn(page, 'u1', '/machines');
+  await page.route(`${D}/v1/me`, async (r) => {
+    const answer = await r.fetch();
+    await r.fulfill({ response: answer, json: { ...((await answer.json()) as object), lock: true } });
+  });
+  await page.route(`${D}/v1/machines?*`, async (r) => {
+    const answer = await r.fetch();
+    const { machines } = (await answer.json()) as { machines: object[] };
+    await r.fulfill({ response: answer, json: { machines: machines.map((m) => ({ ...m, online: false, last_seen: Date.now() - 12 * 86_400_000 })) } });
+  });
+  await page.reload();
+  await page.getByRole('button', { name: 'Add machine' }).first().click();
+  const line = (await page.locator('dialog code', { hasText: 'lem1_' }).textContent()) ?? '';
+  const { rid, secret } = splitToken(line.slice(line.lastIndexOf('lem1_') + 5));
+  await plant(rid, false, await machineHello(await linkKeys(rid, secret, false), rid, enrollingKeys(), 'build-box'));
+  await page.getByRole('dialog', { name: 'Add this machine?' }).getByRole('button', { name: 'Add', exact: true }).click();
+
+  const question = page.getByRole('dialog', { name: 'Is Lock on?' });
+  await expect(question.getByRole('listitem').filter({ hasText: 'alpha' })).toContainText('last seen 12 d ago', { timeout: 30_000 });
+  await question.getByRole('button', { name: 'Remove alpha' }).click();
+  const remove = page.getByRole('alertdialog', { name: 'Remove alpha?' });
+  await expect(remove).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(remove).toHaveCount(0);
+  await expect(question).toBeVisible();
+  expect((await cpState()).claims.filter((c) => c.rid === b64(rid))).toEqual([]);
+});
+
 test('one press on Add adds the machine across a sign-in; given up there, it says so and adds nothing', async ({ page }) => {
   const rid = globalThis.crypto.getRandomValues(new Uint8Array(16));
   const secret = globalThis.crypto.getRandomValues(new Uint8Array(16));
