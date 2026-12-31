@@ -14,7 +14,6 @@ import {
   DialogTitle,
 } from '@lem/design-system/react/dialog';
 import { stepUpUrl } from '@/api/client';
-import type { MachineSummary } from '@/api/types';
 import { ARM_MS } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import { machinePath, navigate } from '@/lib/router';
@@ -47,11 +46,11 @@ export function RemoveMachineDialog({ request, close }: DialogProps<'remove-mach
   }, [online]);
   if (machine === undefined || machine.status === 'revoked') return null;
 
-  async function remove(asked: MachineSummary): Promise<void> {
+  async function remove(): Promise<void> {
     setBusy(true);
     setError(null);
     try {
-      await removeMachine(asked);
+      await removeMachine(machineId);
       close();
       void reload();
       if (location.pathname === machinePath(machineId)) navigate('/machines');
@@ -62,7 +61,6 @@ export function RemoveMachineDialog({ request, close }: DialogProps<'remove-mach
         return;
       }
       setError(whyNotRemoved(e));
-      if (problemCode(e) === 'conflict') void reload();
     }
   }
   return (
@@ -82,7 +80,7 @@ export function RemoveMachineDialog({ request, close }: DialogProps<'remove-mach
         <Button variant="outline" disabled={busy} data-autofocus onClick={close}>
           Cancel
         </Button>
-        <Button variant="destructive" disabled={busy || read !== online} onClick={() => void remove(machine)}>
+        <Button variant="destructive" disabled={busy || read !== online} onClick={() => void remove()}>
           {busy ? (
             <CircleNotchIcon className="animate-spin" aria-hidden="true" />
           ) : (
