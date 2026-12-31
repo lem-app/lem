@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -27,7 +28,7 @@ import (
 func (r *lockRig) says(what string, want wire.LockPlace) {
 	r.t.Helper()
 	var got wire.LockPlace
-	for end := time.Now().Add(waitLong); got != want; time.Sleep(10 * time.Millisecond) {
+	for end := time.Now().Add(waitLong); !reflect.DeepEqual(got, want); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(end) {
 			r.t.Fatalf("%s: said %+v, want %+v", what, got, want)
 		}

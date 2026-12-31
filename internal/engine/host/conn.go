@@ -35,18 +35,17 @@ import (
 )
 
 const (
-	maxICEPerConn = wire.MaxICEPerCID
-	// Host candidates come first, one for every address of the machine, which with many container
-	// networks is more than may be sent. They leave this many places, far more than the servers
-	// give, for the reflexive and relayed ones, which are what reaches the machine from elsewhere.
-	otherICEPlaces = 20
+	maxICEPerConn  = wire.MaxICEPerCID
+	otherICEPlaces = wire.OtherICEPlaces
 	maxConns       = 64
 	// Of them those that list the machine's sessions, so that any number of pages leaves the
 	// terminals and apps the rest.
 	maxListConns = 16
-	// Of them those of the owner's other machines, and those under one grant: a second, so that a
-	// machine that dials again need not wait for the connection it lost.
+	// Those of the owner's other machines, beside maxConns, so that they take no place from a person. Of
+	// them those of one machine, so that no one machine holds them all, and those it has under one grant:
+	// a second, so that a machine that dials again need not wait for the connection it lost.
 	maxMachineConns = 16
+	maxConnsOfOne   = 8
 	maxConnsOfGrant = 2
 
 	// As ICE-controlling agent the host withholds nominating a relay pair so a direct pair can
@@ -113,7 +112,8 @@ type hostConn struct {
 	relay bool
 	// Its permit lists the machine's sessions and opens nothing else.
 	lists bool
-	// The grant that lets another machine of the owner's in; empty for a person.
+	// Another machine of the owner's and the grant that lets it in; both empty for a person.
+	machine  string
 	link     string
 	pc       *webrtc.PeerConnection
 	dc       *webrtc.DataChannel
@@ -201,7 +201,7 @@ func (a *Engine) onConnectionRequest(m *wire.ConnectionRequest) {
 	hc := &hostConn{a: a, cid: m.CID, lease: lease, relay: lease.Transport() == protocol.TransportRelay, startGen: a.policyGen.Load(),
 		lists: hasAction(scope.Actions, protocol.ActSessionsList), done: make(chan struct{}), path: path{now: a.cfg.Clock.Now}}
 	if hasAction(scope.Actions, protocol.ActServiceConnect) {
-		hc.link = via
+		hc.machine, hc.link = lease.Requester(), via
 	}
 
 	limit := maxConns
@@ -209,13 +209,16 @@ func (a *Engine) onConnectionRequest(m *wire.ConnectionRequest) {
 		limit = a.cfg.hooks.maxConns
 	}
 	a.mu.Lock()
-	n, lists := len(a.conns), a.listConns()
-	machines, ofGrant := a.machineConns(hc.link)
-	if n >= limit || hc.lists && lists >= maxListConns || a.conns[m.CID] != nil ||
-		hc.link != "" && (machines >= maxMachineConns || ofGrant >= maxConnsOfGrant) {
+	lists, machines := a.listConns(), a.machineConns(hc.machine, hc.link)
+	n := len(a.conns) - machines.all
+	full := n >= limit || hc.lists && lists >= maxListConns
+	if hc.link != "" {
+		full = machines.all >= maxMachineConns || machines.ofOne >= maxConnsOfOne || machines.ofGrant >= maxConnsOfGrant
+	}
+	if full || a.conns[m.CID] != nil {
 		a.mu.Unlock()
-		a.logf("connection %s: refused: %d connections open or pending (at most %d), %d of them lists of sessions (at most %d), %d machines' (at most %d) and %d under its grant (at most %d), or the cid in use",
-			m.CID, n, limit, lists, maxListConns, machines, maxMachineConns, ofGrant, maxConnsOfGrant)
+		a.logf("connection %s: refused: %d connections open or pending (at most %d), %d of them lists of sessions (at most %d), and beside them %d machines' (at most %d), %d of the one that asks (at most %d) and %d under its grant (at most %d), or the cid in use",
+			m.CID, n, limit, lists, maxListConns, machines.all, maxMachineConns, machines.ofOne, maxConnsOfOne, machines.ofGrant, maxConnsOfGrant)
 		lease.Close()
 		a.sendConnError(m.CID, protocol.ReasonLease)
 		return
@@ -244,18 +247,24 @@ func (a *Engine) listConns() (n int) {
 	return n
 }
 
-// machineConns is called with a.mu held.
-func (a *Engine) machineConns(link string) (all, ofGrant int) {
+type machineConns struct{ all, ofOne, ofGrant int }
+
+// machineConns is called with a.mu held. A grant to the whole network is many machines', so what is under a
+// grant is counted for each of them.
+func (a *Engine) machineConns(machine, link string) (n machineConns) {
 	for _, c := range a.conns {
 		if c.link == "" {
 			continue
 		}
-		all++
-		if c.link == link {
-			ofGrant++
+		n.all++
+		if c.machine == machine {
+			n.ofOne++
+			if c.link == link {
+				n.ofGrant++
+			}
 		}
 	}
-	return all, ofGrant
+	return n
 }
 
 // If the lease ended, watch closes it with the true reason instead.
@@ -319,9 +328,7 @@ func (hc *hostConn) start(cert webrtc.Certificate, fp protocol.Fingerprint, serv
 	return hc.sendOffer(sdp)
 }
 
-// How long at most a retired PeerConnection waits for its gathering to end. Closed at once, an
-// allocation granted late would hold the user's relay quota until coturn's lifetime ends (up to 600 s).
-const retireGrace = 10 * time.Second
+const retireGrace = wire.RetireGrace
 
 func (hc *hostConn) retire(pc *webrtc.PeerConnection) {
 	grace := retireGrace

@@ -171,3 +171,74 @@ func TestAuthorize(t *testing.T) {
 		t.Errorf("read a revoked machine: %v", err)
 	}
 }
+
+func (c *counting) UserByID(ctx context.Context, id string) (store.User, error) {
+	c.note("user")
+	return c.db.UserByID(ctx, id)
+}
+
+func TestAMachineMayAskOnlyForAnotherOfItsOwners(t *testing.T) {
+	h := cptest.New(t)
+	ctx := context.Background()
+	alice, bob := h.NewBrowser(), h.NewBrowser()
+	alice.Login("idp", cptest.Alice.Subject)
+	bob.Login("idp", cptest.Bob.Subject)
+	from := cptest.Enroll(t, alice, h.NewEngine("192.0.2.1")).MachineID
+	to := cptest.Enroll(t, alice, h.NewEngine("192.0.2.2")).MachineID
+	theirs := cptest.Enroll(t, bob, h.NewEngine("192.0.2.3")).MachineID
+	p := alice.Principal()
+	ask := func(from string, version uint32, to string) (authz.Target, []string, error) {
+		c := &counting{db: h.Core.DB}
+		tg, err := authz.Reach{DB: c}.Authorize(ctx, from, version, to)
+		return tg, c.calls, err
+	}
+	tg, own, err := ask(from, 1, to)
+	if err != nil || !tg.Allows(authz.MachineReach) || tg.Allows(authz.MachineConnect) || tg.For(p) ||
+		tg.Machine.ID != to || tg.Requester.ID != from || tg.Tenant.ID != p.Tenant.ID {
+		t.Fatalf("%+v %v", tg, err)
+	}
+	exec := func(q string, args ...any) func() {
+		return func() {
+			if _, err := h.Core.DB.SQL().Exec(q, args...); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	status := `UPDATE machines SET status = ? WHERE id = ?`
+	for _, c := range []struct {
+		name          string
+		from          string
+		version       uint32
+		to            string
+		before, after func()
+	}{
+		{name: "itself", from: from, version: 1, to: from},
+		{name: "another account's", from: from, version: 1, to: theirs},
+		{name: "another account's, asking", from: theirs, version: 1, to: to},
+		{name: "one there is not", from: from, version: 1, to: "m_none"},
+		{name: "under another version of its key", from: from, version: 2, to: to},
+		{name: "removed, asking", from: from, version: 1, to: to, before: exec(status, "revoked", from), after: exec(status, "active", from)},
+		{name: "removed", from: from, version: 1, to: to, before: exec(status, "revoked", to), after: exec(status, "active", to)},
+		{name: "the owner disabled", from: from, version: 1, to: to, before: exec(`UPDATE users SET status = 'disabled' WHERE id = ?`, p.User.ID),
+			after: exec(`UPDATE users SET status = 'active' WHERE id = ?`, p.User.ID)},
+		{name: "another tenant's, of one owner", from: from, version: 1, to: to, before: func() {
+			exec(`INSERT INTO memberships (tenant_id, user_id, role, created_at) SELECT tenant_id, ?, 'owner', 1 FROM machines WHERE id = ?`, p.User.ID, theirs)()
+			exec(`UPDATE machines SET tenant_id = (SELECT tenant_id FROM machines WHERE id = ?) WHERE id = ?`, theirs, to)()
+		}, after: exec(`UPDATE machines SET tenant_id = ? WHERE id = ?`, p.Tenant.ID, to)},
+		{name: "no longer the owner", from: from, version: 1, to: to, before: exec(`DELETE FROM memberships WHERE user_id = ?`, p.User.ID)},
+	} {
+		if c.before != nil {
+			c.before()
+		}
+		tg, calls, err := ask(c.from, c.version, c.to)
+		if err != authz.ErrNotFound || tg.Allows(authz.MachineReach) {
+			t.Errorf("%s: %+v %v", c.name, tg, err)
+		}
+		if len(calls) != len(own) {
+			t.Errorf("%s: lookups %v, for one that may %v", c.name, calls, own)
+		}
+		if c.after != nil {
+			c.after()
+		}
+	}
+}

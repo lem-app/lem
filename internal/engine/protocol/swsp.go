@@ -63,12 +63,6 @@ type FileOp struct {
 	Range     []int64 `json:"range,omitempty"` // for get: [start, end], end inclusive
 }
 
-type TCPOpen struct {
-	Type string `json:"type"`
-	Host string `json:"host"`
-	Port int    `json:"port"`
-}
-
 func ParseFrame(data []byte) (Frame, error) {
 	if len(data) < HeaderSize {
 		return Frame{}, fmt.Errorf("frame too short: %d bytes", len(data))

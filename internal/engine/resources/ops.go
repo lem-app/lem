@@ -81,16 +81,16 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 	kind := resource.OpKind(req.Kind)
 	fail := func(e *resource.Error) Outcome { return Outcome{Key: req.Key, State: resource.OpFailed, Error: e} }
 
-	if kind.Links() && version < wire.VersionMachines {
+	if (kind.Services() || kind.Links()) && version < wire.VersionMachines {
 		return fail(resource.NotFound())
 	}
 	var targetKind resource.Kind
 	switch kind {
-	case resource.OpLinkGrant, resource.OpLinkRenew, resource.OpLinkRevoke:
+	case resource.OpServiceDelete, resource.OpServiceRename, resource.OpLinkGrant, resource.OpLinkRenew, resource.OpLinkRevoke:
 		targetKind = resource.KindService
 	case resource.OpLinkSet, resource.OpLinkRemove:
 		targetKind = resource.KindMachine
-	case resource.OpTerminalCreate, resource.OpAppCreate, resource.OpAppDiscover, resource.OpMachineUpdate, resource.OpTerminalsRestart:
+	case resource.OpTerminalCreate, resource.OpAppCreate, resource.OpServiceCreate, resource.OpAppDiscover, resource.OpMachineUpdate, resource.OpTerminalsRestart:
 		targetKind = resource.KindMachine
 	case resource.OpTerminalStop, resource.OpTerminalRename:
 		targetKind = resource.KindTerminal
@@ -141,16 +141,16 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 	default:
 		_, err = m.admitResource(req.Target, targetKind)
 	}
-	if err != nil && kind == resource.OpAppDelete && m.quarantined(req.Target) {
-		err = nil // a quarantined app can still be deleted
+	if err != nil && (kind == resource.OpAppDelete || kind == resource.OpServiceDelete) && m.quarantined(req.Target) {
+		err = nil // a quarantined app or service can still be deleted
 	}
 	m.logAdmission(g, kind.Action(), req.Target, err)
 	if err != nil {
 		m.opMu.Unlock()
 		return fail(resource.AsError(err))
 	}
-	// App operations need no terminal service, and those on the machines' access nothing but the list.
-	if ready := kind.Links() || m.appsReady && (m.termsReady || targetKind == resource.KindApp || kind == resource.OpAppCreate); !ready {
+	// Operations on apps and services need no terminal service, and those on the machines' access nothing but the list.
+	if ready := kind.Links() || m.appsReady && (m.termsReady || targetKind == resource.KindApp || kind == resource.OpAppCreate || kind.Services()); !ready {
 		m.opMu.Unlock()
 		return fail(resource.Errorf(resource.ErrUnavailable, "engine is reconciling", ""))
 	}
@@ -160,8 +160,11 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 	if aerr == nil && kind.Creates() {
 		prefix := resource.PrefixTerminal
 		op.Target.Kind = resource.KindTerminal
-		if kind == resource.OpAppCreate {
+		switch kind {
+		case resource.OpAppCreate:
 			prefix, op.Target.Kind = resource.PrefixApp, resource.KindApp
+		case resource.OpServiceCreate:
+			prefix, op.Target.Kind = resource.PrefixService, resource.KindService
 		}
 		op.Target.ID = resource.NewID(prefix, now)
 		if len(m.cfg.Store.Snapshot().Resources) >= m.cfg.maxResources {
@@ -191,6 +194,13 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 	if kind.Renames() {
 		return m.rename(op, a.rn.Label, req.Args, refuse)
 	}
+	if kind == resource.OpServiceDelete {
+		o := m.atOnce(op, req.Args, refuse, func(st *state.State) error { removeResource(st, op.Target); return nil })
+		if o.State == resource.OpSucceeded {
+			m.closeStreams(op.Target.ID, true)
+		}
+		return o
+	}
 	if kind.Links() {
 		return m.changeAccess(op, a, req.Args, refuse)
 	}
@@ -201,7 +211,7 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 	switch kind {
 	case resource.OpTerminalCreate:
 		label = a.tc.Label
-	case resource.OpAppCreate:
+	case resource.OpAppCreate, resource.OpServiceCreate:
 		label = a.ac.Label
 	}
 
@@ -248,8 +258,8 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 		return fail(resource.AsError(err))
 	}
 	m.active[op.Target.ID] = op.ID
-	if kind == resource.OpAppCreate {
-		m.creating[op.Target.ID] = label
+	if kind == resource.OpAppCreate || kind == resource.OpServiceCreate {
+		m.creating[op.Target.ID] = creation{op.Target.Kind, label}
 	}
 	m.opMu.Unlock()
 	if accepted != nil {
@@ -271,8 +281,10 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 		finalize, opErr = m.runTerminalStop(ctx, op, prev)
 	case resource.OpAppCreate:
 		finalize, opErr = m.runAppCreate(ctx, op, a.ac)
+	case resource.OpServiceCreate:
+		finalize, opErr = m.runServiceCreate(ctx, op, a.ac)
 	case resource.OpAppDelete:
-		finalize = func(st *state.State) { removeApp(st, op.Target) }
+		finalize = func(st *state.State) { removeResource(st, op.Target) }
 	}
 	if errors.Is(err, errKilled) {
 		return fail(resource.Errorf(resource.ErrInternal, "killed", ""))
@@ -307,33 +319,41 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 	return outcomeOf(op)
 }
 
-// One write checks the name, sets the label and records the operation, under opMu and the
-// store's lock, so of two renames to one name exactly one gets it.
+// The name is checked and set in one write, under opMu and the store's lock, so of two renames to one name
+// exactly one gets it.
 func (m *Manager) rename(op resource.Operation, label string, rawArgs json.RawMessage, refuse func(*resource.Error) Outcome) Outcome {
-	now := op.CreatedAt
-	var taken *resource.Error
-	done := op
-	done.State, done.FinishedAt = resource.OpSucceeded, &now
-	err := m.update(func(st *state.State) error {
+	return m.atOnce(op, rawArgs, refuse, func(st *state.State) error {
 		i := st.Find(op.Target.ID)
 		if i < 0 || st.Resources[i].Ref.Kind != op.Target.Kind {
 			return resource.NotFound()
 		}
 		r := &st.Resources[i]
 		if !sameName(r.Label, label) {
-			if taken = m.nameTaken(st, op.Target.Kind, label, op.Target.ID); taken != nil {
+			if taken := m.nameTaken(st, op.Target.Kind, label, op.Target.ID); taken != nil {
 				return taken
 			}
 		}
 		if r.Label != label {
-			r.Label, r.UpdatedAt = label, now
+			r.Label, r.UpdatedAt = label, op.CreatedAt
+		}
+		return nil
+	})
+}
+
+// atOnce makes the change and records the operation in one write, with opMu held by the caller, and lets it go.
+func (m *Manager) atOnce(op resource.Operation, rawArgs json.RawMessage, refuse func(*resource.Error) Outcome, change func(*state.State) error) Outcome {
+	done := op
+	done.State, done.FinishedAt = resource.OpSucceeded, &op.CreatedAt
+	err := m.update(func(st *state.State) error {
+		if err := change(st); err != nil {
+			return err
 		}
 		st.Operations = append(st.Operations, done)
 		st.CapOperations(resource.MaxFinishedOps, resource.MaxRefusedOps)
 		return nil
 	})
-	if taken != nil {
-		return refuse(taken)
+	if resource.CodeOf(err) == resource.ErrNameTaken {
+		return refuse(resource.AsError(err))
 	}
 	m.opMu.Unlock()
 	if err != nil {
@@ -367,7 +387,7 @@ func (m *Manager) quarantined(ref resource.Ref) bool {
 	return false
 }
 
-func removeApp(st *state.State, ref resource.Ref) {
+func removeResource(st *state.State, ref resource.Ref) {
 	if i := st.Find(ref.ID); i >= 0 {
 		st.Resources = append(st.Resources[:i], st.Resources[i+1:]...)
 		return
@@ -416,6 +436,10 @@ func decodeArgs(kind resource.OpKind, req protocol.OperationRequest, version int
 		if err := resource.ValidateNewLabel(d.Args.Label); err != nil {
 			return args{}, resource.AsError(err)
 		}
+		return args{rn: &d.Args}, nil
+	case *wire.ServiceCreate:
+		return args{ac: &d.Args}, nil
+	case *wire.ServiceRename:
 		return args{rn: &d.Args}, nil
 	case *wire.ShareGrant:
 		return args{sg: &d.Args}, nil
@@ -495,12 +519,12 @@ func (m *Manager) runTerminalStop(ctx context.Context, op resource.Operation, pr
 	}, nil
 }
 
-func (m *Manager) runAppCreate(ctx context.Context, op resource.Operation, a *wire.AppCreateArgs) (func(*state.State), *resource.Error) {
+func (m *Manager) chooseUpstream(ctx context.Context, a *wire.AppCreateArgs) (resource.Upstream, resource.ListenerPin, error) {
 	cr := loopback.CreateRequest{Port: uint16(a.Port), ListenerUID: a.ListenerUID}
 	if a.Addr != "" {
 		addr, err := netip.ParseAddr(a.Addr)
 		if err != nil {
-			return func(*state.State) {}, resource.Errorf(resource.ErrInvalidArgument, "bad address", a.Addr)
+			return resource.Upstream{}, resource.ListenerPin{}, resource.Errorf(resource.ErrInvalidArgument, "bad address", a.Addr)
 		}
 		cr.Addr = &addr
 	}
@@ -508,6 +532,25 @@ func (m *Manager) runAppCreate(ctx context.Context, op resource.Operation, a *wi
 	if err == nil {
 		err = m.apps.Validate(up)
 	}
+	return up, pin, err
+}
+
+func (m *Manager) runServiceCreate(ctx context.Context, op resource.Operation, a *wire.AppCreateArgs) (func(*state.State), *resource.Error) {
+	up, pin, err := m.chooseUpstream(ctx, a)
+	if err != nil {
+		return func(*state.State) {}, resource.AsError(err)
+	}
+	now := m.cfg.Now().UTC()
+	return func(st *state.State) {
+		st.Resources = append(st.Resources, state.Resource{
+			Meta:    resource.Meta{Ref: op.Target, Label: a.Label, CreatedAt: now, UpdatedAt: now},
+			Service: &state.ServiceRecord{Spec: resource.AppSpec{Upstream: up}, Pin: pin},
+		})
+	}, nil
+}
+
+func (m *Manager) runAppCreate(ctx context.Context, op resource.Operation, a *wire.AppCreateArgs) (func(*state.State), *resource.Error) {
+	up, pin, err := m.chooseUpstream(ctx, a)
 	if err != nil {
 		return func(*state.State) {}, resource.AsError(err)
 	}
