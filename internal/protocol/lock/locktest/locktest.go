@@ -67,9 +67,12 @@ func (p *Passkey) Entry() lock.Passkey {
 }
 
 // Sign is one touch.
-func (p *Passkey) Sign(statement []byte) lock.Signed {
+func (p *Passkey) Sign(statement []byte) lock.Signed { return p.SignAt(Origin, statement) }
+
+// SignAt is one on a page of another origin.
+func (p *Passkey) SignAt(origin string, statement []byte) lock.Signed {
 	challenge := lock.Challenge(statement)
-	client := []byte(`{"type":"webauthn.get","challenge":"` + protocol.EncodeBase64URL(challenge[:]) + `","origin":"` + Origin + `","crossOrigin":false}`)
+	client := []byte(`{"type":"webauthn.get","challenge":"` + protocol.EncodeBase64URL(challenge[:]) + `","origin":"` + origin + `","crossOrigin":false}`)
 	rp := sha256.Sum256([]byte(RPID))
 	auth := append(rp[:], 0x05, 0, 0, 0, 0)
 	ch := sha256.Sum256(client)
@@ -199,6 +202,18 @@ func Name(key [32]byte, i int, name string) func(*lock.Trust) {
 		g := must(cipher.NewGCM(must(aes.NewCipher(key[:]))))
 		p.SealedName = g.Seal(nonce, nonce, padded, lp(data, string(p.PublicKey)))
 	}
+}
+
+// Roster is the list of the owner's machines in the epoch in force, as given: out of order or too long too.
+func (l *Lock) Roster(p *Passkey, seq uint32, machines ...lock.RosterMachine) lock.Signed {
+	epoch := l.State.Trust().Epoch
+	b := lp(append(append([]byte(lock.DomainRoster), 0), l.ID[:]...), l.Account)
+	b = append(binary.BigEndian.AppendUint32(append(b, epoch[:]...), seq), byte(len(machines)))
+	for _, m := range machines {
+		b = lp(binary.BigEndian.AppendUint32(lp(b, m.ID), m.KeyVersion), m.KeyAlg)
+		b = append(b, m.KeyID[:]...)
+	}
+	return p.Sign(b)
 }
 
 func Text(s lock.Signed) string { return protocol.EncodeBase64URL(must(s.Encode())) }

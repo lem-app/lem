@@ -98,6 +98,35 @@ func (l *Line) Same() bool {
 	return l.alive == nil || l.alive()
 }
 
+// User is the effective user the kernel recorded for the other end when it connected, and says so
+// after that end has closed too.
+func User(c *net.UnixConn) (uid int, err error) { return ask(c, -1, userOf) }
+
+// Of is the user and the process at the other end. macOS knows no process once that end has closed.
+func Of(c *net.UnixConn) (uid, pid int, err error) {
+	if uid, err = User(c); err != nil {
+		return -1, 0, err
+	}
+	if pid, err = ask(c, 0, processOf); err != nil {
+		return -1, 0, err
+	}
+	return uid, pid, nil
+}
+
+func ask(c *net.UnixConn, none int, of func(fd int) (int, error)) (n int, err error) {
+	rc, err := c.SyscallConn()
+	if err != nil {
+		return none, err
+	}
+	if cerr := rc.Control(func(fd uintptr) { n, err = of(int(fd)) }); cerr != nil {
+		return none, cerr
+	}
+	if err != nil {
+		return none, err
+	}
+	return n, nil
+}
+
 // Listen makes the socket, in a directory that is this user's alone, for this user alone. what
 // names it in an error.
 func Listen(what, sock string) (*net.UnixListener, error) {
@@ -125,7 +154,7 @@ func Listen(what, sock string) (*net.UnixListener, error) {
 // Ours says whether the engine at the other end of c is user me's, by of, and the socket where no
 // other user could have put one. It does not keep out the user's own programs, which could do as
 // much without it.
-func Ours(what string, c *net.UnixConn, sock string, me int, of func(*net.UnixConn) (uid, pid int, err error)) bool {
+func Ours(what string, c *net.UnixConn, sock string, me int, of func(*net.UnixConn) (uid int, err error)) bool {
 	fi, err := os.Lstat(sock)
 	if err != nil || hostuser.CheckSocketDir(what, sock, me, 0o077) != nil {
 		return false
@@ -133,6 +162,6 @@ func Ours(what string, c *net.UnixConn, sock string, me int, of func(*net.UnixCo
 	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != me || fi.Mode()&os.ModeSocket == 0 || fi.Mode().Perm()&0o077 != 0 {
 		return false
 	}
-	uid, _, err := of(c)
+	uid, err := of(c)
 	return err == nil && uid == me
 }

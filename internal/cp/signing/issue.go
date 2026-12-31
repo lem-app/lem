@@ -23,6 +23,13 @@ type ConnectionRequest struct {
 	Transport protocol.Transport // "" means auto
 }
 
+type MachineConnectionRequest struct {
+	Service   string
+	Grant     string
+	FP        protocol.Fingerprint
+	Transport protocol.Transport
+}
+
 type OperationRequest struct {
 	Resource string
 	Action   protocol.Action
@@ -158,6 +165,40 @@ func (s *FileSigner) IssueGuestConnection(ctx context.Context, p auth.Principal,
 		return Issued{}, fmt.Errorf("signing: %w", err)
 	}
 	return Issued{Permit: permit, PermitID: c.PermitID, CID: cc.CID,
+		ExpiresAt: now.Add(protocol.ConnPermitLifetime)}, nil
+}
+
+// No sign-in stands behind a machine, so the permit names none: it names the machine, and is for
+// nothing but a service.
+func (s *FileSigner) IssueMachineConnection(t authz.Target, req MachineConnectionRequest, now time.Time) (Issued, error) {
+	m, from := t.Machine, t.Requester
+	switch {
+	case !t.Allows(authz.MachineReach), m == nil, from == nil:
+		return Issued{}, ErrNotAllowed
+	case m.Status != "active", from.Status != "active", m.TenantID != t.Tenant.ID, from.TenantID != t.Tenant.ID, m.ID == from.ID:
+		return Issued{}, ErrNotAllowed
+	}
+	cc := protocol.ConnectionClaims{
+		PermitClaims: protocol.PermitClaims{
+			Audience:    protocol.AudiencePrefix + m.ID,
+			Subject:     m.OwnerUserID,
+			Tenant:      t.Tenant.ID,
+			PermitID:    token.RandomID16(),
+			PolicyEpoch: m.PolicyEpoch,
+			KeyVersion:  m.KeyVersion,
+			Version:     protocol.PermitVersionMachine,
+			Resource:    req.Service,
+			Action:      protocol.ActServiceConnect,
+		},
+		CID: token.RandomID16(), Transport: req.Transport, Grant: req.Grant,
+		Confirmation:     protocol.Confirmation{X5tS256: req.FP.X5tS256()},
+		RequesterMachine: from.ID, RequesterKeyVersion: from.KeyVersion,
+	}
+	permit, err := s.signConnection(cc, now)
+	if err != nil {
+		return Issued{}, fmt.Errorf("signing: %w", err)
+	}
+	return Issued{Permit: permit, PermitID: cc.PermitID, CID: cc.CID,
 		ExpiresAt: now.Add(protocol.ConnPermitLifetime)}, nil
 }
 

@@ -112,7 +112,10 @@ The control plane upgrades first; engines may lag one release.
   design. Roll back by restoring the pre-upgrade snapshot from step 2, exactly as
   [`backup-restore.md`](backup-restore.md) restores (the restore flag, `lem-restore` naming the
   removals made since the upgrade, then the static IP). Everything since the snapshot is lost, so
-  decide within the maintenance window.
+  decide within the maintenance window. Migration 25 (access between machines) is no exception: going
+  back from it is such a restore, after which every machine raises an alert that it may be a copy. A
+  release with access between machines then holds each machine's until its owner has confirmed it
+  ([`backup-restore.md`](backup-restore.md)).
 - **Pages still open from the newer release** keep its dashboard, and can send fields the older
   control plane refuses (400): they cannot connect again until they are reloaded.
 - **Once a lock has passkey names**, a dashboard from before them cannot read it. A browser that has

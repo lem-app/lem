@@ -7,9 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"fmt"
-	"maps"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -25,11 +23,11 @@ const (
 	otherLinkID = "mgr_01J0000000000000000000000G"
 )
 
-func (r *fakeResources) MachineGrant(id string) (protocol.MachineGrant, bool) {
+func (r *fakeResources) MachineGrant(id, machine string) (protocol.MachineGrant, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.access.Load() != nil {
-		return r.access.Load().MachineGrant(id)
+		return r.access.Load().MachineGrant(id, machine)
 	}
 	g, ok := r.links[id]
 	return g, ok
@@ -53,9 +51,11 @@ func (r *fakeResources) unlink(id string) {
 
 // Another machine of the owner's.
 type device struct {
-	t    *testing.T
-	priv ed25519.PrivateKey
-	key  protocol.KeyID
+	t       *testing.T
+	id      string
+	version uint32
+	priv    ed25519.PrivateKey
+	key     protocol.KeyID
 }
 
 func newDevice(t *testing.T) device {
@@ -68,24 +68,28 @@ func newDevice(t *testing.T) device {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return device{t: t, priv: priv, key: key.ID()}
+	return device{t: t, id: deviceID, version: 1, priv: priv, key: key.ID()}
 }
 
 func (d device) grant(id string, until time.Time) protocol.MachineGrant {
-	return protocol.MachineGrant{ID: id, Machine: deviceID, KeyVersion: 1, KeyAlg: protocol.KeyAlgEd25519, KeyID: d.key,
+	return protocol.MachineGrant{ID: id, Machine: d.id, KeyVersion: d.version, KeyAlg: protocol.KeyAlgEd25519, KeyID: d.key,
 		Resource: protocol.Ref{Kind: protocol.KindService, ID: svcA}, NotAfter: until}
 }
 
 // A whole and valid request, whose answer goes over the control channel and so has no proof.
-func (d device) unproven(link string) browserOpts {
-	return browserOpts{res: svcA, permitMut: func(c *protocol.ConnectionClaims) {
+func (d device) unproven(link string) browserOpts { return d.unprovenAt(svcA, link) }
+
+func (d device) unprovenAt(service, link string) browserOpts {
+	return browserOpts{res: service, permitMut: func(c *protocol.ConnectionClaims) {
 		c.Version, c.SessionID, c.Action = protocol.PermitVersionMachine, "", protocol.ActServiceConnect
-		c.Grant, c.RequesterMachine, c.RequesterKeyVersion = link, deviceID, 1
+		c.Grant, c.RequesterMachine, c.RequesterKeyVersion = link, d.id, d.version
 	}}
 }
 
-func (d device) asks(link string) browserOpts {
-	o := d.unproven(link)
+func (d device) asks(link string) browserOpts { return d.asksAt(svcA, link) }
+
+func (d device) asksAt(service, link string) browserOpts {
+	o := d.unprovenAt(service, link)
 	o.peer = func(b *browser, offer string) *protocol.PeerSignature {
 		fp, err := protocol.ParseSDPFingerprint(offer)
 		if err != nil {
@@ -93,8 +97,8 @@ func (d device) asks(link string) browserOpts {
 			return nil
 		}
 		msg, err := protocol.PeerProof{CPOrigin: b.h.cp.origin, CID: b.cid, MachineID: testMachine, KeyVersion: 1,
-			RequesterMachine: deviceID, RequesterKeyVersion: 1, RequesterKeyAlg: protocol.KeyAlgEd25519, RequesterKeyID: d.key,
-			PermitHash: sha256.Sum256([]byte(b.permit)), Grant: link, Resource: svcA, Action: protocol.ActServiceConnect,
+			RequesterMachine: d.id, RequesterKeyVersion: d.version, RequesterKeyAlg: protocol.KeyAlgEd25519, RequesterKeyID: d.key,
+			PermitHash: sha256.Sum256([]byte(b.permit)), Grant: link, Resource: service, Action: protocol.ActServiceConnect,
 			HostFingerprint: fp, RequesterFingerprint: b.fp}.Encode()
 		if err != nil {
 			d.t.Error(err)
@@ -171,56 +175,32 @@ func TestAProofIsForAMachinesFirstAnswerAlone(t *testing.T) {
 	}
 }
 
-func TestAMachineIsGivenNoStream(t *testing.T) {
-	parallel(t)
-	h, d := machineHarness(t, harnessOpts{})
-	h.machinesOn()
-	b := h.establish(d.asks(linkID))
-	hc := h.engine.conn(b.cid)
-	streams := everyStream()
-	for name, syn := range maps.Clone(streams) {
-		for _, id := range []string{trmA, trmB, appA, testMachine} {
-			if strings.Contains(syn, id) {
-				streams[name+", on the service"] = strings.ReplaceAll(syn, id, svcA)
-			}
-		}
-	}
-	for _, typ := range []string{"tcp", "service"} {
-		streams[typ] = fmt.Sprintf(`{"type":%q,"resource":%q}`, typ, svcA)
-	}
-	if got := hc.given(t, streams); len(got) != 0 {
-		t.Errorf("a machine is given %q", got)
-	}
-	if hc.byOwner() {
-		t.Error("a machine's connection passes for its owner's")
-	}
-	if _, reset := b.open(1, terminalSYN(trmA)); reset == nil || reset.Code != refuseNotFound.Code || reset.Message != refuseNotFound.Message {
-		t.Errorf("a machine's terminal: %+v", reset)
-	}
-	if n := h.res.openCount(); n != 0 {
-		t.Errorf("the resource side was asked %d times", n)
-	}
-}
-
 func TestWhoMayAskForAStream(t *testing.T) {
 	owner := protocol.Principal{Issuer: "https://app.lem.example", Subject: "u_owner", Tenant: "t"}
 	with := func(bend func(*protocol.Principal)) protocol.Principal { p := owner; bend(&p); return p }
+	people, service := []protocol.Action{protocol.ActTerminalAttach, protocol.ActTerminalView, protocol.ActAppOpen}, []protocol.Action{protocol.ActServiceConnect}
 	for name, c := range map[string]struct {
 		p   protocol.Principal
 		via string
-		may bool
+		may []protocol.Action
 	}{
-		"the owner":                   {owner, "", true},
-		"a guest under a share":       {with(func(p *protocol.Principal) { p.Subject = "u_guest" }), shareID, true},
-		"a stranger":                  {with(func(p *protocol.Principal) { p.Subject = "u_guest" }), "", false},
-		"a guest of another account":  {with(func(p *protocol.Principal) { p.Tenant = "t2" }), shareID, false},
-		"a guest of another host":     {with(func(p *protocol.Principal) { p.Issuer = "https://other.example" }), shareID, false},
-		"a machine under its grant":   {with(func(p *protocol.Principal) { p.Machine = deviceID }), linkID, false},
-		"a machine under a share":     {with(func(p *protocol.Principal) { p.Machine = deviceID }), shareID, false},
-		"a machine that has no grant": {with(func(p *protocol.Principal) { p.Machine = deviceID }), "", false},
+		"the owner":                   {owner, "", people},
+		"a guest under a share":       {with(func(p *protocol.Principal) { p.Subject = "u_guest" }), shareID, people},
+		"a stranger":                  {with(func(p *protocol.Principal) { p.Subject = "u_guest" }), "", nil},
+		"a guest of another account":  {with(func(p *protocol.Principal) { p.Tenant = "t2" }), shareID, nil},
+		"a guest of another host":     {with(func(p *protocol.Principal) { p.Issuer = "https://other.example" }), shareID, nil},
+		"a machine under its grant":   {with(func(p *protocol.Principal) { p.Machine = deviceID }), linkID, service},
+		"another account's machine":   {with(func(p *protocol.Principal) { p.Subject, p.Machine = "u_guest", deviceID }), linkID, nil},
+		"a machine that has no grant": {with(func(p *protocol.Principal) { p.Machine = deviceID }), "", nil},
 	} {
-		if got := mayAsk(protocol.Grant{Principal: c.p, Via: c.via}, owner); got != c.may {
-			t.Errorf("%s: %t, want %t", name, got, c.may)
+		var may []protocol.Action
+		for _, act := range slices.Concat(people, service) {
+			if mayAsk(protocol.Grant{Principal: c.p, Via: c.via}, owner, act) {
+				may = append(may, act)
+			}
+		}
+		if !slices.Equal(may, c.may) {
+			t.Errorf("%s: %q, want %q", name, may, c.may)
 		}
 	}
 }
@@ -237,7 +217,7 @@ func TestMachinesSpendTheirOwnBudget(t *testing.T) {
 	h.machinesOn()
 	h.share(protocol.RoleTerminalViewer, time.Hour)
 	b := h.establish(d.asks(linkID))
-	if _, reset := b.open(1, terminalSYN(trmA)); reset == nil || reset.Code != session.BusyCode {
+	if _, reset := b.open(1, tcpSYN(svcA)); reset == nil || reset.Code != session.BusyCode {
 		t.Errorf("a machine past the machines' budget: %+v", reset)
 	}
 	if _, reset := h.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)}).open(1, viewSYN(trmA)); reset != nil {
@@ -248,9 +228,10 @@ func TestMachinesSpendTheirOwnBudget(t *testing.T) {
 	}
 }
 
+// The machines at their limits leave a person all the connections there are for persons.
 func TestMachineConnectionsAreBounded(t *testing.T) {
 	parallel(t)
-	h, d := machineHarness(t, harnessOpts{})
+	h, d := machineHarness(t, harnessOpts{hooks: hooks{maxConns: 2}})
 	h.machinesOn()
 	waiting := func(o browserOpts) *browser {
 		o.noAnswer = true
@@ -267,32 +248,42 @@ func TestMachineConnectionsAreBounded(t *testing.T) {
 			t.Errorf("%s: %+v", what, e)
 		}
 	}
-	link := func(i int) string {
-		id := fmt.Sprintf("mgr_01J00000000000000000000%03d", i)
+	grants := 0
+	link := func(d device) string {
+		grants++
+		id := fmt.Sprintf("mgr_01J00000000000000000000%03d", grants)
 		h.res.link(d.grant(id, h.cp.cpNow().Add(time.Hour)))
 		return id
 	}
+	other, third := d, d
+	other.id, third.id = "m_requester_2", "m_requester_3"
 	var first *browser
-	for i := range maxMachineConns / maxConnsOfGrant {
-		id := link(i)
-		for range maxConnsOfGrant {
-			b := offered(waiting(d.unproven(id)))
-			if first == nil {
-				first = b
+	for _, m := range []device{d, other} {
+		for i := range maxConnsOfOne / maxConnsOfGrant {
+			id := link(m)
+			for range maxConnsOfGrant {
+				b := offered(waiting(m.unproven(id)))
+				if first == nil {
+					first = b
+				}
+			}
+			if i == 0 {
+				refused("one too many under a grant", waiting(m.unproven(id)))
 			}
 		}
-		if i == 0 {
-			refused("one too many under a grant", waiting(d.unproven(id)))
+		if m.id == d.id {
+			refused("one too many of a machine's", waiting(m.unproven(link(m))))
 		}
 	}
-	last := link(maxMachineConns)
-	refused("one machine's too many", waiting(d.unproven(last)))
+	last := link(third)
+	refused("one too many of all machines'", waiting(third.unproven(last)))
 	offered(waiting(browserOpts{res: trmA}))
 	offered(waiting(browserOpts{res: appA}))
+	refused("a person past the persons' limit", waiting(browserOpts{res: trmA}))
 	h.engine.conn(first.cid).close(closePeer)
-	offered(waiting(d.unproven(last)))
-	if maxMachineConns != 16 || maxConnsOfGrant != 2 {
-		t.Errorf("%d machines' connections and %d under one grant, want 16 and 2", maxMachineConns, maxConnsOfGrant)
+	offered(waiting(third.unproven(last)))
+	if maxMachineConns != 16 || maxConnsOfOne != 8 || maxConnsOfGrant != 2 {
+		t.Errorf("%d machines' connections, %d of one and %d under one grant, want 16, 8 and 2", maxMachineConns, maxConnsOfOne, maxConnsOfGrant)
 	}
 }
 
