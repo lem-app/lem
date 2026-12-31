@@ -512,6 +512,26 @@ test('the model is chosen in the bar, the mode stays a status, one row on a phon
   }
 });
 
+test('OpenCode’s Build and Plan are chosen in the bar, and are a status where they cannot be set', async ({ page }) => {
+  const state = { ...IDLE, mode: 'Build' };
+  const choices = { models: [], modes: ['Build', 'Plan'].map((name) => ({ name, label: name })) };
+  const b = await mountBox(page, { session: { agent: 'opencode' }, state, choices });
+  const mode = page.getByRole('combobox', { name: 'Mode', exact: true });
+  await expect(mode.getByRole('option')).toHaveText(['Build', 'Plan']);
+  await mode.selectOption('Plan');
+  expect(await b.acts()).toEqual([{ do: 'set', mode: 'Plan' }]);
+  await b.answer(OK);
+  await b.update({ state: { ...state, mode: 'Plan' } });
+  await expect(mode).toHaveValue('Plan');
+  // Changed in the terminal.
+  await b.update({ state });
+  await expect(mode).toHaveValue('Build');
+  // An engine or a plugin from before.
+  await b.update({ choices: { models: [], modes: [] } });
+  await expect(mode).toHaveCount(0);
+  await expect(page.locator('.lem-box-fact:not([hidden])', { hasText: 'Build' })).toBeVisible();
+});
+
 test('model and mode: what is chosen is asked for, and what was refused goes back', async ({ page }) => {
   const b = await mountBox(page);
   const model = page.getByRole('combobox', { name: 'Model' });

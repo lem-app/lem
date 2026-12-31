@@ -75,7 +75,8 @@ async function opencode(t, o = {}) {
     b: { id: 'b', title: 'Another', location: { directory: '/w' } },
     bkid: { id: 'bkid', parentID: 'b', location: { directory: '/w' } },
   }))
-  const c = { h, sessions, calls: [], rows: {}, server: {}, forms: {}, permissions: {}, waits: {}, status: {}, listeners: new Set(), route: o.route ?? { type: 'session', sessionID: 'a' }, synced: [], field: field(), mode: 'base', taken: [] }
+  const c = { h, sessions, calls: [], rows: {}, server: {}, forms: {}, permissions: {}, waits: {}, status: {}, listeners: new Set(), route: o.route ?? { type: 'session', sessionID: 'a' }, synced: [], field: field(), mode: 'base', taken: [],
+    agents: [{ id: 'build', mode: 'primary' }, { id: 'general', mode: 'subagent' }, { id: 'mine', mode: 'primary' }, { id: 'plan', mode: 'primary' }] }
   const did = (name, r = {}) => async a => {
     c.calls.push([name, a])
     if (c.fails?.[name]) throw c.fails[name]
@@ -96,7 +97,7 @@ async function opencode(t, o = {}) {
       },
       location: {
         default: () => ({ directory: '/w' }), command: { list: () => [{ name: 'review', description: 'looks' }], sync: none }, skill: { list: () => [{ id: 'sk', description: 'a skill' }], sync: none },
-        agent: { sync: none, invalidate() {} }, config: { sync: none, invalidate() {} },
+        agent: { list: () => c.agents, sync: none, invalidate() {} }, config: { sync: none, invalidate() {} },
         model: { list: () => [{ providerID: 'p', id: 'm', name: 'M', limit: { context: 1000 } }, { providerID: 'q', id: 'x', name: 'X' }], sync: none, invalidate() {} }, provider: { list: () => [{ id: 'p' }], sync: none, invalidate() {} },
       },
     },
@@ -106,7 +107,7 @@ async function opencode(t, o = {}) {
       permission: { reply: did('permission') },
       session: {
         prompt: did('prompt', { id: 'in' }), interrupt: did('interrupt', { interrupted: true }), command: did('command'),
-        switchModel: did('model'), message: { get: did('message', { content: [] }) }, form: { reply: did('form') }, inbox: { update: did('inbox') },
+        switchAgent: did('agent'), switchModel: did('model'), message: { get: did('message', { content: [] }) }, form: { reply: did('form') }, inbox: { update: did('inbox') },
       },
     },
     ui: { router: { current: () => c.route, }, model: { current: () => ({ providerID: 'p', modelID: 'm' }) }, slot: claim => { claim.render(c.shell = { mode: 'normal' }) } },
@@ -537,7 +538,7 @@ test('a model and a command are only those that were offered', async t => {
   assert.deepEqual(c.events('choices')[0].models, [{ name: 'p/m', label: 'M' }])
   assert.deepEqual(c.events('commands')[0].commands.map(x => x.name), ['review', 'sk'])
   assert.equal(await c.do({ do: 'set', model: 'q/x' }), 'unsupported')
-  assert.equal(await c.do({ do: 'set', mode: 'plan' }), 'unsupported')
+  for (const mode of ['plan', 'mine', 'Mine', 'General', 'constructor']) assert.equal(await c.do({ do: 'set', mode }), 'unsupported')
   assert.equal(await c.do({ do: 'command', name: 'other' }), 'unsupported')
   assert.deepEqual(c.calls, [])
   assert.equal(await c.do({ do: 'set', model: 'p/m' }), undefined)
@@ -545,6 +546,36 @@ test('a model and a command are only those that were offered', async t => {
   assert.equal(await c.do({ do: 'command', name: 'sk', args: 'now' }), undefined)
   assert.deepEqual(c.calls.map(([n]) => n), ['model', 'command', 'prompt'])
   assert.deepEqual(c.calls[1][1], { sessionID: 'a', name: 'review', text: '--x "$(id)"' })
+})
+
+test('Build and Plan are set in the session shown, and followed when the terminal sets them', async t => {
+  const c = await opencode(t)
+  const modes = () => c.events('choices').at(-1)?.modes.map(m => m.name)
+  const mode = () => c.events('state').at(-1).mode
+  await until('the lists', modes)
+  assert.deepEqual(modes(), ['Build', 'Plan'])
+  assert.equal(await c.do({ do: 'set', mode: 'Plan' }), undefined)
+  assert.deepEqual(c.calls, [['agent', { sessionID: 'a', agent: 'plan' }]])
+  const picks = (sessionID, agent) => {
+    c.sessions.get(sessionID).agent = agent
+    c.happens('session.agent.selected', { sessionID, agent })
+  }
+  picks('a', 'plan')
+  await until('Plan', () => mode() === 'Plan')
+  picks('b', 'build')
+  picks('kid', 'build')
+  // Chosen as a step of the agent before it began.
+  c.happens('session.step.started', { sessionID: 'a', agent: 'build', model: { providerID: 'p', id: 'm' } })
+  await c.flush()
+  assert.equal(mode(), 'Plan')
+  picks('a', 'mine')
+  await until('one of the person\'s own', () => mode() === 'Mine')
+
+  c.agents = [{ id: 'build', mode: 'primary' }, { id: 'plan', mode: 'primary', hidden: true }]
+  c.happens('agent.updated', {})
+  await until('Build alone', () => modes().length === 1)
+  assert.equal(await c.do({ do: 'set', mode: 'Plan' }), 'unsupported')
+  assert.equal(c.calls.length, 1)
 })
 
 // Planted: what the next session does while it is read in, with a card and a question among it; then

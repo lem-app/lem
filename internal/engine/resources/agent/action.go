@@ -60,11 +60,11 @@ func (h *Hub) OnPush(p Pusher) { h.pusher = p }
 // it runs, is theirs to change. Anyone else's is refused before the session is looked at.
 var ownersOnly = []string{"decide", "set", "command", "push", "unpush"}
 
-// The permission modes a page may set. Claude Code's plugin interface reaches the running
-// session's mode only by its /plan command, and while planning a shell command can be approved by
-// auto mode's classifier instead of the person: none is at or below asking before each edit, so
-// none is offered.
-var settableModes = []string{}
+// The permission modes a page may set, by the agent. OpenCode's two are its own: Plan only takes
+// away, and Build asks by the person's own rules. Claude Code has none here: its plugin interface
+// reaches the running session's mode only by its /plan command, and while planning a shell command
+// can be approved by auto mode's classifier instead of the person.
+var settableModes = map[string][]string{"opencode": {"Build", "Plan"}}
 
 // Commands that change what Claude may do without asking, refused for the same reason as the modes
 // themselves: /plan turns on plan mode, and /sandbox's auto-allow, set with no dialog by
@@ -437,7 +437,7 @@ func (s *session) offers(a action) bool {
 	case s.choices == nil:
 		return false
 	case a.Mode != "":
-		if !oneOf(a.Mode, settableModes...) {
+		if !oneOf(a.Mode, settableModes[s.who.Agent]...) {
 			return false
 		}
 		for _, c := range *s.choices.Modes {

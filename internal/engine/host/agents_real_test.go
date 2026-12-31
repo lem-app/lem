@@ -732,6 +732,43 @@ func TestRealOpenCodeCardsSayWhatIsDone(t *testing.T) {
 // What is chosen on the home screen holds for a first message from Lem as for one that is typed there:
 // each is sent once in either way. Planted: Plan, which may change no file without asking; a folder
 // where Build may change none; and a worktree.
+// Plan set by the page keeps a file from being written, and Build set after it does not. The terminal
+// shows both, and one chosen there reaches the page once OpenCode gives it to the session, at Enter.
+func TestRealOpenCodeModeIsSetAndFollowed(t *testing.T) {
+	parallel(t)
+	h := newAgentHarness(t, nil)
+	oc := newOpenCode(h)
+	terminal, keys, v := oc.opened("modes", "")
+	v.done("send", line{"text": "SAY hello"})
+	v.session(false)
+	v.until("the modes", func(line) bool {
+		return v.told(`"modes":[{"label":"Build","name":"Build"},{"label":"Plan","name":"Plan"}]`)
+	})
+	v.idle()
+
+	v.done("set", line{"mode": "Plan"})
+	v.wait(line{"kind": "state", "mode": "Plan"})
+	oc.shows(terminal, "Plan ", true)
+	v.done("send", line{"text": "WRITE planned.txt"})
+	v.wait(line{"kind": "result", "state": "failed"})
+	v.idle()
+
+	v.done("set", line{"mode": "Build"})
+	v.wait(line{"kind": "state", "mode": "Build"})
+	oc.shows(terminal, "Build ", true)
+	v.done("send", line{"text": "WRITE built.txt"})
+	v.allow(v.wait(line{"kind": "approval", "state": "open", "name": "Write"}))
+	v.idle()
+	if oc.file("planned.txt") != "" || oc.file("built.txt") != "one\ntwo\n" {
+		t.Fatalf("written: %q in Plan, %q in Build", oc.file("planned.txt"), oc.file("built.txt"))
+	}
+
+	keys("\x1b[Z")
+	oc.shows(terminal, "Plan ", true)
+	keys("\r")
+	v.wait(line{"kind": "state", "mode": "Plan"})
+}
+
 func TestRealOpenCodeFirstMessageIsTheHomeScreens(t *testing.T) {
 	parallel(t)
 	h := newAgentHarness(t, nil)

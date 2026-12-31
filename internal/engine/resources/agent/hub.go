@@ -422,7 +422,7 @@ func (s *session) event(e Event) error {
 		// A page offers what it is told: a mode no page may set is not told.
 		modes := []Choice{}
 		for _, c := range *e.Modes {
-			if oneOf(c.Name, settableModes...) {
+			if oneOf(c.Name, settableModes[s.who.Agent]...) {
 				modes = append(modes, c)
 			}
 		}

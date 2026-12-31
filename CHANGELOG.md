@@ -15,6 +15,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 - After a refresh, a terminal shows its last screen at once, until the live one is there. In a browser you
   trust, the last screens of your own terminals are kept for an hour, encrypted, and go when you sign out.
   You can turn this off under Settings, Security. Self-hosters: needs the control plane of this release.
+- The Agent view sets OpenCode's mode, Build or Plan, beside the model. The machine needs
+  this release; from an older one the mode is only shown, as before.
 
 ### Changed
 

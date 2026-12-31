@@ -190,17 +190,66 @@ func TestSteerForASessionThatIsGone(t *testing.T) {
 
 // Planted: a session that holds a list of modes by some other way than its plugin's events, which
 // the engine thins. The engine's own closed list still refuses each.
-func TestNoModeIsSettable(t *testing.T) {
+func TestNoOtherModeIsSettable(t *testing.T) {
 	var modes []Choice
-	for _, m := range []string{"default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"} {
+	for _, m := range []string{"default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions", "Build", "Plan", "build", "Yolo"} {
 		modes = append(modes, Choice{Name: m, Label: m})
 	}
-	s := &session{choices: &Event{Kind: "choices", Models: &[]Choice{}, Modes: &modes}}
-	for _, m := range modes {
-		if s.offers(action{Do: "set", Mode: m.Name}) {
-			t.Errorf("mode %s may be set", m.Name)
+	for agent, want := range map[string]string{"claude-code": "[]", "pi": "[]", "": "[]", "opencode": "[Build Plan]"} {
+		s := &session{who: Session{Agent: agent}, choices: &Event{Kind: "choices", Models: &[]Choice{}, Modes: &modes}}
+		may := []string{}
+		for _, m := range modes {
+			if s.offers(action{Do: "set", Mode: m.Name}) {
+				may = append(may, m.Name)
+			}
+		}
+		if fmt.Sprint(may) != want {
+			t.Errorf("of %q may be set: %v, not %s", agent, may, want)
 		}
 	}
+}
+
+// Planted: a mode of the person's own, which may carry any rules, among OpenCode's; a guest who may
+// type; and a session that offers only one of the two.
+func TestOpenCodeModes(t *testing.T) {
+	begin := strings.Replace(beginSteer, "claude-code", "opencode", 1)
+	choices := func(names ...string) string {
+		var list []string
+		for _, n := range names {
+			list = append(list, fmt.Sprintf(`{"name":%q,"label":%q}`, n, n))
+		}
+		return event(`{"kind":"choices","models":[],"modes":[` + strings.Join(list, ",") + `]}`)
+	}
+	r := newRig(t, nil)
+	c := r.link(begin, choices("Build", "Yolo", "Plan"), live)
+	r.linked()
+	p := r.page(termA, "", 0)
+	start := p.until("ready")
+	epoch := start[0]["epoch"].(string)
+	for _, m := range start {
+		if m["kind"] == "choices" && fmt.Sprint(m["modes"]) != "[map[label:Build name:Build] map[label:Plan name:Plan]]" {
+			t.Fatalf("the page is offered %v", m["modes"])
+		}
+	}
+	guest := &page{t, r.hub.Subscribe(termA, "", 0, false)}
+	t.Cleanup(guest.sub.Close)
+	guest.until("ready")
+	guest.do(steerAs("g1", epoch, `"do":"set","mode":"Build"`))
+	guest.answered("g1", false, "unsupported")
+	for i, mode := range []string{"Yolo", "plan", "bypassPermissions"} {
+		id := fmt.Sprint("n", i)
+		p.do(steerAs(id, epoch, fmt.Sprintf(`"do":"set","mode":%q`, mode)))
+		p.answered(id, false, "unsupported")
+	}
+	p.do(steerAs("y1", epoch, `"do":"set","mode":"Plan"`))
+	if got, want := c.hears(), `{"t":"do","conv":7,"do":{"do":"set","id":"y1","mode":"Plan"}}`; got != want {
+		t.Fatalf("the plugin was told %s", got)
+	}
+	c.say(`{"t":"outcome","re":"y1","ok":true}`, choices("Build"))
+	p.answered("y1", true, "")
+	p.until("choices")
+	p.do(steerAs("n9", epoch, `"do":"set","mode":"Plan"`))
+	p.answered("n9", false, "unsupported")
 }
 
 // The plugin refuses the same commands as the engine: a name on one list and not the other would

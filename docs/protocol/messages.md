@@ -838,7 +838,7 @@ acted.
 | interrupt | id, epoch | stops the turn that runs |
 | decide | id, epoch, approval, allow, comment? | answers an open approval, with words for the agent when it is not allowed |
 | decide | id, epoch, question, answers | answers an open question: answers has each of its questions, by its words, with one label or the person's own words, or for a question with multi as many as it has; for one with only, nothing but its labels, byte for byte and each once, else `invalid` |
-| set | id, epoch, model or mode | changes the session's model to one of those its last choices named; mode is a member of the form, and no mode is offered (below) |
+| set | id, epoch, model or mode | changes the session's model or mode to one of those its last choices named |
 | command | id, epoch, name, args? | runs one of the slash commands its last commands named, without the slash; args, at most 16 KiB, is handed to the agent's own command runner as data: Lem types nothing and runs no shell, and a command does with its args what it does when typed |
 | push | id, endpoint, p256dh, auth, key | gives the machine a browser of the owner's to tell, by a push notification, that an agent waits or has finished, or that the machine's lock changed: the browser's own push subscription |
 | unpush | id, endpoint | the machine forgets that browser |
@@ -870,7 +870,8 @@ file dropped on it; a path that would begin the message is quoted, as a message 
 would be a command.
 
 set and command are the terminal owner's alone too, and name what the session offered byte for byte:
-anything else is `unsupported`. No permission mode is offered: choices' modes is always empty, and a
+anything else is `unsupported`. The only modes offered are OpenCode's own `Build` and `Plan`: choices' modes
+is empty for any other agent, and never has a mode of the person's own. A
 command that lets the agent do more without asking (`plan`, `sandbox`) is left out of commands and is
 `unsupported`, with or without its slash, in any case, whatever its arguments.
 
