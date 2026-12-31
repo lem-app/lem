@@ -39,7 +39,9 @@ type fakeHerdr struct {
 	apart map[int]place
 	// The server that began the panes, where client is one that took its place as herdr updated.
 	began herdr.Server
-	// The server that has gone, and what a process's pane is by the one that took its place.
+	// The shells the servers of clients in front say have the focus, whoever has them.
+	says map[int]herdr.Shell
+	// The server that has gone, and what a pane's shell is told by the one that took its place.
 	gone   herdr.Server
 	paneOf func() (herdr.Server, herdr.Shell, bool)
 	asked  int // how often that was asked
@@ -81,12 +83,12 @@ func (h *fakeHerdr) end(ch chan struct{}) {
 
 func useFakeHerdr(t *testing.T, h *fakeHerdr) {
 	t.Helper()
-	wasFocus, wasChanges, wasRuns, wasPane := focusOf, changesOf, serverRuns, paneOfProcess
-	t.Cleanup(func() { focusOf, changesOf, serverRuns, paneOfProcess = wasFocus, wasChanges, wasRuns, wasPane })
-	serverRuns = func(srv herdr.Server) bool {
+	wasFocus, wasChanges, wasRuns, wasPane := focusOf, changesOf, stillRuns, paneOfProcess
+	t.Cleanup(func() { focusOf, changesOf, stillRuns, paneOfProcess = wasFocus, wasChanges, wasRuns, wasPane })
+	stillRuns = func(pid int, start uint64) bool {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		return srv != h.gone
+		return herdr.Server{PID: pid, Start: start} != h.gone
 	}
 	paneOfProcess = func(context.Context, int) (herdr.Server, herdr.Shell, bool) {
 		h.mu.Lock()
@@ -105,6 +107,9 @@ func useFakeHerdr(t *testing.T, h *fakeHerdr) {
 			<-ctx.Done()
 			h.mu.Lock()
 			return herdr.Server{}, herdr.Shell{}, false
+		}
+		if shell, ok := h.says[front]; ok {
+			return h.apart[front].srv, shell, true
 		}
 		if p, ok := h.apart[front]; ok {
 			return p.srv, shellIn(p.srv, p.pane), p.pane != ""
@@ -220,14 +225,74 @@ func TestPaneOfAnotherServerIsNotFollowed(t *testing.T) {
 	}
 }
 
+// Planted: the herdr in front of one terminal is a program that says the focus is on the shell of a
+// pane another server has, where an agent is: before that agent links and after, and once the server
+// that has it has updated in place. That terminal is never shown the agent, and the pane's own is.
+func TestAServerNamesOnlyItsOwnPanes(t *testing.T) {
+	liar := herdr.Server{PID: 5151, Start: 9}
+	theirs := shellIn(oneHerdr, "w1:p1")
+	h := &fakeHerdr{client: oneHerdr, focusAt: oneHerdr, pane: "w1:p1",
+		apart: map[int]place{4244: {liar, "w1:p1"}}, says: map[int]herdr.Shell{4244: theirs}}
+	e, ids, p := paned(t, h, "one", "liar")
+	_, stop := e.m.followFocus(ids[1])
+	t.Cleanup(stop)
+	e.follows(t, ids[1], paneKey(theirs))
+	e.agentInPane(oneHerdr, "w1:p1", "s1")
+	if got := e.followed(ids[1]); got != "" {
+		t.Fatalf("linked where the liar said: follows %q", got)
+	}
+	p.has(t, "linked", "s1 in "+ids[0])
+	h.set(func(h *fakeHerdr) { h.says = nil })
+	e.follows(t, ids[1], keyIn(liar, "w1:p1"))
+	h.set(func(h *fakeHerdr) { h.says = map[int]herdr.Shell{4244: theirs} })
+	e.follows(t, ids[1], "")
+	p.stays(t, "said again", "s1 in "+ids[0])
+	// The agent links between the liar's answer and what is made of it.
+	e.m.followMu.Lock()
+	f := e.m.follows[ids[1]]
+	e.m.followMu.Unlock()
+	if e.m.setFollowed(f, ids[1], liar, paneKey(theirs), time.Now()) || e.followed(ids[1]) != "" {
+		t.Fatal("what was asked before the agent linked is believed after")
+	}
+	next := herdr.Server{PID: 6000, Start: 12}
+	h.set(func(h *fakeHerdr) {
+		h.client, h.focusAt, h.began, h.gone = next, next, oneHerdr, oneHerdr
+		h.paneOf = func() (herdr.Server, herdr.Shell, bool) { return next, theirs, true }
+		for ch := range h.told {
+			h.end(ch)
+		}
+	})
+	p.has(t, "updated in place", "")
+	p.has(t, "attached again", "s1 in "+ids[0])
+	p.stays(t, "said after the update", "s1 in "+ids[0])
+	if got := e.followed(ids[1]); got != "" {
+		t.Fatalf("the liar's terminal follows %q", got)
+	}
+}
+
+// A pane is kept until its shell ends.
+func TestPanesOfEndedShellsAreForgotten(t *testing.T) {
+	e := newEnv(t)
+	was := stillRuns
+	t.Cleanup(func() { stillRuns = was })
+	ended := shellIn(oneHerdr, "w1:p1")
+	stillRuns = func(pid int, start uint64) bool { return herdr.Shell{PID: pid, Start: start} != ended }
+	e.m.keepPane(ended, oneHerdr)
+	e.m.keepPane(shellIn(oneHerdr, "w1:p2"), oneHerdr)
+	e.m.keepPane(shellIn(oneHerdr, "w1:p3"), oneHerdr)
+	if _, there := e.m.panes[paneKey(ended)]; there || len(e.m.panes) != 2 {
+		t.Fatalf("kept %v", e.m.panes)
+	}
+}
+
 // herdr updates in place: another process has the panes, with the shells and the agents in them as
 // they were. The link made under the one before is shown again, in the list and to a page.
 func TestAServerReplacedKeepsItsPanes(t *testing.T) {
 	h := &fakeHerdr{client: oneHerdr, focusAt: oneHerdr, pane: "w1:p1"}
 	e, ids, p := paned(t, h, "one")
 	id := ids[0]
-	e.agentLive(keyIn(oneHerdr, "w1:p1"), "s1")
-	e.agentLive(keyIn(oneHerdr, "w1:p2"), "s2")
+	e.agentInPane(oneHerdr, "w1:p1", "s1")
+	e.agentInPane(oneHerdr, "w1:p2", "s2")
 	p.has(t, "before", "s1 in "+id)
 	a, err := e.m.openAgent(e.lease(trm(id), protocol.ActTerminalAttach), trm(id), "", "", 0)
 	if err != nil {
@@ -251,8 +316,9 @@ func TestAServerReplacedKeepsItsPanes(t *testing.T) {
 	}
 	shows("s1")
 	h.set(func(h *fakeHerdr) {
-		h.began, h.client = oneHerdr, herdr.Server{PID: 6000, Start: 12}
+		h.began, h.gone, h.client = oneHerdr, oneHerdr, herdr.Server{PID: 6000, Start: 12}
 		h.focusAt = h.client
+		h.paneOf = func() (herdr.Server, herdr.Shell, bool) { return h.client, shellIn(oneHerdr, h.pane), true }
 		for ch := range h.told {
 			h.end(ch)
 		}
@@ -431,9 +497,8 @@ func (p *SessionsPage) stays(t *testing.T, what, want string) {
 // agentInPane is agentLive for an agent in a pane, linked as paneOf had said where it is.
 func (e *env) agentInPane(srv herdr.Server, pane, id string) (say func(lines ...string), end func()) {
 	e.t.Helper()
-	say, end = e.agentLive(keyIn(srv, pane), id)
-	e.m.keepServer(keyIn(srv, pane), srv)
-	return say, end
+	e.m.keepPane(shellIn(srv, pane), srv)
+	return e.agentLive(keyIn(srv, pane), id)
 }
 
 var oneHerdr = herdr.Server{PID: 4242, Start: 7}

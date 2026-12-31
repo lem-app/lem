@@ -194,7 +194,7 @@ func (m *Manager) admitReading(l lease, ref protocol.Ref, key string) (protocol.
 // hasSession says whether the session of key is terminal id's own, or in a pane of the multiplexer in
 // front of it. A terminal nobody followed before is waited for, for a while.
 func (m *Manager) hasSession(l lease, id, key string) bool {
-	in, pid, ok := m.agents.Where(key)
+	in, _, ok := m.agents.Where(key)
 	if !ok || in == id {
 		return ok
 	}
@@ -208,7 +208,7 @@ func (m *Manager) hasSession(l lease, id, key string) bool {
 	case <-l.Done():
 	case <-time.After(followWait):
 	}
-	srv, ok := m.serverOf(in, pid)
+	srv, _, ok := m.serverOf(in)
 	return ok && slices.Contains(m.showing(srv), id)
 }
 

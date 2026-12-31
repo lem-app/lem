@@ -234,6 +234,7 @@ func TestFocusOfAHerdrClient(t *testing.T) {
 	plantHerdr(t, 100, "herdr", "HERDR_SOCKET_PATH="+sock)
 	plantHerdr(t, 101, "bash", "HERDR_SOCKET_PATH="+sock)
 	plantStat(t, 200, 77)
+	plantStat(t, 1, 1)
 	srv, pane, ok := Focus(context.Background(), 100, "/home/u")
 	if !ok || pane != (Shell{200, 77}) || srv.PID != os.Getpid() {
 		t.Fatalf("got %+v %+v %v", srv, pane, ok)

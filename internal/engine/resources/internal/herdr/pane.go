@@ -26,7 +26,8 @@ var sessionOf = unix.Getsid
 
 // Shell is the process that leads a pane's session. It names the pane: herdr gives a pane another
 // id when it is moved, and is another process itself once it has updated in place, and the shell
-// stays through both. Two servers cannot share one.
+// stays through both. It says nothing of the server that names it: one can name a shell another
+// server has.
 type Shell struct {
 	PID   int
 	Start uint64
