@@ -497,8 +497,9 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, typed = (
         pick.tabIndex = -1;
         pick.setAttribute('aria-hidden', 'true');
         pick.addEventListener('change', () => {
-            attach(Array.from(pick.files ?? []));
             pick.remove();
+            if (pickFile !== pick) return;
+            attach(Array.from(pick.files ?? []));
             back();
         });
         pick.addEventListener('cancel', () => pick.remove());
@@ -1137,6 +1138,7 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, typed = (
         // The user goes to another session: what was not sent stays with this one, and nothing of it
         // can be sent there. enter() puts back the files, and the messages the session may have taken.
         leave() {
+            pickFile = null;
             const back = [...outbox].filter((x) => x.again !== null && !x.unsure);
             const unsure = [...outbox].filter((x) => !back.includes(x) && !x.came && !waits(x));
             const files = [...back.flatMap((x) => x.files), ...takeFiles()];

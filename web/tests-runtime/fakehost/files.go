@@ -16,13 +16,11 @@ import (
 // The engine's "file" and "folder" streams, as the page sees them: a file is taken, its bytes
 // counted, and its path given back once its FIN is in; no file is written. The folder is one
 // under a fixed home, /home/rt/dev/api until a spec moves it (/folder?to=…); a drop for a folder
-// other than the one now is refused "folder_changed", as the engine does. A session with a
-// key works in sessionFolder, for a drop that names it by that key.
+// other than the one now is refused "folder_changed", as the engine does. A drop that
+// names a session by its key goes to that session's cwd.
 const (
 	fakeHome   = "/home/rt"
 	fakeFolder = "/home/rt/dev/api"
-	// Where a session with a key works.
-	sessionFolder = "/home/rt/dev/web"
 )
 
 var folderNow atomic.Value
@@ -54,7 +52,7 @@ func (s *session) folderOf(st *stream) (folder string, ok bool) {
 	defer agentMu.Unlock()
 	for _, a := range agents {
 		if session, _ := a.session.(map[string]any); session["key"] != nil && session["key"] == key {
-			return sessionFolder, true
+			return str(session, "cwd"), true
 		}
 	}
 	return "", false

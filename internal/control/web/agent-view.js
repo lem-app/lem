@@ -565,7 +565,7 @@ export class AgentView {
         this.boxEl.append(this.box.element);
     }
 
-    get sessionKey() { return this.model.session?.key ?? null; }
+    get sessionKey() { return this.stream.key; }
 
     // Files dropped anywhere on the conversation go with the next message, on the owner's page
     // only; elsewhere they do nothing, and nothing shows. A drop here is never the terminal's, nor

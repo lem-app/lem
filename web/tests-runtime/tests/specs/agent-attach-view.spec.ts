@@ -100,7 +100,7 @@ test('files dropped anywhere on the conversation go with the next message, and i
 });
 
 test('a file dropped on a session with a key goes to that session\'s folder, not the terminal\'s', async ({ page }) => {
-  await agent.session({ ...SESSION, key: 'fedcba9876543210' });
+  await agent.session({ ...SESSION, key: 'fedcba9876543210', cwd: '/home/rt/dev/web' });
   await agent.say(says('a1', 'Ready.'), state('idle'));
   const f = await inView(page, await terminal(page));
   expect(await drag(f, '.lem-agent-scroll', ['dragover', 'drop'])).toEqual([true, true]);
@@ -123,7 +123,7 @@ const carries = (f: Frame, ...names: string[]) =>
 test.describe('the session a file was dropped on', () => {
   const [A, B] = ['fedcba9876543210', '0123456789abcdef'];
   const showing = async (key: string) => {
-    await agent.session({ ...SESSION, key });
+    await agent.session({ ...SESSION, key, cwd: '/home/rt/dev/web' });
     await agent.say(says('a1', `Ready, ${key}.`), state('idle'));
   };
   // A runs on where termA's page does not show it.
