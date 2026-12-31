@@ -92,7 +92,7 @@ describe('removing a machine from its row', () => {
     expect(api.revokeMachine).not.toHaveBeenCalled();
     fireEvent.click(within(ask).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(screen.queryByRole('list', { name: 'Offline machines' })).toBeNull());
-    expect(api.revokeMachine.mock.calls).toEqual([['m_2', DEAD.last_seen]]);
+    expect(api.revokeMachine.mock.calls).toEqual([['m_2', undefined]]);
     expect(rows('Machines')).toEqual([expect.stringContaining('alpha')]);
     expect(screen.queryByRole('alertdialog')).toBeNull();
   });
@@ -127,7 +127,7 @@ describe('removing a machine from its row', () => {
     expect(api.revokeMachine).not.toHaveBeenCalled();
     fireEvent.click(within(ask).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(location.pathname).toBe('/machines'));
-    expect(api.revokeMachine.mock.calls).toEqual([['m_2', DEAD.last_seen]]);
+    expect(api.revokeMachine.mock.calls).toEqual([['m_2', undefined]]);
   });
 
   it('one that came online since the list was read is asked about as online', async () => {
@@ -154,34 +154,18 @@ describe('removing a machine from its row', () => {
     expect(disabled(remove)).toBe(true);
     await waitFor(() => expect(disabled(remove)).toBe(false), { timeout: 2 * ARM_MS });
     fireEvent.click(remove);
-    await waitFor(() => expect(api.revokeMachine.mock.calls).toEqual([['m_2']]));
+    await waitFor(() => expect(api.revokeMachine.mock.calls).toEqual([['m_2', undefined]]));
   });
 
-  it('one that was never seen is removed only while it is so', async () => {
-    const api = account(machine('m_2', 'old-box', { online: false }));
-    renderSignedIn(<MachinesSection />, { api });
-    await choose('old-box', 'Remove');
-    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
-    expect(api.revokeMachine.mock.calls).toEqual([['m_2', 0]]);
-  });
-
-  it('one that comes online while it is asked about is not removed, and the question says so', async () => {
+  it('one that comes online while it is asked about is removed: it was asked for by name', async () => {
     const api = account(DEAD);
     renderSignedIn(<MachinesSection />, { api });
     await choose('old-box', 'Remove');
     await act(async () => {});
     api.comesOnline('m_2');
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
-    expect((await screen.findByRole('alert')).textContent).toBe(
-      'It has been online since, so it was not removed.',
-    );
-    await waitFor(() =>
-      expect(screen.getByRole('alertdialog').textContent).toContain(
-        'Lem disconnects from it and stops there.',
-      ),
-    );
-    expect(rows('Machines')).toEqual([expect.stringContaining('old-box')]);
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(screen.queryByRole('button', { name: 'More: old-box' })).toBeNull();
   });
 
   it('opens on Cancel; while it waits, nothing presses again, closes it or takes its place', async () => {
@@ -373,6 +357,25 @@ describe('machines not seen for 30 days', () => {
     fireEvent.click(within(d).getByRole('button', { name: 'Remove 1 machine' }));
     await waitFor(() => expect(rows('Not seen for 30 days')).toEqual([SKIPPED]));
     expect(api.revokeMachine.mock.calls).toEqual([['m_3', ATTIC.last_seen]]);
+  });
+
+  it('one that is listed offline and always seen since is kept, and its own row removes it', async () => {
+    const api = account(ATTIC);
+    const removes = api.revokeMachine.getMockImplementation();
+    api.revokeMachine.mockImplementation(async (id, lastSeen) => {
+      if (lastSeen !== undefined) throw refusal(409, 'conflict');
+      await removes?.(id);
+    });
+    renderSignedIn(<MachinesSection />, { api });
+    const d = await review();
+    tickAll();
+    fireEvent.click(within(d).getByRole('button', { name: 'Remove 1 machine' }));
+    await waitFor(() => expect(rows('Not seen for 30 days')).toEqual([SKIPPED]));
+    fireEvent.click(within(d).getByRole('button', { name: 'Cancel' }));
+    expect(rows('Offline machines')).toEqual([expect.stringContaining('attic')]);
+    await choose('attic', 'Remove');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(screen.queryByRole('list', { name: 'Offline machines' })).toBeNull());
   });
 
   it('none is asked for when the list cannot be read at the press', async () => {

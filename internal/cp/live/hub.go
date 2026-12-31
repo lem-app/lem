@@ -188,6 +188,7 @@ type Hub struct {
 
 	mu       sync.Mutex
 	engines  map[string]*engineSession // machine ID → its routable session
+	signedIn map[*engineSession]bool   // from hello_ack on, routable or not yet
 	placed   map[*engineSession]bool   // those that said where they stand with Lock, routable or not yet
 	browsers map[*browserSession]bool
 	conns    map[string]*conn // cid
@@ -326,6 +327,7 @@ func New(o Options) *Hub {
 		authsWide:        ratelimit.New(AuthsPerWidePerMin, time.Minute),
 		leaveKey:         token.Random32(),
 		engines:          map[string]*engineSession{},
+		signedIn:         map[*engineSession]bool{},
 		placed:           map[*engineSession]bool{},
 		browsers:         map[*browserSession]bool{},
 		conns:            map[string]*conn{},
@@ -686,13 +688,20 @@ func (h *Hub) SessionRevoked(ctx context.Context, s store.Session) {
 // TabsEnded closes what tab sessions that ended in the store still hold open.
 func (h *Hub) TabsEnded(ts []store.TabSession) { h.tabsEnded(ts) }
 
+// MachineChanged runs to its end though the request that changed the machine is gone.
 func (h *Hub) MachineChanged(ctx context.Context, machineID string) {
+	ctx = context.WithoutCancel(ctx)
 	m, err := h.db.MachineByID(ctx, machineID)
 	if err != nil {
-		return
+		slog.Warn("cp: a changed machine signs in again", "err", err)
 	}
 	h.mu.Lock()
-	a := h.engines[machineID]
+	var sessions []*engineSession
+	for a := range h.signedIn {
+		if a.machineID == machineID {
+			sessions = append(sessions, a)
+		}
+	}
 	var cs []*conn
 	for _, c := range h.conns {
 		if c.machineID == machineID {
@@ -706,20 +715,22 @@ func (h *Hub) MachineChanged(ctx context.Context, machineID string) {
 			tell(&wire.ConnectionClosed{Envelope: env(), CID: c.cid, Reason: "revoked"})
 		}
 	}
-	if m.Status != "active" {
+	if err == nil && m.Status != "active" {
 		h.endTabs(h.db.EndTabsOfMachine(ctx, machineID, h.now()))
 	}
-	if a == nil {
-		return
-	}
-	switch {
-	case m.Status != "active":
-		a.p.close(wire.CloseRevoked, "machine revoked")
-	case m.KeyVersion != a.keyVersion:
-		a.p.close(wire.CloseReauth, "machine key replaced")
-	default:
-		a.setEpoch(m.PolicyEpoch)
-		a.p.send(&wire.PolicyRevoke{Envelope: env(), Epoch: m.PolicyEpoch, PermitIDs: []string{}})
+	// A close waits for a machine that does not read: none waits for another's, nor the caller for any.
+	for _, a := range sessions {
+		switch {
+		case err != nil:
+			go a.p.close(wire.CloseReauth, "machine not read")
+		case m.Status != "active":
+			go a.p.close(wire.CloseRevoked, "machine revoked")
+		case m.KeyVersion != a.keyVersion:
+			go a.p.close(wire.CloseReauth, "machine key replaced")
+		default:
+			a.setEpoch(m.PolicyEpoch)
+			a.p.send(&wire.PolicyRevoke{Envelope: env(), Epoch: m.PolicyEpoch, PermitIDs: []string{}})
+		}
 	}
 }
 

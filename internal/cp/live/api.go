@@ -110,10 +110,11 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request, p auth.Principal, 
 	if f := h.ownerMinted.Load(); f != nil {
 		(*f)()
 	}
-	h.mu.Lock()
-	h.conns[issued.CID] = &conn{cid: issued.CID, jti: issued.PermitID, machineID: req.MachineID,
+	c := &conn{cid: issued.CID, jti: issued.PermitID, machineID: req.MachineID,
 		permit: issued.Permit, transport: req.Transport, ice: ice, created: now, resource: req.Resource,
 		holder: &person{identity: tab.identity(p)}}
+	h.mu.Lock()
+	h.conns[issued.CID] = c
 	h.mu.Unlock()
 	if !h.sessionLive(ctx, p) {
 		h.forget(issued.CID)
@@ -121,8 +122,8 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request, p auth.Principal, 
 		httpx.Problem(w, "unauthenticated")
 		return
 	}
-	// An end or a re-key that scanned before the record was stored is seen here.
-	if !h.tabStillAllowed(ctx, tab.tabID(), tab.key()) {
+	// A removal, an end or a re-key that scanned before the record was stored is seen here.
+	if !c.holder.allowed(ctx, h, c, a) {
 		h.forget(issued.CID)
 		h.revokePermits(req.MachineID, []string{issued.PermitID})
 		httpx.NotFound(w)
@@ -637,16 +638,15 @@ func (h *Hub) revokeMachine(w http.ResponseWriter, r *http.Request, p auth.Princ
 	ip, _ := httpx.ClientAddr(r, h.cfg.TrustProxyHeaders)
 	ev := audit.Event{Type: audit.MachineRevoked, ActorID: p.User.ID, TenantID: t.Tenant.ID,
 		SessionSID: p.Session.SID, ClientIP: ip}
-	var changed bool
 	if r.URL.RawQuery == "" {
-		changed, err = h.db.RevokeMachine(ctx, id, h.now(), ev)
+		_, err = h.db.RevokeMachine(ctx, id, h.now(), ev)
 	} else {
 		lastSeen, ok := unseenSince(r.URL.RawQuery)
 		if !ok {
 			httpx.Problem(w, "bad_request")
 			return
 		}
-		changed, err = h.db.RevokeUnseenMachine(ctx, id, lastSeen, func() bool { return h.Online(id) }, h.now(), ev)
+		_, err = h.db.RevokeUnseenMachine(ctx, id, lastSeen, func() bool { return h.Online(id) }, h.now(), ev)
 	}
 	if errors.Is(err, store.ErrMachineSeen) {
 		httpx.Problem(w, "conflict")
@@ -656,9 +656,7 @@ func (h *Hub) revokeMachine(w http.ResponseWriter, r *http.Request, p auth.Princ
 		httpx.Internal(w, r, err)
 		return
 	}
-	if changed {
-		h.MachineChanged(ctx, id)
-	}
+	h.MachineChanged(ctx, id)
 	w.WriteHeader(http.StatusNoContent)
 }
 

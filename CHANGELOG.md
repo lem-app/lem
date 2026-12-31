@@ -17,10 +17,21 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   page's address, paste it into the question in Lem and press Finish. The machine hands it to the program
   that asked, once, within 10 minutes. Nobody else is told it, Lem's servers included.
 
+### Changed
+
+- A machine that runs the line from **Add machine** is no longer added at once. The dialog shows its name,
+  which you can change, and adds it when you press **Add**. The machine waits for as long as its line
+  lasts, 10 minutes, and is not added if nobody presses.
+
 ### Fixed
 
 - A browser whose connection a machine refuses, or that ends while it opens, gives its place on the relay
   back. It could keep one of a person's 16 for up to 10 minutes.
+- The Agent view's Changes list has the files that OpenCode changes with its patch tool, as GPT models do:
+  each file that a patch adds, changes, moves or deletes. Update the machine with `lem update`, then
+  restart OpenCode.
+- Removing a machine ends its sessions and its open connections at once, and "unless seen since" counts
+  only a machine that is online.
 
 ## [0.3.3] - 2026-12-30
 
