@@ -45,6 +45,22 @@ check "ci-paths: a runtime spec runs its burn-in" runs "web burn-in" web/tests-r
 rm web/tests-runtime/tests/specs/cp-new.spec.ts
 check "ci-paths: ... and one that is gone has nothing to repeat" runs web web/tests-runtime/tests/specs/cp-new.spec.ts
 
+# A draft's part of a plan: what the table's `draft` line names, of what the
+# change needs, and no more.
+drafts() { # the suites, then paths
+  printf '%s\n' "${@:2}" >"$CP/files"
+  [ "$(bash scripts/ci-paths.sh --draft --files "$CP/files" | sed -n 's/^suites=//p' | tr ' ' '\n' | sort | paste -sd' ')" = "$1" ]
+}
+check "ci-paths --draft: a change of everything: Go, the dashboard's check, the harness tests, the smoke lane" \
+  drafts "go harness race-cp race-engine race-holder smoke web" scripts/ci-table.txt
+check "ci-paths --draft: a page: no browser's shards" drafts "smoke web" web/dashboard/src/components/MachineView.tsx
+check "ci-paths --draft: a document: nothing" drafts "" docs/a.md
+check "ci-paths --draft: a path of no class is refused as ever" eval 'echo newdir/x >"$CP/files"; ! bash scripts/ci-paths.sh --draft --files "$CP/files" 2>/dev/null | grep plan_ok >/dev/null'
+check "ci-paths: the plan says which it is" eval 'echo README.md >"$CP/files"; bash scripts/ci-paths.sh --draft --files "$CP/files" | grep -x quick=true >/dev/null && bash scripts/ci-paths.sh --files "$CP/files" | grep -x quick=false >/dev/null'
+# queue-entries.sh and queue.sh hold a run to --jobs, which is never a part.
+check "ci-paths --jobs: every job of the change, not a draft's" \
+  eval 'echo scripts/ci-table.txt >"$CP/files"; [ "$(bash scripts/ci-paths.sh --jobs --files "$CP/files" | wc -l)" -ge 50 ] && [ "$(bash scripts/ci-paths.sh --draft --jobs --files "$CP/files" | wc -l)" = 7 ]'
+
 # A path no class matches is no plan, and the refusal says what to do.
 refused() { ! suites "$@" >"$CP/out" 2>"$CP/err" && ! grep -q plan_ok "$CP/out"; }
 for f in newdir/file.txt pkg/new/thing.go attic.txt internal/new/x.go web/dashboard/new/x.ts web/dashboard/src/new/x.ts web/dashboard/src/components/new/X.tsx \
@@ -69,6 +85,8 @@ check "ci-paths: ... a class of no known kind" bad_table 's/^\(class lock  *\)se
 check "ci-paths: ... a class that asks for a suite there is none of" bad_table 's/^\(class docs  *open  *\)-/\1lokc/'
 check "ci-paths: ... or for one that runs on main alone" bad_table 's/^\(class docs  *open  *\)-/\1verdict/'
 check "ci-paths: ... a pattern that is none" bad_table '$a\class x open - ^(x$'
+check "ci-paths: ... no line for a draft" bad_table '/^draft /d'
+check "ci-paths: ... or one with a suite there is none of" bad_table 's/^draft web/draft wbe/'
 check "ci-paths: ... no job at all" bad_table '/^job /d; s/^\(class [^ ]* *[a-z]* *\)[^ ]*/\1-/'
 
 # A rename lists both paths (--no-renames), in a real repository.
