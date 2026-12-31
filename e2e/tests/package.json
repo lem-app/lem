@@ -9,8 +9,8 @@
     "type-check": "tsc --noEmit -p ."
   },
   "devDependencies": {
-    "@playwright/test": "1.65.0",
-    "@types/node": "26.6.5",
+    "@playwright/test": "1.66.1",
+    "@types/node": "26.6.12",
     "typescript": "7.1.2"
   }
 }
