@@ -2172,6 +2172,56 @@
       }
     },
     {
+      "id": "unsure-not-of-one-away",
+      "file": "machine/link.ts",
+      "find": " && machines.every((m) => m.online)",
+      "put": "",
+      "test": {
+        "file": "machine/link.test.ts",
+        "name": "EnrolFlow > a browser that knows no lock > waits for no machine that is away once another says that it has no lock, and names it: listed first"
+      }
+    },
+    {
+      "id": "unsure-not-where-it-knew-a-lock",
+      "file": "machine/link.ts",
+      "find": " && !this.lock.view.mayRetire",
+      "put": "",
+      "test": {
+        "file": "machine/link.test.ts",
+        "name": "EnrolFlow > a browser that knows no lock > asks where it knew a lock and lost what it kept of it, though a machine says there is none: Lock is offered"
+      }
+    },
+    {
+      "id": "unsure-just-added-is-away",
+      "file": "machine/link.ts",
+      "find": "said === 'silent' || starting",
+      "put": "said === 'silent'",
+      "test": {
+        "file": "machine/link.test.ts",
+        "name": "EnrolFlow > a browser that knows no lock > where another says that it has no lock, waits for a machine added a moment ago, which connects: it goes on by itself"
+      }
+    },
+    {
+      "id": "unsure-just-added-is-no-lock",
+      "file": "machine/link.ts",
+      "find": "if (none && machines.every((m) => m.online)) return null;",
+      "put": "if (none && (machines.every((m) => m.online) || Date.now() >= until)) return null;",
+      "test": {
+        "file": "machine/link.test.ts",
+        "name": "EnrolFlow > a browser that knows no lock > where another says that it has no lock, waits for a machine added a moment ago, which does not connect: it asks after the wait"
+      }
+    },
+    {
+      "id": "unsure-waits-for-one-away",
+      "file": "machine/link.ts",
+      "find": " && machines.every((m) => m.online || m.last_seen === undefined)",
+      "put": "",
+      "test": {
+        "file": "machine/link.test.ts",
+        "name": "EnrolFlow > a browser that knows no lock > waits for no machine that is away once another says that it has no lock, and names it: listed first"
+      }
+    },
+    {
       "id": "unsure-too-many-blames-a-machine",
       "file": "machine/link.ts",
       "find": "if (e instanceof LockStop && e.what === 'busy') return nobody;",

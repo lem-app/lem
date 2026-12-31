@@ -32,6 +32,9 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   Lem's terminals or while no page of yours can ask. `lem uninstall` takes it out.
   Deleted, it is there again when the engine next starts. One of your own in its place keeps it away, such as
   a link to the system's: `ln -sf /usr/bin/xdg-open ~/.local/bin/xdg-open`.
+- Where Lock is offered, adding a machine in a browser that does not know your lock now asks first while any of
+  your machines is offline: **Check again** once it is on, or **Add without Lock**. A machine you added a moment
+  ago is given time to connect before Lem asks.
 
 ### Fixed
 
