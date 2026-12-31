@@ -21,7 +21,9 @@ import (
 // An agent in a pane of herdr is in no terminal's session. A terminal shows it while the herdr
 // client in front of that terminal is attached to the pane's server and that server has the pane
 // in focus. The pane is known by its shell, herdr's word for it checked against the kernel's
-// (herdr.PaneOf); the server by the process the kernel says listens on its socket. Every terminal
+// (herdr.PaneOf); the server by the process the kernel says listens on its socket. A server is
+// believed of its own panes alone: one that names the shell of an agent's pane another server has is
+// not followed, or a program in one terminal could have it show what runs in another. Every terminal
 // attached to the server shows the pane in focus, and each may act in it, as each may type into it.
 //
 // Followed only while a page reads the terminal's agent, or the list of sessions with an agent in
@@ -44,7 +46,7 @@ var (
 	paneOfProcess = herdr.PaneOf
 	focusOf       = herdr.Focus
 	changesOf     = herdr.Changes
-	serverRuns    = herdr.Server.Runs
+	stillRuns     = herdr.Runs
 )
 
 // What a pane's key begins with, and no terminal's id does.
@@ -60,38 +62,47 @@ func (m *Manager) paneOf(ctx context.Context, pid int) (string, error) {
 	if !ok {
 		return "", agent.ErrNoTerminal
 	}
-	key := paneKey(shell)
-	m.keepServer(key, srv)
-	return key, nil
+	m.keepPane(shell, srv)
+	return paneKey(shell), nil
 }
 
-// keepServer keeps which server has pane key, and forgets that of each pane without an agent.
-func (m *Manager) keepServer(key string, srv herdr.Server) {
+// linkedPane is a pane an agent was linked in: its shell, and the server that has it.
+type linkedPane struct {
+	shell herdr.Shell
+	srv   herdr.Server
+}
+
+// keepPane keeps that srv has the pane of shell, until the shell ends. A terminal that followed the
+// pane by the word of another server follows it no more.
+func (m *Manager) keepPane(shell herdr.Shell, srv herdr.Server) {
 	m.followMu.Lock()
 	defer m.followMu.Unlock()
-	live := map[string]bool{}
-	for _, s := range m.agents.Apart() {
-		live[s.In] = true
+	maps.DeleteFunc(m.panes, func(_ string, p linkedPane) bool { return !stillRuns(p.shell.PID, p.shell.Start) })
+	key := paneKey(shell)
+	m.panes[key] = linkedPane{shell, srv}
+	for id, f := range m.follows {
+		if f.key == key && f.srv != srv {
+			f.key = ""
+			m.agents.Follow("", id)
+		}
 	}
-	maps.DeleteFunc(m.servers, func(key string, _ herdr.Server) bool { return !live[key] })
-	m.servers[key] = srv
 }
 
-// serverOf is the server that has pane key, in which process pid runs. One that has gone may have
-// updated in place: the pane is asked for again.
-func (m *Manager) serverOf(key string, pid int) (herdr.Server, bool) {
+// serverOf is the server that has pane key, linked saying whether an agent was linked in it. A
+// server that has gone may have updated in place: the shell is asked for its pane again.
+func (m *Manager) serverOf(key string) (srv herdr.Server, linked, ok bool) {
 	m.followMu.Lock()
-	srv, known := m.servers[key]
+	p, linked := m.panes[key]
 	m.followMu.Unlock()
-	if known && serverRuns(srv) {
-		return srv, true
+	if !linked || stillRuns(p.srv.PID, p.srv.Start) {
+		return p.srv, linked, linked
 	}
-	srv, shell, ok := paneOfProcess(context.Background(), pid)
-	if !ok || paneKey(shell) != key {
-		return herdr.Server{}, false
+	srv, shell, ok := paneOfProcess(context.Background(), p.shell.PID)
+	if !ok || shell != p.shell {
+		return herdr.Server{}, true, false
 	}
-	m.keepServer(key, srv)
-	return srv, true
+	m.keepPane(shell, srv)
+	return srv, true, true
 }
 
 // showing are the followed terminals whose herdr is attached to srv, the one made first first: an
@@ -158,7 +169,8 @@ func (m *Manager) followFocus(id string) (found <-chan struct{}, stop func()) {
 // setFollowed has terminal id follow pane key of server srv, while f is still its follower: one
 // that was stopped must not undo what the next one did. The focus is the server's, so every
 // terminal attached to it moves at once. It says false, and nothing moves, when one of them moved
-// less than focusFloor before asked, when herdr was asked for key: it is to be asked again.
+// less than focusFloor before asked, when herdr was asked for key, or an agent was linked there
+// meanwhile under another server: it is to be asked again.
 func (m *Manager) setFollowed(f *follower, id string, srv herdr.Server, key string, asked time.Time) bool {
 	m.followMu.Lock()
 	defer m.followMu.Unlock()
@@ -168,6 +180,9 @@ func (m *Manager) setFollowed(f *follower, id string, srv herdr.Server, key stri
 		}
 		f.tell()
 		return true
+	}
+	if p, linked := m.panes[key]; linked && p.srv != srv {
+		return false
 	}
 	attached := map[string]*follower{id: f}
 	if key != "" {
@@ -273,6 +288,9 @@ func (m *Manager) watch(ctx context.Context, f *follower, id string, front int, 
 			key := ""
 			if at, shell, ok := focusOf(wctx, front, home); ok && at == srv {
 				key = paneKey(shell)
+				if has, linked, _ := m.serverOf(key); linked && has != srv {
+					key = ""
+				}
 			}
 			if !m.setFollowed(f, id, srv, key, asked) {
 				ask.Reset(time.Until(asked.Add(focusFloor)))
@@ -297,7 +315,7 @@ func (m *Manager) terminalsOf(live []agent.Live) [][]string {
 			continue
 		}
 		wg.Go(func() {
-			if srv, ok := m.serverOf(s.In, s.PID); ok {
+			if srv, _, ok := m.serverOf(s.In); ok {
 				shown[i] = m.showing(srv)
 			}
 		})
