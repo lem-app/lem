@@ -393,6 +393,10 @@ describe('A program in a terminal asks to open a web page', () => {
       ['HTTPS://ID.Example:443/bank.example?', 'id.example'],
       ['https://id.example:8443/?', 'id.example:8443'],
       ['https://xn--bnk-6cd.example/?', 'xn--bnk-6cd.example'],
+      [
+        `https://bank.example.${'login.'.repeat(9)}id.example/?`,
+        `bank.example.${'login.'.repeat(9)}id.example`,
+      ],
     ])('names the site of the page it opened, %s, and nothing else of its address', async (page, site) => {
       await signIn(`${page}redirect_uri=${BACK}#bank.example`);
       expect(new URL(String(opened.mock.calls[0]?.[0])).host).toBe(site);

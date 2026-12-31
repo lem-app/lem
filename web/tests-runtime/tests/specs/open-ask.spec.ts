@@ -130,6 +130,44 @@ test('the site of a sign-in is cut in its middle, and never in the part that say
   await questionWhole(page, returning(page));
 });
 
+for (const host of [`${'a'.repeat(33)}notbank.example`, `login.${'a'.repeat(27)}.not-bank.example`])
+  test(`no line of the site of a sign-in starts inside a name: ${host}`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await shell(page);
+    await noTabs(page);
+    await askOpen(T, `https://${host}/?redirect_uri=http://localhost:54545/callback`);
+    await ready(page);
+    await openButton(page).click();
+    const site = page.getByTestId('open-return-site');
+    await expect(site).toHaveText(`Sign-in at ${host}`);
+    const wide = () => site.evaluate((p) => p.clientWidth);
+    const beside = 320 - (await wide());
+    // In steps narrower than a letter, so that a line could end at each.
+    for (let width = 320; width <= 390; width += 4) {
+      await page.setViewportSize({ width, height: 640 });
+      // WebKit lays the pane out some time after the page has its new width.
+      await expect.poll(wide).toBe(width - beside);
+      const lines = await site.evaluate((p) => {
+        const out: { top: number; text: string }[] = [];
+        const walk = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+        for (let n = walk.nextNode(); n !== null; n = walk.nextNode())
+          for (let i = 0; i < (n.nodeValue ?? '').length; i++) {
+            const r = document.createRange();
+            r.setStart(n, i);
+            r.setEnd(n, i + 1);
+            const { top } = r.getBoundingClientRect();
+            const last = out.at(-1);
+            if (last !== undefined && Math.abs(last.top - top) < 4) last.text += n.nodeValue![i];
+            else out.push({ top, text: n.nodeValue![i]! });
+          }
+        return out.map((l) => l.text);
+      });
+      expect(lines.length, `one line at ${width} px`).toBeGreaterThan(1);
+      expect(lines.filter((l) => l.startsWith('bank.example')), `at ${width} px`).toEqual([]);
+    }
+    await questionWhole(page, returning(page));
+  });
+
 test('nothing a program prints asks', async ({ page }) => {
   const f = await shell(page);
   const opened = await noTabs(page);

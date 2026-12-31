@@ -207,7 +207,14 @@ export function SignInReturn({
         <p className="flex font-medium" data-testid="open-return-site">
           <span className="shrink-0 whitespace-pre">Sign-in at </span>
           {start !== '' && <span className="min-w-6 shrink-9999 truncate">{start}</span>}
-          <span className="min-w-0 break-all">{end}</span>
+          {/* A line starts at a label, or the end of notbank.example could stand there as bank.example. */}
+          <span className="min-w-0">
+            {end.split(/(?<=\.)/).map((l, i) => (
+              <span key={i} className="inline-block break-all">
+                {l}
+              </span>
+            ))}
+          </span>
         </p>
         <Asker label={label} machine={machine} />
       </div>
