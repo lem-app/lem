@@ -76,6 +76,9 @@ export interface MachineView {
   branch: { id: string; passkeys: readonly Passkey[] } | null;
   // It has another lock than this browser: unlock(k, machineId) goes over to it.
   other: boolean;
+  // A person answered for its key in this browser: added it, locked it or compared its code here. All else
+  // above is what the machine says of itself, which anyone's own could.
+  vouched: boolean;
   // What it told on this visit; another array with each report, and only then. Null is never "none": it has
   // not told, its engine does not, or it could not read them. sharesCut: there are more than it told, and
   // those in force came first.
@@ -375,6 +378,23 @@ export const mayAsk = (v: LockView, machineId: string): boolean =>
   v.kept !== 'loading' &&
   v.kept !== 'unreadable' &&
   (v.state !== 'locked' || letsIn(v.machines.get(machineId)));
+
+// Whether this machine may be given what opens the account's names. With Lock on it takes a person's word, as
+// for the key to the passkeys' names: whoever is signed in without a passkey can add a machine of their own.
+export const mayHold = (v: LockView, machineId: string): boolean =>
+  mayOpen(v, machineId) && (v.state === 'off' || v.machines.get(machineId)?.vouched === true);
+
+// Whether to read those names with what this machine gives. What is read so may be another's making.
+export function mayOpen(v: LockView, machineId: string): boolean {
+  if (v.kept === 'loading' || v.kept === 'unreadable') return false;
+  if (v.state === 'off') return true;
+  const m = v.machines.get(machineId);
+  return v.state === 'open' && m?.stands === 'locked' && !m.other && !m.split;
+}
+
+// Whether it says itself that it would give its secret to one.
+export const holdsNothing = (v: LockView, machineId: string): boolean =>
+  v.state === 'open' && v.machines.get(machineId)?.stands === 'unlocked';
 
 // Whether what this machine told while the lock was open here may be shown no more.
 export const isShut = (v: LockView, machineId: string): boolean =>

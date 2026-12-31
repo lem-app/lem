@@ -330,6 +330,7 @@ func namesVectors() (*namesFile, error) {
 	e0, e1 := entry(m0, deviceKey, "build-box"), entry(m1, otherKey, "Büro 日本")
 	unmet := e1
 	unmet.Epoch, unmet.NameKey = 0, hx(make([]byte, 32))
+	unmet.Pub = hx(make([]byte, 32))
 	const workspace = `{"v":2,"workspaces":[{"id":"ws_00001","name":"Müller & Co"}],"panes":[],"cells":[{"workspace":0,"weight":10000}]}`
 	doc := func(id, kind string, version uint32, plain []byte, es []namesEntry, ws string) []byte {
 		nonce := namesNonce("doc " + id)
@@ -402,7 +403,7 @@ func namesVectors() (*namesFile, error) {
 	sealedBad("key-version-0", "key versions start at 1", with(func(e *namesEntry) { e.KeyVersion = 0 }))
 	sealedBad("key-without-epoch", "a name key of no secret", with(func(e *namesEntry) { e.Epoch = 0 }))
 	sealedBad("epoch-without-key", "a secret with no name key", with(func(e *namesEntry) { e.NameKey = hx(make([]byte, 32)) }))
-	sealedBad("machine-key", "a public key of small order", with(func(e *namesEntry) { e.Pub = hx(make([]byte, 32)) }))
+	sealedBad("machine-key", "a public key of small order", with(func(e *namesEntry) { e.Pub = "01" + hx(make([]byte, 31)) }))
 	sealedBad("machine-id", "a machine id with a space", with(func(e *namesEntry) { e.MachineID = "m 1" }))
 
 	one := func(note, a string, generation uint32, ms []namesMachine, version uint32, es ...namesEntry) namesOneAccount {

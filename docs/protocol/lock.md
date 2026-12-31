@@ -140,6 +140,16 @@ when that changed, never how long it is.
 control plane plants before the lock has its first name, or before the person turns Lock on, gets no pass and
 no access to a real machine. But it does get the key to every passkey name of the lock, for the lock's life.
 
+### The account's key
+
+The dashboard can keep the names of machines and workspaces and the layout sealed under a key of the
+account, which is wrapped for a machine under that machine's operation secret. With Lock on, a browser
+that is unlocked wraps it only for a machine that is on this lock and that a person vouched for in that
+browser, by the first of the two rules above. A machine added without Lock gets none. Through any other
+machine on the lock a browser only reads: that machine's word is its own, and the key may be one that
+somebody who is signed in without a passkey stored for it. Nothing is written under a key until a machine
+that was vouched for has opened it.
+
 ## The lock ID
 
 The browser that turns Lock on makes a P-256 key. The lock ID is the SHA-256 of `lem-lock-id-v1`, a

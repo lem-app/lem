@@ -57,6 +57,7 @@ const (
 	EnvSharingEnabled    = "LEM_SHARING_ENABLED"
 	EnvOwnTabs           = "LEM_OWN_TABS"
 	EnvLock              = "LEM_LOCK"
+	EnvSealedNames       = "LEM_SEALED_NAMES"
 	EnvPanes             = "LEM_PANES"
 )
 
@@ -64,7 +65,7 @@ var scalarEnv = []string{
 	EnvConfig, EnvPublicOrigin, EnvOriginSuffix, EnvOriginPort, EnvOriginSuffixOwned, EnvDatabasePath,
 	EnvPermitKeyFile, EnvSessionIdle, EnvSessionAbsolute, EnvTrustProxyHeaders,
 	EnvListen, EnvLogLevel, EnvDashboardDir, EnvRuntimeDir, EnvTURNSecret, EnvSharingEnabled, EnvOwnTabs,
-	EnvLock,
+	EnvLock, EnvSealedNames,
 }
 
 // Accepted and ignored, so a deployment that still sets one starts.
@@ -100,8 +101,11 @@ type Config struct {
 	Sharing        Sharing
 	OwnTabsEnabled bool
 	LockEnabled    bool
-	AbuseContact   string
-	Staging        *Staging
+	// Whether the dashboard seals machine names, workspace names and the layout of an account that has
+	// not begun to. One that has goes on whatever it says.
+	SealedNames  bool
+	AbuseContact string
+	Staging      *Staging
 	// The engine release, vX.Y.Z, the dashboard offers machines to update to. Empty: the
 	// release this control plane was built as, if it was built as one.
 	EngineRelease string
@@ -445,6 +449,9 @@ type fileConfig struct {
 	Lock *struct {
 		Enabled *bool `json:"enabled"`
 	} `json:"lock"`
+	SealedNames *struct {
+		Enabled *bool `json:"enabled"`
+	} `json:"sealed_names"`
 	// Retired: accepted so a file that has it loads, and ignored.
 	Panes *struct {
 		Enabled *bool `json:"enabled"`
@@ -593,6 +600,17 @@ func Load(env Env, readFile func(string) ([]byte, error)) (*Config, error) {
 			errs = append(errs, fmt.Errorf("config: lock enabled %q is not a boolean", s))
 		}
 		c.LockEnabled = b
+	}
+	var sealedNamesFile *bool
+	if f.SealedNames != nil {
+		sealedNamesFile = f.SealedNames.Enabled
+	}
+	if s := pick(EnvSealedNames, boolPtrString(sealedNamesFile)); s != "" {
+		b, err := strconv.ParseBool(s)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("config: sealed names enabled %q is not a boolean", s))
+		}
+		c.SealedNames = b
 	}
 	var idleFile, absFile *string
 	if f.Session != nil {

@@ -10,6 +10,12 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ## [Unreleased]
 
+### Added
+
+- The dashboard can encrypt the names of your machines and workspaces and the layout of your workspaces, so
+  that the control plane stores them without being able to read them. Off by default: `sealed_names` in the
+  control plane's configuration, or `LEM_SEALED_NAMES=true`. Names stored before stay stored readable.
+
 ### Changed
 
 - A machine that runs the line from **Add machine** is no longer added at once. The dialog shows its name,

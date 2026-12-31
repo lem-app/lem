@@ -580,6 +580,7 @@ export class LockKeeper implements Lock {
       unwritable: placed === 'unwritable',
       branch: split && m.head !== null && m.branch ? { id: b64(m.head), passkeys: m.branch.passkeys } : null,
       other: where === 'other',
+      vouched: m?.vouched === true && this.machines.believed(machineId),
       ...(s !== null && this.machines.believed(machineId) ? s.told : sharesIn(undefined)),
     };
   }

@@ -54,7 +54,11 @@ and every operation. It never holds a machine's private key and never sees termi
 content. Creating, renaming, stopping and updating go to a machine sealed under a secret that
 machine makes, so what the control plane relays and stores does not say which it was. It does see
 metadata: who connects to which machine and resource, when, and from which IP addresses. It stores
-the names of your machines and workspaces and the layout of your workspaces, and can read them. The
+the names of your machines and workspaces and the layout of your workspaces, and can read them, unless
+`sealed_names` is on in its configuration (off by default). Then the dashboard encrypts them under a key
+that only your browsers and machines hold, as soon as one of your machines answers it, and sends no
+readable one from there on. What was stored readable before stays stored. Without a Lock, a control plane
+that cheats can still ask a machine for that key as if it were one of your browsers. The
 names of terminals and apps are stored encrypted and not read; one that an older engine sends
 unencrypted is not stored. It never stores terminal titles or screen
 contents. Something you share has a name of

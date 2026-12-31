@@ -287,6 +287,16 @@ describe('PageSignIn: once the person stopped trusting this browser', () => {
     page.end();
   });
 
+  it('nothing it kept of the account is left, nor said to be gone where it is', async () => {
+    const { page, untrusted } = await opened();
+    const drop = vi.spyOn(page.accounts, 'dropAccount');
+    expect(await untrusted('m_1')).toBe(true);
+    expect(drop).toHaveBeenCalledTimes(1);
+    drop.mockResolvedValue(false);
+    expect(await untrusted('m_1')).toBe(false);
+    page.end();
+  });
+
   it('its names are hidden as its secret goes, and read again once the page may ask it', async () => {
     const { page, untrusted } = await opened();
     const [hidden, told] = [vi.fn(), vi.fn()];
@@ -318,6 +328,8 @@ describe('PageSignIn: once the person stopped trusting this browser', () => {
     const { page, untrusted } = await opened();
     page.accounts.end();
     expect(await untrusted('m_1')).toBe(false);
+    expect(await page.accounts.dropNameKey('m_1')).toBe(false);
+    expect(await page.accounts.dropAccount()).toBe(false);
     page.end();
   });
 

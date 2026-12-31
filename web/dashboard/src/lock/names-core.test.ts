@@ -23,7 +23,7 @@ import type { Chain } from './chain';
 import { changeIn } from './changes';
 import { concat, prefixed, same } from './codec';
 import type { LockKeeper } from './core';
-import { LockStop, type KeeperDeps } from './keeper';
+import { LockStop, type KeeperDeps, mayHold } from './keeper';
 import { openLabel } from './label';
 import { createdPasskey, decodeSigned } from './passkey';
 import { decodeFirst } from './statements';
@@ -675,9 +675,13 @@ describe('the key to the names', () => {
     ).toBe(false);
     await asks(b, both);
     expect(fake.namesKey).toBeNull();
+    // Nor what opens the account's own names: it says that it is locked, as anyone's machine can.
+    const holders = () => ['mch_1', 'mch_9'].filter((id) => mayHold(b.lock.view, id));
+    expect(holders()).toEqual(['mch_1']);
     expect(await b.lock.trust('mch_9', code)).toBe(true);
     await asks(b, both);
     expect(fake.namesKey).not.toBeNull();
+    expect(holders()).toEqual(['mch_1', 'mch_9']);
   });
 
   it('is in this browser before the first statement under it leaves, and gets to a machine from the next page', async () => {
