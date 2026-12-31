@@ -275,11 +275,12 @@ echo "==> gate: checkout $REPO_ROOT (id $LEM_CHECKOUT_ID); logs in $LOGS"
 started=$SECONDS
 
 rc=0
-echo "==> always: licence headers, the runbooks' references, documents, migration pins, the copies of retry-reporter.ts and committed.ts, the retry switch, the diff's files and messages, merged work undone, the tests' networks, statuses lost to a pipe or a bare !, new fixed waits in tests, the quarantined tests"
+echo "==> always: licence headers, the runbooks' references, documents, migration pins, the released notes, the copies of retry-reporter.ts and committed.ts, the retry switch, the diff's files and messages, merged work undone, the tests' networks, statuses lost to a pipe or a bare !, new fixed waits in tests, the quarantined tests"
 scripts/check-license-headers.sh >"$LOGS/always.log" 2>&1 &&
   scripts/check-doc-refs.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-docs.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-migration-pins.sh >>"$LOGS/always.log" 2>&1 &&
+  scripts/check-released-notes.sh >>"$LOGS/always.log" 2>&1 &&
   cmp e2e/tests/lib/retry-reporter.ts web/tests-runtime/tests/lib/retry-reporter.ts >>"$LOGS/always.log" 2>&1 &&
   cmp e2e/tests/lib/committed.ts web/tests-runtime/tests/lib/committed.ts >>"$LOGS/always.log" 2>&1 &&
   scripts/check-retried-pass.sh >>"$LOGS/always.log" 2>&1 &&
