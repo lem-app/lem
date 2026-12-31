@@ -4,9 +4,8 @@
 #
 # A release's notes never change once CHANGELOG.md dates them: fails when a
 # line under a heading `## [x.y.z] - date` that BASE has is added, altered or
-# removed in the working tree. Without this, a line written under Unreleased
-# lands in a release cut from there in the meantime, and git merges it without
-# a conflict. A heading BASE does not have is a release being cut, and passes.
+# removed in the working tree. Without this, a branch from before a release can
+# write into its section, and git merges that without a conflict. A heading BASE does not have is a release being cut, and passes.
 #
 #   scripts/check-released-notes.sh        BASE: the merge base with origin/$GITHUB_BASE_REF, else origin/main
 #   scripts/check-released-notes.sh REV    BASE: REV
@@ -85,11 +84,11 @@ while IFS= read -r l; do
   if [ "$sign" = + ]; then
     at="$(sed -n "${n}p" "$T/now.at")"
     echo "  under $release, added at line $at$spacing: $line" >&2
-    [ -z "${GITHUB_ACTIONS:-}" ] || echo "::error file=CHANGELOG.md,line=$at,title=Released notes::under $release, which is out$spacing: move what is new under ## [Unreleased], put back what was there"
+    [ -z "${GITHUB_ACTIONS:-}" ] || echo "::error file=CHANGELOG.md,line=$at,title=Released notes::under $release, which is out$spacing: what is new goes in changelog.d/, put back what was there"
   else
     echo "  under $release, gone$spacing: $line" >&2
     [ -z "${GITHUB_ACTIONS:-}" ] || echo "::error file=CHANGELOG.md,title=Released notes::a line of $release, which is out, is altered or gone$spacing: put it back"
   fi
 done <"$T/changed"
-echo "What is new goes in the next release: move it under ## [Unreleased]. Put back a line that was altered or is gone." >&2
+echo "What is new goes in the next release: move it to changelog.d/<branch>.md. Put back a line that was altered or is gone." >&2
 exit 1

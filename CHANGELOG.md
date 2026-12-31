@@ -10,10 +10,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ## [Unreleased]
 
-### Fixed
-
-- A browser whose connection a machine refuses, or that ends while it opens, gives its place on the relay
-  back. It could keep one of a person's 16 for up to 10 minutes.
+What the next release has so far is in `changelog.d/`, a file for each change:
+`scripts/changelog.sh` shows it as it will read.
 
 ## [0.3.3] - 2026-12-30
 

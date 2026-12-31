@@ -301,19 +301,15 @@ one, `release-build.sh` refuses the stable tag and names the promotion instead.
    reconnects every open tab: production leaves it empty.
 
 8. **The changelog**, for a stable release: after the tag, on a new branch from main as it is now,
-   put `## [X.Y.Z] - YYYY-MM-DD` above what the release holds, and leave under `## [Unreleased]` what
-   merged after `SHA`. Before the pull request is queued, merge main into it and compare the section
-   with what the tag has under Unreleased:
 
    ```sh
-   git fetch origin main && git merge origin/main
-   diff <(git show vX.Y.Z:CHANGELOG.md | sed -n '/^## \[Unreleased\]/,/^## \[[0-9]/p') \
-     <(sed -n '/^## \[X.Y.Z\]/,/^## \[/p' CHANGELOG.md)
+   scripts/changelog.sh vX.Y.Z
    ```
 
-   Only the heading differs. Any other line came from a change merged after the tag: move it back
-   under `## [Unreleased]`. No check sees it there, and once this is merged
-   `scripts/check-released-notes.sh` refuses to have the section changed.
+   writes the tag's section into `CHANGELOG.md`, dated by the tag, from the files the tag has in
+   `changelog.d/`, and removes those. What merged after the tag is in files of its own and stays for
+   the next release. Read the section, and put above its first heading what an upgrade needs said.
+   Then commit it, and open a pull request.
 
 Advisories: GitHub Security Advisories on `lem-app/lem` and the release notes; a
 fix release names the advisory.

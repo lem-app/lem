@@ -45,7 +45,7 @@ rn_named() {
     at="$(sed -n 's/^  under 0\.3\.3, added at line \([0-9]*\): - A page opens in your browser\.$/\1/p' /tmp/rn.out)" && [ -n "$at" ] &&
     [ "$(sed -n "${at}p" "$RN/CHANGELOG.md")" = '- A page opens in your browser.' ] &&
     [ "$(grep -c '^  under ' /tmp/rn.out)" = 1 ] &&
-    grep -qF 'move it under ## [Unreleased]' /tmp/rn.out
+    grep -qF 'move it to changelog.d/<branch>.md' /tmp/rn.out
 }
 check "released notes: that merge is refused, naming the line, its release and what to do" rn_named
 check "released notes: held against main and not the queue's entry before, it would pass" rn_exits 0 before
