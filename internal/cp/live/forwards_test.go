@@ -226,7 +226,7 @@ func TestASlowEngineIsHeardAfterItsPing(t *testing.T) {
 	}
 	stop.Store(true)
 	for _, cid := range cids {
-		sig.Send(&wire.ConnectionAnswer{Envelope: cptest.Env(), CID: cid, SDP: strings.Repeat("a", 64<<10)})
+		sig.Send(&wire.BrowserConnectionAnswer{Envelope: cptest.Env(), CID: cid, SDP: strings.Repeat("a", 64<<10)})
 	}
 	allRead(t, sig, ended)
 	if own, _ := waiting(); own == 0 {
@@ -391,7 +391,7 @@ func TestGuestsDoNotHoldUpTheOwner(t *testing.T) {
 	head := flushCandidate + " ufrag "
 	longest := head + strings.Repeat("a", live.MaxCandidateBytes-len(head))
 	answer := func(sig *cptest.Socket, cid string) {
-		sig.Send(&wire.ConnectionAnswer{Envelope: cptest.Env(), CID: cid, SDP: strings.Repeat("a", 64<<10)})
+		sig.Send(&wire.BrowserConnectionAnswer{Envelope: cptest.Env(), CID: cid, SDP: strings.Repeat("a", 64<<10)})
 	}
 	stay := map[string]*cptest.Socket{}
 	for i := range 60 {
@@ -426,7 +426,7 @@ func TestGuestsDoNotHoldUpTheOwner(t *testing.T) {
 	sig.Send(&wire.ConnectionOpen{Envelope: cptest.Env(), CID: cr.CID})
 	allRead(t, sig, cr.CID)
 	before, _ := waiting()
-	sig.Send(&wire.ConnectionAnswer{Envelope: cptest.Env(), CID: cr.CID, SDP: strings.Repeat("a=x\r\n", 200)})
+	sig.Send(&wire.BrowserConnectionAnswer{Envelope: cptest.Env(), CID: cr.CID, SDP: strings.Repeat("a=x\r\n", 200)})
 	for range 20 {
 		sig.Send(&wire.ConnectionICE{Envelope: cptest.Env(), CID: cr.CID, Candidate: flushCandidate})
 	}
@@ -482,10 +482,10 @@ func TestWhatWaitedIsFreedWithTheSession(t *testing.T) {
 	}
 	stop.Store(true)
 	for _, c := range cids {
-		own.Send(&wire.ConnectionAnswer{Envelope: cptest.Env(), CID: c, SDP: strings.Repeat("a", 64<<10)})
+		own.Send(&wire.BrowserConnectionAnswer{Envelope: cptest.Env(), CID: c, SDP: strings.Repeat("a", 64<<10)})
 	}
 	allRead(t, own, cids[0])
-	sig.Send(&wire.ConnectionAnswer{Envelope: cptest.Env(), CID: cid, SDP: strings.Repeat("a", 64<<10)})
+	sig.Send(&wire.BrowserConnectionAnswer{Envelope: cptest.Env(), CID: cid, SDP: strings.Repeat("a", 64<<10)})
 	allRead(t, sig, cid)
 	if own, shared := waiting(); own == 0 || shared < 64<<10 || shared > 65<<10 {
 		t.Fatalf("%d bytes of the owner's and %d of the guest's wait for a machine that does not read, want some and the guest's answer", own, shared)

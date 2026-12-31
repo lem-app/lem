@@ -5,12 +5,14 @@ package host
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/lock/locktest"
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -52,6 +54,45 @@ func (r *accessRig) guestsConnect() {
 	r.shareWith(otherShareID, otherGuestSub, time.Hour)
 	r.conns[oneGuest] = r.establish(viewerOf(shareID, guestSub))
 	r.conns[otherGuest] = r.establish(viewerOf(otherShareID, otherGuestSub))
+}
+
+// The owner gives both access, and they connect.
+func (r *accessRig) machinesConnect(life time.Duration) {
+	r.t.Helper()
+	for i, id := range []string{linkID, otherLinkID} {
+		until := r.cp.cpNow().Add(life)
+		if i > 0 {
+			until = r.cp.cpNow().Add(time.Hour)
+		}
+		m := r.makes("key-"+id, protocol.ActLinkGrant, r.device.grantArgs(r.res.AccessRev(), id, until))
+		if a := r.deliver(m); a.State != "succeeded" {
+			r.t.Fatalf("link.grant: %+v %+v", a, a.Error)
+		}
+	}
+	r.conns[oneMachine] = r.establish(r.device.asks(linkID))
+	r.conns[otherMachine] = r.establish(r.device.asks(otherLinkID))
+}
+
+// bend changes the machine's own row of the grant and nothing else.
+func (r *accessRig) bend(f func(*state.MachineGrant)) {
+	r.t.Helper()
+	r.res.mu.Lock()
+	store := r.res.store
+	r.res.mu.Unlock()
+	if err := store.Update(func(st *state.State) error {
+		f(&st.MachineGrants[st.FindMachineGrant(linkID)])
+		return nil
+	}); err != nil {
+		r.t.Fatal(err)
+	}
+	r.engine.verifier.PolicyChanged()
+}
+
+func (r *accessRig) revokesAccess() {
+	r.t.Helper()
+	if a := r.deliver(r.makes("key-revoke", protocol.ActLinkRevoke, fmt.Sprintf(`{"grant_id":%q}`, linkID))); a.State != "succeeded" {
+		r.t.Fatalf("link.revoke: %+v %+v", a, a.Error)
+	}
 }
 
 func (r *accessRig) open() (names []string) {
@@ -112,16 +153,13 @@ func (r *accessRig) revokes(m wire.PolicyRevoke) {
 
 func everyoneConnected(t *testing.T, o harnessOpts) *accessRig {
 	t.Helper()
+	o.access = true
 	r := &accessRig{lockRig: newLockRig(t, o), conns: map[string]*browser{}, device: newDevice(t)}
 	r.barrier()
-	r.machinesOn()
 	r.conns[ownerTerminal] = r.establish(browserOpts{res: trmA})
 	r.conns[ownerApp] = r.establish(browserOpts{res: appA})
 	r.guestsConnect()
-	r.res.link(r.device.grant(linkID, r.cp.cpNow().Add(time.Hour)))
-	r.res.link(r.device.grant(otherLinkID, r.cp.cpNow().Add(time.Hour)))
-	r.conns[oneMachine] = r.establish(r.device.asks(linkID))
-	r.conns[otherMachine] = r.establish(r.device.asks(otherLinkID))
+	r.machinesConnect(time.Hour)
 	r.conns[ownerHandshake] = r.newBrowser(browserOpts{res: trmB, noAnswer: true})
 	r.find(func(v any) bool {
 		m, ok := v.(*wire.ConnectionOffer)
@@ -159,21 +197,26 @@ func TestWhatEndsAccessAtTheMachineEndsThatAndNoOther(t *testing.T) {
 			r.revokes(wire.PolicyRevoke{PermitIDs: []string{r.conns[oneMachine].jti}})
 		}, []string{oneMachine}},
 		{"a machine's grant is gone", func(r *accessRig) {
-			r.res.unlink(linkID)
-			r.engine.verifier.PolicyChanged()
+			if err := r.res.access.Load().RevokeMachineGrants([]string{linkID}); err != nil {
+				r.t.Fatal(err)
+			}
+		}, []string{oneMachine}},
+		{"the owner takes a machine's access away", (*accessRig).revokesAccess, []string{oneMachine}},
+		{"the control plane does", func(r *accessRig) {
+			r.revokes(wire.PolicyRevoke{MachineGrants: []string{linkID}})
 		}, []string{oneMachine}},
 		{"a machine's grant is another key's", func(r *accessRig) {
-			g := r.device.grant(linkID, r.cp.cpNow().Add(time.Hour))
-			g.KeyVersion++
-			r.res.link(g)
-			r.engine.verifier.PolicyChanged()
+			r.bend(func(g *state.MachineGrant) { g.Grantee.KeyVersion++ })
 		}, []string{oneMachine}},
 		{"a machine's grant runs out", func(r *accessRig) {
-			r.res.link(r.device.grant(linkID, r.cp.cpNow().Add(protocol.HandshakeDeadline/2)))
-			r.engine.verifier.PolicyChanged()
+			until := r.cp.cpNow().Add(protocol.HandshakeDeadline / 2)
+			r.bend(func(g *state.MachineGrant) { g.NotAfter = until })
 			r.clock.Advance(protocol.HandshakeDeadline / 2)
 		}, []string{oneMachine}},
 		{"the control plane is back, below the version for machines", func(r *accessRig) {
+			r.cp.mu.Lock()
+			r.cp.helloAckProto = engineVersion
+			r.cp.mu.Unlock()
 			r.session().close(wire.CloseReauth)
 			r.nextSession()
 		}, []string{oneMachine, otherMachine}},
@@ -199,7 +242,7 @@ func TestWhatEndsAccessAtTheMachineEndsThatAndNoOther(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			parallel(t)
-			r := everyoneConnected(t, harnessOpts{cp: sharingCP})
+			r := everyoneConnected(t, harnessOpts{})
 			c.event(r)
 			r.endedOnly(c.ends)
 		})
@@ -212,7 +255,7 @@ func TestAnEpochRaisedWhileTheMachineWasAwayEndsEverythingAsItSignsIn(t *testing
 	signedIn, serve := make(chan struct{}, 2), make(chan struct{}, 1)
 	serve <- struct{}{}
 	defer close(serve)
-	r := everyoneConnected(t, harnessOpts{cp: sharingCP, hooks: hooks{beforeServe: func() {
+	r := everyoneConnected(t, harnessOpts{hooks: hooks{beforeServe: func() {
 		signedIn <- struct{}{}
 		<-serve
 	}}})
@@ -237,7 +280,7 @@ func (r *lockRig) provesShareWith(id, sub string, life time.Duration) {
 }
 
 func TestWhatEndsAccessUnderLockEndsThatAndNoOther(t *testing.T) {
-	everything := []string{ownerTerminal, ownerElsewhere, oneGuest, otherGuest}
+	everything := []string{ownerTerminal, ownerElsewhere, oneGuest, otherGuest, oneMachine, otherMachine}
 	const pass, proved = 10 * time.Minute, 5 * time.Minute
 	for _, c := range []struct {
 		name  string
@@ -248,21 +291,25 @@ func TestWhatEndsAccessUnderLockEndsThatAndNoOther(t *testing.T) {
 		{"a passkey is removed", func(r *accessRig) { r.change(r.passkey, locktest.Remove(1)) }, everything},
 		{"a passkey is added", func(r *accessRig) { r.change(r.passkey, locktest.Add(locktest.NewPasskey())) }, nil},
 		{"Lock is turned off", func(r *accessRig) { r.change(r.passkey, locktest.TurnOff) }, nil},
-		{"a pass runs out, and a share proved for less", func(r *accessRig) {
+		{"the owner takes a machine's proved access away", (*accessRig).revokesAccess, []string{oneMachine}},
+		{"the control plane does", func(r *accessRig) {
+			r.revokes(wire.PolicyRevoke{MachineGrants: []string{linkID}})
+		}, []string{oneMachine}},
+		{"a pass runs out, and a share and a machine's access proved for less", func(r *accessRig) {
 			r.ahead.Store(int64(pass))
 			r.clock.Advance(lockRecheck)
-		}, []string{ownerElsewhere, oneGuest}},
+		}, []string{ownerElsewhere, oneGuest, oneMachine}},
 		{"a proved share is withdrawn", func(r *accessRig) {
 			r.revokes(wire.PolicyRevoke{Grants: []string{shareID}})
 		}, []string{oneGuest}},
-		{"a proved share runs out by the machine's own clock", func(r *accessRig) {
+		{"a proved share and a machine's proved access run out by the machine's own clock", func(r *accessRig) {
 			r.ahead.Store(int64(proved))
 			r.clock.Advance(lockRecheck)
-		}, []string{oneGuest}},
+		}, []string{oneGuest, oneMachine}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			parallel(t)
-			r := &accessRig{lockRig: newLockRig(t, harnessOpts{cp: sharingCP}), conns: map[string]*browser{}}
+			r := &accessRig{lockRig: newLockRig(t, harnessOpts{access: true}), conns: map[string]*browser{}, device: newDevice(t)}
 			r.barrier()
 			r.turnOn()
 			second := locktest.NewBrowser()
@@ -271,6 +318,7 @@ func TestWhatEndsAccessUnderLockEndsThatAndNoOther(t *testing.T) {
 			r.provesShareWith(shareID, guestSub, proved)
 			r.provesShareWith(otherShareID, otherGuestSub, time.Hour)
 			r.guestsConnect()
+			r.machinesConnect(proved)
 			c.event(r)
 			r.endedOnly(c.ends)
 		})

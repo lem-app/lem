@@ -175,7 +175,7 @@ func TestLockMessagesAreTheMachines(t *testing.T) {
 				"report-whole": {0, listed}, "report-rest": {2, listed},
 				"report-shares-unread": {0, nil}, "report-no-shares": {0, []wire.LockShare{}},
 			} {
-				b, err := joined.Report(ask.from, "", ask.shares, false)
+				b, err := joined.Report(ask.from, "", ask.shares, false, nil)
 				if got := strings.Replace(string(b), own, whole.Key, 1); err != nil || got != text[id] {
 					t.Errorf("%s: the machine says %s %v", id, got, err)
 				}

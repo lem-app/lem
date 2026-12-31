@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"net/netip"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -19,6 +20,7 @@ import (
 const (
 	PrefixTerminal  = "trm"
 	PrefixApp       = "app"
+	PrefixService   = "svc"
 	PrefixOperation = "op"
 )
 
@@ -61,9 +63,16 @@ func ValidRef(ref Ref) bool {
 		return ParseID(PrefixTerminal, ref.ID)
 	case KindApp:
 		return ParseID(PrefixApp, ref.ID)
+	case KindService:
+		return ParseID(PrefixService, ref.ID)
 	}
 	return false
 }
+
+var typedNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
+
+// ValidTypedName is for a name that is typed in a command, a service's or a machine's.
+func ValidTypedName(s string) bool { return typedNameRE.MatchString(s) }
 
 const MaxLabelBytes = 64
 

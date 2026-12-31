@@ -4,8 +4,11 @@
 package live_test
 
 import (
+	"bytes"
+	"fmt"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/protocol"
@@ -47,5 +50,33 @@ func TestConnectionNamesTheMachineKey(t *testing.T) {
 			t.Fatalf("%s: answer %+v", name, got)
 		}
 		ctl.Close()
+	}
+}
+
+// The proof a requesting machine owes is the control channel's alone. A browser that sends one has its
+// socket closed, and the machine is sent no answer.
+func TestABrowsersAnswerHasNoMachinesProof(t *testing.T) {
+	parallel(t)
+	w := setup(t)
+	sig := w.b.Signal()
+	cr, _ := connect(t, w, sig)
+	w.ctl.Send(&wire.ConnectionOffer{Envelope: cptest.Env(), CID: cr.CID, SDP: "v=0\r\n", HP: cptest.RandomB64(64)})
+	cptest.Expect[wire.ConnectionOffer](t, sig, wait)
+	b, err := wire.Encode(wire.ChanSignaling, cptest.Answer(cr.CID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig.SendRaw(append(bytes.TrimSuffix(b, []byte("}")), fmt.Sprintf(`,"peer":{"alg":"Ed25519","key":%q,"sig":%q}}`,
+		cptest.RandomB64(32), cptest.RandomB64(64))...))
+	if code := sig.CloseCode(wait); code != wire.SignalingProtocol {
+		t.Errorf("the browser's socket closed with %d, want %d", code, wire.SignalingProtocol)
+	}
+	for {
+		switch m := w.ctl.Recv(200 * time.Millisecond).(type) {
+		case nil:
+			return
+		case *wire.ConnectionAnswer:
+			t.Fatalf("the machine was sent the answer: %+v", m)
+		}
 	}
 }

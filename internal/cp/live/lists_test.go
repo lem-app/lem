@@ -84,7 +84,7 @@ func waits(t *testing.T, what string, r *cptest.Response, atMost int) {
 
 func TestListPermitIsForTheMachineAndItsOwner(t *testing.T) {
 	parallel(t)
-	w := listWorld(t)
+	w := listWorld(t, noLeaseRounds)
 	s := w.share(trm, "terminal.typist")
 	sig := w.alice.Signal()
 	cr, jti := w.opened(sig, w.list(w.m.ID, "auto"), true)

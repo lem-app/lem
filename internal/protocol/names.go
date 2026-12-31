@@ -103,7 +103,13 @@ const (
 	NameTerminal NameKind = "terminal"
 	NameApp      NameKind = "app"
 	NameHost     NameKind = "host"
+	NameService  NameKind = "service"
+	// The two names of a service this machine uses on another, as one: LinkName.
+	NameLink NameKind = "link"
 )
+
+// LinkName splits one way, for neither name has a slash.
+func LinkName(machine, service string) string { return machine + "/" + service }
 
 // Seals and opens the names of one machine of one account.
 type Names struct {
@@ -129,8 +135,10 @@ func (k NameKey) Names(a Account, m MachineRef) (*Names, error) {
 // The resource is bound in, so the control plane, which holds every name, cannot show one as
 // another's.
 func (n *Names) data(kind NameKind, id string) ([]byte, error) {
-	if kind != NameTerminal && kind != NameApp && kind != NameHost {
-		return nil, fieldErr("kind", "not terminal, app or host")
+	switch kind {
+	case NameTerminal, NameApp, NameHost, NameService, NameLink:
+	default:
+		return nil, fieldErr("kind", "not one that has a name")
 	}
 	ad, err := appendStr16(bytes.Clone(n.ad), "kind", string(kind))
 	if err != nil {

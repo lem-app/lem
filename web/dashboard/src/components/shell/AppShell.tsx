@@ -31,12 +31,13 @@ import { InventoryContext, InventoryStore } from '@/lib/inventory';
 import { LockDelivery } from '@/components/lock/LockDelivery';
 import { LockNotice } from '@/components/lock/LockNotice';
 import { Reminder } from '@/components/lock/Reminder';
+import { BelowPage } from '@/components/shell/BelowPage';
 import { useWithoutWorkspace } from '@/components/workspace/sync-status';
 import { edgeToEdge, useViewPrefs } from '@/components/workspace/tiling/view-prefs';
 import { canonicalWorkspace, navigate, parseRoute, useRoute, type Route } from '@/lib/router';
 import { cn } from '@/lib/utils';
 import type { Workspaces } from '@/runtime/workspace';
-import { useKeyboardLayout, useStillWhilePressed } from '@/lib/viewport';
+import { useKeyboardLayout, useOverhang, useStillWhilePressed } from '@/lib/viewport';
 import { useWorkspaceAddress } from '@/components/workspace/address';
 import { ActivitySources } from '@/components/dialogs/ActivityDialog';
 import { MachineChannels } from '@/runtime/machine-channel';
@@ -118,6 +119,7 @@ function Layout() {
   const rail = !focusView && !prefs.sidebar;
   const full =
     useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.full !== null) && onWorkspace;
+  const over = useOverhang();
   const { kb, away } = useStillWhilePressed(useKeyboardLayout(useChromeAway(onWorkspace, full)));
   const inventory = useContext(InventoryContext);
   const page =
@@ -159,15 +161,16 @@ function Layout() {
         'fixed inset-0 flex overflow-hidden pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]',
         bare ? 'md:pt-[env(safe-area-inset-top)]' : (away || onWorkspace) && 'pt-[env(safe-area-inset-top)]',
       )}
-      style={
-        onWorkspace && kb !== null
-          ? {
-              bottom: 'auto',
-              height: kb.top + kb.height,
-              ...(away ? { paddingTop: `calc(${kb.top}px + env(safe-area-inset-top))` } : {}),
-            }
-          : undefined
-      }
+      style={{
+        bottom: -over,
+        paddingBottom: over,
+        ...(onWorkspace &&
+          kb !== null && {
+            bottom: 'auto',
+            height: kb.top + kb.height + over,
+            ...(away && { paddingTop: `calc(${kb.top}px + env(safe-area-inset-top))` }),
+          }),
+      }}
       data-chrome={away ? 'away' : undefined}
     >
       <Sidebar
@@ -322,6 +325,7 @@ export function AppShell({ lem }: { lem: Lem }) {
                   <LockDelivery />
                   <MachinesAwaited />
                   <Layout />
+                  <BelowPage />
                   <Toasts />
                 </DialogsProvider>
               </SessionsContext.Provider>

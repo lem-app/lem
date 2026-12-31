@@ -174,7 +174,7 @@ func (h *Hub) browserMessage(ctx context.Context, b *browserSession, v any) bool
 	case *wire.Heartbeat:
 	case *wire.ConnectionOpen:
 		h.open(b, m.CID)
-	case *wire.ConnectionAnswer:
+	case *wire.BrowserConnectionAnswer:
 		if c := h.mine(b, m.CID); c != nil && h.take(&c.answers, MaxSDPPerCID) {
 			if a := h.engine(c.machineID); a != nil {
 				if m.Lock != "" {

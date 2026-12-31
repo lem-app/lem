@@ -433,6 +433,27 @@ test('the messages taken from the dashboard are the schema\'s to a frame, and no
     assert.deepEqual([...D_TO_F].sort(), toFrame.sort());
 });
 
+test('overhang: a terminal takes the length after init, from its origin only; an app never', async () => {
+    for (const kind of ['terminal', 'app']) {
+        const got = [];
+        const s = setup({ kind, host: byId(kind === 'app' ? 'base-app' : 'terminal').host, hooks: { onOverhang: (px) => got.push(px) } });
+        const say = (px, over) => s.send({ v: 1, t: 'overhang', px }, over);
+        say(160);
+        await settle();
+        s.send(initFor(kind === 'app' ? 'base-app' : 'terminal', kind));
+        await settle();
+        say(160, { origin: 'https://evil.test' });
+        say(1001);
+        say('1px;x:y');
+        await settle();
+        assert.deepEqual(got, [], 'before init, another origin, or not in the schema');
+        say(160);
+        say(0);
+        await settle();
+        assert.deepEqual(got, kind === 'terminal' ? [160, 0] : []);
+    }
+});
+
 test('agent_layout: a terminal takes it after init, from its origin only; an app never', async () => {
     for (const kind of ['terminal', 'app']) {
         const got = [];

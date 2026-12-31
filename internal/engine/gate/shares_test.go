@@ -5,11 +5,13 @@ package gate
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/lock/locktest"
 )
 
@@ -94,5 +96,73 @@ func TestNoShareIsGoodOnceTheLockFileIsGone(t *testing.T) {
 				t.Error("the share is good")
 			}
 		})
+	}
+}
+
+// A grant of a share that ended here may still be on its way. It stays ended over a restart, for as long
+// as any grant made before can be brought, and whether or not this machine ever had the share.
+func TestAShareThatEndedStaysEnded(t *testing.T) {
+	const never = "shr_01J00000000000000000000002"
+	r := newRig(t)
+	if err := r.g.Revoke([]string{share}); err != nil || r.g.ShareGone(share, false) {
+		t.Fatalf("with Lock never on: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(r.dir.Path(), File)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a machine that never had a lock got a file of one: %v", err)
+	}
+	r.turnOn()
+	if r.g.ShareGone(share, false) {
+		t.Fatal("a share nobody gave yet is gone")
+	}
+	r.shared()
+	if r.g.ShareGone(share, true) {
+		t.Fatal("a share in force is gone")
+	}
+	if !r.g.ShareGone(share, false) {
+		t.Error("one the control plane's clock took off the list is not gone")
+	}
+	if err := r.g.Revoke([]string{share, never}); err != nil {
+		t.Fatal(err)
+	}
+	// A grant that was past the list when the revocation came.
+	if err := r.g.Shared(share, r.now.Add(time.Hour).UnixMilli(), r.g.epoch); !errors.Is(err, errShare) {
+		t.Errorf("a grant wrote over the revocation: %v", err)
+	}
+	r.open()
+	r.now = r.now.Add(protocol.OpMaxLife + 2*protocol.ClockTolerance)
+	for _, id := range []string{share, never} {
+		if !r.g.ShareGone(id, false) || !r.g.ShareGone(id, true) || r.g.ShareGood(id) {
+			t.Errorf("%s: not gone after a restart", id)
+		}
+	}
+}
+
+// Made-up IDs push no revocation out: once there are too many to keep, no grant sealed before opens.
+func TestMadeUpRevocationsBringNoShareBack(t *testing.T) {
+	r := newRig(t)
+	r.turnOn()
+	const held = "shr_01J00000000000000000000002"
+	if err := r.g.Shared(held, r.now.Add(time.Hour).UnixMilli(), r.g.epoch); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.g.Revoke([]string{share}); err != nil {
+		t.Fatal(err)
+	}
+	before := r.g.epoch
+	made := make([]string, maxUsed)
+	for i := range made {
+		made[i] = fmt.Sprintf("shr_01J0000000000000000001%04d", i)
+	}
+	if err := r.g.Revoke(made); err != nil {
+		t.Fatal(err)
+	}
+	if !r.g.ShareGone(share, false) && r.g.epoch == before {
+		t.Error("a revocation was pushed out, and a grant from before it still opens")
+	}
+	if len(r.g.content.Shares) > maxUsed {
+		t.Errorf("%d shares kept", len(r.g.content.Shares))
+	}
+	if !r.g.ShareGood(held) {
+		t.Error("a share in force was pushed out")
 	}
 }

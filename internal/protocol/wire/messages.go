@@ -191,6 +191,47 @@ type InventorySnapshot struct {
 	AttachedBy []Attachment    `json:"attached_by,omitempty"`
 	// From v14.
 	TerminalsLack []string `json:"terminals_lack,omitempty"`
+	// From v17.
+	AccessRev     string             `json:"access_rev,omitempty"`
+	MachineGrants []MachineGrantItem `json:"machine_grants,omitempty"`
+	Links         []LinkItem         `json:"links,omitempty"`
+}
+
+// A machine as another's record holds it: by the ID of its key.
+type PinnedMachine struct {
+	Machine    string `json:"machine"`
+	KeyVersion uint32 `json:"key_version"`
+	Alg        string `json:"alg"`
+	KeyID      string `json:"key_id"`
+}
+
+const GranteeMachine = "machine"
+
+type MachineGrantee struct {
+	Kind string `json:"kind"`
+	PinnedMachine
+}
+
+type MachineGrantItem struct {
+	ID       string         `json:"id"`
+	Resource string         `json:"resource"`
+	Grantee  MachineGrantee `json:"grantee"`
+	NotAfter int64          `json:"not_after"`
+}
+
+// Name is protocol.LinkName's text, sealed.
+type LinkItem struct {
+	ID       string        `json:"id"`
+	Host     PinnedMachine `json:"host"`
+	Resource string        `json:"resource"`
+	Listen   *Listen       `json:"listen,omitempty"`
+	NotAfter int64         `json:"not_after"`
+	Name     string        `json:"name,omitempty"`
+}
+
+type Listen struct {
+	Port int    `json:"port"`
+	Kind string `json:"kind"`
 }
 
 type ShareItem struct {
@@ -210,6 +251,7 @@ type ShareGrantee struct {
 type Attachment struct {
 	Resource string `json:"resource"`
 	Sub      string `json:"sub"`
+	Machine  string `json:"machine,omitempty"`
 	Mode     string `json:"mode"`
 }
 
@@ -251,13 +293,16 @@ type OperationReply struct {
 	Target    *Ref          `json:"target,omitempty"`
 	Error     *OpError      `json:"error,omitempty"`
 	Discovery *AppDiscovery `json:"discovery,omitempty"`
+	// In the answer to a link.* operation alone.
+	Rev string `json:"rev,omitempty"`
 }
 
 type PolicyRevoke struct {
 	Envelope
-	Epoch     uint64   `json:"epoch"`
-	PermitIDs []string `json:"permit_ids"`
-	Grants    []string `json:"grants,omitempty"`
+	Epoch         uint64   `json:"epoch"`
+	PermitIDs     []string `json:"permit_ids"`
+	Grants        []string `json:"grants,omitempty"`
+	MachineGrants []string `json:"machine_grants,omitempty"`
 }
 
 type AgentView struct {
@@ -285,11 +330,98 @@ type ConnectionOffer struct {
 	HP  string `json:"hp"`
 }
 
+// As the control plane sends it to an engine. A browser's has no Peer.
 type ConnectionAnswer struct {
+	Envelope
+	CID  string         `json:"cid"`
+	SDP  string         `json:"sdp"`
+	Lock string         `json:"lock,omitempty"`
+	Peer *PeerSignature `json:"peer,omitempty"`
+}
+
+type BrowserConnectionAnswer struct {
 	Envelope
 	CID  string `json:"cid"`
 	SDP  string `json:"sdp"`
 	Lock string `json:"lock,omitempty"`
+}
+
+type PeerSignature struct {
+	Alg string `json:"alg"`
+	Key string `json:"key"`
+	Sig string `json:"sig"`
+}
+
+type PeerConnect struct {
+	Envelope
+	RID       string `json:"rid"`
+	Machine   string `json:"machine"`
+	Resource  string `json:"resource"`
+	Grant     string `json:"grant"`
+	CNF       string `json:"cnf"`
+	Transport string `json:"transport"`
+}
+
+type PeerHostKey struct {
+	Alg        string `json:"alg"`
+	Key        string `json:"key"`
+	KeyVersion uint32 `json:"key_version"`
+}
+
+type PeerConnection struct {
+	Envelope
+	RID        string      `json:"rid"`
+	CID        string      `json:"cid"`
+	Permit     string      `json:"permit"`
+	HostKey    PeerHostKey `json:"host_key"`
+	Transport  string      `json:"transport"`
+	ICEServers []ICEServer `json:"ice_servers"`
+}
+
+type PeerOffer struct {
+	Envelope
+	CID string `json:"cid"`
+	SDP string `json:"sdp"`
+	HP  string `json:"hp"`
+}
+
+type PeerAnswer struct {
+	Envelope
+	CID  string         `json:"cid"`
+	SDP  string         `json:"sdp"`
+	Peer *PeerSignature `json:"peer,omitempty"`
+}
+
+type PeerICE struct {
+	Envelope
+	CID       string `json:"cid"`
+	Candidate string `json:"candidate"`
+}
+
+type PeerEstablished struct {
+	Envelope
+	CID string `json:"cid"`
+}
+
+type PeerClosed struct {
+	Envelope
+	CID    string `json:"cid"`
+	Reason string `json:"reason"`
+}
+
+// With ICEServers from the control plane, without them from the engine.
+type PeerRestart struct {
+	Envelope
+	CID        string      `json:"cid"`
+	ICEServers []ICEServer `json:"ice_servers,omitempty"`
+}
+
+type PeerError struct {
+	Envelope
+	RID  string `json:"rid,omitempty"`
+	CID  string `json:"cid,omitempty"`
+	Code string `json:"code"`
+	Wait int    `json:"wait,omitempty"`
 }
 
 type ConnectionICE struct {
@@ -399,6 +531,8 @@ type LockRequestMsg struct {
 	Request string `json:"request"`
 	Permit  string `json:"permit"`
 	Names   bool   `json:"names,omitempty"`
+	// From v17: for the lists of other machines' access here and of this one's to others.
+	Machines bool `json:"machines,omitempty"`
 }
 
 type LockResult struct {
@@ -496,6 +630,21 @@ type LockReport struct {
 	// Both only for a browser that asked for names.
 	Reads    int    `json:"reads,omitempty"`
 	NamesKey string `json:"names_key,omitempty"`
+	// As Shares, and only for a browser that asked for them.
+	MachineGrants    []LockMachineGrant `json:"machine_grants,omitzero"`
+	MachineGrantsCut bool               `json:"machine_grants_cut,omitempty"`
+	Links            []LockMachineLink  `json:"links,omitzero"`
+	LinksCut         bool               `json:"links_cut,omitempty"`
+}
+
+type LockMachineGrant struct {
+	MachineGrantItem
+	Ended bool `json:"ended,omitempty"`
+}
+
+type LockMachineLink struct {
+	LinkItem
+	Ended bool `json:"ended,omitempty"`
 }
 
 // A share as the machine holds it. Ended, it lets nobody in until the owner proves it again.
@@ -1409,6 +1558,11 @@ type FrameAgentLayout struct {
 	Layout string `json:"layout"`
 }
 
+type FrameOverhang struct {
+	FrameEnvelope
+	Px int `json:"px"`
+}
+
 type FrameAgentPush struct {
 	FrameEnvelope
 	Endpoint string `json:"endpoint"`
@@ -1692,6 +1846,80 @@ type TerminalsRestart struct {
 	Kind     string    `json:"kind"`
 	Target   Ref       `json:"target"`
 	Args     EmptyArgs `json:"args"`
+}
+
+type LinkGrant struct {
+	Key      string        `json:"key"`
+	NotAfter uint64        `json:"not_after"`
+	Kind     string        `json:"kind"`
+	Target   Ref           `json:"target"`
+	Args     LinkGrantArgs `json:"args"`
+}
+
+type LinkGrantArgs struct {
+	Rev      string         `json:"rev"`
+	GrantID  string         `json:"grant_id"`
+	Grantee  MachineGrantee `json:"grantee"`
+	NotAfter int64          `json:"not_after"`
+	Display  string         `json:"display"`
+}
+
+type LinkRenew struct {
+	Key      string        `json:"key"`
+	NotAfter uint64        `json:"not_after"`
+	Kind     string        `json:"kind"`
+	Target   Ref           `json:"target"`
+	Args     LinkRenewArgs `json:"args"`
+}
+
+type LinkRenewArgs struct {
+	Rev      string `json:"rev"`
+	GrantID  string `json:"grant_id"`
+	NotAfter int64  `json:"not_after"`
+	Keep     bool   `json:"keep,omitempty"`
+}
+
+type LinkRevoke struct {
+	Key      string         `json:"key"`
+	NotAfter uint64         `json:"not_after"`
+	Kind     string         `json:"kind"`
+	Target   Ref            `json:"target"`
+	Args     LinkRevokeArgs `json:"args"`
+}
+
+type LinkRevokeArgs struct {
+	GrantID string `json:"grant_id"`
+}
+
+type LinkSet struct {
+	Key      string      `json:"key"`
+	NotAfter uint64      `json:"not_after"`
+	Kind     string      `json:"kind"`
+	Target   Ref         `json:"target"`
+	Args     LinkSetArgs `json:"args"`
+}
+
+type LinkSetArgs struct {
+	Rev         string        `json:"rev"`
+	LinkID      string        `json:"link_id"`
+	Host        PinnedMachine `json:"host"`
+	Resource    string        `json:"resource"`
+	Name        string        `json:"name"`
+	MachineName string        `json:"machine_name"`
+	NotAfter    int64         `json:"not_after"`
+	Listen      *Listen       `json:"listen,omitempty"`
+}
+
+type LinkRemove struct {
+	Key      string         `json:"key"`
+	NotAfter uint64         `json:"not_after"`
+	Kind     string         `json:"kind"`
+	Target   Ref            `json:"target"`
+	Args     LinkRemoveArgs `json:"args"`
+}
+
+type LinkRemoveArgs struct {
+	LinkID string `json:"link_id"`
 }
 
 type ShareGrant struct {

@@ -28,6 +28,9 @@ const (
 func (r *fakeResources) MachineGrant(id string) (protocol.MachineGrant, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.access.Load() != nil {
+		return r.access.Load().MachineGrant(id)
+	}
 	g, ok := r.links[id]
 	return g, ok
 }
@@ -127,9 +130,6 @@ func TestNoMachineComesInAtAVersionOffered(t *testing.T) {
 	parallel(t)
 	if v := slices.Max(supportedProto); v >= wire.VersionMachines {
 		t.Fatalf("version %d is offered, and machines come in from %d", v, wire.VersionMachines)
-	}
-	if grantsOf(FromManager(nil)) != nil {
-		t.Error("the engine's own resources hold machine grants")
 	}
 	h, d := machineHarness(t, harnessOpts{})
 	b := h.newBrowser(d.asks(linkID))

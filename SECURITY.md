@@ -106,7 +106,9 @@ pinned at enrolment, that the permit names this machine, your account and the ex
 expiry (permits live 60 seconds, with 30 seconds of clock tolerance), and that it has not been
 revoked. Each connection is bound to the browser's own WebRTC certificate, so a permit is useless
 without the browser that asked for it. Only the owner's permits are admitted, except for what the
-owner shared; shares are kept on the engine. A connection holds a 5-minute lease that the control
+owner shared; shares are kept on the engine. With Lock on, the engine
+refuses a grant that the control plane held back until after the share was removed, within the limits
+[Lock](docs/protocol/lock.md#what-lock-does-not-do) states. A connection holds a 5-minute lease that the control
 plane renews while your browser stays connected to it. The engine refuses to run as root.
 
 The dashboard's Update button asks a machine to update Lem Engine to the release the control plane

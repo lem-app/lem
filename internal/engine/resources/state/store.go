@@ -83,11 +83,38 @@ type Store struct {
 	degraded string
 	storedID string
 
-	rename func(oldpath, newpath string) error
-	cpNow  atomic.Pointer[func() (time.Time, bool)]
+	rename  func(oldpath, newpath string) error
+	cpNow   atomic.Pointer[func() (time.Time, bool)]
+	passed  atomic.Pointer[func(id string, notAfter int64) int64]
+	onEnded atomic.Pointer[func()]
 }
 
+// OnEnded has f called, with no lock held, after a write of access between machines that had ended.
+func (s *Store) OnEnded(f func()) { s.onEnded.Store(&f) }
+
 func (s *Store) SetCPClock(now func() (time.Time, bool)) { s.cpNow.Store(&now) }
+
+// SetOwnClock has passed asked, under the store's lock, for the end that access listed to notAfter came to on the
+// machine's own clock, or zero.
+func (s *Store) SetOwnClock(passed func(id string, notAfter int64) int64) { s.passed.Store(&passed) }
+
+func (s *Store) clocks() (c clocks) {
+	if f := s.cpNow.Load(); f != nil {
+		if now, ok := (*f)(); ok {
+			c.cpNow = now
+		}
+	}
+	if f := s.passed.Load(); f != nil {
+		c.passed = *f
+	}
+	return c
+}
+
+// MachinesDue is whether the next Update has an end of access between machines to write.
+func (s *Store) MachinesDue() bool {
+	st := s.cur.Load()
+	return st != nil && st.machinesDue(s.clocks())
+}
 
 func Open(dir string, keyMaterial bool, now time.Time) (*Store, Opened, error) {
 	s := &Store{dir: dir, rename: os.Rename}
@@ -121,6 +148,7 @@ func Open(dir string, keyMaterial bool, now time.Time) (*Store, Opened, error) {
 		op.Lost = keyMaterial
 		return s, op, s.start(Fresh())
 	}
+	st.NewAccessRev()
 	s.cur.Store(st)
 	return s, op, nil
 }
@@ -139,6 +167,7 @@ func Create(dir string) (bool, error) {
 }
 
 func (s *Store) start(st *State) error {
+	st.NewAccessRev()
 	if err := s.write(st); err != nil {
 		return err
 	}
@@ -157,29 +186,52 @@ var ErrUnavailable = resource.Errorf(resource.ErrStateUnavailable, "engine state
 // It must not be modified.
 func (s *Store) Snapshot() *State { return s.cur.Load() }
 
+// Update writes what has ended by itself first, so that fn is held to the revision after that and what fn
+// refuses undoes none of it.
 func (s *Store) Update(fn func(*State) error) error {
+	ended, err := s.update(fn)
+	if f := s.onEnded.Load(); ended && f != nil {
+		(*f)()
+	}
+	return err
+}
+
+func (s *Store) update(fn func(*State) error) (ended bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cur := s.cur.Load()
 	if s.degraded != "" || cur == nil {
-		return ErrUnavailable
+		return false, ErrUnavailable
+	}
+	now := s.clocks()
+	if cur.machinesDue(now) {
+		next := cur.Clone()
+		if ended = next.endMachines(now); ended {
+			if err := s.write(next); err != nil {
+				return false, err
+			}
+		}
+		s.cur.Store(next)
+		cur = next
 	}
 	next := cur.Clone()
 	if err := fn(next); err != nil {
-		return err
+		return ended, err
 	}
 	next.PruneShares()
-	if f := s.cpNow.Load(); f != nil {
-		if now, ok := (*f)(); ok {
-			next.PruneExpired(now)
-		}
+	if !now.cpNow.IsZero() {
+		next.PruneExpired(now.cpNow)
 	}
 	next.boundTombstones()
+	next.PruneMachines()
+	if next.AccessRev == cur.AccessRev && cur.tookAway(next) {
+		next.NewAccessRev()
+	}
 	if err := s.write(next); err != nil {
-		return err
+		return ended, err
 	}
 	s.cur.Store(next)
-	return nil
+	return ended, nil
 }
 
 // fchmod: the temp file may already exist with another mode.

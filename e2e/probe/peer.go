@@ -689,7 +689,7 @@ func (s *Signal) open(machineID string, created wire.ConnectionCreateResponse, c
 	if got, err := protocol.ParseSDPFingerprint(answer.SDP); err != nil || !got.Equal(fp) {
 		return nil, errors.New("the answer does not carry fp_B")
 	}
-	if err := s.Send(&wire.ConnectionAnswer{Envelope: env(), CID: c.CID, SDP: answer.SDP}); err != nil {
+	if err := s.Send(&wire.BrowserConnectionAnswer{Envelope: env(), CID: c.CID, SDP: answer.SDP}); err != nil {
 		return nil, err
 	}
 	c.mu.Lock()
@@ -896,7 +896,7 @@ func (c *Conn) RestartWith(s2 *Signal, o RestartOpts) error {
 	if o.MangleAnswer != nil {
 		asdp = o.MangleAnswer(asdp)
 	}
-	if err := s2.Send(&wire.ConnectionAnswer{Envelope: env(), CID: c.CID, SDP: asdp}); err != nil {
+	if err := s2.Send(&wire.BrowserConnectionAnswer{Envelope: env(), CID: c.CID, SDP: asdp}); err != nil {
 		return err
 	}
 	if o.MangleAnswer != nil {

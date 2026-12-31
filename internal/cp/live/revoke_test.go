@@ -21,7 +21,7 @@ func revokePath(id string) string { return "/v1/machines/" + id + "/revoke" }
 
 func TestMachineRevoke(t *testing.T) {
 	parallel(t)
-	w := setup(t)
+	w := setup(t, noLeaseRounds)
 	sig := w.b.Signal()
 	establish(t, w, sig)
 	if r := w.b.Do(http.MethodPost, revokePath(w.m.ID), nil); r.Status != http.StatusNoContent {

@@ -16,7 +16,7 @@
 // is reported from here (draw-input.js), as xterm.js would report it.
 
 import { Ask, CopyAssembler, decodeAnswer, encodeAck, encodeAsk, FrameAssembler, HistoryStatus, Line, Modes, RowsError, TAG_FRAMES, TAG_FRAMES_ACK, TAG_HISTORY, writeText } from './rows.js';
-import { RowRenderer } from './draw.js';
+import { RowRenderer, wholeCell } from './draw.js';
 import { DEFAULT_THEME } from './draw-cells.js';
 import { mouseReport, wheelKeys } from './draw-input.js';
 import { linkAt } from './draw-text.js';
@@ -204,7 +204,7 @@ export class RowsView {
     // term: the xterm.js Terminal; el: its element; send(tag, bytes): the
     // stream's gate; hooks: title(s), status(s), links {hover, leave,
     // activate, takes(event)}, sized(cols, rows) for a view, say(text), shown() after each
-    // frame is drawn, drawn(hidden) then too, while term.js times one.
+    // frame is drawn, drawn(hidden) then too, while term.js times one, painted() after each draw.
     constructor({ term, el, send, hooks }) {
         this.term = term;
         this.el = el;
@@ -225,6 +225,22 @@ export class RowsView {
 
     get on() {
         return this.r !== null;
+    }
+
+    /** The rows' cell where xterm.js's is c. */
+    cellIn(c) {
+        const { width, height } = wholeCell(c, this.r.m0.scale);
+        return { width: width / this.r.m0.scale, height: height / this.r.m0.scale };
+    }
+
+    /** What edges.js draws round the rows. */
+    edges() {
+        const { cells: c, m, view } = this.r;
+        return {
+            cols: c.cols, rows: c.rows, width: c.cols * m.cw / m.scale, height: c.rows * m.ch / m.scale,
+            colour: (x, y) => c.bg[y * c.cols + x], base: c.reverse ? c.theme.fg : c.theme.bg,
+            alternate: (view.modes & Modes.altScreen) !== 0,
+        };
     }
 
     // ask is the SYN's member asking for frames: from the frame held, so that a stream
@@ -289,6 +305,7 @@ export class RowsView {
             onDrawn: (seq, hidden) => this.drawn(seq, hidden),
             onSelect: (text) => this.selected(text),
             onLayout: () => this.hooks.layout?.(),
+            onPainted: () => this.hooks.painted?.(),
             // term.js lays its paste layer over the grid: a mouse on it is on the rows.
             events: term.element ?? undefined,
             // A cursor blinks when the program asks, as xterm.js's does.

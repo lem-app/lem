@@ -170,8 +170,8 @@
   {
     "ID": "report-share-unasked",
     "File": "chain.go",
-    "Find": "if s.Ended = g.shareRefusal(s.ID) != nil; s.Ended {",
-    "Put": "if s.Ended = false; s.Ended {",
+    "Find": "if *over = g.shareRefusal(id) != nil; *over {",
+    "Put": "if *over = false; *over {",
     "Test": "TestAShareHasOneAnswer"
   },
   {
@@ -194,5 +194,33 @@
     "Find": "\tg.sync()\n\treturn g.shareRefusal(id) == nil",
     "Put": "\treturn g.shareRefusal(id) == nil",
     "Test": "TestNoShareIsGoodOnceTheLockFileIsGone"
+  },
+  {
+    "ID": "machine-entry-without-a-row",
+    "File": "chain.go",
+    "Find": "\t\tc.Shares[id] = notAfter\n\t\tg.dropUnlisted(c.Shares)\n",
+    "Put": "\t\tc.Shares[id] = notAfter\n",
+    "Test": "TestAnEntryOfAMachinesAccessGoesWithItsRow"
+  },
+  {
+    "ID": "machine-entry-not-withdrawn",
+    "File": "chain.go",
+    "Find": "\t\tc.Shares = maps.Clone(c.Shares)\n\t\tg.dropUnlisted(c.Shares)\n",
+    "Put": "\t\tc.Shares = maps.Clone(c.Shares)\n",
+    "Test": "TestAnEntryOfAMachinesAccessGoesWithItsRow"
+  },
+  {
+    "ID": "machine-end-by-its-own-clock",
+    "File": "chain.go",
+    "Find": "return g.on && g.cfg.Now().UnixMilli() >= notAfter",
+    "Put": "return false",
+    "Test": "TestAMachinesAccessThatEndedMayBeProvedAgain"
+  },
+  {
+    "ID": "machine-report-uncut",
+    "File": "chain.go",
+    "Find": "len(r.MachineGrants) < len(machines.Grants), len(r.Links) < len(machines.Links)",
+    "Put": "false, false",
+    "Test": "TestAReportOfTheMachinesAccessSaysWhatItCut"
   }
 ]

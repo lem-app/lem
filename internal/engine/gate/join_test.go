@@ -25,7 +25,7 @@ func (r *rig) report(from uint32, shares ...string) (rep wire.LockReport) {
 	for _, id := range shares {
 		held = append(held, wire.LockShare{ID: id, Resource: "trm_01J00000000000000000000001", Grantee: "u_guest", Role: "terminal.viewer", NotAfter: 1})
 	}
-	b, err := r.g.Report(from, "", held, false)
+	b, err := r.g.Report(from, "", held, false, nil)
 	if err != nil || json.Unmarshal(b, &rep) != nil {
 		r.t.Fatalf("report: %s %v", b, err)
 	}
@@ -330,7 +330,7 @@ func (r *rig) everything(shares []wire.LockShare) wire.LockReport {
 	from := uint32(0)
 	for range 2000 {
 		var rep wire.LockReport
-		b, err := r.g.Report(from, "", shares, false)
+		b, err := r.g.Report(from, "", shares, false, nil)
 		if err != nil || json.Unmarshal(b, &rep) != nil {
 			r.t.Fatalf("report: %v", err)
 		}

@@ -905,6 +905,7 @@ export type FrameOut =
   | { v: 1; t: 'agent_unpush'; endpoint: string }
   | { v: 1; t: 'go'; path: string; hash?: string }
   | { v: 1; t: 'agent_layout'; layout: AgentLayout }
+  | { v: 1; t: 'overhang'; px: number }
   | {
       v: 1;
       t: 'touch';
