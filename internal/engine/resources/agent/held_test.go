@@ -114,6 +114,31 @@ func TestAHeldSessionLastsAsLongAsItsKey(t *testing.T) {
 	}
 }
 
+// A page opens by the key while another conversation of its agent is on its way, as during /clear. It
+// reads the one before until the new one is whole, and then all of that.
+func TestAHeldSessionIsNeverReadInPart(t *testing.T) {
+	r := newRig(t, func(c *Config) { c.apart = false })
+	c := r.link(begin, once("before"), live)
+	key := r.keys("s1")["s1"]
+	c.say(strings.Replace(begin, `"id":"s1"`, `"id":"s2"`, 1), msg("m1", "one", true))
+	r.until("the next conversation on its way", func() bool {
+		r.hub.mu.Lock()
+		defer r.hub.mu.Unlock()
+		all := r.hub.terms[termA].sessions
+		return len(all) == 2 && len(all[1].order) == 1
+	})
+	held := r.keyed(key, "", 0)
+	if got := held.until("ready"); got[0]["session"].(map[string]any)["id"] != "s1" || got[1]["text"] != "before" {
+		t.Fatalf("read while the next one comes: %v", got)
+	}
+	c.say(msg("m2", "two", true), live, msg("m3", "three", true))
+	got := append(held.until("ready"), held.next())
+	if got[0]["session"].(map[string]any)["id"] != "s2" || len(got) != 5 ||
+		got[1]["text"] != "one" || got[2]["text"] != "two" || got[4]["text"] != "three" {
+		t.Fatalf("read once it is whole: %v", got)
+	}
+}
+
 // Planted: a guest's page of the terminal. It is told of the session, and not of its key.
 func TestAKeyIsToldToTheOwnersPageAlone(t *testing.T) {
 	r := newRig(t, nil)

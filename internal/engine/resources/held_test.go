@@ -81,6 +81,11 @@ func TestASessionIsReadByItsKeyFromItsOwnTerminal(t *testing.T) {
 			}
 		}
 	}
+	// What it reads does not depend on the focus, and nothing asks for that on its behalf.
+	plain.Close()
+	if !eventually(10*time.Second, func() bool { return e.followed(id) == "none" }) {
+		t.Error("the focus is followed for pages that each read one session")
+	}
 	for name, key := range map[string]string{
 		"another terminal's": e.keyOf("elsewhere"), "another herdr's": e.keyOf("theirs"),
 		"of a herdr no terminal shows": e.keyOf("unseen"), "of no session": "0123456789abcdef",
