@@ -284,7 +284,7 @@ function sawCandidate(a: Attempt, side: 'local' | 'remote', candidate: string): 
 
 // How long an offer that came first waits for the answer over UDP before the frame gets every server:
 // the Resolution Delay of RFC 8305, which prefers one path over another in the same way.
-export const UDP_GRACE_MS = 50;
+const UDP_GRACE_MS = 50;
 
 // Asked while the host makes its offer, so that the wait is mostly over when that comes.
 async function askUdp(a: Attempt): Promise<void> {
@@ -855,7 +855,8 @@ export class ResourceConnection {
         givenUp: false,
       };
       this.attempt = a;
-      a.asked = askUdp(a);
+      // Chromium refuses a new RTCPeerConnection while some 500 closed ones wait to be collected.
+      a.asked = askUdp(a).catch(() => {});
       const note = relayNote(a, this.d.guest !== undefined);
       if (note !== '') this.set({ detail: note });
       a.off = this.d.signaling.onCid(resp.cid, (m) => void this.onSignal(a, m));
