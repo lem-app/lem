@@ -51,6 +51,7 @@ type identityFile struct {
 		ID          string `json:"id"`
 		Pub         string `json:"pub_hex"`
 		Fingerprint string `json:"fingerprint"`
+		ShortCode   string `json:"short_code"`
 	} `json:"human_fingerprint"`
 	PermitHash []struct {
 		ID     string `json:"id"`
@@ -171,6 +172,7 @@ func expectedIdentity(f *identityFile) map[string]outcome {
 	}
 	for _, c := range f.HumanFP {
 		put("human", c.ID, true, c.Fingerprint)
+		put("short_code", c.ID, true, c.ShortCode)
 	}
 	for _, c := range f.PermitHash {
 		put("permit_hash", c.ID, true, c.Hash)
@@ -245,6 +247,8 @@ func computeIdentity(t testing.TB, f *identityFile, browserOnly bool) map[string
 	for _, c := range f.HumanFP {
 		s, err := HumanFingerprint(unhex(t, c.Pub))
 		res("human", c.ID, s, err)
+		s, err = ShortCode(unhex(t, c.Pub))
+		res("short_code", c.ID, s, err)
 	}
 	for _, c := range f.PermitHash {
 		h := PermitHash([]byte(c.Permit))

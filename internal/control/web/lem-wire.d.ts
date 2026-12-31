@@ -24,7 +24,8 @@ export declare function appTarget(path: string, hash: string | undefined, origin
 export declare function appHashError(s: string): string | null;
 export declare function appPathError(s: string): string | null;
 export declare const LOOPBACK: RegExp;
-export declare function openAddress(text: unknown): { href: string; local: boolean } | null;
+export declare function openAddress(text: unknown): { href: string; local: boolean; back?: string } | null;
+export declare function returnedAddress(back: string, text: unknown): string | null;
 
 export interface ExpectedSender {
     source: MessageEventSource | null;

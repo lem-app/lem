@@ -15,12 +15,26 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 - The dashboard can encrypt the names of your machines and workspaces and the layout of your workspaces, so
   that the control plane stores them without being able to read them. Off by default: `sealed_names` in the
   control plane's configuration, or `LEM_SEALED_NAMES=true`. Names stored before stay stored readable.
+- A program in a terminal whose sign-in ends on `localhost`, as a coding agent's own login can, has you asked
+  in your browser too. When the sign-in is done, your browser cannot open the page it is sent to: copy that
+  page's address, paste it into the question in Lem and press Finish. The machine hands it to the program
+  that asked, once, within 10 minutes. Nobody else is told it, Lem's servers included.
 
 ### Changed
 
 - A machine that runs the line from **Add machine** is no longer added at once. The dialog shows its name,
   which you can change, and adds it when you press **Add**. The machine waits for as long as its line
   lasts, 10 minutes, and is not added if nobody presses.
+- When you add a machine, its terminal and the page show the same short code, such as `K7QM-2FXP`. It comes
+  from the machine's key: if the two differ, the page is about to add another machine.
+- When Lem cannot tell whether Lock is on before it adds a machine, it now says which of your machines did not
+  say, and when each was last seen. You can remove one you no longer have right there.
+- On a Linux desktop too, a program in a terminal that opens a web page with `xdg-open` has you asked in your
+  browser, and no longer opens it on that machine's screen. Lem puts its own `xdg-open` in `~/.local/bin`,
+  unless you have one there. It hands everything else to the system's: files, and whatever is opened outside
+  Lem's terminals or while no page of yours can ask. `lem uninstall` takes it out.
+  Deleted, it is there again when the engine next starts. One of your own in its place keeps it away, such as
+  a link to the system's: `ln -sf /usr/bin/xdg-open ~/.local/bin/xdg-open`.
 
 ### Fixed
 
@@ -31,6 +45,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   restart OpenCode.
 - Removing a machine ends its sessions and its open connections at once, and "unless seen since" counts
   only a machine that is online.
+- The Agent view and the list of sessions keep an agent in a herdr pane when the pane is moved to another
+  workspace, and find it again after herdr updated in place. Until now it went missing.
 
 ## [0.3.3] - 2026-12-30
 
@@ -42,10 +58,6 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ### Changed
 
-- On a Linux desktop too, a program in a terminal that opens a web page with `xdg-open` has you asked in your
-  browser, and no longer opens it on that machine's screen. Lem puts its own `xdg-open` in `~/.local/bin`,
-  unless you have one there. It hands everything else to the system's: files, and whatever is opened outside
-  Lem's terminals or while no page of yours can ask. `lem uninstall` takes it out.
 - A program that paints its own background reaches the edges of its terminal: no border in the theme's
   colour round it, on a phone or a computer, down to the end of a phone's screen. A shell looks as it did.
 - A terminal that reconnects keeps its last screen up until the new one is there, and says that it is
