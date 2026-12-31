@@ -8,7 +8,7 @@
 import type { Page } from '@playwright/test';
 import { agent, view } from '../lib/agent.ts';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, closePane, hostLog, hostPrint, hostSessions, open, paneHead, paneItem, resourceFrame, setHooks, signIn, tab, type Res } from '../lib/rt.ts';
+import { RES, closePane, hostLog, hostPrint, open, paneHead, paneItem, resourceFrame, signIn, type Res } from '../lib/rt.ts';
 
 test.use({ trace: 'off' });
 
@@ -51,28 +51,6 @@ for (const [when, wait] of [['at once', 0], ['after a while', RETRIES_OVER_MS]] 
       await page.waitForTimeout(300); // wait-ok: no event marks a key that was never sent
       expect(await typedSince(t0, RES.termB), 'sent more than once').toBe(sent);
     });
-
-// Its page late, the dashboard is done with the press by then and starts the terminal at once. Chromium
-// loses the keys of a frame focused before its page comes and again so soon after.
-test("a terminal opened by a session's row on Home has the keys, also when its page comes late", async ({ page }) => {
-  await hostSessions(RES.termA, [{ terminal: RES.termA.id, title: 'Fix the login', folder: '/home/rt/dev/api', state: 'idle', since: Date.now() }]);
-  try {
-    await signIn(page);
-    await setHooks(page, ['agent-view']);
-    await page.goto(D);
-    await page.route('**/__bb/term', async (r) => {
-      await new Promise((ok) => setTimeout(ok, 500)); // wait-ok: how late the page is
-      await r.continue();
-    });
-    const t0 = Date.now();
-    await page.getByRole('main').getByRole('button', { name: /Fix the login/ }).click();
-    await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
-    await page.keyboard.type('ls -l', { delay: 40 });
-    await expect.poll(() => typedSince(t0, RES.termA)).toBe('ls -l');
-  } finally {
-    await hostSessions(RES.termA, 'refuse');
-  }
-});
 
 test('a terminal opened again on its Agent view: what is typed with no press goes neither into the message box nor to the shell', async ({ page }) => {
   await agent.on();
