@@ -22,6 +22,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 - A machine your browser cannot reach directly opens about 2.5 s sooner.
 - A terminal whose connection goes quiet comes back about 3 seconds sooner. Update the machine with
   `lem update`.
+- A terminal opens and comes back after a refresh sooner: the browser reaches the control plane, and makes
+  the connection's certificate, while the terminal's page loads.
 - A machine that runs the line from **Add machine** is no longer added at once. The dialog shows its name,
   which you can change, and adds it when you press **Add**. The machine waits for as long as its line
   lasts, 10 minutes, and is not added if nobody presses.
@@ -42,6 +44,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   the relay moves to the direct path once that works. It could stay on the relay for as long as it was open.
 - A terminal on a direct path that stops carrying data goes back to the relay after a few seconds. It
   stood still for good where the path still let the connection's checks through.
+- An app that is slow to load says so from the moment it is connected, on the page's own background. Its pane
+  was white and empty for up to 8 seconds.
 - A browser whose connection a machine refuses, or that ends while it opens, gives its place on the relay
   back. It could keep one of a person's 16 for up to 10 minutes.
 - The Agent view's Changes list has the files that OpenCode changes with its patch tool, as GPT models do:

@@ -48,6 +48,9 @@ const (
 	ActMachineOperateRecent Action = "machine.operate_recent"
 	// One machine's use of a service on another: the only action of a machine's permit.
 	ActServiceConnect Action = "service.connect"
+	ActServiceCreate  Action = "service.create"
+	ActServiceDelete  Action = "service.delete"
+	ActServiceRename  Action = "service.rename"
 	// The grant, at the machine that has the service.
 	ActLinkGrant  Action = "link.grant"
 	ActLinkRenew  Action = "link.renew"

@@ -140,6 +140,9 @@ const (
 	OpMachineUpdate OpKind = "machine.update"
 	// The owner's alone: it ends every terminal of the machine.
 	OpTerminalsRestart OpKind = "terminals.restart"
+	OpServiceCreate    OpKind = "service.create"
+	OpServiceDelete    OpKind = "service.delete"
+	OpServiceRename    OpKind = "service.rename"
 	// The access of the owner's other machines to services here, and this machine's to theirs.
 	OpLinkGrant  OpKind = "link.grant"
 	OpLinkRenew  OpKind = "link.renew"
@@ -158,9 +161,17 @@ func (k OpKind) Links() bool {
 	return false
 }
 
-func (k OpKind) Creates() bool { return k == OpTerminalCreate || k == OpAppCreate }
+func (k OpKind) Services() bool {
+	return k == OpServiceCreate || k == OpServiceDelete || k == OpServiceRename
+}
 
-func (k OpKind) Renames() bool { return k == OpTerminalRename || k == OpAppRename }
+func (k OpKind) Creates() bool {
+	return k == OpTerminalCreate || k == OpAppCreate || k == OpServiceCreate
+}
+
+func (k OpKind) Renames() bool {
+	return k == OpTerminalRename || k == OpAppRename || k == OpServiceRename
+}
 
 type OpState string
 
@@ -200,4 +211,11 @@ func (h *Hash) UnmarshalText(b []byte) error {
 	return err
 }
 
-func PrincipalString(p protocol.Principal) string { return p.Issuer + "|" + p.Subject }
+// The operation log is looked up by a person's, so that form never changes.
+func PrincipalString(p protocol.Principal) string {
+	s := p.Issuer + "|" + p.Subject
+	if p.Machine != "" {
+		s += "|" + p.Machine
+	}
+	return s
+}

@@ -17,6 +17,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/auth"
 	"github.com/lem-app/lem/internal/cp/httpx"
 	"github.com/lem-app/lem/internal/cp/ratelimit"
+	"github.com/lem-app/lem/internal/cp/turn"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -242,7 +243,7 @@ func (h *Hub) open(b *browserSession, cid string) {
 // A session that replaced the one the permit was minted for gets nothing: a downgraded engine
 // would admit an app guest permit without sharing apps' controls.
 func (h *Hub) guestRoutable(c *conn) bool {
-	if c.shareID == "" {
+	if c.holder.pool(c) == turn.Own {
 		return true
 	}
 	a := h.engines[c.machineID]

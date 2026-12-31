@@ -70,7 +70,7 @@ func (h *listHandler) OnSYN(s streamtype.Stream, payload []byte, _ bool) error {
 	if s.WriteSYN(nil) != nil {
 		return nil
 	}
-	go pumpRead(s, &listBody{r: bytes.NewReader(doc), done: h.done})
+	go pumpRead(s, &listBody{r: bytes.NewReader(doc), done: h.done}, readBuffered)
 	return nil
 }
 
@@ -96,6 +96,5 @@ func (b *listBody) Read(p []byte) (int, error) {
 	return b.r.Read(p)
 }
 
-func (b *listBody) Close() error                        { return nil }
-func (b *listBody) Info() (string, string, int64, bool) { return "", "", 0, false }
-func (b *listBody) Done() <-chan struct{}               { return b.done }
+func (b *listBody) Close() error          { return nil }
+func (b *listBody) Done() <-chan struct{} { return b.done }

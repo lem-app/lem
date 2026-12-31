@@ -97,19 +97,25 @@ func (h *readHandler) OnSYN(s streamtype.Stream, payload []byte, _ bool) error {
 		_ = r.Close()
 		return nil
 	}
-	go pumpRead(s, r)
+	go pumpRead(s, r, readBuffered)
 	return nil
 }
 
+// source is bytes for a stream. Done is closed once it was closed from elsewhere, or by its reader.
+type source interface {
+	io.ReadCloser
+	Done() <-chan struct{}
+}
+
 // pumpRead sends r's bytes, each piece only once what the connection has not yet sent is under
-// readBuffered, so a terminal's output is never stuck behind a download.
-func pumpRead(s streamtype.Stream, r FileRead) {
+// most, so what else the connection carries is never stuck behind it.
+func pumpRead(s streamtype.Stream, r source, most uint64) {
 	defer r.Close()
 	buf := make([]byte, swsp.MaxChunkSize)
 	for {
 		n, err := r.Read(buf)
 		if n > 0 {
-			for s.BufferedAmount() > readBuffered {
+			for s.BufferedAmount() > most {
 				select {
 				case <-r.Done():
 					return
