@@ -20,6 +20,9 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   the relay moves to the direct path once that works. It could stay on the relay for as long as it was open.
 - A browser whose connection a machine refuses, or that ends while it opens, gives its place on the relay
   back. It could keep one of a person's 16 for up to 10 minutes.
+- The Agent view's Changes list has the files that OpenCode changes with its patch tool, as GPT models do:
+  each file that a patch adds, changes, moves or deletes. Update the machine with `lem update`, then
+  restart OpenCode.
 
 ## [0.3.3] - 2026-12-30
 
@@ -31,6 +34,10 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ### Changed
 
+- On a Linux desktop too, a program in a terminal that opens a web page with `xdg-open` has you asked in your
+  browser, and no longer opens it on that machine's screen. Lem puts its own `xdg-open` in `~/.local/bin`,
+  unless you have one there. It hands everything else to the system's: files, and whatever is opened outside
+  Lem's terminals or while no page of yours can ask. `lem uninstall` takes it out.
 - A program that paints its own background reaches the edges of its terminal: no border in the theme's
   colour round it, on a phone or a computer, down to the end of a phone's screen. A shell looks as it did.
 - A terminal that reconnects keeps its last screen up until the new one is there, and says that it is
