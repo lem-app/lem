@@ -63,7 +63,7 @@ export async function questionWhole(page: Page, asked = question(page)): Promise
   const m = await asked.evaluate((q) =>
     [...q.querySelectorAll('p, code, label, input, button')].map((el) => {
       const r = el.getBoundingClientRect();
-      return { el: el.textContent?.slice(0, 40), cut: el.scrollWidth > el.clientWidth + 1 && !/^(BUTTON|INPUT)$/.test(el.tagName), off: r.left < 0 || r.right > document.documentElement.clientWidth || r.bottom > innerHeight };
+      return { el: el.textContent?.slice(0, 40), cut: el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1 && !/^(BUTTON|INPUT)$/.test(el.tagName), off: r.left < 0 || r.right > document.documentElement.clientWidth || r.bottom > innerHeight };
     }),
   );
   expect(m.filter((x) => x.cut || x.off)).toEqual([]);

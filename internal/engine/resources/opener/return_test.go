@@ -185,6 +185,9 @@ func TestGiveMakesOneRequest(t *testing.T) {
 		go func() {
 			_ = http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				got <- r.Method + " " + r.Host + r.RequestURI
+				if r.URL.Path == "/next" {
+					return
+				}
 				w.Header().Set("Location", "/next")
 				w.WriteHeader(status)
 			}))
