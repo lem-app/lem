@@ -10,6 +10,12 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ## [Unreleased]
 
+### Added
+
+- With herdr in a terminal, Sessions has the agent session of every pane, and each opens as a conversation
+  of its own. Settings, Appearance, **herdr sessions** has it follow the focused pane instead. Update the
+  machine with `lem update`.
+
 ### Fixed
 
 - A browser whose connection a machine refuses, or that ends while it opens, gives its place on the relay
