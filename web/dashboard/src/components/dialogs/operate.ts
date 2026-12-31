@@ -5,15 +5,28 @@
 // terminal running must not pass for current, so the machine's page says so.
 
 import { useCallback, useContext, useSyncExternalStore } from 'react';
-import { awaitInventory, OperationUnsettled, runOperation, TURN_MS } from '@/api/operations';
-import type { InventoryItem, OpError, OperationDoc } from '@/api/types';
+import {
+  awaitInventory,
+  listenerApproval,
+  OperationUnsettled,
+  runOperation,
+  TURN_MS,
+  type ListenerApproval,
+} from '@/api/operations';
+import type { InventoryItem, OpError, OperationDoc, ServiceItem } from '@/api/types';
 import { WireError } from '@/api/wire';
 import { useLem } from '@/app-context';
 import { InventoryContext, useInventory, type InventoryStore } from '@/lib/inventory';
 import type { CreateDeps } from './create';
 
 export type OperateOutcome =
-  { ok: true; fresh: boolean } | { ok: false; message: string; code?: OpError['code'] | 'reauth_required' };
+  | { ok: true; fresh: boolean }
+  | {
+      ok: false;
+      message: string;
+      code?: OpError['code'] | 'reauth_required';
+      listener?: ListenerApproval | null;
+    };
 
 type ListNotice = { state: 'refreshing' } | { state: 'stale'; doc: OperationDoc };
 
@@ -47,14 +60,14 @@ function notices(store: InventoryStore | null): Notices {
   return n;
 }
 
-export function shows(doc: OperationDoc, list: readonly InventoryItem[]): boolean {
-  if (doc.kind === 'terminal.rename' || doc.kind === 'app.rename') {
+export function shows(doc: OperationDoc, list: readonly (InventoryItem | ServiceItem)[]): boolean {
+  if (doc.kind === 'terminal.rename' || doc.kind === 'app.rename' || doc.kind === 'service.rename') {
     const r = list.find((x) => x.ref.id === doc.target.id);
     return r === undefined || r.label === doc.args.label;
   }
-  if (doc.kind !== 'terminal.stop' && doc.kind !== 'app.delete') return true;
+  if (doc.kind !== 'terminal.stop' && doc.kind !== 'app.delete' && doc.kind !== 'service.delete') return true;
   const r = list.find((x) => x.ref.id === doc.target.id);
-  if (doc.kind === 'app.delete') return r === undefined;
+  if (doc.kind !== 'terminal.stop') return r === undefined;
   return (
     r === undefined ||
     ('state' in r && r.state !== 'running' && r.state !== 'starting' && r.state !== 'stopping')
@@ -73,7 +86,13 @@ export async function operate(
       signal,
       turnMs: TURN_MS,
     });
-    if (!out.ok) return { ok: false, message: out.error.message, code: out.error.code };
+    if (!out.ok)
+      return {
+        ok: false,
+        message: out.error.message,
+        code: out.error.code,
+        listener: listenerApproval(out.error),
+      };
     onRefreshing?.();
     const fresh = await awaitInventory(api, machineId, doc, out.target);
     await reloadMachine(machineId);
@@ -119,6 +138,7 @@ export function useListNotice(machineId: string): {
   const clear = useCallback(() => n.set(machineId, null), [n, machineId]);
   if (notice === undefined) return { notice: null, clear };
   if (notice.state === 'refreshing') return { notice: 'refreshing', clear };
-  if (r?.state === 'ok' && shows(notice.doc, r.value.resources)) return { notice: null, clear };
+  if (r?.state === 'ok' && shows(notice.doc, [...r.value.resources, ...(r.value.services ?? [])]))
+    return { notice: null, clear };
   return { notice: 'stale', clear };
 }

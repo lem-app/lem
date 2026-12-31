@@ -4,7 +4,8 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runOperation } from '@/api/operations';
-import type { HeldGrant } from '@/api/types';
+import type { HeldGrant, HeldLink } from '@/api/types';
+import type { Lem } from '@/app-context';
 import type { LockView, Outcome } from '@/lock/keeper';
 import { fakeLock, memoryStorage, type FakeLock } from '@/test-lock';
 import { ALPHA, armedPage, at, BETA, button, flush, known, network, press, wait } from '@/test-lock-screens';
@@ -40,14 +41,20 @@ const LOCKED = known({ m_a: at('locked'), m_b: at('locked') });
 const open = (over: Partial<LockView> = {}) =>
   fakeLock({ kept: 'known', state: 'open', checked: true, ...LOCKED, ...over });
 
-async function draw(ui: React.ReactNode, lock: FakeLock, listed = [ALPHA, BETA], api: object = {}) {
+async function draw(
+  ui: React.ReactNode,
+  lock: FakeLock,
+  listed = [ALPHA, BETA],
+  api: object = {},
+  names: Lem['names'] = undefined,
+) {
   const r = renderSignedIn(ui, {
     api: {
       machines: async () => ({ machines: listed }),
       resources: async (id: string) => ({ ...list(id, []), access_rev: `r_${id}` }),
       ...api,
     },
-    lem: { lock },
+    lem: { lock, names },
   });
   await flush();
   return r;
@@ -618,6 +625,102 @@ describe('Keep access', () => {
     expect(screen.getAllByRole('checkbox')).toHaveLength(1);
     await press('Keep access');
     expect(signedFor(lock)).toEqual([['m_a']]);
+  });
+
+  it('to a service on port 22 is told as a shell, while it is ticked', async () => {
+    const ssh = { ref: { kind: 'service', id: 'svc_1' }, label: 'ssh', created_at: 0, updated_at: 0 };
+    const services = [{ ...ssh, upstream: { kind: 'loopback', port: 22, family: 'v4' } }];
+    const resources = async (id: string) => ({ ...list(id, []), ...(id === 'm_b' && { services }) });
+    await draw(<KeepAccess />, ended([grant('1')], { network: network() }), [ALPHA, BETA], { resources });
+    const LINE = 'This gives a shell to any machine holding a key it accepts.';
+    expect(screen.getByText(LINE)).toBeTruthy();
+    await act(async () => void fireEvent.click(screen.getByRole('checkbox', { name: /^All machines/ })));
+    expect(screen.queryByText(LINE)).toBeNull();
+  });
+
+  describe('where both ends of it ended', () => {
+    const PORT = { port: 15432, kind: 'tcp' };
+    const half: HeldLink = {
+      id: '1',
+      host: { machine: 'm_b', key_version: 1, alg: 'Ed25519', key_id: 'k' },
+      resource: 'svc_1',
+      not_after: 1,
+      name: 'S',
+      ended: true,
+      listen: PORT,
+    };
+    const names = { link: async () => 'beta/postgres' } as never;
+    const both = (link: HeldLink, later = link) => {
+      const grants = [grant('1', toAlpha)];
+      let kept = { grants, links: [later] };
+      const view = (links: HeldLink[], g = grants) =>
+        known({ m_a: at('locked', { pinned, links }), m_b: at('locked', { pinned, grants: g }) });
+      const lock = open({ ...view([link]), network: network({ members: ['m_a', 'm_b'] }) });
+      const isLive = <T extends { ended?: true }>(all: T[]) =>
+        all.map((x) => ({ ...x, ended: undefined }) as T);
+      lock.answer('taken', async () => lock.show(view(kept.links, kept.grants)));
+      sent.mockImplementation(async (_a, _s, _w, _id, doc) => {
+        if (doc.kind === 'link.renew') kept = { ...kept, grants: isLive(kept.grants) };
+        if (doc.kind === 'link.set') kept = { ...kept, links: isLive(kept.links) };
+        if (doc.kind === 'link.revoke') kept = { ...kept, grants: [] };
+        if (doc.kind === 'link.remove') kept = { ...kept, links: [] };
+        lock.show(view(kept.links, kept.grants));
+        return { ok: true } as never;
+      });
+      return lock;
+    };
+
+    it('it is one row, with its port, and is kept at both', async () => {
+      await draw(<KeepAccess />, both(half), [ALPHA, BETA], {}, names);
+      expect(screen.getAllByRole('checkbox', { name: /^alpha.*Service.*127\.0\.0\.1:15432/ })).toHaveLength(
+        1,
+      );
+      await press('Keep access');
+      await waitFor(() => expect(docs()).toHaveLength(2));
+      expect(docs()).toMatchObject([
+        { at: 'm_b', kind: 'link.renew', args: { grant_id: '1', keep: true } },
+        {
+          at: 'm_a',
+          kind: 'link.set',
+          args: {
+            rev: 'r_m_a',
+            link_id: '1',
+            host: half.host,
+            name: 'postgres',
+            machine_name: 'beta',
+            listen: PORT,
+          },
+        },
+      ]);
+    });
+
+    it('it shows an HTTP port as the machine does', async () => {
+      const web = { ...half, listen: { port: 8080, kind: 'http' } };
+      await draw(<KeepAccess />, both(web), [ALPHA, BETA], {}, names);
+      expect(screen.getByText('http://postgres.beta.localhost:8080')).toBeTruthy();
+    });
+
+    it('it is dropped at both', async () => {
+      await draw(<KeepAccess />, both(half), [ALPHA, BETA], {}, names);
+      await act(async () => void fireEvent.click(screen.getByRole('checkbox', { name: /^alpha.*Service/ })));
+      await press('Keep access');
+      await waitFor(() =>
+        expect(docs().map((d) => `${d.at} ${d.kind}`)).toEqual(['m_b link.revoke', 'm_a link.remove']),
+      );
+    });
+
+    it('not with a port other than was shown', async () => {
+      await draw(
+        <KeepAccess />,
+        both(half, { ...half, listen: { port: 22, kind: 'tcp' } }),
+        [ALPHA, BETA],
+        {},
+        names,
+      );
+      await press('Keep access');
+      await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Not kept. Try again.'));
+      expect(docs().map((d) => d.kind)).not.toContain('link.set');
+    });
   });
 
   it('the first list names every machine that Lock was turned on on', async () => {

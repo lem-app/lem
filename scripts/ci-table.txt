@@ -119,7 +119,7 @@ class dashboard-guard-test review   web,lock-net                                
 class dashboard-test       open     web                                                ^web/dashboard/src/(([^/]+/)*[^/]+\.test\.tsx?|test-[^/]+\.tsx?)$
 class lock-go              security web,go,race-cp,race-engine,page,page-ffwk,smoke,lock ^internal/(protocol/lock|engine/gate)/|^internal/(engine/host|cp/live)/locks?(_test)?\.go$
 class lock-cli             security web,go,race-cp,race-engine,page,page-ffwk,smoke,lock,macos ^cmd/lem/lock
-class lock                 security web,page,page-ffwk,smoke,lock,lock-net             ^web/dashboard/src/((components/)?lock/|components/settings/LockPage\.|lib/(root-lock|access|access-loop|keep-access|removed)\.|components/(AccessDelivery|dialogs/(remove|RemoveMachineDialog|ReviewMachinesDialog))\.)
+class lock                 security web,page,page-ffwk,smoke,lock,lock-net             ^web/dashboard/src/((components/)?lock/|components/settings/LockPage\.|lib/(root-lock|access|access-loop|access-ops|access-view|typed-names|keep-access|removed)\.|components/(AccessDelivery|services/[^./]+|dialogs/(remove|RemoveMachineDialog|ReviewMachinesDialog))\.)
 class lock                 security web,page,page-ffwk,smoke,lock,lock-net,harness     ^e2e/tests/(specs/lock-|lib/(lock|passkeys)\.ts$)
 class frames-go            security web,go,race-cp,page,page-ffwk,e2e,samesite,ffwk,lock,bundle ^internal/cp/serve/
 class frames               security web,go,page,page-ffwk,e2e,samesite,ffwk,lock,cut,lock-net ^internal/control/web/(lem-|app-frame|device-shim|ws-shim|label-|clear\.|machine\.|open-stream|connection|runtime-common)

@@ -260,8 +260,8 @@
     {
       "id": "renews-untrusted",
       "file": "lib/access-loop.ts",
-      "find": "this.d.trusted && !(await",
-      "put": "!(await",
+      "find": "    if (!this.d.trusted) return;\n",
+      "put": "",
       "test": {
         "file": "lib/access.test.ts",
         "name": "access near its end is renewed > by no browser that is not trusted"
@@ -290,8 +290,8 @@
     {
       "id": "renews-old-word",
       "file": "lib/access-loop.ts",
-      "find": "    if (underLock(lock.view, id)) await report(lock, id);\n",
-      "put": "",
+      "find": "    if (underLock(lock.view, id)) await report(lock, id);\n    await this.takeAway(id);\n",
+      "put": "    await this.takeAway(id);\n",
       "test": {
         "file": "lib/access.test.ts",
         "name": "access near its end is renewed > with Lock on by the machine's word, asked for now, and not by the list"
@@ -330,7 +330,7 @@
     {
       "id": "gone-other-key",
       "file": "lib/access.ts",
-      "find": "pinned.keyVersion !== m.key_version || pinned.keyId !== m.key_id",
+      "find": "now.key_version !== m.key_version || now.key_id !== m.key_id",
       "put": "false",
       "test": {
         "file": "lib/access.test.ts",
@@ -340,8 +340,8 @@
     {
       "id": "gone-no-key",
       "file": "lib/access.ts",
-      "find": "if (pinned === null) return underLock(lock, at);",
-      "put": "if (pinned === null) return false;",
+      "find": " || (keyOf(k, m.machine, at) === null && underLock(lock, at));",
+      "put": ";",
       "test": {
         "file": "lib/access.test.ts",
         "name": "nothing is renewed for a machine that is gone > under a key nobody here knows"
@@ -370,7 +370,7 @@
     {
       "id": "removal-by-list",
       "file": "lib/access.ts",
-      "find": "const { grants, links } = accessOf(v, at, list);",
+      "find": "const { grants, links } = accessWithGone(k, at, list);",
       "put": "const { grants, links } = listed(list);",
       "test": {
         "file": "lib/access.test.ts",
@@ -380,8 +380,8 @@
     {
       "id": "removal-list-word",
       "file": "lib/access.ts",
-      "find": "const { grants, links } = accessOf(v, at, list);",
-      "put": "const told = [signed(v, at), listed(list)];\n  const [grants, links] = [told.flatMap((t) => t.grants), told.flatMap((t) => t.links)];",
+      "find": "const { grants, links } = accessWithGone(k, at, list);",
+      "put": "const told = [signed(k.lock, at), listed(list)];\n  const [grants, links] = [told.flatMap((t) => t.grants), told.flatMap((t) => t.links)];",
       "test": {
         "file": "lib/access.test.ts",
         "name": "what names a machine that was removed here > and with Lock on not by that of the control plane, which could give any access its name"
@@ -390,8 +390,8 @@
     {
       "id": "removal-keeps-links",
       "file": "lib/access.ts",
-      "find": "    if (removed.has(l.host.machine))",
-      "put": "    if (false)",
+      "find": "if (gone.has(l.host.machine))",
+      "put": "if (false)",
       "test": {
         "file": "lib/access.test.ts",
         "name": "what names a machine that was removed here > is taken away by the machine's word"
@@ -400,8 +400,8 @@
     {
       "id": "removal-later",
       "file": "lib/access-loop.ts",
-      "find": "this.looked.get(id) === removed",
-      "put": "this.looked.has(id)",
+      "find": "this.looked.get(id) === mark &&",
+      "put": "this.looked.has(id) &&",
       "test": {
         "file": "lib/access.test.ts",
         "name": "what names a machine that was removed here > at once after it is removed"
@@ -460,7 +460,7 @@
     {
       "id": "keep-behind",
       "file": "lib/keep-access.ts",
-      "find": "    if (grant.grantee.kind === 'network' && !takesAllMachines(known, at)) throw new LockStop('refused');\n",
+      "find": "    if (grant.grantee.kind === 'network' && !takesAllMachines(d.known(), at)) throw new LockStop('refused');\n",
       "put": "",
       "test": {
         "file": "components/lock/network.test.tsx",
@@ -645,6 +645,16 @@
       "test": {
         "file": "components/lock/network.test.tsx",
         "name": "until machines keep such a list, nobody hears of one > nor before this browser is unlocked"
+      }
+    },
+    {
+      "id": "renews-other-lock",
+      "file": "lib/access-loop.ts",
+      "find": " && !needsTouch(view, id)",
+      "put": "",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "access near its end is renewed > nor at a machine with another lock, whose passkey this browser has yet to use"
       }
     },
     {
@@ -1000,7 +1010,7 @@
     {
       "id": "removal-counted-though-refused",
       "file": "lib/access-loop.ts",
-      "find": "      if (out !== 'done') continue;\n",
+      "find": "      if (out?.what !== 'done') continue;\n",
       "put": "",
       "test": {
         "file": "lib/access.test.ts",
@@ -1011,7 +1021,7 @@
       "id": "keep-takes-what-is-gone",
       "file": "components/lock/KeepAccess.tsx",
       "find": "const rows = ended.filter((e) => off.has(keyOf(e)) || !isLost(e));",
-      "put": "const rows = ended.filter((e) => off.has(keyOf(e)) || !isLost(e));\n    await Promise.all(ended.filter(isLost).map((e) => dropAccess({ lem, reloadMachine, removed }, e)));",
+      "put": "const rows = ended.filter((e) => off.has(keyOf(e)) || !isLost(e));\n    await Promise.all(ended.filter(isLost).map((e) => dropAccess({ lem, reloadMachine, known: () => known }, e)));",
       "test": {
         "file": "components/lock/network.test.tsx",
         "name": "Keep access > nothing is given to a machine that was never met here, nor taken from it"
@@ -1020,8 +1030,8 @@
     {
       "id": "keep-armed-though-changed",
       "file": "components/lock/KeepAccess.tsx",
-      "find": " ${isLost(e)}`;",
-      "put": "`;",
+      "find": ", isLost(e)].join",
+      "put": "].join",
       "test": {
         "file": "components/lock/network.test.tsx",
         "name": "Keep access > nor what the control plane has as removed since, and the press waits for the person to see it"
@@ -1160,7 +1170,7 @@
     {
       "id": "renews-later-version",
       "file": "lib/access.ts",
-      "find": "pinned.keyVersion !== m.key_version || ",
+      "find": "now.key_version !== m.key_version || ",
       "put": "",
       "test": {
         "file": "lib/access.test.ts",

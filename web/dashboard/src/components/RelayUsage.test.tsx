@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LemContext, type Lem } from '@/app-context';
 import { HttpApi, type Api } from '@/api/client';
 import type { RelayUsageResponse } from '@/api/types';
 import { decodeHttp, SCHEMA } from '@/api/wire';
 import { validateText, type WireContract } from '@lem/runtime/lem-wire.js';
+import { list, machine, renderSignedIn } from '@/test-utils';
 import { RelayUsage, relayPools, relayUsageText, useRelayUsage } from './RelayUsage';
 
 const DEC1 = Date.UTC(2026, 11, 1);
@@ -27,6 +28,28 @@ function renderWith(relayUsage: () => Promise<RelayUsageResponse | null>) {
 }
 
 afterEach(cleanup);
+
+it('has a line for what goes between the machines, once one of them has that', async () => {
+  const pool = { used: 1_000_000_000, allowance: 20_000_000_000 };
+  const usage = { own: pool, machines: pool, resets_at: DEC1 };
+  const draw = (over: object) =>
+    renderSignedIn(<Probe />, {
+      api: {
+        relayUsage: async () => usage,
+        machines: async () => ({ machines: [machine('m_1', 'alpha')] }),
+        resources: async () => ({ ...list('m_1', []), ...over }),
+      },
+    });
+  draw({ access_rev: 'r' });
+  expect((await screen.findByTestId('relay-usage-machines')).textContent).toBe(
+    'Between your machines: 1 of 20 GB.',
+  );
+  cleanup();
+  draw({});
+  await screen.findByTestId('relay-usage-own');
+  await act(async () => {});
+  expect(screen.queryByTestId('relay-usage-machines')).toBeNull();
+});
 
 describe('the relay allowance lines', () => {
   it('says plainly which pool is used up, and until when', () => {

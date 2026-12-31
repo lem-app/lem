@@ -18,6 +18,10 @@ import { TerminalDetailsDialog } from './TerminalDetails';
 import { TerminalDialog } from './TerminalDialog';
 import { TurnOffDialog } from '@/components/lock/TurnOff';
 import { TurnOnDialog } from '@/components/lock/TurnOn';
+import { AddServiceDialog } from '@/components/services/AddServiceDialog';
+import { LocalPortDialog } from '@/components/services/LocalPortDialog';
+import { RenameServiceDialog } from '@/components/services/RenameServiceDialog';
+import { ServiceDialog } from '@/components/services/ServiceDialog';
 import { InvitationDialog } from '@/components/sharing/Invitation';
 import { ReportDialog } from '@/components/sharing/ReportDialog';
 import { ShareDialog } from '@/components/sharing/ShareDialog';
@@ -34,6 +38,14 @@ function DialogHost({ request, close }: { request: DialogRequest; close: () => v
       return <AppDialog request={request} close={close} />;
     case 'resource':
       return <ResourceDialog request={request} close={close} />;
+    case 'add-service':
+      return <AddServiceDialog request={request} close={close} />;
+    case 'service':
+      return <ServiceDialog request={request} close={close} />;
+    case 'rename-service':
+      return <RenameServiceDialog request={request} close={close} />;
+    case 'local-port':
+      return <LocalPortDialog request={request} close={close} />;
     case 'rename':
       return <RenameDialog request={request} close={close} />;
     case 'rename-machine':

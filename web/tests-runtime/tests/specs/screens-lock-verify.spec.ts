@@ -8,12 +8,12 @@ import type { Page, WebSocketRoute } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { DAY, keep, made, now, passkey } from '../lib/lock-history.ts';
 import { lockMachine } from '../lib/lock-machine.ts';
-import { D, U1, signIn } from '../lib/rt.ts';
+import { D, RES, U1, signIn } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 240_000 });
 
-const machine = lockMachine();
+const machine = lockMachine(RES.termA.machine);
 
 async function world(page: Page): Promise<void> {
   let socket: WebSocketRoute | null = null;

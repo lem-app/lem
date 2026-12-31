@@ -13,6 +13,11 @@ export type DialogRequest =
   | { kind: 'app'; machineId?: string }
   // tabId: asked for from this pane, whose connection and timings it then leads to.
   | { kind: 'resource'; machineId: string; ref: ResourceRef; tabId?: string }
+  | { kind: 'add-service'; machineId: string }
+  // to: whom access was being given to, before a sign-in for it.
+  | { kind: 'service'; machineId: string; id: string; to?: readonly string[] }
+  | { kind: 'rename-service'; machineId: string; id: string }
+  | { kind: 'local-port'; machineId: string; id: string }
   | { kind: 'rename'; machineId: string; ref: ResourceRef }
   | { kind: 'rename-machine'; machineId: string }
   | { kind: 'remove-machine'; machineId: string }

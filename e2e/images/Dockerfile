@@ -199,6 +199,10 @@ COPY e2e/tests ./
 COPY e2e/known-failing.txt /e2e/known-failing.txt
 COPY internal/control/web/lem-label.js internal/control/web/lem-protocol.js /e2e/runtime/
 COPY e2e/config/playwright-entry.sh /usr/local/bin/playwright-entry.sh
+# For machines.spec.ts, which runs a control plane and two machines of its own.
+COPY --from=go-build /out/probe.test /usr/local/bin/probe.test
+COPY internal/control/web /usr/share/lem-control/runtime
+COPY --from=dashboard /src/web/dashboard/dist /usr/share/lem-control/dashboard
 RUN pnpm exec tsc --noEmit -p .
 ENTRYPOINT ["playwright-entry.sh"]
 CMD ["pnpm", "exec", "playwright", "test"]

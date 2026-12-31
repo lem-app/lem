@@ -74,6 +74,12 @@ The Agent view is on for every account, so every page asks for the lists of its 
 what its spec does. No agent is installed: `config/agent.sh`, run in a
 terminal, tells the engine what Claude Code's plugin would.
 
+### One machine to another
+
+No deployment offers the version at which machines reach each other, so `machines.spec.ts` runs a control plane and
+two engines of its own beside its browser: the probe's binary, which only a test can have offer it
+([`probe/machines_browser_test.go`](probe/machines_browser_test.go)).
+
 ### Machines
 
 What [`userd/`](userd/main.go), the stand-in for `systemd --user`, does

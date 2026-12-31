@@ -72,6 +72,22 @@ func (s *server) open(held []Service) {
 		}
 		s.ports[id] = p
 	}
+	if s.Ports != nil {
+		without := map[string]State{}
+		for id, p := range s.ports {
+			if p.err != nil {
+				without[id] = p.without()
+			}
+		}
+		s.Ports(without)
+	}
+}
+
+func (p *port) without() State {
+	if errors.Is(p.err, syscall.EADDRINUSE) {
+		return StatePortInUse
+	}
+	return StateNoPort
 }
 
 func (s *server) listen(v Service, taken bool) *port {

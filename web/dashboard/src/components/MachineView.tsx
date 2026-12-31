@@ -32,6 +32,9 @@ import { useInventory } from '@/lib/inventory';
 import { canUpdate, useMachineUpdate } from '@/lib/machine-update';
 import { stopped } from '@/lib/resource-status';
 import { navigate } from '@/lib/router';
+import { FromOthers } from './services/FromOthers';
+import { Services } from './services/Services';
+import { accessTrip } from './services/use-access';
 import { ProgramCopySetting } from './ProgramCopySetting';
 
 const isTerminal = (r: InventoryItem): r is TerminalItem => r.ref.kind === 'terminal';
@@ -99,6 +102,12 @@ export function MachineView({ machineId }: { machineId: string }) {
   const { open } = dialogs;
   useEffect(() => {
     const back = location.search;
+    const trip = accessTrip(back);
+    if (trip !== null) {
+      history.replaceState(history.state, '', location.pathname);
+      open({ kind: 'service', machineId, ...trip });
+      return;
+    }
     if (![`?${REMOVE_MACHINE_RESUME}`, `?${RESTART_TERMINALS_RESUME}`].includes(back)) return;
     history.replaceState(history.state, '', location.pathname);
     if (back === `?${REMOVE_MACHINE_RESUME}`) open({ kind: 'remove-machine', machineId });
@@ -278,6 +287,12 @@ export function MachineView({ machineId }: { machineId: string }) {
               <ResourceList label="Terminals" entries={terminals} loading={false} empty="No terminals yet." />
             )}
           </Section>
+          {machine !== undefined && res?.state === 'ok' && (
+            <>
+              <Services machine={machine} list={res.value} />
+              <FromOthers machine={machine} list={res.value} />
+            </>
+          )}
           {res?.state === 'ok' && res.value.unknown.length > 0 && (
             <Alert>
               {res.value.unknown.length === 1

@@ -24,7 +24,7 @@ export interface Lem {
   workspaceSync?: SyncHandle;
   machineNotices: NoticesStore;
   lock: Lock;
-  names?: Pick<Names, 'subscribe' | 'watchHidden'>;
+  names?: Pick<Names, 'subscribe' | 'watchHidden' | 'link'>;
   signOut: () => void;
   signOutTo: (path: string) => void;
   signOutEverywhere: () => Promise<void>;

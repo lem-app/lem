@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { discoverApps, type DiscoveredListener } from '@/api/discover';
 import { awaitInventory, OPERATION_TEXT, runOperation, TURN_MS } from '@/api/operations';
 import type { AppItem, InventoryItem, MachineSummary, OperationDoc, TerminalItem } from '@/api/types';
+import { armedPage, button, press } from '@/test-lock-screens';
 import { list, machine, renderSignedIn, terminal } from '@/test-utils';
 import { useDialogs, type DialogRequest } from './controller';
 import { parsePort } from './AppDialog';
@@ -81,7 +82,11 @@ beforeEach(() => {
   awaited.mockClear();
   history.replaceState(null, '', '/machines/m_b');
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe('New terminal', () => {
   it('the name starts as the next free "shell" on the machine chosen, and follows it until typed in', async () => {
@@ -183,6 +188,7 @@ describe('Connect an app', () => {
   };
 
   it("asks first when another user's program serves the port; yes sends a new document naming it", async () => {
+    armedPage();
     const { workspace } = setup({ kind: 'app', machineId: 'm_b' }, [BETA], [NEW_APP]);
     ran.mockResolvedValueOnce({
       ok: false,
@@ -198,8 +204,10 @@ describe('Connect an app', () => {
     expect(warning.textContent).toContain('Check who serves port 3000');
     expect(warning.textContent).toContain('another user, UID 1001 (bob)');
     expect(warning.textContent).toContain('sends your requests, cookies included, to that program');
+    fireEvent.click(button('Connect anyway'), { detail: 2 });
+    expect(docs()).toHaveLength(1);
     expect(workspace.open).not.toHaveBeenCalled();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Connect anyway' }));
+    await press('Connect anyway');
     await waitFor(() => expect(workspace.open).toHaveBeenCalledWith('m_b', 'beta', NEW_APP));
     const [first, second] = docs();
     expect(first).toMatchObject({ args: { label: 'Grafana', port: 3000 } });
@@ -219,7 +227,7 @@ describe('Connect an app', () => {
     });
     const dialog = await fill('fwd', '8080');
     expect((await within(dialog).findByRole('alert')).textContent).toContain(
-      'no listener the engine can identify',
+      'a program that could not be identified',
     );
     fireEvent.click(within(dialog).getByRole('button', { name: 'Back' }));
     expect(within(dialog).queryByRole('alert')).toBeNull();
@@ -348,6 +356,7 @@ describe('Connect an app: found on this machine (app.discover)', () => {
   });
 
   it("picking another user's port connects through the owner's approval, as typing it does", async () => {
+    armedPage();
     listed([OLLAMA]);
     setup({ kind: 'app', machineId: 'm_b' }, [BETA], [NEW_APP]);
     ran.mockResolvedValueOnce({
@@ -367,7 +376,7 @@ describe('Connect an app: found on this machine (app.discover)', () => {
     expect((await within(dialog).findByRole('alert')).textContent).toContain(
       'another user, UID 998 (ollama)',
     );
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Connect anyway' }));
+    await press('Connect anyway');
     await waitFor(() => expect(docs()).toHaveLength(2));
     expect(docs()[0]).toMatchObject({ args: { label: 'Ollama', port: 11434, addr: '127.0.0.1' } });
     expect(docs()[1]).toMatchObject({

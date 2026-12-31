@@ -47,7 +47,10 @@ import type {
 import { encodeClearUpdate, encodeOperation, SCHEMA } from './wire';
 
 export type OperationOutcome =
-  { ok: true; target?: Target; discovery?: unknown } | { ok: false; error: OpError };
+  { ok: true; target?: Target; discovery?: unknown; rev?: string } | { ok: false; error: OpError };
+
+// Those the control plane lets run only soon after a sign-in.
+const NEEDS_RECENT: readonly OperationDoc['kind'][] = ['terminals.restart', 'link.grant'];
 
 // The machine's secret as the machine handed it to this page, and the machine key that signed it:
 // a key nothing can export, kept in this page's memory only.
@@ -749,7 +752,7 @@ export async function runOperation(
           key: doc.key,
           request: encodeBase64Url(request),
           ...(shown === undefined ? {} : { lock: shown }),
-          ...(doc.kind === 'terminals.restart' ? { recent: true as const } : {}),
+          ...(NEEDS_RECENT.includes(doc.kind) ? { recent: true as const } : {}),
         },
       };
     }
@@ -790,6 +793,7 @@ export async function runOperation(
                   ok: true,
                   ...(r.target === undefined ? {} : { target: r.target }),
                   ...(r.discovery === undefined ? {} : { discovery: r.discovery }),
+                  ...(r.rev === undefined ? {} : { rev: r.rev }),
                 }),
               );
             else if (r.state === 'failed') {
@@ -821,6 +825,8 @@ export async function runOperation(
   });
 }
 
+const CREATES: readonly OperationDoc['kind'][] = ['terminal.create', 'app.create', 'service.create'];
+
 // The engine sends its snapshot about a second after the result, so a list read at once is stale.
 // A terminal still starting or stopping is a half-done snapshot, not the result.
 export async function awaitInventory(
@@ -830,21 +836,21 @@ export async function awaitInventory(
   target: Target | undefined,
   { tries = 20, delayMs = 250 } = {},
 ): Promise<boolean> {
-  const id = doc.kind === 'terminal.create' || doc.kind === 'app.create' ? target?.id : doc.target.id;
+  const id = CREATES.includes(doc.kind) ? target?.id : doc.target.id;
   if (id === undefined) return false;
   for (let i = 0; i < tries; i++) {
     try {
       const list = await api.resources(machineId);
-      const r = list.resources.find((x) => x.ref.id === id);
+      const r = [...list.resources, ...(list.services ?? [])].find((x) => x.ref.id === id);
       const settling = r !== undefined && 'state' in r && (r.state === 'starting' || r.state === 'stopping');
       const done =
         doc.kind === 'terminals.restart'
           ? list.terminals_lack === undefined
-          : doc.kind === 'app.delete'
+          : doc.kind === 'app.delete' || doc.kind === 'service.delete'
             ? r === undefined
             : doc.kind === 'terminal.stop'
               ? r === undefined || ('state' in r && r.state !== 'running' && !settling)
-              : doc.kind === 'terminal.rename' || doc.kind === 'app.rename'
+              : doc.kind === 'terminal.rename' || doc.kind === 'app.rename' || doc.kind === 'service.rename'
                 ? r === undefined || r.label === doc.args.label
                 : r !== undefined && !settling;
       if (done) return true;
@@ -890,6 +896,28 @@ export function appCreate(
   if (addr !== undefined) args.addr = addr;
   if (listenerUid !== undefined) args.listener_uid = listenerUid;
   return { kind: 'app.create', key: opKey(), target: { kind: 'machine', id: machineId }, args };
+}
+
+export function serviceCreate(
+  machineId: string,
+  label: string,
+  port: number,
+  listenerUid?: number | 'none',
+): OperationDoc {
+  return {
+    kind: 'service.create',
+    key: opKey(),
+    target: { kind: 'machine', id: machineId },
+    args: { label, port, ...(listenerUid !== undefined && { listener_uid: listenerUid }) },
+  };
+}
+
+export function serviceDelete(id: string): OperationDoc {
+  return { kind: 'service.delete', key: opKey(), target: { kind: 'service', id }, args: {} };
+}
+
+export function serviceRename(id: string, label: string): OperationDoc {
+  return { kind: 'service.rename', key: opKey(), target: { kind: 'service', id }, args: { label } };
 }
 
 export function machineUpdate(machineId: string, version: string): OperationDoc {

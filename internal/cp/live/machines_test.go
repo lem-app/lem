@@ -877,7 +877,9 @@ func TestWhatIsBetweenMachinesIsListedForAPageThatAsks(t *testing.T) {
 	link := wire.LinkItem{ID: grant2, Host: wire.LinkedMachine{Machine: w.laptop.ID, KeyVersion: 1, Alg: protocol.KeyAlgEd25519,
 		KeyID: protocol.EncodeBase64URL(fp[:])}, Resource: svc2, NotAfter: w.h.Clock.Now().Add(time.Hour).UnixMilli()}
 	item := w.access(grant, svc, w.laptop)
+	link.State = "connected"
 	snap := snapshotOf(w.devbox, []wire.MachineGrantItem{item}, []wire.LinkItem{link})
+	snap.AttachedBy = []wire.Attachment{{Resource: trm, Sub: "u_1", Mode: "control"}, {Resource: svc, Sub: "u_1", Machine: w.laptop.ID, Mode: wire.ModeUse}}
 	w.devbox.ctl.Send(snap)
 	cptest.Expect[wire.InventoryAck](t, w.devbox.ctl, wait)
 
@@ -887,7 +889,7 @@ func TestWhatIsBetweenMachinesIsListedForAPageThatAsks(t *testing.T) {
 		return cptest.Body[wire.ResourceListResponse](t, r, "resource.list.response"), string(r.Body)
 	}
 	before, raw := list("?names=1&terminals=1")
-	for _, word := range []string{"service", "svc_", "access_rev", "machine_grants", "links", "mgr_"} {
+	for _, word := range []string{"service", "svc_", "access_rev", "machine_grants", "links", "mgr_", `"attached":[`} {
 		if strings.Contains(raw, word) {
 			t.Errorf("a page that did not ask was given %q: %s", word, raw)
 		}
@@ -897,7 +899,8 @@ func TestWhatIsBetweenMachinesIsListedForAPageThatAsks(t *testing.T) {
 	}
 	asked, _ := list("?machines=1")
 	if len(asked.Resources) != 3 || len(asked.MachineGrants) != 1 || asked.MachineGrants[0] != (wire.ListedMachineGrant{MachineGrantItem: item}) ||
-		len(asked.Links) != 1 || asked.Links[0] != link || asked.AccessRev != snap.AccessRev {
+		len(asked.Links) != 1 || asked.Links[0] != link || asked.AccessRev != snap.AccessRev ||
+		!slices.Equal(asked.Attached, []wire.MachineAttachment{{Resource: svc, Machine: w.laptop.ID}}) {
 		t.Fatalf("a page that asks reads %+v", asked)
 	}
 	w.devbox.ctl.Close()
@@ -905,6 +908,44 @@ func TestWhatIsBetweenMachinesIsListedForAPageThatAsks(t *testing.T) {
 	w.post(w.owner, takeAway(w.devbox, grant), http.StatusNoContent)
 	if off, _ := list("?machines=1"); len(off.MachineGrants) != 1 || !off.MachineGrants[0].Ending || len(off.Links) != 1 {
 		t.Fatalf("off, with the access taken away: %+v", off)
+	}
+
+	w.devbox.Proto = []int{wire.Version, wire.VersionLock}
+	w.connect(w.devbox)
+	w.devbox.ctl.Send(&wire.InventorySnapshot{Envelope: cptest.Env(), StateID: w.devbox.StateID, Seq: w.devbox.seq + 1,
+		Resources: []wire.InventoryItem{cptest.Terminal(trm)}, Grants: []wire.ShareItem{}, AttachedBy: []wire.Attachment{}})
+	cptest.Expect[wire.InventoryAck](t, w.devbox.ctl, wait)
+	if old, _ := list("?machines=1"); old.AccessRev != "" || old.MachineGrants != nil || old.Links != nil || old.Attached != nil {
+		t.Fatalf("back on an engine from before: %+v", old)
+	}
+}
+
+func TestTheMachinesKeysAreListedForAPageThatAsks(t *testing.T) {
+	parallel(t)
+	w := machinesSetup(t)
+	keys := func(query string) map[string]*wire.MachineKeyID {
+		t.Helper()
+		out := map[string]*wire.MachineKeyID{}
+		for _, m := range cptest.Body[wire.MachineListResponse](t, w.owner.Do(http.MethodGet, "/v1/machines"+query, nil), "machine.list.response").Machines {
+			out[m.MachineID] = m.Key
+		}
+		return out
+	}
+	if k := keys(""); k[w.laptop.ID] != nil {
+		t.Errorf("a page that did not ask was given %+v", k[w.laptop.ID])
+	}
+	key, err := protocol.ParseMachineKey(protocol.KeyAlgEd25519, w.laptop.A.Pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := key.ID()
+	want := wire.MachineKeyID{Alg: protocol.KeyAlgEd25519, KeyID: protocol.EncodeBase64URL(id[:])}
+	if got := keys("?keys=1")[w.laptop.ID]; got == nil || *got != want {
+		t.Errorf("the laptop's key: %+v, want %+v", got, want)
+	}
+	w.post(w.owner, revokePath(w.laptop.ID), http.StatusNoContent)
+	if got := keys("?keys=1")[w.laptop.ID]; got != nil {
+		t.Errorf("a removed machine is listed with its key: %+v", got)
 	}
 }
 

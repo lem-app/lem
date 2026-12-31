@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lem-app/lem/internal/engine/dial"
 	"github.com/lem-app/lem/internal/engine/resources/connector"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/protocol"
@@ -227,4 +228,45 @@ func TestNoSocketAndNoPortAreThereAtAVersionOffered(t *testing.T) {
 	if _, err := dialPort(port); !errors.Is(err, syscall.ECONNREFUSED) {
 		t.Errorf("at the port: %v", err)
 	}
+}
+
+// Only this machine knows how its access stands, so its list says so each time that changes.
+func TestTheInventorySaysHowAccessStands(t *testing.T) {
+	bothWays(t, func(t *testing.T, locked bool) {
+		m := newTwoMachines(t, locked, harnessOpts{connectSock: connectSock(t)})
+		seq := uint64(0)
+		stands := func(want connector.State) {
+			t.Helper()
+			seq = m.snapshot(func(s *wire.InventorySnapshot) bool {
+				return s.Seq >= seq && len(s.Links) == 1 && s.Links[0].State == string(want)
+			}).Seq
+		}
+		taken, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer taken.Close()
+		m.does(m.set(aLinkID, "postgres", taken.Addr().(*net.TCPAddr).Port, m.hour()))
+		stands(connector.StatePortInUse)
+		m.does(m.set(aLinkID, "postgres", 0, m.hour()))
+		stands("")
+		m.reaches()
+		stands(connector.StateConnected)
+		m.far.stop()
+		stands("")
+	})
+}
+
+func TestTheInventorySaysThatAnotherMachineAnswered(t *testing.T) {
+	parallel(t)
+	m := newTwoMachines(t, false, harnessOpts{connectSock: connectSock(t)})
+	m.linkRig.host.key[0] ^= 1
+	m.does(m.set(aLinkID, "postgres", 0, m.hour()))
+	before := m.snapshot(func(s *wire.InventorySnapshot) bool { return len(s.Links) == 1 && s.Links[0].State == "" })
+	if err := m.fails(); !errors.Is(err, dial.ErrChanged) {
+		t.Fatalf("%v", err)
+	}
+	m.snapshot(func(s *wire.InventorySnapshot) bool {
+		return s.Seq >= before.Seq && len(s.Links) == 1 && s.Links[0].State == string(connector.StateChanged)
+	})
 }

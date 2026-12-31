@@ -207,6 +207,8 @@ log when a copy and the original both connect; while the original is offline, a 
   tell an honest one from another of your own programs in that terminal: finish only a sign-in you started.
 - **Paste.** A multi-line paste into a terminal is not confirmed, so text an app put on the
   clipboard runs as typed.
+- **The port of a service, with Lock on,** is the control plane's word, so the control plane can hide the line
+  that warns that a service gives a shell. It gains no access and no key by it.
 - **Whoever serves the dashboard's code** has your full authority in the browser. Self-hosting
   moves that trust to you.
 - **First install.** `curl … | sh` is protected only by TLS. Check `install.sh` with minisign first

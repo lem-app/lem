@@ -7,9 +7,9 @@
 // does, which goes first.
 
 import { isLimited, TURN_MS, type HeldSecret, type MachineSecrets } from '@/api/operations';
-import type { InventoryItem, MachineSummary, ResourceListResponse } from '@/api/types';
+import type { InventoryItem, LinkItem, MachineSummary, ResourceListResponse, ServiceItem } from '@/api/types';
 import type { AccountStore } from './names-store';
-import { nameKeyOf, openName, placeholder, type Account, type HeldNameKey } from './names';
+import { nameKeyOf, openName, placeholder, type Account, type HeldNameKey, type NameKind } from './names';
 
 // After an asking that came to nothing, and twice as long after each further one. The list is read again
 // and again while something is awaited.
@@ -38,7 +38,7 @@ export interface NamesDeps {
   now?: () => number;
 }
 
-export const isPlaceholder = (item: Pick<InventoryItem, 'ref' | 'label'>): boolean =>
+export const isPlaceholder = (item: Pick<InventoryItem | ServiceItem, 'ref' | 'label'>): boolean =>
   item.label === placeholder(item.ref.kind, item.ref.id);
 
 export class Names {
@@ -81,23 +81,42 @@ export class Names {
     // An engine from before sealed names: the control plane gives none of its names, only "Terminal" or
     // "App". One whose name key is here seals them, so a label without a sealed name is the control
     // plane's word.
-    if (list.resources.every((r) => r.name === undefined) && (await this.held(machineId)) === null)
-      return list;
+    const all = [...list.resources, ...(list.services ?? []), ...(list.links ?? [])];
+    if (all.every((r) => r.name === undefined) && (await this.held(machineId)) === null) return list;
     const key = await this.key(machineId);
     const shut: string[] = [];
-    const resources = await Promise.all(
-      list.resources.map(async (r) => {
-        const { kind, id } = r.ref;
-        const name =
-          key === null || r.name === undefined
-            ? null
-            : await openName(key.key, this.d.account, key, kind, id, r.name);
-        if (name === null && r.name !== undefined) shut.push(r.name);
-        return { ...r, label: name ?? placeholder(kind, id) };
-      }),
-    );
+    const nameOf = async (kind: NameKind, id: string, sealed: string | undefined) => {
+      if (sealed === undefined) return null;
+      const name = key === null ? null : await openName(key.key, this.d.account, key, kind, id, sealed);
+      if (name === null) shut.push(sealed);
+      return name;
+    };
+    const named = <T extends InventoryItem | ServiceItem>(items: readonly T[]): Promise<T[]> =>
+      Promise.all(
+        items.map(async (r) => {
+          const { kind, id } = r.ref;
+          return { ...r, label: (await nameOf(kind, id, r.name)) ?? placeholder(kind, id) };
+        }),
+      );
+    const resources = await named(list.resources);
+    const services = list.services && (await named(list.services));
+    const links =
+      list.links &&
+      (await Promise.all(
+        list.links.map(async (l): Promise<LinkItem> => {
+          const label = await nameOf('link', l.id, l.name);
+          return label === null ? l : { ...l, label };
+        }),
+      ));
     if (shut.length > 0) void this.renew(machineId, shut);
-    return { ...list, resources };
+    return { ...list, resources, ...(services && { services }), ...(links && { links }) };
+  }
+
+  // What a machine calls a service of another, from a row it signed. Null: this browser cannot read it now.
+  async link(machineId: string, row: Pick<LinkItem, 'id' | 'name'>): Promise<string | null> {
+    if (row.name === undefined || !this.d.mayAsk(machineId)) return null;
+    const key = await this.key(machineId);
+    return key === null ? null : openName(key.key, this.d.account, key, 'link', row.id, row.name);
   }
 
   // The key made from the machine's secret goes with it. False where this browser may still keep it.
