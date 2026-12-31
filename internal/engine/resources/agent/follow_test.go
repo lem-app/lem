@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	paneOne = "herdr:10.1/w1:p1"
-	paneTwo = "herdr:10.1/w1:p2"
+	paneOne = "herdr:10.1"
+	paneTwo = "herdr:11.1"
 )
 
 // paneRig links agents in no terminal: each to the pane pane() says at its link. One it says is

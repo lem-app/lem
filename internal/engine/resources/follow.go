@@ -19,10 +19,9 @@ import (
 
 // An agent in a pane of herdr is in no terminal's session. A terminal shows it while the herdr
 // client in front of that terminal is attached to the pane's server and that server has the pane
-// in focus. The pane is known by herdr's word checked against the kernel's (herdr.PaneOf); the
-// server by the process the kernel says listens on its socket, so a pane of one server is never
-// taken for the pane of the same name in another. Every terminal attached to the server shows the
-// pane in focus, and each may act in it, as each may type into it.
+// in focus. The pane is known by its shell, herdr's word for it checked against the kernel's
+// (herdr.PaneOf); the server by the process the kernel says listens on its socket. Every terminal
+// attached to the server shows the pane in focus, and each may act in it, as each may type into it.
 //
 // Followed only while a page reads the terminal's agent, or the list of sessions with an agent in
 // some pane: herdr tells of each change of focus on a socket kept open for it, and the holder is
@@ -49,18 +48,17 @@ var (
 // What a pane's key begins with, and no terminal's id does.
 const panePrefix = "herdr:"
 
-// paneKey names a pane of a server.
-func paneKey(srv herdr.Server, pane string) string {
-	return panePrefix + strconv.Itoa(srv.PID) + "." + strconv.FormatUint(srv.Start, 10) + "/" + pane
+func paneKey(shell herdr.Shell) string {
+	return panePrefix + strconv.Itoa(shell.PID) + "." + strconv.FormatUint(shell.Start, 10)
 }
 
 // paneOf is the pane of a terminal multiplexer process pid runs in, for agent.Config.Pane.
 func (m *Manager) paneOf(ctx context.Context, pid int) (string, error) {
-	srv, pane, ok := paneOfProcess(ctx, pid)
+	_, shell, ok := paneOfProcess(ctx, pid)
 	if !ok {
 		return "", agent.ErrNoTerminal
 	}
-	return paneKey(srv, pane), nil
+	return paneKey(shell), nil
 }
 
 // All under followMu.
@@ -225,8 +223,8 @@ func (m *Manager) watch(ctx context.Context, f *follower, id string, front int, 
 		case <-ask.C:
 			asked = time.Now()
 			key := ""
-			if at, pane, ok := focusOf(wctx, front, home); ok && at == srv {
-				key = paneKey(srv, pane)
+			if at, shell, ok := focusOf(wctx, front, home); ok && at == srv {
+				key = paneKey(shell)
 			}
 			if !m.setFollowed(f, id, srv, key, asked) {
 				ask.Reset(time.Until(asked.Add(focusFloor)))

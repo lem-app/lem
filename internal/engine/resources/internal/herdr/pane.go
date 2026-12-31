@@ -24,12 +24,22 @@ import (
 // sessionOf is the process that leads pid's session, by the kernel's word.
 var sessionOf = unix.Getsid
 
-// PaneOf is the herdr pane process pid runs in and its server, when herdr says the pane's shell
-// leads pid's session. The pane is named by pid's environment, as herdr gives it to what runs in
-// a pane; only herdr's answer, checked against the kernel, makes it so. None on any doubt.
-func PaneOf(ctx context.Context, pid int) (Server, string, bool) {
+// Shell is the process that leads a pane's session. It names the pane: herdr gives a pane another
+// id when it is moved, and is another process itself once it has updated in place, and the shell
+// stays through both. Two servers cannot share one.
+type Shell struct {
+	PID   int
+	Start uint64
+}
+
+// PaneOf is the herdr pane process pid runs in, by its shell, and its server, when herdr says that
+// shell leads pid's session. Only herdr's answer, checked against the kernel, makes it so: pid's
+// environment says which herdr to ask, and which pane it was when its shell began. A herdr that
+// updated in place after that pane was moved no longer knows it by that id, and is asked for each it
+// has. None on any doubt.
+func PaneOf(ctx context.Context, pid int) (Server, Shell, bool) {
 	if pid <= 1 {
-		return Server{}, "", false
+		return Server{}, Shell{}, false
 	}
 	ctx, cancel := context.WithTimeout(ctx, Wait)
 	defer cancel()
@@ -44,69 +54,83 @@ func PaneOf(ctx context.Context, pid int) (Server, string, bool) {
 		return where{sock, pane}, vars["HERDR_ENV"] == "1" && filepath.IsAbs(sock) && validPane(pane)
 	})
 	if !ok {
-		return Server{}, "", false
+		return Server{}, Shell{}, false
 	}
-	req, _ := json.Marshal(map[string]any{"id": "lem", "method": "pane.process_info", "params": map[string]string{"pane_id": w.pane}})
-	line, srv, ok := call(ctx, w.sock, string(req)+"\n")
+	sid, err := sessionOf(pid)
+	if err != nil {
+		return Server{}, Shell{}, false
+	}
+	// herdr holds the shell unreaped: its number is no other's.
+	if srv, shell, ok := shellOf(ctx, w.sock, map[string]string{"pane_id": w.pane}); ok && shell.PID == sid {
+		return srv, shell, true
+	}
+	for _, pane := range panesAt(ctx, w.sock) {
+		if srv, shell, ok := shellOf(ctx, w.sock, map[string]string{"pane_id": pane}); ok && shell.PID == sid {
+			return srv, shell, true
+		}
+	}
+	return Server{}, Shell{}, false
+}
+
+// panesAt are the ids of the panes the server at sock has.
+func panesAt(ctx context.Context, sock string) (ids []string) {
+	line, _, ok := call(ctx, sock, `{"id":"lem","method":"pane.list","params":{}}`+"\n")
+	var a struct {
+		ID     string `json:"id"`
+		Result struct {
+			Type  string `json:"type"`
+			Panes []struct {
+				PaneID string `json:"pane_id"`
+			} `json:"panes"`
+		} `json:"result"`
+	}
+	if !ok || json.Unmarshal(bytes.TrimSpace(line), &a) != nil || a.ID != "lem" || a.Result.Type != "pane_list" {
+		return nil
+	}
+	for _, p := range a.Result.Panes {
+		ids = append(ids, p.PaneID)
+	}
+	return ids
+}
+
+// Focus is the pane in focus in the server that the herdr client front is attached to, by its
+// shell, and that server.
+func Focus(ctx context.Context, front int, home string) (Server, Shell, bool) {
+	if front <= 1 {
+		return Server{}, Shell{}, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, Wait)
+	defer cancel()
+	sock, ok := inTime(ctx, func() (string, bool) { return clientSocket(front, home) })
 	if !ok {
-		return Server{}, "", false
+		return Server{}, Shell{}, false
+	}
+	return shellOf(ctx, sock, map[string]string{})
+}
+
+// shellOf asks the server at sock for the shell of the pane params name, the one in focus when they
+// name none.
+func shellOf(ctx context.Context, sock string, params map[string]string) (Server, Shell, bool) {
+	req, _ := json.Marshal(map[string]any{"id": "lem", "method": "pane.process_info", "params": params})
+	line, srv, ok := call(ctx, sock, string(req)+"\n")
+	if !ok {
+		return Server{}, Shell{}, false
 	}
 	var a struct {
 		ID     string `json:"id"`
 		Result *struct {
 			Type string `json:"type"`
 			Info *struct {
-				PaneID   string `json:"pane_id"`
-				ShellPID *int   `json:"shell_pid"`
+				ShellPID int `json:"shell_pid"`
 			} `json:"process_info"`
 		} `json:"result"`
 	}
 	if json.Unmarshal(bytes.TrimSpace(line), &a) != nil || a.ID != "lem" || a.Result == nil ||
-		a.Result.Type != "pane_process_info" || a.Result.Info == nil || a.Result.Info.ShellPID == nil {
-		return Server{}, "", false
+		a.Result.Type != "pane_process_info" || a.Result.Info == nil || a.Result.Info.ShellPID <= 1 {
+		return Server{}, Shell{}, false
 	}
-	shell := *a.Result.Info.ShellPID
-	if a.Result.Info.PaneID != w.pane || shell <= 1 {
-		return Server{}, "", false
-	}
-	// The pane's shell leads its session, and herdr holds it unreaped: its number is no other's.
-	if sid, err := sessionOf(pid); err != nil || sid != shell {
-		return Server{}, "", false
-	}
-	return srv, w.pane, true
-}
-
-// Focus is the pane in focus in the server that the herdr client front is attached to, and that
-// server.
-func Focus(ctx context.Context, front int, home string) (Server, string, bool) {
-	if front <= 1 {
-		return Server{}, "", false
-	}
-	ctx, cancel := context.WithTimeout(ctx, Wait)
-	defer cancel()
-	sock, ok := inTime(ctx, func() (string, bool) { return clientSocket(front, home) })
-	if !ok {
-		return Server{}, "", false
-	}
-	line, srv, ok := call(ctx, sock, request)
-	if !ok {
-		return Server{}, "", false
-	}
-	var a struct {
-		ID     string `json:"id"`
-		Result *struct {
-			Type string `json:"type"`
-			Pane *struct {
-				PaneID  string `json:"pane_id"`
-				Focused bool   `json:"focused"`
-			} `json:"pane"`
-		} `json:"result"`
-	}
-	if json.Unmarshal(bytes.TrimSpace(line), &a) != nil || a.ID != "lem" || a.Result == nil ||
-		a.Result.Type != "pane_current" || a.Result.Pane == nil || !a.Result.Pane.Focused || !validPane(a.Result.Pane.PaneID) {
-		return Server{}, "", false
-	}
-	return srv, a.Result.Pane.PaneID, true
+	start, ok := startOf(a.Result.Info.ShellPID)
+	return srv, Shell{a.Result.Info.ShellPID, start}, ok
 }
 
 // The events after which the focus may be on another pane.

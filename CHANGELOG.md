@@ -33,6 +33,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ### Fixed
 
+- The Agent view and the list of sessions keep an agent in a herdr pane when the pane is moved to another
+  workspace, and find it again after herdr updated in place. Until now it went missing.
 - A browser whose connection a machine refuses, or that ends while it opens, gives its place on the relay
   back. It could keep one of a person's 16 for up to 10 minutes.
 

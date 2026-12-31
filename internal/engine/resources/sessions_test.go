@@ -384,7 +384,7 @@ func TestSessionsOfAPaneNotShown(t *testing.T) {
 	e := newEnv(t)
 	e.m.cfg.AgentView = func() bool { return true }
 	id := e.createTerminal("one")
-	e.agentHere("herdr:1.2/p")(agentBegins("hidden", "/w")...)
+	e.agentHere("herdr:1.2")(agentBegins("hidden", "/w")...)
 	e.agentHere(id)(agentBegins("s1", "/w")...)
 	for end := time.Now().Add(10 * time.Second); len(e.m.agents.Live()) != 2; time.Sleep(time.Millisecond) {
 		if time.Now().After(end) {
@@ -405,7 +405,7 @@ func TestSessionsOfAPaneNotShown(t *testing.T) {
 func TestAFollowedPanesRowHasItsOwnTitle(t *testing.T) {
 	h := &fakeHerdr{client: oneHerdr, focusAt: oneHerdr, pane: "w1:p2"}
 	e, ids, p := paned(t, h, "one")
-	id, pane := ids[0], paneKey(oneHerdr, "w1:p1")
+	id, pane := ids[0], keyIn(oneHerdr, "w1:p1")
 	e.agentHere(id)(append([]string{agentBegins("own", "/own")[0], `{"t":"title","title":"The terminal's own"}`}, `{"t":"live"}`)...)
 	say := e.agentHere(pane)
 	say(agentBegins("paned", "/barn")...)

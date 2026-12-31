@@ -27,7 +27,12 @@ import (
 // process echoing a line back is past that.
 func inPane(t *testing.T, env ...string) int {
 	t.Helper()
-	cmd := exec.Command("cat")
+	return started(t, "cat", env...)
+}
+
+func started(t *testing.T, bin string, env ...string) int {
+	t.Helper()
+	cmd := exec.Command(bin)
 	cmd.Env = env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	in, err := cmd.StdinPipe()
@@ -55,6 +60,15 @@ func processInfo(pane string, shell int) string {
 	return fmt.Sprintf(`{"id":"lem","result":{"type":"pane_process_info","process_info":{"pane_id":%q,"shell_pid":%d,"foreground_process_group_id":%d,"foreground_processes":[]}}}`+"\n", pane, shell, shell)
 }
 
+func shellAt(t *testing.T, pid int) Shell {
+	t.Helper()
+	start, ok := procStart(pid)
+	if !ok {
+		t.Fatalf("no start of process %d", pid)
+	}
+	return Shell{pid, start}
+}
+
 func self(t *testing.T) Server {
 	t.Helper()
 	start, ok := procStart(os.Getpid())
@@ -76,8 +90,8 @@ func TestPaneOfAProcessInAPane(t *testing.T) {
 	shell := inPane(t, "HERDR_ENV=1", "HERDR_SOCKET_PATH="+sock, "HERDR_PANE_ID=w1:p2")
 	shellPID.Store(int64(shell))
 	srv, pane, ok := PaneOf(context.Background(), shell)
-	if !ok || pane != "w1:p2" || srv != self(t) {
-		t.Fatalf("got %+v %q %v", srv, pane, ok)
+	if !ok || pane != shellAt(t, shell) || srv != self(t) {
+		t.Fatalf("got %+v %+v %v", srv, pane, ok)
 	}
 	if asked := <-got; asked != `{"id":"lem","method":"pane.process_info","params":{"pane_id":"w1:p2"}}`+"\n" {
 		t.Fatalf("asked %q", asked)
@@ -97,7 +111,6 @@ func TestPaneOfRefusesWhatHerdrAndTheKernelDoNotSay(t *testing.T) {
 		t.Fatal("a process not in the pane was taken for the pane's")
 	}
 	for name, a := range map[string]string{
-		"another pane":   processInfo("w1:p3", shell),
 		"no shell":       `{"id":"lem","result":{"type":"pane_process_info","process_info":{"pane_id":"w1:p2"}}}` + "\n",
 		"another type":   strings.Replace(processInfo("w1:p2", shell), "pane_process_info", "pane_info", 1),
 		"another id":     strings.Replace(processInfo("w1:p2", shell), `"id":"lem"`, `"id":"x"`, 1),
@@ -210,32 +223,118 @@ func fakeProc(t *testing.T) {
 	t.Cleanup(func() { procRoot = was })
 }
 
-// The pane in focus, of the server the client in front is attached to; only a process named herdr
-// is asked, and only a focused pane with an id as herdr makes them is taken.
+// The pane in focus, of the server the client in front is attached to, is named by the shell herdr
+// says it has and by when the kernel says that began; only a process named herdr is asked.
 func TestFocusOfAHerdrClient(t *testing.T) {
 	var answer atomic.Value
-	answer.Store(paneAnswer(`"focused":true,"cwd":"/w"`))
-	sock := fakeServer(t, func(string) string { return answer.Load().(string) })
+	answer.Store(processInfo("w1:p2", 200))
+	asked := make(chan string, 8)
+	sock := fakeServer(t, func(req string) string { asked <- req; return answer.Load().(string) })
 	fakeProc(t)
 	plantHerdr(t, 100, "herdr", "HERDR_SOCKET_PATH="+sock)
 	plantHerdr(t, 101, "bash", "HERDR_SOCKET_PATH="+sock)
+	plantStat(t, 200, 77)
 	srv, pane, ok := Focus(context.Background(), 100, "/home/u")
-	if !ok || pane != "w1:p2" || srv.PID != os.Getpid() {
-		t.Fatalf("got %+v %q %v", srv, pane, ok)
+	if !ok || pane != (Shell{200, 77}) || srv.PID != os.Getpid() {
+		t.Fatalf("got %+v %+v %v", srv, pane, ok)
+	}
+	if got := <-asked; got != `{"id":"lem","method":"pane.process_info","params":{}}`+"\n" {
+		t.Fatalf("asked %q", got)
 	}
 	if _, _, ok := Focus(context.Background(), 101, "/home/u"); ok {
 		t.Fatal("a process not named herdr was asked")
 	}
 	for name, a := range map[string]string{
-		"not focused": paneAnswer(`"focused":false`),
-		"a bad id":    strings.Replace(paneAnswer(`"focused":true`), `"w1:p2"`, `"w1 p2"`, 1),
-		"no id":       strings.Replace(paneAnswer(`"focused":true`), `"pane_id":"w1:p2",`, ``, 1),
+		"no shell":        strings.Replace(processInfo("w1:p2", 200), `"shell_pid":200,`, ``, 1),
+		"the shell is 1":  processInfo("w1:p2", 1),
+		"a shell gone":    processInfo("w1:p2", 201),
+		"nothing focused": `{"id":"lem","error":{"code":"pane_not_found","message":"pane not found"}}` + "\n",
 	} {
 		answer.Store(a)
 		if _, p, ok := Focus(context.Background(), 100, "/home/u"); ok {
-			t.Errorf("%s: took %q", name, p)
+			t.Errorf("%s: took %+v", name, p)
 		}
 	}
+}
+
+func plantStat(t *testing.T, pid int, start uint64) {
+	t.Helper()
+	d := filepath.Join(procRoot, strconv.Itoa(pid))
+	if err := os.MkdirAll(d, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stat := fmt.Sprintf("%d (sh) S 1 %d %d%s %d 0", pid, pid, pid, strings.Repeat(" 0", 15), start)
+	if err := os.WriteFile(filepath.Join(d, "stat"), []byte(stat), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A pane goes to another workspace, where herdr gives it another id and still answers to the one
+// its shell was started with; then herdr updates in place, and another process answers, which has
+// forgotten that one (seen of 0.8.2 and 0.9.5). What names the pane is the same all along, to an
+// agent that links now and to where the focus is.
+func TestAPaneKeepsItsNameWhenMovedOrItsServerReplaced(t *testing.T) {
+	var id atomic.Value
+	id.Store("w1:p2")
+	var shellPID atomic.Int64
+	var forgot atomic.Bool
+	sock := fakeServer(t, func(req string) string {
+		pane := id.Load().(string)
+		switch {
+		case strings.Contains(req, `"pane.list"`):
+			return fmt.Sprintf(`{"id":"lem","result":{"type":"pane_list","panes":[{"pane_id":"w1:p9"},{"pane_id":%q}]}}`+"\n", pane)
+		case strings.Contains(req, `"w1:p9"`):
+			return processInfo("w1:p9", os.Getpid())
+		case strings.Contains(req, `"w1:p2"`) && forgot.Load():
+			return `{"id":"lem","error":{"code":"pane_not_found","message":"pane not found"}}` + "\n"
+		}
+		return processInfo(pane, int(shellPID.Load()))
+	})
+	shell := inPane(t, "HERDR_ENV=1", "HERDR_SOCKET_PATH="+sock, "HERDR_PANE_ID=w1:p2")
+	shellPID.Store(int64(shell))
+	client := clientOf(t, sock)
+	wasPeer := peerCred
+	t.Cleanup(func() { peerCred = wasPeer })
+	same := func(what string, server int) {
+		t.Helper()
+		for name, ask := range map[string]func() (Server, Shell, bool){
+			"the agent's pane": func() (Server, Shell, bool) { return PaneOf(context.Background(), shell) },
+			"the focus":        func() (Server, Shell, bool) { return Focus(context.Background(), client, "/home/u") },
+		} {
+			if srv, pane, ok := ask(); !ok || pane != shellAt(t, shell) || srv.PID != server {
+				t.Fatalf("%s, %s: %+v %+v %v", what, name, srv, pane, ok)
+			}
+		}
+	}
+	same("as it began", os.Getpid())
+	id.Store("w2:p1")
+	same("moved", os.Getpid())
+	next := inPane(t)
+	peerCred = func(c *net.UnixConn) (int, int, error) {
+		uid, _, err := wasPeer(c)
+		return uid, next, err
+	}
+	forgot.Store(true)
+	same("its server replaced", next)
+}
+
+// clientOf starts a process the kernel names herdr, with the arguments and environment of a client
+// of the server at sock: cat waits as herdr's screen does.
+func clientOf(t *testing.T, sock string) int {
+	t.Helper()
+	cat, err := exec.LookPath("cat")
+	if err != nil {
+		t.Skip("no cat to stand in for herdr")
+	}
+	src, err := os.ReadFile(cat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(t.TempDir(), "herdr")
+	if err := os.WriteFile(bin, src, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return started(t, bin, "HERDR_SOCKET_PATH="+sock)
 }
 
 // eventServer acknowledges a subscription, then sends what comes on send, one line each.

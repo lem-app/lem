@@ -89,7 +89,7 @@ func TestLiveSaysWhatASessionDoes(t *testing.T) {
 // pane has it under its own key. Nothing is kept of the terminal once it follows none.
 func TestLiveHasAPanesSessionByItsTerminal(t *testing.T) {
 	w := newAttn(t)
-	const pane = "herdr:1.2/p"
+	const pane = "herdr:1.2"
 	w.goLive(w.named(pane, "p"))
 	changed, stop := w.h.Watch()
 	defer stop()
