@@ -98,7 +98,7 @@ check "queue proof guard: the job run whatever the proof fails" not mo_marker_ok
 sed 's/|| out="proven=false"$/|| out="proven=true"/' "$PM" >"$MO/pm3.yml"
 check "queue proof guard: a failed proof read as proven fails" not mo_marker_ok "$MO/pm3.yml" deploy/bin/lem-green
 
-# --- main-red.yml: every push workflow of main, read as data, an issue alone written.
+# --- main-red.yml: every push workflow of main, read as data; it writes its issue and starts a red run's failed jobs again.
 MR=.github/workflows/main-red.yml
 mo_push_names() { # workflows dir: the name of each workflow a push to main starts
   local f
@@ -114,7 +114,7 @@ mo_red_ok() { # workflows dir
   [ "$(sed -n '/^on:$/,/^[a-z]/p' "$f" | grep -E '^  [a-z_]+:' | tr -d ' ')" = "workflow_run:" ] || return 1
   grep -qx '    types: \[completed\]' "$f" && grep -qx '    branches: \[main\]' "$f" && grep -qx 'permissions: {}' "$f" || return 1
   b="$(sed -n '/^    permissions:$/,/^    [a-z]/p' "$f" | grep '^      ' | sort | tr -d ' ' | tr '\n' ' ')"
-  [ "$b" = "actions:read contents:read issues:write " ] || { echo "main-red.yml: permissions $b" >&2; return 1; }
+  [ "$b" = "actions:write contents:read issues:write " ] || { echo "main-red.yml: permissions $b" >&2; return 1; }
   [ "$(sed -n '/^    if: >-$/,/^    runs-on:/p' "$f" | sed '1d;$d' | tr -s ' \n' ' ')" = "$MO_RED_IF" ] || { echo "main-red.yml: another run than a push on main or the watch there counts" >&2; return 1; }
   grep -qxF "  group: main-red-\${{ github.event.workflow_run.path == '.github/workflows/flake-watch.yml' && 'watch' || github.event.workflow_run.path == '.github/workflows/full.yml' && 'push' || github.event.workflow_run.event }}" "$f" && grep -qx '  cancel-in-progress: false' "$f" || { echo "main-red.yml: a push's alert and the watch's can drop each other" >&2; return 1; }
   # main's own script at main's commit, never the triggering run's head: its
@@ -124,7 +124,7 @@ mo_red_ok() { # workflows dir
     grep -qxF '          ref: ${{ github.sha }}' "$f" || return 1
   [ "$(grep -c '^ *uses: ' "$f")" = "$(grep -cE '^ *uses: [a-z0-9-]+/[a-z0-9-]+@[0-9a-f]{40} # v' "$f")" ] || { echo "main-red.yml: an action not pinned by commit" >&2; return 1; }
 }
-check "main red: workflow_run on every push workflow of main, an issue to write, main's own script, pinned" mo_red_ok .github/workflows
+check "main red: workflow_run on every push workflow of main, an issue to write and jobs to start again, main's own script, pinned" mo_red_ok .github/workflows
 mo_rplant() { rm -rf "$MO/wf" && cp -r .github/workflows "$MO/wf" && sed -i "$1" "$MO/wf/main-red.yml" && ! cmp -s "$MR" "$MO/wf/main-red.yml" && ! mo_red_ok "$MO/wf" 2>/dev/null; }
 check "main red guard: a push workflow left out fails" mo_rplant '/^      - Full$/d'
 check "main red guard: contents: write fails" mo_rplant 's/^      contents: read$/      contents: write/'
@@ -305,8 +305,25 @@ for c in failure timed_out startup_failure; do
   mr_full_red "$c"; mr_in
   check "main red: full.yml ended $c: the issue opened" mr_wrote "^POST repos/lem-app/lem/issues title=main is red"
 done
-mr_full_red failure; mr_in
+# Red once: its failed jobs run again, once, and the queue stays open.
+MR_AGAIN='^POST repos/lem-app/lem/actions/runs/20/rerun-failed-jobs$'
+mr_again() { mr_wrote "$MR_AGAIN" && [ "$(grep -c rerun "$MRF/writes")" = 1 ]; }
+mr_no_again() { ! mr_wrote rerun; }
 mr_body() { grep -qF -- "$1" "$MRF/body.POST"; }
+mr_full_red failure; mr_in
+check "main red: full.yml red on its first attempt: its failed jobs started again, once, and the issue says so" eval 'mr_again && mr_body "started again, once" && ! mr_body "gh pr revert"'
+mr_full_red failure; mr_full "20|push|failure|$MR_R|completed|2" "10|push|success|$MR_G"; mr_in
+check "... red on its second: never a third" mr_no_again
+mr_full_red failure; mr_full "30|push|-|$MR_H|in_progress" "20|push|failure|$MR_R" "10|push|success|$MR_G"; mr_in
+check "... a newer full run going: that is the second try" eval 'mr_no_again && mr_body "A newer full run is going"'
+mr_full_red startup_failure; mr_in
+check "... one that never started has no job to start again" mr_no_again
+mr_full_red success; mr_in
+check "... a green one is left alone" mr_no_again
+mr_refused() { mr_full_red failure; sed 's/^if \[ "\$m" != GET \]; then/[[ "$path" != *rerun* ]] || exit 1\n&/' "$MO/rbin/gh" >"$MO/rbin/gh.x" && cp "$MO/rbin/gh" "$MO/gh.keep" && chmod +x "$MO/rbin/gh.x" && mv "$MO/rbin/gh.x" "$MO/rbin/gh"; mr_in; mv "$MO/gh.keep" "$MO/rbin/gh"; }
+mr_refused
+check "... GitHub refusing it: the issue says to do it by hand" mr_body "gh run rerun 20 --failed"
+mr_full_red failure; mr_full "20|push|failure|$MR_R|completed|2" "10|push|success|$MR_G"; mr_in
 check "... it says the queue is shut and the way in for the revert" eval 'mr_body "The merge queue is shut" && mr_body "gh pr revert" && mr_body "fixes-main"'
 check "... the last green run's commit" mr_body "Merged since the last green full run ($MR_G)"
 mr_reaches() { [ "$(grep -A1 -F "$1" "$MRF/body.POST" | sed -n 's/^    reaches: //p')" = "$2" ]; }
@@ -335,7 +352,7 @@ mr_without() { # a sed that takes the rule out, a test: then it fails
 }
 check "main red: a full run whose job hit its time limit, which ends cancelled: the issue opened" mr_cut_told
 check "... naming the job" mr_body "### e2e / e2e (firefox:1/3 webkit:1/3): cancelled"
-check "... with the way on" mr_body "gh run rerun 20 --failed\`, once: what fails twice is no flake"
+check "... and its jobs started again" mr_again
 check "main red plant: ... and nobody is told where it is read as replaced" mr_without 's/ran="\$(jobs_ran .*$/ran=""/' mr_cut_told
 check "main red: a full run that a newer merge replaced says nothing: the green one before it decides" mr_replaced_quiet
 check "main red plant: ... and it is told where it is read as red" mr_without 's/ran="\$(jobs_ran .*$/ran=x/' mr_replaced_quiet

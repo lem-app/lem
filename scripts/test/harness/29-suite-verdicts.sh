@@ -268,7 +268,7 @@ go / go -race (engine, installer)
 go / go -race (terminal holder, screen)
 installer / installer (debian12, ubuntu2204, alma9)
 installer / release pipeline
-lock-net / Lock (planted faults, same as its base)
+lock-net / Lock (planted faults)
 macos / darwin unit tests (macos-15 arm64)
 macos-installer / curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify'"'"'s steps)
 macos-installer / install, both LaunchAgents, uninstall (macos-15 arm64)
@@ -313,7 +313,7 @@ Retried tests to the job summary|${{ always() && steps.live.outcome != 'failure'
 Teardown leaves nothing (scripts/e2e-teardown-test.sh)|matrix.lanes == 'samesite:2/3 allowance'
 Tests (vitest)|'!cancelled()'
 The clean script's guards (scripts/e2e-clean-test.sh)|matrix.lanes == 'samesite:2/3 allowance'
-The page does what it did (scripts/lock-same.sh)|${{ !cancelled() && github.event_name == 'pull_request' }}
+The page does what it did (scripts/lock-same.sh)|${{ !cancelled() && github.event_name == 'pull_request' && matrix.part == 1 }}
 The title and the base, as they are now (scripts/pr-now.sh)|github.event_name == 'pull_request'
 This queue group is still live|github.event_name == 'merge_group'
 Type check (tsc --build --noEmit)|'!cancelled()'
