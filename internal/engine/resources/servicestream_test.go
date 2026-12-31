@@ -20,6 +20,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/lock"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -131,6 +132,32 @@ func TestAServiceIsForTheMachineItsAccessNames(t *testing.T) {
 	e.setNow(e.now().Add(time.Hour))
 	if _, err := e.connects(e.laptops(), svcOne); resource.CodeOf(err) != resource.ErrNotFound {
 		t.Errorf("access that has ended: %v", err)
+	}
+}
+
+func TestAServiceOpenToAllIsForTheMachinesListedThen(t *testing.T) {
+	parallel(t)
+	e := newServedEnv(t)
+	succeeded(t, "link.grant to all", e.access(resource.OpLinkGrant, svc(svcOne), wire.LinkGrantArgs{Rev: e.m.AccessRev(), GrantID: mgrB,
+		Display: "All machines", Grantee: wire.MachineGrantee{Kind: wire.GranteeNetwork}, NotAfter: e.now().Add(time.Hour).UnixMilli()}))
+	by := func(machine string) (*ServiceStream, error) {
+		return e.connects(e.guestLease(ofMachine(machine), mgrB, svc(svcOne), protocol.ActServiceConnect), svcOne)
+	}
+	e.m.SetProven(network{ms: []lock.RosterMachine{{ID: "m_desk", KeyVersion: 1}}})
+	s, err := by("m_desk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if !answers(s) {
+		t.Error("no answer from the service")
+	}
+	if _, err := by(laptop); resource.CodeOf(err) != resource.ErrNotFound {
+		t.Errorf("a machine that is not listed: %v", err)
+	}
+	e.m.SetProven(network{})
+	if _, err := by("m_desk"); resource.CodeOf(err) != resource.ErrNotFound {
+		t.Errorf("one that is listed no more: %v", err)
 	}
 }
 

@@ -236,6 +236,13 @@ func TestAReportWritesOnlyWhatDiffers(t *testing.T) {
 	if err != nil || len(gs) != 3 || gs[1].NotAfter != items[1].NotAfter || gs[2].ID != grantN(4) {
 		t.Errorf("listed %+v %v", gs, err)
 	}
+
+	// All that a machine's new key changes, where it kept its key.
+	items[1].Grantee.KeyVersion++
+	put(ctx)
+	if gs, err := db.MachineGrants(ctx, "m_0"); err != nil || gs[1].Grantee.KeyVersion != 2 {
+		t.Errorf("under another version of the key: %+v %v", gs, err)
+	}
 }
 
 func TestTheHoldOnACopyLastsUntilItIsSeen(t *testing.T) {

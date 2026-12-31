@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -24,8 +25,9 @@ var (
 	errLate        = errors.New("dial: the handshake took too long")
 )
 
-// directMost is how long a direct attempt may take before the relay is asked for.
-const directMost = protocol.HandshakeDeadline
+// relayAfter is how long a direct attempt may take from this side's answer, where its checks start, before the
+// relay is asked for, as in the browser.
+const relayAfter = 10 * time.Second
 
 // inboxMost is two rounds of the candidates one round may bring: more than that waiting is a flood.
 const inboxMost = 2 * wire.MaxICEPerCID
@@ -61,6 +63,7 @@ type conn struct {
 	iceIn        int
 	early        []string
 	restart      restart
+	stopDirect   func() bool
 
 	checked sync.Once
 	trusted bool
@@ -97,11 +100,7 @@ func (c *conn) push(v any) {
 
 func (c *conn) run() error {
 	defer c.end(ErrStopped)
-	most := directMost
-	if c.relay() {
-		most = protocol.HandshakeDeadline
-	}
-	defer c.d.cfg.Clock.AfterFunc(most, func() { c.d.late(c) })()
+	defer c.d.cfg.Clock.AfterFunc(protocol.HandshakeDeadline, func() { c.d.late(c) })()
 	c.d.asks(c)
 	err := c.open()
 	for err == nil {
@@ -123,6 +122,9 @@ func (c *conn) finish(err error) error {
 	c.end(err)
 	if c.restart.stop != nil {
 		c.restart.stop()
+	}
+	if c.stopDirect != nil {
+		c.stopDirect()
 	}
 	made := c.d.isMade(c)
 	if made {
@@ -386,6 +388,9 @@ func (c *conn) sendAnswer(sdp string, first bool) error {
 			Sig: protocol.EncodeBase64URL(c.d.cfg.Sign(proof))}
 	}
 	c.answered = true
+	if first && !c.relay() && offersRelay(c.servers) {
+		c.stopDirect = c.d.cfg.Clock.AfterFunc(relayAfter, func() { c.d.late(c) })
+	}
 	c.send(m)
 	c.iceMu.Lock()
 	defer c.iceMu.Unlock()
@@ -399,6 +404,12 @@ func (c *conn) sendAnswer(sdp string, first bool) error {
 	}
 	c.early = nil
 	return nil
+}
+
+func offersRelay(servers []wire.ICEServer) bool {
+	return slices.ContainsFunc(servers, func(s wire.ICEServer) bool {
+		return slices.ContainsFunc(s.URLs, func(u string) bool { return wire.RelayURLTier(u) != 0 })
+	})
 }
 
 // gather starts a round of candidates.

@@ -236,19 +236,19 @@ func TestAConnectionWithNoStreamCloses(t *testing.T) {
 	t.Parallel()
 	n := newNear(t, nil)
 	first, second := n.opened(accessID), n.opened(accessID)
-	n.clock.Advance(2 * IdleFor)
+	n.clock.Advance(10 * time.Minute)
 	n.echoes(first, 10)
 	_ = first.Close()
-	n.clock.Advance(2 * IdleFor)
+	n.clock.Advance(10 * time.Minute)
 	n.echoes(second, 10)
 	_ = second.Close()
-	n.clock.Advance(IdleFor - time.Second)
+	n.clock.Advance(5*time.Minute - time.Second)
 	if n.d.State(accessID) != Connected {
 		t.Fatal("closed before its time")
 	}
 	third := n.opened(accessID)
 	_ = third.Close()
-	n.clock.Advance(IdleFor - time.Second)
+	n.clock.Advance(5*time.Minute - time.Second)
 	if n.d.State(accessID) != Connected {
 		t.Fatal("the time was not counted anew from the last stream")
 	}
@@ -324,7 +324,12 @@ func TestJitterStaysNearTheWait(t *testing.T) {
 
 func TestTheRelayIsAskedForAfterADirectAttemptFailed(t *testing.T) {
 	t.Parallel()
-	n := newNear(t, func(n *near) { n.far.mute.Store(true) })
+	n := newNear(t, func(n *near) {
+		n.far.mute.Store(true)
+		n.far.named = func(m *wire.PeerConnection) {
+			m.ICEServers = []wire.ICEServer{{URLs: []string{"turn:127.0.0.1:9?transport=udp"}, Username: "u", Credential: "c"}}
+		}
+	})
 	failed := n.opening(accessID)
 	asked := func(times int) *wire.PeerConnect {
 		t.Helper()
@@ -335,7 +340,15 @@ func TestTheRelayIsAskedForAfterADirectAttemptFailed(t *testing.T) {
 		t.Fatalf("first asked for %q", m.Transport)
 	}
 	n.until("the answer", func() bool { return len(sentOf[*wire.PeerAnswer](n.far)) == 1 })
-	n.clock.Advance(directMost)
+	direct := n.d.named(n.far.connections()[0].cid)
+	n.clock.Advance(9 * time.Second)
+	if direct.ctx.Err() != nil {
+		t.Fatal("the direct attempt was given up before its time")
+	}
+	n.clock.Advance(time.Second)
+	if direct.ctx.Err() == nil {
+		t.Fatal("the direct attempt goes on past its time")
+	}
 	n.until("the wait", func() bool { return n.clock.waits(BackoffMin * 12 / 10) })
 	if got := len(sentOf[*wire.PeerConnect](n.far)); got != 1 {
 		t.Fatalf("asked again at once, %d times", got)
@@ -345,6 +358,10 @@ func TestTheRelayIsAskedForAfterADirectAttemptFailed(t *testing.T) {
 		t.Errorf("then asked for %q", m.Transport)
 	}
 	n.until("the second answer", func() bool { return len(sentOf[*wire.PeerAnswer](n.far)) == 2 })
+	n.clock.Advance(relayAfter + time.Second)
+	if c := n.d.named(n.far.connections()[1].cid); c == nil || c.ctx.Err() != nil {
+		t.Fatal("the attempt over the relay was given up before its time")
+	}
 	n.clock.Advance(protocol.HandshakeDeadline)
 	if err := soon(t, "the end of the attempt", failed); err == nil {
 		t.Error("a stream with no path")
@@ -359,6 +376,19 @@ func TestTheRelayIsAskedForAfterADirectAttemptFailed(t *testing.T) {
 			t.Errorf("over the relay alone it offered %q", m.Candidate)
 		}
 	}
+}
+
+func TestADirectAttemptHasAllTheTimeThereIsWhereNoRelayIsOffered(t *testing.T) {
+	t.Parallel()
+	n := newNear(t, func(n *near) { n.far.mute.Store(true) })
+	n.opening(accessID)
+	n.until("the answer", func() bool { return len(sentOf[*wire.PeerAnswer](n.far)) == 1 })
+	n.clock.Advance(protocol.HandshakeDeadline - time.Second)
+	if c := n.d.named(n.far.connections()[0].cid); c == nil || c.ctx.Err() != nil {
+		t.Fatal("given up before its time")
+	}
+	n.clock.Advance(time.Second)
+	n.until("the end of the attempt", func() bool { return len(sentOf[*wire.PeerClosed](n.far)) == 1 })
 }
 
 func TestARequestRefusedIsNotTriedOverTheRelay(t *testing.T) {
@@ -510,7 +540,7 @@ func TestAFullInboxEndsTheAttempt(t *testing.T) {
 	n.d.mu.Lock()
 	rid := slices.Collect(maps.Keys(n.d.conns))[0]
 	n.d.mu.Unlock()
-	for range inboxMost + 1 {
+	for range 201 {
 		n.d.Handle(&wire.PeerError{RID: rid, Code: "held"})
 	}
 	close(on)
@@ -798,7 +828,7 @@ func TestARestartFollowsTheBrowsersRules(t *testing.T) {
 		n := newNear(t, nil)
 		st := n.opened(accessID)
 		c := n.far.connections()[0]
-		for i := range restartsMost {
+		for i := range 6 {
 			n.lost(c)
 			soon(t, "the answer after a restart", c.pongs)
 			if i == 0 {
@@ -811,20 +841,20 @@ func TestARestartFollowsTheBrowsersRules(t *testing.T) {
 				soon(t, "the answer after a restart", c.pongs)
 			}
 			n.clock.Advance(restartEvery)
-			if i == restartsMost-2 {
+			if i == 4 {
 				break
 			}
 		}
 		n.lost(c)
 		ends(t, n, st)
-		if restarts(n) != restartsMost {
+		if restarts(n) != 6 {
 			t.Errorf("%d restarts", restarts(n))
 		}
 	})
 }
 
 // The rules are the browser's: its numbers are read where it has them.
-func TestTheRestartsNumbersAreTheDashboards(t *testing.T) {
+func TestTheNumbersAreTheDashboards(t *testing.T) {
 	src, err := os.ReadFile("../../../web/dashboard/src/runtime/connection.ts")
 	if err != nil {
 		t.Fatal(err)
@@ -833,6 +863,7 @@ func TestTheRestartsNumbersAreTheDashboards(t *testing.T) {
 		"RESTART_START_MS": restartStart.Milliseconds(), "RESTART_ACCEPT_MS": restartAccept.Milliseconds(),
 		"RESTART_TIMEOUT_MS": restartTimeout.Milliseconds(), "RESTART_EVERY_MS": restartEvery.Milliseconds(),
 		"RESTARTS_MAX": restartsMost, "RESTARTS_WINDOW_MS": restartsWithin.Milliseconds(),
+		"AUTO_FALLBACK_MS": relayAfter.Milliseconds(),
 	} {
 		m := regexp.MustCompile(`(?m)^export const ` + name + ` = ([0-9_]+);`).FindSubmatch(src)
 		if m == nil {

@@ -181,7 +181,9 @@ func TestMachinesReachEachOther(t *testing.T) {
 	lives("asked for by programs")
 	r.cuts()
 	lives("both control sessions gone")
-	Eventually(t, time.Minute, "both control sessions again", func() bool { return r.dials.Load() >= 4 })
+	Eventually(t, time.Minute, "both control sessions again", func() bool {
+		return r.dials.Load() >= 4 && len(r.h.Core.Hub.OnlineMachines()) == 2
+	})
 	lives("both control sessions back")
 	r.does("/auth/logout-all")
 	lives("the owner signed out everywhere")
@@ -192,9 +194,10 @@ func TestMachinesReachEachOther(t *testing.T) {
 	lives("another machine came into the network")
 	r.does("/v1/machines/" + holder.enr.MachineID + "/grants/" + machinesAccess + "/revoke")
 	Eventually(t, time.Minute, "the end of a connection whose access the owner took away", func() bool { return asker.engine.Dialer().State(machinesAccess) == dial.Idle })
-	if held := holder.store.Snapshot().MachineGrants; len(held) != 1 || held[0].ID != machinesToAll {
-		t.Errorf("the machine still holds %+v", held)
-	}
+	Eventually(t, time.Minute, "the machine to give that access up, and no other", func() bool {
+		held := holder.store.Snapshot().MachineGrants
+		return len(held) == 1 && held[0].ID == machinesToAll
+	})
 	if _, err := kept[machinesAccess].Read(make([]byte, 1)); err == nil || err == io.EOF {
 		t.Errorf("a stream of it: %v", err)
 	}

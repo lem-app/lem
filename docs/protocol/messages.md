@@ -1052,8 +1052,9 @@ user recorded with them listens at that moment. It answers `{}`, or resets the s
 - What waits for a service that does not read is bounded in bytes, however small the pieces: by the
   stream's window, by 16 MiB for a connection and by 16 MiB for a service, for all the machines
   connected to it together. Past either 16 MiB the stream is reset `busy`.
-- The owner's machines together hold at most 128 streams and 32 MiB on one machine, which neither the
-  owner's browsers nor a guest's share.
+- The owner's machines together hold at most 128 streams on one machine, and 32 MiB of what waits,
+  which neither the owner's browsers nor a guest's share. Past the 32 MiB a stream is reset `busy`
+  once more than 64 KiB wait on it, so that all 128 come to 40 MiB at most.
 
 ### Open stream
 
