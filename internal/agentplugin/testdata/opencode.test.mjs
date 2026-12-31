@@ -335,13 +335,15 @@ const patched = {
 }
 const patchedFiles = [['a', ['-x', '+y']], ['b', ['+x']], ['c', ['-x']], ['new', ['-x', '+y']], ['same', undefined]]
 
-// edits is each edit that worked as the page has it, by the last that was told of its item.
+// edits is each edit that worked as the page has it, by the last that was told of its item. No call is
+// left running.
 function edits(events) {
   const items = new Map()
   for (const e of events) {
     if (e.kind === 'tool') items.set(e.id, { ...e })
     else if (e.kind === 'result') Object.assign(items.get(e.id), { state: e.state, patch: e.patch })
   }
+  assert.deepEqual([...items.values()].filter(i => i.state === 'running'), [])
   return [...items.values()].filter(i => i.name === 'Edit' && i.state === 'done').map(i => [i.input.file_path, i.patch?.flatMap(h => h.lines)])
 }
 
@@ -364,6 +366,30 @@ test('each file of a patch is an edit, as it happens and in what is told of befo
   assert.deepEqual(edits(c.h.said.slice(c.h.said.findLastIndex(m => m.t === 'begin')).filter(m => m.t === 'event').map(m => m.event)), patchedFiles)
 })
 
+test('the files of a subagent\'s patch are the subagent\'s', async t => {
+  const c = await opencode(t)
+  const does = (type, more) => c.happens(`session.tool.${type}`, { sessionID: 'kid', assistantMessageID: 'm', id: 'c1', ...more })
+  does('input.started', { name: 'patch' })
+  does('success', patched)
+  await c.flush()
+  assert.deepEqual(edits(c.events()), patchedFiles)
+  assert.deepEqual(new Set(c.events('tool').map(e => e.agent)), new Set(['kid']))
+})
+
+// Planted: a patch whose result names a file by no text, and another tool with a patch's result.
+test('only a patch is told by its files, and only where each has a name', async t => {
+  const c = await opencode(t)
+  const [a, b] = patched.metadata.files
+  for (const [id, name, files] of [['c1', 'patch', [a, { ...b, file: 7 }]], ['c2', 'their_tool', [a, b]]]) {
+    const does = (type, more) => c.happens(`session.tool.${type}`, { sessionID: 'a', assistantMessageID: 'm', id, ...more })
+    does('input.started', { name })
+    does('success', { ...patched, metadata: { files } })
+  }
+  await c.flush()
+  assert.deepEqual(c.events('tool').map(e => [e.id, e.name]), [['m:c1', 'Edit'], ['m:c2', 'their_tool']])
+  assert.deepEqual(c.events('result').map(e => [e.id, e.state]), [['m:c1', 'done'], ['m:c2', 'done']])
+})
+
 test('a patch that fails is no edit', async t => {
   const c = await opencode(t)
   const does = (type, more) => c.happens(`session.tool.${type}`, { sessionID: 'a', assistantMessageID: 'm', id: 'c1', ...more })
@@ -373,6 +399,13 @@ test('a patch that fails is no edit', async t => {
   await c.flush()
   assert.deepEqual(edits(c.events()), [])
   assert.deepEqual(c.events('result').map(e => [e.state, e.text]), [['failed', 'patch verification failed: no such line']])
+
+  c.rows.b = [answer('m', { ...call('patch', { patchText: 'given' }), state: { ...patched, status: 'error', input: { patchText: 'given' }, error: { type: 'permission.rejected', message: 'no' } } })]
+  c.route = { type: 'session', sessionID: 'b' }
+  await c.live(2)
+  const told = c.h.said.slice(c.h.said.findLastIndex(m => m.t === 'begin')).filter(m => m.t === 'event').map(m => m.event)
+  assert.deepEqual(edits(told), [])
+  assert.deepEqual(told.filter(e => e.kind === 'result').map(e => e.state), ['refused'])
 })
 
 test('nothing starts on an older OpenCode, or on one without a function that is used', async t => {
