@@ -681,6 +681,7 @@ func (a *Engine) onRemoteICE(m *wire.ConnectionICE) {
 	case over:
 	case m.Candidate != "":
 		hc.remote.add(candidateType(m.Candidate))
+		hc.path.candidateCame()
 		if hc.signalled == nil {
 			hc.signalled = map[string]bool{}
 		}

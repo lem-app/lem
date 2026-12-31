@@ -121,27 +121,47 @@ func (c *walledConn) WriteTo(b []byte, to net.Addr) (int, error) {
 type countedRelay struct {
 	*turn.RelayAddressGeneratorStatic
 	in *atomic.Int32
+	// It gives addresses and carries nothing.
+	dead atomic.Bool
 }
 
 func (g *countedRelay) AllocatePacketConn(network string, port int) (net.PacketConn, net.Addr, error) {
 	c, a, err := g.RelayAddressGeneratorStatic.AllocatePacketConn(network, port)
-	return &countedReads{c, g.in}, a, err
+	return &countedReads{c, g}, a, err
 }
 
 type countedReads struct {
 	net.PacketConn
-	n *atomic.Int32
+	relay *countedRelay
 }
 
 func (c *countedReads) ReadFrom(b []byte) (int, net.Addr, error) {
-	n, a, err := c.PacketConn.ReadFrom(b)
-	if err == nil {
-		c.n.Add(1)
+	for {
+		n, a, err := c.PacketConn.ReadFrom(b)
+		if err == nil && c.relay.dead.Load() {
+			continue
+		}
+		if err == nil {
+			c.relay.in.Add(1)
+		}
+		return n, a, err
 	}
-	return n, a, err
+}
+
+func (c *countedReads) WriteTo(b []byte, to net.Addr) (int, error) {
+	if c.relay.dead.Load() {
+		return len(b), nil
+	}
+	return c.PacketConn.WriteTo(b, to)
 }
 
 func countedRelayServer(t *testing.T, transport string, in *atomic.Int32) []webrtc.ICEServer {
+	t.Helper()
+	servers, _ := relayServer(t, transport, in)
+	return servers
+}
+
+func relayServer(t *testing.T, transport string, in *atomic.Int32) ([]webrtc.ICEServer, *countedRelay) {
 	t.Helper()
 	conf := turn.ServerConfig{
 		Realm: "lem.test",
@@ -149,7 +169,7 @@ func countedRelayServer(t *testing.T, transport string, in *atomic.Int32) []webr
 			return turn.GenerateAuthKey(u, realm, "lempass"), true
 		},
 	}
-	relay := &countedRelay{&turn.RelayAddressGeneratorStatic{RelayAddress: net.ParseIP("127.0.0.1"), Address: "127.0.0.1"}, in}
+	relay := &countedRelay{RelayAddressGeneratorStatic: &turn.RelayAddressGeneratorStatic{RelayAddress: net.ParseIP("127.0.0.1"), Address: "127.0.0.1"}, in: in}
 	var at net.Addr
 	if transport == "tcp" {
 		l, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -169,7 +189,7 @@ func countedRelayServer(t *testing.T, transport string, in *atomic.Int32) []webr
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
-	return []webrtc.ICEServer{{URLs: []string{fmt.Sprintf("turn:%s?transport=%s", at, transport)}, Username: "lem", Credential: "lempass"}}
+	return []webrtc.ICEServer{{URLs: []string{fmt.Sprintf("turn:%s?transport=%s", at, transport)}, Username: "lem", Credential: "lempass"}}, relay
 }
 
 func (h *harness) pathOf(b *browser) string {
@@ -647,6 +667,13 @@ func TestOneLossAsksForOneRestart(t *testing.T) {
 			if _, wait := hc.path.waiting(); wait != directWait {
 				t.Errorf("the wait after one loss is %v", wait)
 			}
+			// Nobody restarted it: the proof fails again, and by then it can be told.
+			if silenceFirst {
+				waitFor(t, func() bool { return h.losses(b.cid) == 2 }, "the later loss")
+				if took := time.Since(told); took < disconnectedEvery-time.Second {
+					t.Errorf("a second loss told after %v", took)
+				}
+			}
 			before := h.losses(b.cid)
 			h.askRestart(b, nil)
 			b.pong(b.ping())
@@ -658,16 +685,20 @@ func TestOneLossAsksForOneRestart(t *testing.T) {
 	}
 }
 
-// A proof can fail on a path that works, as where many packets are lost. With no relay to go to, that
-// path is all there is.
+// A proof can fail on a path that works, as where many packets are lost. With no relay that carries
+// anything, that path is all there is.
 func TestAPathThatWorksOutlivesAFailedProofWithNoRelay(t *testing.T) {
-	for name, before := range map[string]int{"none since the restart before": 1, "none from this restart on": 0} {
+	for name, relay := range map[string]struct {
+		before int // restarts without one
+		dead   bool
+	}{"none since the restart before": {before: 1}, "none from this restart on": {}, "one that carries nothing": {dead: true}} {
 		t.Run(name, func(t *testing.T) {
 			parallel(t)
 			var toRelay atomic.Int32
 			wall := walled(t)
 			h := newHarness(t, harnessOpts{cp: restartCP, fakeClock: true})
-			b := h.establish(browserOpts{res: trmA, net: wall, browserICE: countedRelayServer(t, "udp", &toRelay), mangleAnswer: withoutCandidates})
+			servers, server := relayServer(t, "udp", &toRelay)
+			b := h.establish(browserOpts{res: trmA, net: wall, browserICE: servers, mangleAnswer: withoutCandidates})
 			if _, reset := b.open(1, terminalSYN(trmA)); reset != nil {
 				t.Fatalf("stream refused: %+v", reset)
 			}
@@ -675,8 +706,11 @@ func TestAPathThatWorksOutlivesAFailedProofWithNoRelay(t *testing.T) {
 			direct := func() bool { return h.pathOf(b) == "pair host/host" }
 			waitFor(t, direct, "the direct path")
 			hc := h.engine.conn(b.cid)
+			server.dead.Store(relay.dead)
 			conf := b.pc.GetConfiguration()
-			conf.ICEServers = nil
+			if !relay.dead {
+				conf.ICEServers = nil
+			}
 			if err := b.pc.SetConfiguration(conf); err != nil {
 				t.Fatal(err)
 			}
@@ -687,10 +721,22 @@ func TestAPathThatWorksOutlivesAFailedProofWithNoRelay(t *testing.T) {
 				hc.mu.Unlock()
 				n := h.established(b.cid)
 				h.askRestart(b, nil)
+				if relay.dead {
+					waitFor(t, func() bool {
+						offered := len(h.offers(b.cid)) == n+1
+						hc.mu.Lock()
+						defer hc.mu.Unlock()
+						return offered && hc.remoteDone
+					}, "the browser's candidates")
+					if !hc.path.hasRelay() {
+						t.Fatal("no relay among them")
+					}
+					h.clock.Advance(silentFor)
+				}
 				b.pong(b.ping())
 				waitFor(t, func() bool { return h.established(b.cid) == n+1 && direct() }, "the direct path after the restart")
 			}
-			for range before {
+			for range relay.before {
 				restart()
 			}
 			hc.path.lostData()
@@ -754,6 +800,12 @@ func (p *path) keepsOff() bool {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	return len(p.deaf) > 0
+}
+
+func (p *path) hasRelay() bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return len(p.relays) > 0
 }
 
 func (p *path) waiting() (until, wait time.Duration) {
@@ -1166,6 +1218,7 @@ func TestARestartAfterLostDataKeepsOffThePath(t *testing.T) {
 	elsewhere := netip.MustParseAddrPort("198.51.100.8:6000")
 	p := newPath()
 	p.direct()
+	p.clock.Advance(time.Minute)
 	p.lostData()
 	p.none()
 	if p.looks() {
@@ -1182,9 +1235,15 @@ func TestARestartAfterLostDataKeepsOffThePath(t *testing.T) {
 	if p.looks() {
 		t.Error("the restart takes the path that lost data, with a relay to go to")
 	}
-	p.clock.Advance(directWait)
+	p.clock.Advance(silentFor - time.Second)
+	p.candidateCame()
+	p.clock.Advance(silentFor - time.Second)
+	if p.looks() {
+		t.Error("the restart takes the path that lost data before the relay had its time")
+	}
+	p.clock.Advance(time.Second)
 	if !p.looks() {
-		t.Error("a restart after the wait keeps off the path")
+		t.Error("the restart keeps off the only path once the relay had its time")
 	}
 
 	p = newPath()
@@ -1194,6 +1253,15 @@ func TestARestartAfterLostDataKeepsOffThePath(t *testing.T) {
 	p.allNamed()
 	if !p.looks() {
 		t.Error("the restart keeps off the only path once no relay can come")
+	}
+
+	p = newPath()
+	p.direct()
+	p.lostData()
+	p.none()
+	p.clock.Advance(silentFor)
+	if !p.looks() {
+		t.Error("the restart waits for as long as a browser asks for a relay in vain")
 	}
 
 	p = newPath()

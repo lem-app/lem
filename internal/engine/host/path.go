@@ -45,6 +45,8 @@ type round struct {
 	relays map[netip.AddrPort]bool
 	// All its candidates are in: a relay not among them is not coming.
 	named bool
+	// When it began or, if later, the last of them came.
+	news time.Duration
 	// The pairs over a relay that it has checked.
 	overRelay map[*ice.CandidatePair]bool
 }
@@ -68,6 +70,12 @@ func (p *path) addRelay(a netip.AddrPort) {
 	p.relays[a] = true
 }
 
+func (p *path) candidateCame() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.news = p.now()
+}
+
 func (p *path) allNamed() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -77,7 +85,7 @@ func (p *path) allNamed() {
 func (p *path) restarted() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.round = round{}
+	p.round = round{news: p.now()}
 }
 
 // follow takes the pair as the library has it now, not as an event told of it: a restart takes the
@@ -199,14 +207,19 @@ func (p *path) holdsBack(b []byte, from, to netip.AddrPort) bool {
 		return false
 	}
 	if !p.pair.remote.IsValid() {
-		relay := len(p.relays) > 0 || !p.named
-		return relay && p.now() < p.until && p.deaf[to.Addr()] && !p.relays[to] && isCheck(b)
+		return p.now() < p.until && p.deaf[to.Addr()] && p.relayMayCome() && !p.relays[to] && isCheck(b)
 	}
 	direct := p.direct()
 	if isCheck(b) {
 		return direct || p.relays[to] || p.now() < p.until
 	}
 	return direct && p.relays[to]
+}
+
+// relayMayCome says whether a relay can still take over in a restart that has no path yet. One that
+// works is a path well before silentFor.
+func (p *path) relayMayCome() bool {
+	return (len(p.relays) > 0 || !p.named) && p.now()-p.news < silentFor
 }
 
 // A question to a STUN server names no user.
