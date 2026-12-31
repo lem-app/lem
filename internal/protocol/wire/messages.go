@@ -1011,6 +1011,7 @@ type TabCopy struct {
 type RelayUsageResponse struct {
 	Own      *RelayPoolUsage `json:"own,omitempty"`
 	Shared   *RelayPoolUsage `json:"shared,omitempty"`
+	Machines *RelayPoolUsage `json:"machines,omitempty"`
 	ResetsAt int64           `json:"resets_at"`
 }
 
@@ -1067,6 +1068,7 @@ type MachineSummary struct {
 	LastSeen      *int64 `json:"last_seen,omitempty"`
 	EngineVersion string `json:"engine_version,omitempty"`
 	RemovedBy     string `json:"removed_by,omitempty"`
+	Held          bool   `json:"held,omitempty"`
 }
 
 type MeUser struct {
@@ -1313,15 +1315,26 @@ type MachineListResponse struct {
 }
 
 type ResourceListResponse struct {
-	MachineID     string          `json:"machine_id"`
-	StateID       string          `json:"state_id"`
-	Seq           uint64          `json:"seq"`
-	Resources     []InventoryItem `json:"resources"`
-	Unknown       []Ref           `json:"unknown"`
-	TerminalsLack []string        `json:"terminals_lack,omitempty"`
+	MachineID     string               `json:"machine_id"`
+	StateID       string               `json:"state_id"`
+	Seq           uint64               `json:"seq"`
+	Resources     []InventoryItem      `json:"resources"`
+	Unknown       []Ref                `json:"unknown"`
+	TerminalsLack []string             `json:"terminals_lack,omitempty"`
+	MachineGrants []ListedMachineGrant `json:"machine_grants,omitempty"`
+	Links         []LinkItem           `json:"links,omitempty"`
+}
+
+type ListedMachineGrant struct {
+	MachineGrantItem
+	Ending bool `json:"ending,omitempty"`
 }
 
 type MachineRevokeRequest struct{}
+
+type MachineGrantRevokeRequest struct{}
+
+type MachineCopySeenRequest struct{}
 
 type MachineLeaveChallengeRequest struct{}
 

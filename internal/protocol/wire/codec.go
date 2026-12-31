@@ -169,7 +169,8 @@ func init() {
 		{"lock.create.request", LockCreateRequest{}}, {"lock.create.response", LockCreateResponse{}},
 		{"machine.list.response", MachineListResponse{}}, {"resource.list.response", ResourceListResponse{}},
 		{"me.response", MeResponse{}},
-		{"auth.logout.request", LogoutRequest{}}, {"machine.revoke.request", MachineRevokeRequest{}}, {"problem", Problem{}},
+		{"auth.logout.request", LogoutRequest{}}, {"machine.revoke.request", MachineRevokeRequest{}},
+		{"machine.grant.revoke.request", MachineGrantRevokeRequest{}}, {"machine.copy_seen.request", MachineCopySeenRequest{}}, {"problem", Problem{}},
 		{"machine.leave.challenge.request", MachineLeaveChallengeRequest{}},
 		{"machine.leave.challenge.response", MachineLeaveChallengeResponse{}}, {"machine.leave.request", MachineLeaveRequest{}},
 		{"machine.rename.request", MachineRenameRequest{}},
@@ -422,6 +423,8 @@ func (*SessionListResponse) UnmarshalJSON([]byte) error        { return ErrUseDe
 func (*RelayUsageResponse) UnmarshalJSON([]byte) error         { return ErrUseDecode }
 func (*MachineRevokeRequest) UnmarshalJSON([]byte) error       { return ErrUseDecode }
 func (*MachineRenameRequest) UnmarshalJSON([]byte) error       { return ErrUseDecode }
+func (*MachineGrantRevokeRequest) UnmarshalJSON([]byte) error  { return ErrUseDecode }
+func (*MachineCopySeenRequest) UnmarshalJSON([]byte) error     { return ErrUseDecode }
 func (*Problem) UnmarshalJSON([]byte) error                    { return ErrUseDecode }
 func (*ShareCreateRequest) UnmarshalJSON([]byte) error         { return ErrUseDecode }
 func (*ShareCreateResponse) UnmarshalJSON([]byte) error        { return ErrUseDecode }

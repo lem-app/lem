@@ -2,8 +2,9 @@
 // Copyright (c) 2025 Lem
 
 // coturn's user-quota keys on the username minus its timestamp, so each pool's allocations count
-// apart and a hostile shared app takes the Shared pool only. The pool comes from the connection's
-// authorisation, never from the client. A handle is an HMAC of the user ID, so it does not reveal it.
+// apart and a hostile shared app takes the Shared pool only, as machines that reach each other take the
+// Machines pool. The pool comes from the connection's authorisation, never from the client.
+// A handle is an HMAC of the user ID, so it does not reveal it.
 package turn
 
 import (
@@ -25,8 +26,8 @@ import (
 )
 
 const (
-	MintsPerUser    = 90  // per pool, per MintWindow; creating a resource opens it, so each creation costs one
-	MintsPerMachine = 120 // per pool, per MintWindow
+	MintsPerUser    = 90  // per pool but Machines, per MintWindow; creating a resource opens it, so each creation costs one
+	MintsPerMachine = 120 // per pool, per MintWindow; in Machines of the machine that asks
 	MintWindow      = 10 * time.Minute
 )
 
@@ -40,13 +41,17 @@ type Config struct {
 type Pool string
 
 const (
-	Own    Pool = "own"
-	Shared Pool = "shared"
+	Own      Pool = "own"
+	Shared   Pool = "shared"
+	Machines Pool = "machines"
 )
 
-var Pools = []Pool{Own, Shared}
+var Pools = []Pool{Own, Shared, Machines}
 
-func (p Pool) Valid() bool { return p == Own || p == Shared }
+func (p Pool) Valid() bool { return slices.Contains(Pools, p) }
+
+// A machine asks by itself and not for a user at a browser: its own limit is the one it has.
+func (p Pool) limitedByUser() bool { return p != Machines }
 
 var ErrLimited = errors.New("turn: mint limit reached")
 
@@ -104,6 +109,11 @@ func (m *Minter) Minted(userID string, pool Pool) int {
 	return m.perUser.Count(userID+"/"+string(pool), m.now())
 }
 
+// MintedAt counts the machine's, of whichever user's.
+func (m *Minter) MintedAt(machineID string, pool Pool) int {
+	return m.perMachine.Count(machineID+"/"+string(pool), m.now())
+}
+
 // Held is how many credentials are kept for reuse.
 func (m *Minter) Held() int {
 	m.mu.Lock()
@@ -119,6 +129,9 @@ const MachineLimitedWait = time.Minute
 // window only.
 func (m *Minter) LimitedFor(userID, machineID string, pool Pool) time.Duration {
 	now := m.now()
+	if !pool.limitedByUser() {
+		return m.perMachine.FreeIn(machineID+"/"+string(pool), now)
+	}
 	if d := m.perUser.FreeIn(userID+"/"+string(pool), now); d > 0 {
 		return d
 	}
@@ -172,7 +185,7 @@ func (m *Minter) ICEServers(userID, machineID string, pool Pool) ([]wire.ICEServ
 	}
 	// Only a new credential is counted: the limits bound how many exist, not how often one is handed out.
 	byUser, byMachine := userID+"/"+string(pool), machineID+"/"+string(pool)
-	if m.perUser.Exceeded(byUser, now) || m.perMachine.Exceeded(byMachine, now) {
+	if pool.limitedByUser() && m.perUser.Exceeded(byUser, now) || m.perMachine.Exceeded(byMachine, now) {
 		return nil, ErrLimited
 	}
 	m.perUser.Add(byUser, now)
@@ -212,9 +225,10 @@ func (m *Minter) STUN() []wire.ICEServer {
 // The labels keep each key derived from the TURN secret apart from every
 // other use of it.
 const (
-	handleLabel       = "lem relay handle v1"
-	sharedHandleLabel = "lem relay shared handle v1"
-	meterLabel        = "lem relay meter v1"
+	handleLabel         = "lem relay handle v1"
+	sharedHandleLabel   = "lem relay shared handle v1"
+	machinesHandleLabel = "lem relay machines handle v1"
+	meterLabel          = "lem relay meter v1"
 )
 
 func derive(secret, label string) []byte {
@@ -231,12 +245,19 @@ var handleEncoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").With
 
 func Handle(secret, userID string) string { return handleOf(handleLabel, secret, userID) }
 
-// Under its own key: without the secret neither handle gives the other.
+// Each under its own key: without the secret no handle gives another.
 func SharedHandle(secret, userID string) string { return handleOf(sharedHandleLabel, secret, userID) }
 
+func MachinesHandle(secret, userID string) string {
+	return handleOf(machinesHandleLabel, secret, userID)
+}
+
 func PoolHandle(secret, userID string, pool Pool) string {
-	if pool == Shared {
+	switch pool {
+	case Shared:
 		return SharedHandle(secret, userID)
+	case Machines:
+		return MachinesHandle(secret, userID)
 	}
 	return Handle(secret, userID)
 }

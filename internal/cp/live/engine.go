@@ -19,7 +19,6 @@ import (
 	"github.com/lem-app/lem/internal/cp/audit"
 	"github.com/lem-app/lem/internal/cp/httpx"
 	"github.com/lem-app/lem/internal/cp/ratelimit"
-	"github.com/lem-app/lem/internal/cp/store"
 	"github.com/lem-app/lem/internal/cp/token"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -260,15 +259,12 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSess
 	if m.Status != "active" {
 		return nil, fail(p, &closeErr{wire.CloseRevoked, "machine revoked"}, 0)
 	}
-	// A continuity mismatch is alerted, never suspended. The next token is persisted before it is sent.
+	// A continuity mismatch suspends nothing but what the machine asks of the others (HeldAsCopy). The
+	// next token is persisted before it is sent.
 	next := token.Random(32)
-	outcome, err := h.db.RotateContinuity(ctx, m.ID, token.Hash(tok), token.Hash(next))
-	if err != nil {
+	if err := h.db.RotateContinuity(ctx, m.ID, token.Hash(tok), token.Hash(next), h.now(), audit.Event{Type: audit.MachineCloneAlert,
+		MachineID: m.ID, TenantID: m.TenantID, ClientIP: ip, Reason: "continuity"}); err != nil {
 		return nil, fail(p, err, wire.CloseAuthFailed)
-	}
-	if outcome == store.ContinuityMismatch {
-		h.audit(ctx, audit.Event{Type: audit.MachineCloneAlert, MachineID: m.ID, TenantID: m.TenantID,
-			ClientIP: ip, Reason: "continuity"})
 	}
 	a := &engineSession{p: p, machineID: m.ID, ownerID: m.OwnerUserID, tenantID: m.TenantID, keyVersion: m.KeyVersion, epochV: m.PolicyEpoch,
 		msgs: ratelimit.New(MessagesPerMinute, time.Minute)}
@@ -308,7 +304,11 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSess
 	if !ok || hello.MachineID != m.ID {
 		return nil, fail(p, &closeErr{wire.CloseProtocol, "expected hello for this machine"}, 0)
 	}
-	proto, ok := negotiate(SupportedProto, hello.Proto)
+	supported := SupportedProto
+	if s := h.speaks.Load(); s != nil {
+		supported = *s
+	}
+	proto, ok := negotiate(supported, hello.Proto)
 	if !ok {
 		return nil, fail(p, &closeErr{wire.CloseVersion, "no common version"}, 0)
 	}
@@ -337,6 +337,7 @@ func (h *Hub) goOnline(ctx context.Context, a *engineSession) {
 		}
 		// Revocations go first: the session is not routable yet, so nothing can be asked of the machine ahead of them.
 		h.sendPendingGrantRevocations(ctx, a)
+		h.sendPendingMachineGrantRevocations(ctx, a)
 		if a.agentView() {
 			a.p.send(&wire.AgentView{Envelope: env(), On: h.ents.AgentView(ctx, a.ownerID)})
 		}
@@ -407,21 +408,19 @@ func (h *Hub) detach(a *engineSession) {
 	var cut []*conn
 	if h.engines[a.machineID] == nil {
 		for cid, c := range h.conns {
-			if c.machineID == a.machineID && c.holder.opened() && !c.established {
+			if (c.machineID == a.machineID || c.holder.askedBy(a.machineID)) && c.holder.opened() && !c.established {
 				delete(h.conns, cid)
 				cut = append(cut, c)
 			}
 		}
 	}
 	h.mu.Unlock()
-	var ids []string
 	for _, c := range cut {
-		ids = append(ids, c.jti)
 		if tell := c.holder.to(); tell != nil {
 			tell(&wire.BrowserConnectionError{Envelope: env(), CID: c.cid, Code: "rejected"})
 		}
 	}
-	h.revokePermits(a.machineID, ids)
+	h.revokeAtMachines(cut)
 	if err := h.db.TouchMachine(context.Background(), a.machineID, h.now()); err != nil {
 		slog.Warn("cp: presence", "err", err)
 	}
@@ -536,6 +535,18 @@ func (h *Hub) engineMessage(ctx context.Context, a *engineSession, v any) bool {
 		}
 	case *wire.ConnectionDisconnected:
 		h.disconnected(a, m.CID)
+	case *wire.PeerConnect:
+		return h.peerConnect(ctx, a, m)
+	case *wire.PeerAnswer:
+		h.peerAnswer(a, m)
+	case *wire.PeerICE:
+		h.peerICE(a, m)
+	case *wire.PeerClosed:
+		h.peerClosed(a, m)
+	case *wire.PeerRestart:
+		h.peerRestart(ctx, a, m.CID)
+	// The connection stands once the other machine says so, as a browser's does.
+	case *wire.PeerEstablished:
 	default:
 		return false
 	}

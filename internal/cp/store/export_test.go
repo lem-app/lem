@@ -69,7 +69,10 @@ func ReaderSQL(r *Reader) *sql.DB { return r.db }
 
 func MachineNoticesSQL() string { return machineNoticesSQL }
 
-const RemovedByThemselvesSQL = removedByThemselvesSQL
+const (
+	RemovedByThemselvesSQL = removedByThemselvesSQL
+	HeldAsCopySQL          = heldAsCopySQL
+)
 
 func Migrate(ctx context.Context, db *sql.DB, steps []Migration) error {
 	m := make([]migration, len(steps))

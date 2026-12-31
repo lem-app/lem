@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -548,6 +549,7 @@ func (h *Hub) listMachines(w http.ResponseWriter, r *http.Request, p auth.Princi
 			return
 		}
 	}
+	asksHeld := r.URL.Query().Get("held") == "1"
 	out := wire.MachineListResponse{Machines: make([]wire.MachineSummary, 0, len(ms))}
 	for _, m := range ms {
 		s := wire.MachineSummary{MachineID: m.ID, Alias: m.Alias, Status: m.Status, KeyVersion: m.KeyVersion,
@@ -555,6 +557,12 @@ func (h *Hub) listMachines(w http.ResponseWriter, r *http.Request, p auth.Princi
 		if m.LastSeenAt != nil {
 			ms := m.LastSeenAt.UnixMilli()
 			s.LastSeen = &ms
+		}
+		if asksHeld && m.Status == "active" {
+			if s.Held, err = h.db.HeldAsCopy(r.Context(), m.TenantID, m.ID); err != nil {
+				httpx.Internal(w, r, err)
+				return
+			}
 		}
 		if left[m.ID] {
 			s.RemovedBy = store.RemovedByMachine
@@ -590,6 +598,15 @@ func (h *Hub) listResources(w http.ResponseWriter, r *http.Request, p auth.Princ
 	}
 	if a := h.engine(id); a != nil && r.URL.Query().Get("terminals") == "1" {
 		res.TerminalsLack = a.lackOfTerminals()
+	}
+	if r.URL.Query().Get("machines") == "1" {
+		if err := h.between(r.Context(), &res); err != nil {
+			httpx.Internal(w, r, err)
+			return
+		}
+	} else {
+		res.Resources = slices.DeleteFunc(res.Resources, func(it wire.InventoryItem) bool { return it.Ref.Kind == string(protocol.KindService) })
+		res.Unknown = slices.DeleteFunc(res.Unknown, func(ref wire.Ref) bool { return ref.Kind == string(protocol.KindService) })
 	}
 	if r.URL.Query().Get("names") != "1" {
 		// For a page that did not ask: one loaded before there were sealed names refuses the whole

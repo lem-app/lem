@@ -11,12 +11,14 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -444,5 +446,69 @@ func TestScreenHalf(t *testing.T) {
 	// RFC 5869's HKDF-SHA-256 of 00 01 … 1f, no salt, info "lem-screen-half-v1" 00 "sid-1".
 	if got := hex.EncodeToString([]byte(half(known, "sid-1"))); got != "8008aff14c48520a276e54e16ebed8c6617184a92f72c9b394622ad80433bb93" {
 		t.Errorf("a known key's half is %s", got)
+	}
+}
+
+// A decision about one machine asking for another mints one kind of permit, and no other decision mints it.
+func TestAMachinesPermitIsForAServiceAlone(t *testing.T) {
+	const svc, grant = "svc_01JABCDEFGHJKMNPQRSTVWXYZ0", "mgr_01JABCDEFGHJKMNPQRSTVWXYZ0"
+	h := cptest.New(t)
+	b := h.NewBrowser()
+	b.Login("idp", cptest.Alice.Subject)
+	from := cptest.Enroll(t, b, h.NewEngine("192.0.2.1")).MachineID
+	to := cptest.Enroll(t, b, h.NewEngine("192.0.2.2")).MachineID
+	p, ctx, s, now := b.Principal(), context.Background(), h.Core.Signer, h.Clock.Now()
+	may, err := authz.Reach{DB: h.Core.DB}.Authorize(ctx, from, 1, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := signing.MachineConnectionRequest{Service: svc, Grant: grant, FP: protocol.Fingerprint{1}, Transport: protocol.TransportAuto}
+	is, err := s.IssueMachineConnection(may, good, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := protocol.DecodeBase64URL(strings.Split(is.Permit, ".")[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c protocol.ConnectionClaims
+	if err := json.Unmarshal(payload, &c); err != nil {
+		t.Fatal(err)
+	}
+	if c.Version != protocol.PermitVersionMachine || c.Action != protocol.ActServiceConnect || c.Resource != svc || c.Grant != grant ||
+		c.RequesterMachine != from || c.RequesterKeyVersion != 1 || c.SessionID != "" || c.Subject != p.User.ID ||
+		c.MachineID() != to || c.CID != is.CID || c.PermitID != is.PermitID || c.Expires-c.IssuedAt != 60 {
+		t.Fatalf("claims %+v", c)
+	}
+	for name, change := range map[string]func(*signing.MachineConnectionRequest){
+		"a terminal":         func(r *signing.MachineConnectionRequest) { r.Service = term },
+		"the machine":        func(r *signing.MachineConnectionRequest) { r.Service = to },
+		"a share":            func(r *signing.MachineConnectionRequest) { r.Grant = "shr_01JABCDEFGHJKMNPQRSTVWXYZ0" },
+		"no grant":           func(r *signing.MachineConnectionRequest) { r.Grant = "" },
+		"a transport unread": func(r *signing.MachineConnectionRequest) { r.Transport = "carrier" },
+	} {
+		r := good
+		change(&r)
+		if _, err := s.IssueMachineConnection(may, r, now); err == nil {
+			t.Errorf("%s: issued", name)
+		}
+	}
+	connect, err := h.Core.Authz.Authorize(ctx, p, authz.MachineConnect, authz.Machine(to))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tg := range map[string]authz.Target{
+		"a person's decision": connect,
+		"a decision made up":  {Tenant: may.Tenant, Machine: may.Machine, Requester: may.Requester},
+	} {
+		if _, err := s.IssueMachineConnection(tg, good, now); !errors.Is(err, signing.ErrNotAllowed) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := s.IssueConnection(ctx, p, may, signing.ConnectionRequest{Resource: term, Action: protocol.ActTerminalAttach}, now); !errors.Is(err, signing.ErrNotAllowed) {
+		t.Errorf("a terminal, by a machine's decision: %v", err)
+	}
+	if _, err := s.IssueConnection(ctx, p, connect, signing.ConnectionRequest{Resource: svc, Action: protocol.ActServiceConnect}, now); !errors.Is(err, signing.ErrNotAllowed) {
+		t.Errorf("a service, by a person's decision: %v", err)
 	}
 }
