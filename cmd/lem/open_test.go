@@ -49,7 +49,7 @@ func opensHere(t *testing.T) (asked func() []string) {
 		defer close(done)
 		if err := opener.Serve(ctx, opener.Config{Socket: sock, Logf: t.Logf,
 			Terminal: func(context.Context, int) (string, error) { return "trm", nil },
-			Ask:      func(_ context.Context, _, address string) bool { got <- address; return true }}); err != nil {
+			Ask:      func(_ context.Context, _, address string, _ opener.Back) bool { got <- address; return true }}); err != nil {
 			t.Error(err)
 		}
 	}()

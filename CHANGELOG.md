@@ -15,6 +15,10 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 - After a refresh, a terminal shows its last screen at once, until the live one is there. In a browser you
   trust, the last screens of your own terminals are kept for an hour, encrypted, and go when you sign out.
   You can turn this off under Settings, Security. Self-hosters: needs the control plane of this release.
+- A program in a terminal whose sign-in ends on `localhost`, as a coding agent's own login can, has you asked
+  in your browser too. When the sign-in is done, your browser cannot open the page it is sent to: copy that
+  page's address, paste it into the question in Lem and press Finish. The machine hands it to the program
+  that asked, once, within 10 minutes. Nobody else is told it, Lem's servers included.
 
 ### Changed
 

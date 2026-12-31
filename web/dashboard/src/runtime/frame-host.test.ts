@@ -967,7 +967,10 @@ describe('FrameHost: a page a program asks to have opened', () => {
       got.push(m);
       return true;
     };
-    const answers = () => post.mock.calls.map((c) => c[0] as FrameOut).filter((m) => m.t === 'open_answer');
+    const answers = () =>
+      post.mock.calls
+        .map((c) => c[0] as FrameOut)
+        .filter((m) => m.t === 'open_answer' || m.t === 'open_return');
     return { ...f, got, answers };
   };
 
@@ -991,6 +994,22 @@ describe('FrameHost: a page a program asks to have opened', () => {
     );
   });
 
+  it('hands over the address a sign-in ended on, and whether the program took it', () => {
+    const f = setup('terminal', true);
+    const url = 'http://localhost:54545/callback?code=a';
+    const deliver = () => f.deliver({ v: 1, t: 'open_returned', id, ok: true });
+    f.host.onOpenReturned = (...a) => f.got.push(a);
+    deliver();
+    f.host.openReturn(id, url);
+    expect(f.got).toEqual([]);
+    expect(f.answers()).toEqual([]);
+    f.host.post(INIT);
+    deliver();
+    f.host.openReturn(id, url);
+    expect(f.got).toEqual([[id, true]]);
+    expect(f.answers()).toEqual([{ v: 1, t: 'open_return', id, url }]);
+  });
+
   it("never takes or answers it for a guest's terminal, an app or a machine's page", () => {
     for (const [kind, own] of [
       ['terminal', false],
@@ -1001,8 +1020,11 @@ describe('FrameHost: a page a program asks to have opened', () => {
       f.host.post(INIT);
       f.deliver(ask);
       f.host.openAnswer(id, 'closed');
+      f.host.openReturn(id, 'http://localhost:54545/callback?code=a');
       f.host.onOpenGone = (i) => f.got.push(i);
       f.deliver({ v: 1, t: 'open_gone', id });
+      f.host.onOpenReturned = (i) => f.got.push(i);
+      f.deliver({ v: 1, t: 'open_returned', id, ok: true });
       expect(f.got, kind).toEqual([]);
       expect(f.answers(), kind).toEqual([]);
     }

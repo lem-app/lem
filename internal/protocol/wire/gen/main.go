@@ -603,21 +603,125 @@ func openVectors() ([]byte, error) {
 			return nil, fmt.Errorf("open ask %s: ok %v, not by wire.OpenAddress", c.ID, c.OK)
 		}
 	}
+	// url's sign-in returns to at, "" for one that is not taken for such.
+	type returnCase struct {
+		ID  string `json:"id"`
+		URL string `json:"url"`
+		At  string `json:"at"`
+	}
+	signIn := func(id, redirect, at string) returnCase {
+		return returnCase{id, "https://id.example/authorize?client_id=a&redirect_uri=" + redirect + "&state=b", at}
+	}
+	const cb = "http://localhost:54545/callback"
+	returns := []returnCase{
+		signIn("localhost", "http%3A%2F%2Flocalhost%3A54545%2Fcallback", cb),
+		signIn("not-escaped", cb, cb),
+		signIn("ipv4", "http%3A%2F%2F127.0.0.1%3A8400%2Foauth%2Fcallback", "http://127.0.0.1:8400/oauth/callback"),
+		signIn("ipv6", "http%3A%2F%2F%5B%3A%3A1%5D%3A8400%2F", "http://[::1]:8400/"),
+		signIn("no-path", "http%3A%2F%2Flocalhost%3A1", "http://localhost:1/"),
+		signIn("a-file", "http://localhost:65535/a/b.html", "http://localhost:65535/a/b.html"),
+		{"in-the-fragment-too", "https://id.example/?redirect_uri=" + cb + "#redirect_uri=http://localhost:1/", cb},
+		signIn("no-port", "http://localhost/callback", ""),
+		signIn("port-0", "http://localhost:0/callback", ""),
+		signIn("port-01", "http://localhost:01/callback", ""),
+		signIn("port-65536", "http://localhost:65536/callback", ""),
+		signIn("https", "https://localhost:54545/callback", ""),
+		signIn("another-loopback-address", "http://127.0.0.2:54545/callback", ""),
+		signIn("every-address", "http://0.0.0.0:54545/callback", ""),
+		signIn("a-name-under-localhost", "http://a.localhost:54545/callback", ""),
+		signIn("localhost-with-a-dot", "http://localhost.:54545/callback", ""),
+		signIn("capitals", "http://LOCALHOST:54545/callback", ""),
+		signIn("another-host", "http://a.example:54545/callback", ""),
+		signIn("a-user-name", "http://localhost:54545@a.example/callback", ""),
+		signIn("a-user-name-before", "http://a@localhost:54545/callback", ""),
+		signIn("a-query-of-its-own", cb+"%3Fa=b", ""),
+		signIn("a-fragment-of-its-own", cb+"%23a", ""),
+		signIn("a-step-up", "http://localhost:54545/a/../b", ""),
+		signIn("a-step-up-escaped", "http://localhost:54545/a/%252e%252e/b", ""),
+		signIn("two-slashes", "http://localhost:54545//a.example/", ""),
+		signIn("a-backslash", "http://localhost:54545/%5Ca", ""),
+		signIn("a-new-line", cb+"%0AX:%20y", ""),
+		signIn("a-space", cb+"%20", ""),
+		signIn("a-plus", cb+"+", ""),
+		signIn("escaped-twice", "http%253A%252F%252Flocalhost%253A54545%252Fcallback", ""),
+		signIn("a-broken-escape", cb+"%2", ""),
+		signIn("not-utf-8", cb+"%ff", ""),
+		signIn("two", cb+"&redirect_uri=http://localhost:1/", ""),
+		signIn("two-one-elsewhere", "https://a.example/&redirect_uri="+cb, ""),
+		signIn("nothing", "", ""),
+		{"another-name", "https://id.example/?redirect_url=" + cb, ""},
+		{"another-names-end", "https://id.example/?my_redirect_uri=" + cb, ""},
+		{"an-escaped-name", "https://id.example/?redirect%5Furi=" + cb, ""},
+		{"the-fragment-alone", "https://id.example/#redirect_uri=" + cb, ""},
+		{"after-a-question-mark-in-the-fragment", "https://id.example/#?redirect_uri=" + cb, ""},
+		{"within-the-next", "https://id.example/?next=%2Fauthorize%3Fredirect_uri%3D" + cb, ""},
+		{"a-sign-in-without-tls", "http://id.example/?redirect_uri=" + cb, ""},
+		{"no-query", "https://id.example/", ""},
+	}
+	for _, c := range returns {
+		r, ok := wire.OpenReturnOf(c.URL)
+		if ok != (c.At != "") || ok && r.String() != c.At {
+			return nil, fmt.Errorf("open return %s: %s, %v, not by wire.OpenReturnOf", c.ID, r, ok)
+		}
+	}
+	type backCase struct {
+		ID  string `json:"id"`
+		URL string `json:"url"`
+		OK  bool   `json:"ok"`
+	}
+	most := cb + "?code="
+	most += strings.Repeat("a", wire.MaxOpenAddress-len(most))
+	backs := []backCase{
+		{"a-code", cb + "?code=a%2Fb&state=b", true},
+		{"a-refusal", cb + "?error=access_denied", true},
+		{"nothing-added", cb, true},
+		{"an-empty-query", cb + "?", true},
+		{"an-address-in-it", cb + "?iss=https://id.example/", true},
+		{"the-longest", most, true},
+		{"too-long", most + "a", false},
+		{"another-port", "http://localhost:54546/callback?code=a", false},
+		{"a-longer-port", "http://localhost:545450/callback?code=a", false},
+		{"another-host", "http://127.0.0.1:54545/callback?code=a", false},
+		{"another-scheme", "https://localhost:54545/callback?code=a", false},
+		{"another-path", "http://localhost:54545/admin?code=a", false},
+		{"a-longer-path", cb + "/delete", false},
+		{"a-longer-name", cb + "s?code=a", false},
+		{"a-step-up", cb + "/../admin", false},
+		{"a-user-name", "http://a@localhost:54545/callback?code=a", false},
+		{"a-fragment", cb + "?code=a#b", false},
+		{"a-space", cb + "?code=a b", false},
+		{"a-new-line", cb + "?code=a\r\nX: y", false},
+		{"a-new-line-at-the-end", cb + "?code=a\n", false},
+		{"not-ascii", cb + "?code=\u00e9", false},
+		{"nothing", "", false},
+	}
+	to, _ := wire.OpenReturnOf(returns[0].URL)
+	for _, c := range backs {
+		if to.Takes(c.URL) != c.OK {
+			return nil, fmt.Errorf("open return %s: ok %v, not by OpenReturn.Takes", c.ID, c.OK)
+		}
+	}
 	var buf bytes.Buffer
 	e := json.NewEncoder(&buf)
 	e.SetEscapeHTML(false)
 	e.SetIndent("", "  ")
 	err := e.Encode(struct {
-		Comment string     `json:"$comment"`
-		Cases   []openCase `json:"cases"`
+		Comment string       `json:"$comment"`
+		Cases   []openCase   `json:"cases"`
+		Returns []returnCase `json:"returns"`
+		Backs   []backCase   `json:"backs"`
 	}{
 		Comment: "Addresses a program in a terminal wants opened (the stream of type \"open\"), generated by " +
 			"internal/protocol/wire/gen from internal/protocol/wire/termopen.go. ok says whether the owner may be " +
 			"asked about it. The engine (wire.OpenAddress), the frame and the dashboard must each agree by itself. host is " +
 			"what a browser's URL names in it, \"\" where it reads none. ok allows only a host as a browser writes it itself, " +
 			"but for capitals. So ok has these of the machine's own, which are the page's to tell from others: localhost, names " +
-			"that end in .localhost, 127.0.0.0/8 and 0.0.0.0 in four decimal parts, and [::1].",
-		Cases: cases,
+			"that end in .localhost, 127.0.0.0/8 and 0.0.0.0 in four decimal parts, and [::1]. " +
+			"returns are sign-ins, and at where on the machine each returns to (wire.OpenReturnOf), \"\" for one that is not " +
+			"taken for such. backs are addresses the first of them may have ended on, and ok whether it did (OpenReturn.Takes).",
+		Cases:   cases,
+		Returns: returns,
+		Backs:   backs,
 	})
 	return buf.Bytes(), err
 }
@@ -1916,6 +2020,9 @@ func examples() map[string][]example {
 			ex("local", wire.FrameOpenAsk{FrameEnvelope: fenv(), ID: openID, URL: "http://localhost:3000/a?b=c@d#e"}),
 			ex("longest", wire.FrameOpenAsk{FrameEnvelope: fenv(), ID: openID, URL: "https://a.example/" + strings.Repeat("a", 8174)})},
 		"frame/open_gone":   {ex("ok", wire.FrameOpenGone{FrameEnvelope: fenv(), ID: openID})},
+		"frame/open_return": {ex("ok", wire.FrameOpenReturn{FrameEnvelope: fenv(), ID: openID, URL: "http://localhost:54545/callback?code=a&state=b"})},
+		"frame/open_returned": {ex("took", wire.FrameOpenReturned{FrameEnvelope: fenv(), ID: openID, OK: true}),
+			ex("did-not", wire.FrameOpenReturned{FrameEnvelope: fenv(), ID: openID})},
 		"frame/open_answer": {ex("shown", wire.FrameOpenAnswer{FrameEnvelope: fenv(), ID: openID, State: "shown"}), ex("refused", wire.FrameOpenAnswer{FrameEnvelope: fenv(), ID: openID, State: "refused"}), ex("closed", wire.FrameOpenAnswer{FrameEnvelope: fenv(), ID: openID, State: "closed"})},
 		"frame/sessions": {ex("ok", frameSessions(false, wire.FrameSession{Terminal: termID, Title: "Fix the login redirect", Folder: "/home/u/shop", State: "blocked", Since: 1797888789000})),
 			ex("none", frameSessions(false)),
@@ -2341,6 +2448,9 @@ func handRejects(channel string) []Case {
 			rj("open-ask-over-cap", "open_ask", `{"v":1,"t":"open_ask","id":"`+openID+`","url":"https://a.example/`+strings.Repeat("a", 8175)+`"}`, "at most 8 KiB"),
 			rj("open-ask-no-id", "open_ask", `{"v":1,"t":"open_ask","url":"https://a.example/"}`, "an ask has its id"),
 			rj("open-ask-title", "open_ask", `{"v":1,"t":"open_ask","id":"`+openID+`","url":"https://a.example/","title":"GitHub"}`, "nothing of the program's but the address"),
+			rj("open-return-no-id", "open_return", `{"v":1,"t":"open_return","url":"http://localhost:54545/callback?code=a"}`, "an ask has its id"),
+			rj("open-return-space", "open_return", `{"v":1,"t":"open_return","id":"`+openID+`","url":"http://localhost:54545/callback?code=a b"}`, "no space"),
+			rj("open-returned-more", "open_returned", `{"v":1,"t":"open_returned","id":"`+openID+`","ok":true,"body":"signed in"}`, "nothing the program said"),
 			rj("open-gone-no-id", "open_gone", `{"v":1,"t":"open_gone"}`, "an ask has its id"),
 			rj("open-answer-opened", "open_answer", `{"v":1,"t":"open_answer","id":"`+openID+`","state":"opened"}`, "whether it was opened is not said"),
 			rj("open-answer-id", "open_answer", `{"v":1,"t":"open_answer","id":"1","state":"shown"}`, "id is the engine's"),
