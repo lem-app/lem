@@ -899,17 +899,25 @@ A permit with act `sessions.list` opens this stream and no other, one at a time:
 terminal's ID here, is reset `not_found`, and one beside an open stream `busy`. The engine takes at
 most 16 such connections, of the 64 it has open or pending.
 
-SYN `{"type":"sessions","resource":<trm_ id, or the machine's>,"v":1}`, whichever the permit names, no
-other member. The engine answers `{"v":1}`; its
+SYN `{"type":"sessions","resource":<trm_ id, or the machine's>,"v":1[,"panes"]}`, whichever the permit
+names, no other member. `panes` is `focused`, as it is without it, or `every`: in a terminal
+multiplexer Lem follows (herdr), the session of its focused pane alone or that of each pane. Any other
+value resets `invalid_argument`, as `panes` itself does at an engine of before it, before any answer:
+the page asks once more without it. The engine answers `{"v":1}`; its
 DATs are then one run of bytes, JSON objects of at most 64 KiB each on a line of its own, and a DAT may
 end anywhere in one. Each is the whole list and takes the place of the one before: the first comes at
 once, another when it changed, at most two a second. The page sends nothing: a DAT resets
 `invalid_argument`. A FIN means the terminal asked through has ended, not that there are no sessions;
 asked through the machine, the list outlives every terminal.
 
-`{"sessions":[{"terminal","title","folder","state","since"}],"more"[,"agents"]}`
+`{"sessions":[{["session",]"terminal",["terminals",]"title","folder","state","since"}],"more"[,"agents"]}`
 
-- `terminal` is the trm_ id of the terminal that shows the session, once in a list.
+- `terminal` is the trm_ id of the terminal that shows the session, once in a list without `every`.
+- `session` and `terminals` are there with `every` alone, which has each session once. `session` is its
+  key: 16 hexadecimal digits the engine made at random for the agent's process, the same until that
+  ends, whatever conversation it has, and new after the engine starts again. `terminals` are the 1 to 8
+  terminals that show it, the one made first first, which is `terminal`: for a pane, those whose
+  multiplexer has it, in focus or not. One that no terminal shows is not listed.
 - `title` is what the agent calls the session, at most 120 bytes; until it has one, or where that
   cannot be told, the folder's own name.
 - `folder` is the folder the session began in, at most 512 bytes: a longer one is its end, after `…`.

@@ -52,7 +52,7 @@ type Resources interface {
 	OpenAgent(l *protocol.ConnectionLease, ref protocol.Ref, epoch string, seq uint64) (AgentRead, error)
 
 	// The list of the machine's live agent sessions, for the owner's page (resources.OpenSessions).
-	OpenSessions(l *protocol.ConnectionLease, ref protocol.Ref) (SessionsRead, error)
+	OpenSessions(l *protocol.ConnectionLease, ref protocol.Ref, every bool) (SessionsRead, error)
 
 	// Whether the owner's pages may take what programs in a terminal want opened, and such a page's
 	// reading of it (resources.OpenOpens).
@@ -290,8 +290,8 @@ func (r managerResources) OpenAgent(l *protocol.ConnectionLease, ref protocol.Re
 	return s, nil
 }
 
-func (r managerResources) OpenSessions(l *protocol.ConnectionLease, ref protocol.Ref) (SessionsRead, error) {
-	s, err := r.m.OpenSessions(l, ref)
+func (r managerResources) OpenSessions(l *protocol.ConnectionLease, ref protocol.Ref, every bool) (SessionsRead, error) {
+	s, err := r.m.OpenSessions(l, ref, every)
 	if err != nil {
 		return nil, err
 	}

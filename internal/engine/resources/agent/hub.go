@@ -181,6 +181,7 @@ type session struct {
 	turnFrom time.Time
 
 	// For the list of live sessions (Live).
+	key   string
 	pid   int
 	title string
 	does  string
@@ -271,10 +272,10 @@ func (h *Hub) Follow(key string, terms ...string) {
 func (h *Hub) begin(term string, l *link, m message) *session {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	s := &session{h: h, term: term, link: l, conv: m.Conv, can: []string{}, who: *m.Session, epoch: newEpoch(), cut: m.Cut, byID: map[string]*item{},
+	s := &session{h: h, term: term, link: l, conv: m.Conv, can: []string{}, who: *m.Session, epoch: digits(), cut: m.Cut, byID: map[string]*item{},
 		does: Idle, since: h.now()}
 	if l != nil {
-		s.pid = l.pid
+		s.pid, s.key = l.pid, l.key
 	}
 	for _, do := range takes {
 		if oneOf(do, m.Can...) {
@@ -310,7 +311,8 @@ func (s *session) end() {
 	}
 }
 
-func newEpoch() string {
+// digits are 16 random hexadecimal ones.
+func digits() string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])

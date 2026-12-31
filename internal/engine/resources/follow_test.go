@@ -39,6 +39,10 @@ type fakeHerdr struct {
 	apart map[int]place
 	// The server that began the panes, where client is one that took its place as herdr updated.
 	began herdr.Server
+	// The server that has gone, and what a process's pane is by the one that took its place.
+	gone   herdr.Server
+	paneOf func() (herdr.Server, herdr.Shell, bool)
+	asked  int // how often that was asked
 }
 
 // shellIn is the shell of a pane, by the server that began it.
@@ -77,8 +81,21 @@ func (h *fakeHerdr) end(ch chan struct{}) {
 
 func useFakeHerdr(t *testing.T, h *fakeHerdr) {
 	t.Helper()
-	wasFocus, wasChanges := focusOf, changesOf
-	t.Cleanup(func() { focusOf, changesOf = wasFocus, wasChanges })
+	wasFocus, wasChanges, wasRuns, wasPane := focusOf, changesOf, serverRuns, paneOfProcess
+	t.Cleanup(func() { focusOf, changesOf, serverRuns, paneOfProcess = wasFocus, wasChanges, wasRuns, wasPane })
+	serverRuns = func(srv herdr.Server) bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return srv != h.gone
+	}
+	paneOfProcess = func(context.Context, int) (herdr.Server, herdr.Shell, bool) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.asked++; h.paneOf == nil {
+			return herdr.Server{}, herdr.Shell{}, false
+		}
+		return h.paneOf()
+	}
 	h.told = map[chan struct{}]struct{}{}
 	focusOf = func(ctx context.Context, front int, _ string) (herdr.Server, herdr.Shell, bool) {
 		h.mu.Lock()
@@ -342,9 +359,11 @@ func paned(t *testing.T, h *fakeHerdr, names ...string) (e *env, ids []string, p
 	return e, ids, e.sessions(e.createTerminal("read"))
 }
 
-func (e *env) sessions(id string) *SessionsPage {
+func (e *env) sessions(id string) *SessionsPage { return e.sessionsOf(id, false) }
+
+func (e *env) sessionsOf(id string, every bool) *SessionsPage {
 	e.t.Helper()
-	p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id))
+	p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id), every)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -368,7 +387,11 @@ func (e *env) agentLive(in, id string) (say func(lines ...string), end func()) {
 func rowsOf(l sessionList) string {
 	rows := []string{}
 	for _, s := range l.Sessions {
-		rows = append(rows, s.Title+" in "+s.Terminal)
+		in := s.Terminal
+		if s.Session != "" {
+			in = strings.Join(s.Terminals, "+")
+		}
+		rows = append(rows, s.Title+" in "+in)
 	}
 	slices.Sort(rows)
 	return strings.Join(rows, ", ")
@@ -391,6 +414,14 @@ func (p *SessionsPage) stays(t *testing.T, what, want string) {
 			t.Fatalf("%s: %q, not %q (%v)", what, rowsOf(l), want, err)
 		}
 	}
+}
+
+// agentInPane is agentLive for an agent in a pane, linked as paneOf had said where it is.
+func (e *env) agentInPane(srv herdr.Server, pane, id string) (say func(lines ...string), end func()) {
+	e.t.Helper()
+	say, end = e.agentLive(keyIn(srv, pane), id)
+	e.m.keepServer(keyIn(srv, pane), srv)
+	return say, end
 }
 
 var oneHerdr = herdr.Server{PID: 4242, Start: 7}

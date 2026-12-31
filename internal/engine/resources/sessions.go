@@ -26,11 +26,14 @@ import (
 // or said. A title is a summary of a conversation and a folder's name may tell as much, so neither
 // is ever logged, written to a file or sent to the control plane.
 
-// SessionRow is one terminal's session in the list.
+// SessionRow is a session in the list: one terminal's, or, in a list of every pane, one of its own,
+// with its key (agent.Live) and every terminal that shows it, Terminal the first.
 type SessionRow struct {
-	Terminal string `json:"terminal"`
-	Title    string `json:"title"`
-	Folder   string `json:"folder"`
+	Session   string   `json:"session,omitempty"`
+	Terminal  string   `json:"terminal"`
+	Terminals []string `json:"terminals,omitempty"`
+	Title     string   `json:"title"`
+	Folder    string   `json:"folder"`
 	// agent.Idle, agent.Working or agent.Blocked.
 	State string `json:"state"`
 	// When that began, in milliseconds since 1970 by the machine's clock.
@@ -59,6 +62,7 @@ type SessionsPage struct {
 	m       *Manager
 	l       lease
 	ref     protocol.Ref
+	every   bool
 	changed <-chan struct{}
 	done    chan struct{}
 	close   func()
@@ -88,12 +92,13 @@ type title struct {
 // OpenSessions opens the list for the owner's permit to list the machine's sessions, ref the
 // machine, or for the owner's typing permit of any one of its terminals, ref: whoever has that can
 // type in the terminal, and so ask the machine all of this. Anyone else, a guest who may type
-// included, is refused as if ref did not exist, and so is everyone while the switch is off.
-func (m *Manager) OpenSessions(l *protocol.ConnectionLease, ref protocol.Ref) (*SessionsPage, error) {
-	return m.openSessions(l, ref)
+// included, is refused as if ref did not exist, and so is everyone while the switch is off. every asks
+// for the session of each pane of a terminal multiplexer, and not of the one in focus alone.
+func (m *Manager) OpenSessions(l *protocol.ConnectionLease, ref protocol.Ref, every bool) (*SessionsPage, error) {
+	return m.openSessions(l, ref, every)
 }
 
-func (m *Manager) openSessions(l lease, ref protocol.Ref) (*SessionsPage, error) {
+func (m *Manager) openSessions(l lease, ref protocol.Ref, every bool) (*SessionsPage, error) {
 	if !m.agentView() {
 		return nil, resource.NotFound()
 	}
@@ -104,7 +109,7 @@ func (m *Manager) openSessions(l lease, ref protocol.Ref) (*SessionsPage, error)
 		return nil, err
 	}
 	changed, unwatch := m.agents.Watch()
-	p := &SessionsPage{m: m, l: l, ref: ref, changed: changed, done: make(chan struct{}), follows: map[string]func(){}}
+	p := &SessionsPage{m: m, l: l, ref: ref, every: every, changed: changed, done: make(chan struct{}), follows: map[string]func(){}}
 	p.close = sync.OnceFunc(func() {
 		close(p.done)
 		unwatch()
@@ -175,24 +180,52 @@ func (p *SessionsPage) Next() ([]byte, error) {
 	}
 }
 
-// line is the list as it goes to the page. A pane of a terminal multiplexer is in it by the
-// terminal that shows it, and in none while no terminal does. Of several that show it, that is the
-// one made first, whatever the page and however often it asks: an id begins with when it was made.
+// line is the list as it goes to the page.
 func (p *SessionsPage) line() []byte {
 	rows, titles := []SessionRow{}, map[agentRun]title{}
-	live, listed := p.m.agents.Live(), map[string]bool{}
-	slices.SortFunc(live, func(a, b agent.Live) int { return cmp.Compare(a.Terminal, b.Terminal) })
-	for _, s := range live {
-		if listed[s.In] || !p.m.ResourceExists(protocol.Ref{Kind: protocol.KindTerminal, ID: s.Terminal}) {
-			continue
-		}
-		listed[s.In] = true
+	add := func(s agent.Live, key string, terminals []string) {
 		t := p.title(s)
 		titles[agentRun{s.PID, s.ID}] = t
-		rows = append(rows, sessionRow(s, t.text))
+		r := sessionRow(s, t.text)
+		r.Session, r.Terminals = key, terminals
+		rows = append(rows, r)
+	}
+	if p.every {
+		p.m.eachSession(add)
+	} else {
+		p.m.eachTerminal(add)
 	}
 	p.titles = titles
 	return encodeSessions(rows, p.m.cfg.AgentSetup.Ready())
+}
+
+// eachTerminal gives the session each terminal shows. A pane of a terminal multiplexer is in it by
+// the terminal that shows it, and in none while no terminal does. Of several that show it, that is
+// the one made first, whatever the page and however often it asks: an id begins with when it was made.
+func (m *Manager) eachTerminal(add func(s agent.Live, key string, terminals []string)) {
+	live, listed := m.agents.Live(), map[string]bool{}
+	slices.SortFunc(live, func(a, b agent.Live) int { return cmp.Compare(a.Terminal, b.Terminal) })
+	for _, s := range live {
+		if !listed[s.In] && m.ResourceExists(protocol.Ref{Kind: protocol.KindTerminal, ID: s.Terminal}) {
+			listed[s.In] = true
+			add(s, "", nil)
+		}
+	}
+}
+
+// eachSession gives every session once, with the terminals that show it: its own, or those whose
+// multiplexer has its pane, in focus or not. One that no terminal shows is left out.
+func (m *Manager) eachSession(add func(s agent.Live, key string, terminals []string)) {
+	live := m.agents.Apart()
+	for i, terminals := range m.terminalsOf(live) {
+		if len(terminals) == 0 {
+			continue
+		}
+		terminals = terminals[:min(len(terminals), wire.MaxSessionTerminals)]
+		s := live[i]
+		s.Terminal = terminals[0]
+		add(s, s.Key, terminals)
+	}
 }
 
 // title is what the agent calls session s now, "" while it does not say. Claude Code's plugin is
@@ -229,7 +262,7 @@ func sessionRow(s agent.Live, title string) SessionRow {
 func encodeSessions(rows []SessionRow, agents []string) []byte {
 	rank := map[string]int{agent.Blocked: 0, agent.Working: 1, agent.Idle: 2}
 	slices.SortFunc(rows, func(a, b SessionRow) int {
-		return cmp.Or(cmp.Compare(rank[a.State], rank[b.State]), cmp.Compare(b.Since, a.Since), cmp.Compare(a.Terminal, b.Terminal))
+		return cmp.Or(cmp.Compare(rank[a.State], rank[b.State]), cmp.Compare(b.Since, a.Since), cmp.Compare(a.Terminal, b.Terminal), cmp.Compare(a.Session, b.Session))
 	})
 	l := sessionList{Sessions: rows, Agents: agents}
 	if len(rows) > wire.MaxSessions {

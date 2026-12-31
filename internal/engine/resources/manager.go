@@ -18,6 +18,7 @@ import (
 
 	"github.com/lem-app/lem/internal/agentsetup"
 	"github.com/lem-app/lem/internal/engine/resources/agent"
+	"github.com/lem-app/lem/internal/engine/resources/internal/herdr"
 	"github.com/lem-app/lem/internal/engine/resources/internal/loopback"
 	"github.com/lem-app/lem/internal/engine/resources/provider"
 	"github.com/lem-app/lem/internal/engine/resources/ptyholder"
@@ -171,6 +172,8 @@ type Manager struct {
 	// The terminals whose multiplexer's focus is followed. Taken before the hub's lock.
 	followMu sync.Mutex
 	follows  map[string]*follower
+	// The multiplexer's server that has each pane, by the pane's key.
+	servers map[string]herdr.Server
 
 	// Taken after attMu when both are held.
 	noteMu sync.Mutex
@@ -293,6 +296,7 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 
 		guestAgents: map[string]map[*agent.Sub]string{},
 		follows:     map[string]*follower{},
+		servers:     map[string]herdr.Server{},
 		opens: opens{pages: map[string]map[lease]*OpenPage{}, asks: map[string]*openAsk{},
 			spent: map[string]openBudget{}},
 	}

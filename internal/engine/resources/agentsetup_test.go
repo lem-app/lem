@@ -187,7 +187,7 @@ func TestSessionsTellTheAgentsSetUp(t *testing.T) {
 	home := filepath.Dir(filepath.Dir(settings))
 	openCode(t, home)
 	agents := e.m.cfg.AgentSetup
-	p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id))
+	p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id), false)
 	if err != nil {
 		t.Fatal(err)
 	}

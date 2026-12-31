@@ -15,6 +15,7 @@ import (
 
 	"github.com/lem-app/lem/internal/engine/resources/agent"
 	"github.com/lem-app/lem/internal/engine/resources/internal/herdr"
+	"github.com/lem-app/lem/internal/protocol"
 )
 
 // An agent in a pane of herdr is in no terminal's session. A terminal shows it while the herdr
@@ -43,6 +44,7 @@ var (
 	paneOfProcess = herdr.PaneOf
 	focusOf       = herdr.Focus
 	changesOf     = herdr.Changes
+	serverRuns    = herdr.Server.Runs
 )
 
 // What a pane's key begins with, and no terminal's id does.
@@ -54,11 +56,57 @@ func paneKey(shell herdr.Shell) string {
 
 // paneOf is the pane of a terminal multiplexer process pid runs in, for agent.Config.Pane.
 func (m *Manager) paneOf(ctx context.Context, pid int) (string, error) {
-	_, shell, ok := paneOfProcess(ctx, pid)
+	srv, shell, ok := paneOfProcess(ctx, pid)
 	if !ok {
 		return "", agent.ErrNoTerminal
 	}
-	return paneKey(shell), nil
+	key := paneKey(shell)
+	m.keepServer(key, srv)
+	return key, nil
+}
+
+// keepServer keeps which server has pane key, and forgets that of each pane without an agent.
+func (m *Manager) keepServer(key string, srv herdr.Server) {
+	m.followMu.Lock()
+	defer m.followMu.Unlock()
+	live := map[string]bool{}
+	for _, s := range m.agents.Apart() {
+		live[s.In] = true
+	}
+	maps.DeleteFunc(m.servers, func(key string, _ herdr.Server) bool { return !live[key] })
+	m.servers[key] = srv
+}
+
+// serverOf is the server that has pane key, in which process pid runs. One that has gone may have
+// updated in place: the pane is asked for again.
+func (m *Manager) serverOf(key string, pid int) (herdr.Server, bool) {
+	m.followMu.Lock()
+	srv, known := m.servers[key]
+	m.followMu.Unlock()
+	if known && serverRuns(srv) {
+		return srv, true
+	}
+	srv, shell, ok := paneOfProcess(context.Background(), pid)
+	if !ok || paneKey(shell) != key {
+		return herdr.Server{}, false
+	}
+	m.keepServer(key, srv)
+	return srv, true
+}
+
+// showing are the followed terminals whose herdr is attached to srv, the one made first first: an
+// id begins with when it was made.
+func (m *Manager) showing(srv herdr.Server) (ids []string) {
+	m.followMu.Lock()
+	for id, f := range m.follows {
+		if f.srv == srv {
+			ids = append(ids, id)
+		}
+	}
+	m.followMu.Unlock()
+	ids = slices.DeleteFunc(ids, func(id string) bool { return !m.ResourceExists(protocol.Ref{Kind: protocol.KindTerminal, ID: id}) })
+	slices.Sort(ids)
+	return ids
 }
 
 // All under followMu.
@@ -233,6 +281,29 @@ func (m *Manager) watch(ctx context.Context, f *follower, id string, front int, 
 			}
 		}
 	}
+}
+
+// terminalsOf are, for each of live, the terminals that show it, its own or those showing its pane's
+// server. The servers that have to be asked for are asked at once: together they take no longer than
+// one.
+func (m *Manager) terminalsOf(live []agent.Live) [][]string {
+	shown := make([][]string, len(live))
+	var wg sync.WaitGroup
+	for i, s := range live {
+		if !strings.HasPrefix(s.In, panePrefix) {
+			if m.ResourceExists(protocol.Ref{Kind: protocol.KindTerminal, ID: s.In}) {
+				shown[i] = []string{s.In}
+			}
+			continue
+		}
+		wg.Go(func() {
+			if srv, ok := m.serverOf(s.In, s.PID); ok {
+				shown[i] = m.showing(srv)
+			}
+		})
+	}
+	wg.Wait()
+	return shown
 }
 
 // followPanes follows every terminal for as long as p is read and an agent is in some pane, as

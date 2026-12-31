@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -31,9 +32,13 @@ func (f *fakeSessions) Close() {
 	}
 }
 
-func (r *fakeResources) OpenSessions(_ *protocol.ConnectionLease, ref protocol.Ref) (SessionsRead, error) {
+func (r *fakeResources) OpenSessions(_ *protocol.ConnectionLease, ref protocol.Ref, every bool) (SessionsRead, error) {
 	r.mu.Lock()
-	r.opens = append(r.opens, openCall{ref: ref, kind: "sessions"})
+	kind := "sessions"
+	if every {
+		kind = "sessions of every pane"
+	}
+	r.opens = append(r.opens, openCall{ref: ref, kind: kind})
 	r.mu.Unlock()
 	return &fakeSessions{done: make(chan struct{})}, nil
 }
@@ -86,10 +91,25 @@ func TestSessionsStreamRefusesOthers(t *testing.T) {
 	if resp, reset := b.open(1, sessionsSYN(trmA)); reset != nil || string(resp.Payload) != `{"v":1}` {
 		t.Fatalf("the owner: %+v", reset)
 	}
-	for i, rest := range []string{`}`, `,"v":2}`, `,"v":"1"}`, `,"v":1,"from":{}}`, `,"v":1,"path":"/"}`} {
+	for i, rest := range []string{`}`, `,"v":2}`, `,"v":"1"}`, `,"v":1,"from":{}}`, `,"v":1,"path":"/"}`,
+		`,"v":1,"panes":"all"}`, `,"v":1,"panes":true}`, `,"v":1,"panes":null}`, `,"v":1,"panes":["every"]}`, `,"panes":"every"}`} {
 		if _, reset := b.open(uint32(3+2*i), fmt.Sprintf(`{"type":"sessions","resource":%q`, trmA)+rest); reset == nil || reset.Code != "invalid_argument" {
 			t.Errorf("%s: %+v", rest, reset)
 		}
+	}
+	h = newHarness(t, harnessOpts{})
+	b = h.establish(browserOpts{res: trmA})
+	for i, rest := range []string{`}`, `,"panes":"focused"}`, `,"panes":"every"}`} {
+		b.agentOpen(uint32(3+2*i), fmt.Sprintf(`{"type":"sessions","resource":%q,"v":1`, trmA)+rest)
+	}
+	h.res.mu.Lock()
+	var asked []string
+	for _, o := range h.res.opens {
+		asked = append(asked, o.kind)
+	}
+	h.res.mu.Unlock()
+	if want := []string{"sessions", "sessions", "sessions of every pane"}; !slices.Equal(asked, want) {
+		t.Errorf("asked for %q, not %q", asked, want)
 	}
 	p := b.agentOpen(21, sessionsSYN(trmA))
 	b.send(21, swsp.FlagDAT, []byte("{}\n"))

@@ -47,10 +47,12 @@ const (
 )
 
 // The "sessions" stream's bounds (catalogue.go): the rows of one list, the bytes of a row's title,
-// as a terminal's title has, and of its folder, and of the whole line.
+// as a terminal's title has, and of its folder, the terminals a row names, and the bytes of the whole
+// line.
 const (
-	MaxSessions      = 64
-	MaxSessionTitle  = 120
-	MaxSessionFolder = 512
-	MaxSessionsLine  = 64 << 10
+	MaxSessions         = 64
+	MaxSessionTitle     = 120
+	MaxSessionFolder    = 512
+	MaxSessionTerminals = 8
+	MaxSessionsLine     = 64 << 10
 )

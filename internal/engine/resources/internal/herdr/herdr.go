@@ -190,6 +190,12 @@ type Server struct {
 	Start uint64
 }
 
+// Runs says whether srv is still there: one that updated in place is another process.
+func (srv Server) Runs() bool {
+	start, ok := startOf(srv.PID)
+	return ok && start == srv.Start
+}
+
 // dial connects to the server at sock, with the deadline of ctx on everything said there. The
 // socket must be this user's, both the file and the process listening on it: another user's
 // would be answering for terminals that are not theirs.
