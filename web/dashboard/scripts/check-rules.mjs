@@ -38,8 +38,8 @@
 //      Tailwind entry excludes them from its sources (TAILWIND_NOT), or a
 //      class named only in a test would reach the shipped CSS; no source
 //      globs or builds an import path, and no vite config lists a
-//      directory, either of which could reach one; nothing under src is a
-//      symbolic link, which could make one of them another file.
+//      directory, either of which could reach one; nothing under src or the
+//      design system's react is a symbolic link, which could make one of them another file.
 //   6. notices: each built bundle (the dashboard's and the tab shell's in
 //      dist, the admin dashboard's in dist-admin where it is built) carries
 //      the licence notices of the React packages in it (NOTICES): no other
@@ -269,8 +269,6 @@ export function checkTestOnly(root) {
       const t = target(f, m[2] ?? '');
       if (t !== '' && testOnly(t)) failures.push(`${f} loads ${m[2]}, a test-only file`);
     }
-    if (f.startsWith('src/') && /import\.meta\.glob|\bimport\s*\(\s*(?!['"])/.test(text))
-      failures.push(`${f} globs or builds an import path, which could reach a test-only file`);
     // A vite config, and the local modules it imports.
     if (/^vite[^/]*\.config\.[cm]?[jt]s$/.test(f))
       for (const g of [f, ...[...text.matchAll(specs)].map((m) => target(f, m[2] ?? ''))]) {
@@ -282,7 +280,16 @@ export function checkTestOnly(root) {
           );
       }
   }
-  for (const l of links(join(root, 'src'))) failures.push(`src/${l} is a symbolic link`);
+  for (const dir of ['src', `${DESIGN}/react`]) {
+    for (const l of links(join(root, dir))) failures.push(`${dir}/${l} is a symbolic link`);
+    for (const f of walk(join(root, dir)).map((name) => `${dir}/${name}`))
+      if (
+        !TEST_ONLY.test(f) &&
+        /\.(ts|tsx|js|jsx|mjs|cjs|html)$/.test(f) &&
+        /import\.meta\.glob|\bimport\s*\(\s*(?!['"])/.test(readFileSync(join(root, f), 'utf8'))
+      )
+        failures.push(`${f} globs or builds an import path, which could reach a test-only file`);
+  }
   for (const dir of OUTSIDE)
     for (const f of walk(join(root, dir))) {
       if (!/\.(ts|tsx|js|jsx|mjs|cjs)$/.test(f)) continue;
@@ -502,6 +509,9 @@ function selfTest() {
     ['testonly', { 'tab.html': '<script type="module" src="/src/test-utils.tsx"></script>\n' }],
     ['testonly', { 'src/lib/b.ts': "const all = import.meta.glob('/src/**/*.tsx');\n" }],
     ['testonly', { 'src/lib/b.ts': 'const m = await import(`./pages/${name}.tsx`);\n' }],
+    ['testonly', { [`${DESIGN}/react/kbd.tsx`]: "const all = import.meta.glob('../test/*.tsx');\n" }],
+    ['testonly', { [`${DESIGN}/react/kbd.tsx`]: 'const m = await import(`../test/${name}.tsx`);\n' }],
+    ['testonly', { [`${DESIGN}/react/kbd.tsx`]: { link: '../test/menu.test.tsx' } }],
     ['testonly', { 'src/theme.css': theme.replace("@source not './test-*.tsx';", '') }],
     ['testonly', { 'src/theme.css': theme.replace("@source not './**/*.test.ts';", '') }],
     ['testonly', { 'src/theme.css': theme.replace(/@source not .*\n/g, '') }],

@@ -130,6 +130,14 @@ default|  b:\n    network_mode: bridge\n
 bare|networks:\n  bare:\n    internal: true\n
 fixed|networks:\n  ok:\n    ipam:\n      config:\n        - subnet: ${N:?}.0/24\n  fixed:\n    ipam:\n      config:\n        - subnet: 172.30.9.0/24\n
 EOF
+while IFS='|' read -r what text; do
+  check "check-networks refuses: a compose file $what, with no network named" bn_refused new/compose.yml "places the network default: give it" \
+    < <(printf '%b' "$text")
+done <<'EOF'
+indented by four|services:\n    a:\n        network_mode: bridge\n    b:\n        image: x\n
+in flow style|services: {a: {image: x}}\n
+whose one service has an empty network_mode|services:\n  a:\n    network_mode: ""\n
+EOF
 bn_wired() {
   grep -qF '  scripts/check-networks.sh >>"$LOGS/always.log" 2>&1 &&' scripts/gate.sh &&
     sed -n '/^  static:$/,/^  [a-z]/p' .github/workflows/gate.yml | grep -xF '        run: ./scripts/check-networks.sh' >/dev/null
