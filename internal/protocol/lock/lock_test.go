@@ -155,6 +155,9 @@ func FuzzDecode(f *testing.F) {
 	for _, s := range c.States {
 		f.Add([]byte(s))
 	}
+	for _, s := range c.Rosters.Statements {
+		f.Add([]byte(s.Encoding))
+	}
 	f.Add([]byte(c.Packaging.Signed))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		same := func(v interface{ Encode() ([]byte, error) }, err error) {
@@ -177,5 +180,7 @@ func FuzzDecode(f *testing.F) {
 		same(state, err)
 		signed, err := DecodeSigned(b)
 		same(signed, err)
+		roster, err := DecodeRoster(b)
+		same(roster, err)
 	})
 }

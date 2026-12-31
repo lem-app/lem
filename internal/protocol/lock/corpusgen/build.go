@@ -27,6 +27,7 @@ type corpus struct {
 	Files      []fileCase        `json:"files"`
 	Vouches    []vouchCase       `json:"vouches"`
 	Proofs     []proofCase       `json:"proofs"`
+	Rosters    rosters           `json:"rosters"`
 }
 
 type passkey struct {
@@ -338,6 +339,7 @@ func genesis(k *ecdsa.PrivateKey, first []byte) []byte {
 func build() corpus {
 	c := firstVersion()
 	secondVersion(&c)
+	rosterSection(&c)
 	return c
 }
 

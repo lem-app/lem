@@ -84,6 +84,7 @@ func runLockStatus(stdout, stderr io.Writer) int {
 		for _, e := range st.Latest {
 			sayTo(stdout, "  changed:        %s\n", eventLine(e))
 		}
+		sayRoster(stdout, st.Roster)
 		if st.On {
 			sayTo(stdout, "  Not your doing? Turn Lock off for this machine: lem lock off\n")
 		}
@@ -95,9 +96,37 @@ func runLockStatus(stdout, stderr io.Writer) int {
 		pub := key.Public()
 		if fp, err := protocol.HumanFingerprint(pub[:]); err == nil {
 			sayTo(stdout, "  machine key:    %s\n", fp)
+			if own, err := protocol.ParseMachineKey(protocol.KeyAlgEd25519, pub[:]); err == nil && st.Roster != nil {
+				sayTo(stdout, "  key ID:         %s, this machine's in the list above\n", lock.ShortHash(own.ID()))
+			}
 		}
 	}
 	return code
+}
+
+func sayRoster(w io.Writer, r *gate.RosterStatus) {
+	if r == nil {
+		return
+	}
+	by := "passkey " + r.By
+	if r.By == "" {
+		by = "a passkey that was removed"
+	}
+	sayTo(w, "  your network:   list number %d, signed with %s\n", r.Seq, by)
+	if r.Lapsed != nil {
+		why := "that passkey no longer opens this machine"
+		if errors.Is(r.Lapsed, lock.ErrOrigin) {
+			why = "it was signed at an address that this lock no longer has"
+		}
+		sayTo(w, "                  counts for nothing until you sign it again: %s\n", why)
+	}
+	for _, m := range r.Machines {
+		kind := ""
+		if m.KeyAlg != protocol.KeyAlgEd25519 {
+			kind = ", " + m.KeyAlg + ", which this version cannot check"
+		}
+		sayTo(w, "  machine:        %s, key ID %s%s\n", m.ID, lock.ShortHash(m.KeyID), kind)
+	}
 }
 
 func passkeyLine(p lock.Passkey, called string) string {

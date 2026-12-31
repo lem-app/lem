@@ -384,7 +384,7 @@ func (a *Engine) ranBefore(op protocol.VerifiedOperation) *resource.Error {
 
 // What the machine holds of Lock, for the owner's browser: signed by the machine, sealed to the
 // key the browser made for the question. Changes it brings are taken first.
-func (a *Engine) onLockRequest(m *wire.LockRequestMsg) {
+func (a *Engine) onLockRequest(m *wire.LockRequestMsg, version int) {
 	refuse := func(err error) {
 		reason := protocol.ReasonMalformed
 		var re *protocol.RejectError
@@ -404,20 +404,24 @@ func (a *Engine) onLockRequest(m *wire.LockRequestMsg) {
 		refuse(err)
 		return
 	}
-	refused := ""
+	refused, roster := "", gate.RosterAnswer{Held: m.Roster}
 	if len(req.Take) > 0 {
-		if t, err := a.gate.OpenTake(req.Take); err != nil {
+		t, err := a.gate.OpenTake(req.Take, version)
+		if err != nil {
 			refused = "refused"
 		} else {
-			refused = a.gate.Take(t)
+			refused, roster.Refused = a.gate.TakeAll(t)
 		}
 		a.lockTaken("lock request "+m.ID, refused)
+		if t.Roster != "" && refused == "" {
+			a.logf("lock request %s: list of machines taken: %t %s", m.ID, roster.Refused == "", roster.Refused)
+		}
 	}
 	var machines *gate.MachineAccess
 	if m.Machines {
 		machines = a.lockMachines()
 	}
-	report, err := a.gate.Report(req.From, refused, a.lockShares(), m.Names, machines)
+	report, err := a.gate.Report(req.From, refused, a.lockShares(), m.Names, machines, roster)
 	if err != nil {
 		refuse(err)
 		return

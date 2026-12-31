@@ -181,6 +181,35 @@ type corpusFile struct {
 		Sig  text    `json:"sig"`
 		Want Refusal `json:"want"`
 	} `json:"proofs"`
+	Rosters struct {
+		Statements []struct {
+			ID     string  `json:"id"`
+			Want   Refusal `json:"want"`
+			Fields *struct {
+				LockID    text   `json:"lock_id"`
+				AccountID string `json:"account_id"`
+				Epoch     text   `json:"epoch"`
+				Seq       uint32 `json:"seq"`
+				Machines  []struct {
+					ID         string `json:"machine"`
+					KeyVersion uint32 `json:"key_version"`
+					Alg        string `json:"alg"`
+					KeyID      text   `json:"key_id"`
+				} `json:"machines"`
+			} `json:"fields"`
+			Encoding  text `json:"encoding"`
+			Challenge text `json:"challenge"`
+			Head      text `json:"head"`
+		} `json:"statements"`
+		Cases []struct {
+			ID     string  `json:"id"`
+			State  string  `json:"state"`
+			Held   text    `json:"held"`
+			Signed text    `json:"signed"`
+			Want   Refusal `json:"want"`
+			Taken  bool    `json:"taken"`
+		} `json:"cases"`
+	} `json:"rosters"`
 }
 
 func readCorpus(t testing.TB) corpusFile {
@@ -193,7 +222,8 @@ func readCorpus(t testing.TB) corpusFile {
 	if err := json.Unmarshal(b, &c); err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Statements) == 0 || len(c.Cases) == 0 || len(c.Runs) == 0 || len(c.Vouches) == 0 || len(c.Files) == 0 || len(c.Proofs) == 0 {
+	if len(c.Statements) == 0 || len(c.Cases) == 0 || len(c.Runs) == 0 || len(c.Vouches) == 0 || len(c.Files) == 0 || len(c.Proofs) == 0 ||
+		len(c.Rosters.Statements) == 0 || len(c.Rosters.Cases) == 0 {
 		t.Fatal("the corpus has an empty section")
 	}
 	return c
@@ -440,6 +470,12 @@ func TestEveryRefusalHasACase(t *testing.T) {
 		seen[string(c.Want)] = true
 	}
 	for _, c := range corpus.Proofs {
+		seen[string(c.Want)] = true
+	}
+	for _, c := range corpus.Rosters.Statements {
+		seen[string(c.Want)] = true
+	}
+	for _, c := range corpus.Rosters.Cases {
 		seen[string(c.Want)] = true
 	}
 	f, err := parser.ParseFile(token.NewFileSet(), "refusal.go", nil, 0)
