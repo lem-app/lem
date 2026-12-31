@@ -190,6 +190,12 @@ type Server struct {
 	Start uint64
 }
 
+// Runs says whether process pid, begun at start, is still there.
+func Runs(pid int, start uint64) bool {
+	now, ok := startOf(pid)
+	return ok && now == start
+}
+
 // dial connects to the server at sock, with the deadline of ctx on everything said there. The
 // socket must be this user's, both the file and the process listening on it: another user's
 // would be answering for terminals that are not theirs.
