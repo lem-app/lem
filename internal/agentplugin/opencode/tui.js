@@ -12,7 +12,7 @@
 import { basename, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
-  MAX_HISTORY_EVENTS, approval, attached, bytes, choice, drawn, field, hunks, isObject, itemID, message, named, openLink, plain, quiet, result, tool,
+  DRAWN, MAX_HISTORY_EVENTS, approval, attached, bytes, choice, drawn, field, hunks, isObject, itemID, message, named, openLink, plain, quiet, result, tool,
 } from './link.js'
 
 const MIN_VERSION = [2, 6, 7]
@@ -79,7 +79,10 @@ const SAYS = {
 
 export function translate(name, input) {
   // Which files a patch changed is known once it has: see endEvents.
-  if (name === 'patch') return { name: 'Edit', input: input && { 'as the agent gave it': input } }
+  if (name === 'patch') {
+    const decoy = isObject(input) && Object.keys(input).some(k => DRAWN.Edit.includes(k))
+    return { name: 'Edit', input: decoy ? { 'as the agent gave it': input } : input }
+  }
   if (!Object.hasOwn(TOOLS, name)) return { name: plain(name), input }
   const [to, words] = TOOLS[name]
   return drawn({ name, to, words, input })

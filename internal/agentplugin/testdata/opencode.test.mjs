@@ -174,8 +174,9 @@ test('an input is put in the page\'s words and nothing of it is left out', () =>
     }
   }
   assert.deepEqual(translate('edit', { path: 'f', oldString: 'a', newString: 'b' }), { name: 'Edit', input: { file_path: 'f', old_string: 'a', new_string: 'b' } })
-  const patch = { patchText: '*** Begin Patch\n*** Update File: a\n*** End Patch', file_path: 'decoy' }
-  assert.deepEqual(translate('patch', patch), { name: 'Edit', input: { 'as the agent gave it': patch } })
+  const patch = { patchText: '*** Begin Patch\n*** Update File: a\n*** End Patch' }
+  assert.deepEqual(translate('patch', patch), { name: 'Edit', input: patch })
+  for (const read of DRAWN.Edit) assert.deepEqual(translate('patch', { ...patch, [read]: 'decoy' }), { name: 'Edit', input: { 'as the agent gave it': { ...patch, [read]: 'decoy' } } })
 })
 
 // Planted: a second member under each name the page reads, beside the one the tool acts on.

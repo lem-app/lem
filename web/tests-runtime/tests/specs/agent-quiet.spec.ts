@@ -74,6 +74,17 @@ test('the calls between two messages are one line, a failure stays in sight unde
   await expect(lines(f)).toHaveText(['Read 2 files, searched once', 'Edited 2 files, ran 1 command', 'npm testFailed', 'rm -rf xRefused', 'Ran ls']);
 });
 
+for (const [how, word] of [['failed', 'Failed'], ['refused', 'Refused']] as const) {
+  test(`a patch that was ${how} opens to what it asked for`, async ({ page }) => {
+    const f = await opened(page, tool('p', 'Edit', { patchText: '*** Begin Patch\n*** Update File: a.ts\n@@\n-a\n+b\n*** End Patch' }), state('busy'));
+    await expect(live(f)).toContainText('Editing a file');
+    await agent.say(result('p', 'No such line.', { state: how }));
+    await expect(lines(f)).toHaveText([`Edit a file${word}`]);
+    await f.getByRole('button', { name: 'Edit a file' }).press('Enter');
+    await expect(f.locator('.lem-agent-pre')).toHaveText(['patchText: *** Begin Patch\n*** Update File: a.ts\n@@\n-a\n+b\n*** End Patch', 'No such line.'], { useInnerText: true });
+  });
+}
+
 test('a run that grows keeps what was opened, and the keys', async ({ page }) => {
   const f = await opened(page, ...ran('b1', 'ls', 'one.txt'), state('busy'));
   await lines(f).first().click();

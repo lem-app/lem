@@ -2038,7 +2038,8 @@ export class AgentView {
 
     call(item) {
         const box = make('div', 'lem-agent-call');
-        if (CHANGES.has(item.name)) diffInto(box, diffRows(item), this.keep);
+        const rows = CHANGES.has(item.name) ? diffRows(item) : [];
+        if (rows.length > 0 || (CHANGES.has(item.name) && item.state === 'done')) diffInto(box, rows, this.keep);
         else if (item.name === 'Bash') {
             // The agent's own words for it, beside the command and never in its place.
             const about = member(item.input, 'description');
