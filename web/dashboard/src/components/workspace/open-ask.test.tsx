@@ -423,6 +423,17 @@ describe('A program in a terminal asks to open a web page', () => {
       expect(closed()).toEqual([1]);
     });
 
+    it('takes no word of another ask for its own', async () => {
+      const { closed, returned } = await signIn();
+      paste(`${BACK}?code=a`);
+      submit();
+      returned(false, 2);
+      expect(screen.queryByRole('alert')).toBeNull();
+      returned(true, 2);
+      expect(form()).not.toBeNull();
+      expect(closed()).toEqual([]);
+    });
+
     it('waits for a connection on its way back, and lasts ten minutes from the question', async () => {
       const { shell, given } = await signIn();
       paste(`${BACK}?code=a`);

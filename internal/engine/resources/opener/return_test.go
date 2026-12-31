@@ -12,18 +12,22 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/lem-app/lem/internal/engine/resources/internal/peer"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 // Set, this test program is another: a helper that asks for an address at a socket, or a program that
-// listens at an address and says where.
+// listens at an address, says where, and takes whatever it is asked.
 const (
 	askAt    = "LEM_TEST_ASK_AT"
 	listenAt = "LEM_TEST_LISTEN_AT"
@@ -37,17 +41,26 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	if at := os.Getenv(listenAt); at != "" {
-		ln, err := net.Listen("tcp", at)
+		ln, err := shared.Listen(context.Background(), "tcp", at)
 		if err != nil {
 			fmt.Println(err)
 			os.Exit(1)
 		}
+		go func() { _ = http.Serve(ln, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})) }()
 		fmt.Println(ln.Addr())
 		_, _ = os.Stdin.Read(make([]byte, 1))
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
 }
+
+// shared listens beside others that do so too.
+var shared = net.ListenConfig{Control: func(_, _ string, c syscall.RawConn) (err error) {
+	if e := c.Control(func(fd uintptr) { err = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_REUSEPORT, 1) }); e != nil {
+		return e
+	}
+	return err
+}}
 
 func listen(t *testing.T, at string) (ln net.Listener, port string) {
 	t.Helper()
@@ -182,8 +195,12 @@ func TestGiveMakesOneRequest(t *testing.T) {
 	for status, want := range map[int]bool{200: true, 204: true, 302: true, 400: false, 404: false, 500: false} {
 		ln, port := listen(t, "127.0.0.1:0")
 		got := make(chan string, 8)
+		var headers http.Header
 		go func() {
 			_ = http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/next" {
+					headers = r.Header
+				}
 				got <- r.Method + " " + r.Host + r.RequestURI
 				if r.URL.Path == "/next" {
 					return
@@ -205,6 +222,9 @@ func TestGiveMakesOneRequest(t *testing.T) {
 		}
 		if !slices.Equal(all, []string{"GET " + strings.TrimPrefix(address, "http://")}) {
 			t.Errorf("%d: the program was asked %q", status, all)
+		}
+		if want := (http.Header{"Accept-Encoding": {"gzip"}, "Connection": {"close"}, "User-Agent": {"Go-http-client/1.1"}}); !reflect.DeepEqual(headers, want) {
+			t.Errorf("%d: with %v", status, headers)
 		}
 	}
 }
@@ -245,6 +265,48 @@ func TestGiveTellsNobodyElse(t *testing.T) {
 		if b, connected := <-heard; connected != connects || len(b) != 0 {
 			t.Errorf("after %d looks: connected %v, heard %q", looks, connected, b)
 		}
+	}
+}
+
+// Planted: another program at the same port of the machine's other loopback address. Which of the two
+// a dial to the name reaches first is the resolver's choice, so each is the program's once.
+func TestGiveGoesToTheAddressThatWasLookedAt(t *testing.T) {
+	t.Parallel()
+	for its, others := range map[string]string{"127.0.0.1": "[::1]", "[::1]": "127.0.0.1"} {
+		ln, port := listen(t, its+":0")
+		got := make(chan string, 1)
+		go func() {
+			_ = http.Serve(ln, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got <- r.RequestURI }))
+		}()
+		another(t, others+":"+port)
+		took := to(t, &peer.Real, port).Give(context.Background(), "http://localhost:"+port+"/callback?code=SECRET")
+		select {
+		case uri := <-got:
+			if !took || uri != "/callback?code=SECRET" {
+				t.Errorf("at %s: asked %q, taken %v", its, uri, took)
+			}
+		default:
+			t.Errorf("at %s: the program at %s was told, taken %v", its, others, took)
+		}
+	}
+}
+
+// Planted: another program shares the port, and the kernel gives a connection to either.
+func TestASharedPortIsNotReturnedTo(t *testing.T) {
+	t.Parallel()
+	ln, err := shared.Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	r := to(t, &peer.Real, port)
+	another(t, "127.0.0.1:"+port)
+	if r.held() || r.Give(context.Background(), "http://localhost:"+port+"/callback?code=a") {
+		t.Error("given to a port that two share")
+	}
+	if returnTo(r.k, r.p, r.to) != nil {
+		t.Error("asked about with a port that two share")
 	}
 }
 
