@@ -109,7 +109,14 @@ export function useAgentBar(host: AgentHost | null): AgentBar | null {
 
 /** The colour behind a terminal's frame, before it is there too; undefined for an app's. */
 export function useBackdrop(tab: Tab | null): string | undefined {
-  const layout = useAgentBar(tab?.host ?? null)?.layout;
+  return useBackdropOf(tab?.host ?? null, tab?.ref.kind);
+}
+
+export function useBackdropOf(
+  host: AgentHost | null,
+  kind: Tab['ref']['kind'] | undefined,
+): string | undefined {
+  const layout = useAgentBar(host)?.layout;
   const colour = useSyncExternalStore(onLookChange, () => backdropOf(currentLook(), layout));
-  return tab?.ref.kind === 'terminal' ? colour : undefined;
+  return kind === 'terminal' ? colour : undefined;
 }

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -39,12 +40,18 @@ func (w *sworld) slowLink(rate int) (stop *atomic.Bool) {
 			return
 		}
 		defer down.Close()
-		up, err := net.Dial("tcp", strings.TrimPrefix(real, "http://"))
+		// Before it connects: a smaller buffer than the window it has offered drops the acknowledgements of what it sends.
+		small := net.Dialer{Control: func(_, _ string, c syscall.RawConn) (err error) {
+			if cerr := c.Control(func(fd uintptr) { err = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_RCVBUF, 16<<10) }); cerr != nil {
+				return cerr
+			}
+			return err
+		}}
+		up, err := small.Dial("tcp", strings.TrimPrefix(real, "http://"))
 		if err != nil {
 			return
 		}
 		defer up.Close()
-		_ = up.(*net.TCPConn).SetReadBuffer(16 << 10)
 		go func() { _, _ = io.Copy(up, down); up.Close() }()
 		buf := make([]byte, rate/50)
 		free := time.Now() // when the link has carried what it was given
@@ -203,6 +210,35 @@ func TestAnEngineThatDoesNotReadIsClosed(t *testing.T) {
 	}
 }
 
+// An engine pings on a timer, so also while what is written to it waits for its link.
+func TestASlowEngineIsHeardAfterItsPing(t *testing.T) {
+	parallel(t)
+	w := restartSetup(t, noLeaseRounds)
+	stop := w.slowLink(100 * megabit)
+	w.snap()
+	waiting, _ := w.h.Core.Hub.EngineHeld(t, w.m.ID)
+	sig := w.alice.Signal()
+	ended, _ := w.own(sig, "auto")
+	var cids []string
+	for range 8 {
+		cr, _ := w.opened(sig, w.alice.Connections(w.m.ID, trm2, "auto"), false)
+		cids = append(cids, cr.CID)
+	}
+	stop.Store(true)
+	for _, cid := range cids {
+		sig.Send(&wire.BrowserConnectionAnswer{Envelope: cptest.Env(), CID: cid, SDP: strings.Repeat("a", 64<<10)})
+	}
+	allRead(t, sig, ended)
+	if own, _ := waiting(); own == 0 {
+		t.Fatal("nothing waits for the link: the test shows nothing")
+	}
+	w.ctl.Ping()
+	w.ctl.Send(&wire.ConnectionClosed{Envelope: cptest.Env(), CID: ended, Reason: "peer"})
+	if m := cptest.Expect[wire.ConnectionClosed](t, sig, 5*time.Second); m.CID != ended {
+		t.Errorf("connection.closed %+v", m)
+	}
+}
+
 func TestOnlyACandidateIsPassedOn(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t, noLeaseRounds)
@@ -322,7 +358,8 @@ func TestARefusedRestartKeepsWhatWaits(t *testing.T) {
 	}
 }
 
-// Two guests fill sixty connections within their limits, restart each and leave half of them.
+// Two guests open sixty connections within their limits and restart each. They fill and leave most, and
+// answer on the rest at once.
 func TestGuestsDoNotHoldUpTheOwner(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t, noLeaseRounds, timing(func(tm *live.Timing) {
@@ -342,8 +379,9 @@ func TestGuestsDoNotHoldUpTheOwner(t *testing.T) {
 			shares, grants = append(shares, held{b, s}), append(grants, item(s))
 		}
 	}
-	w.slowLink(megabit)
+	stop := w.slowLink(megabit)
 	w.snap(grants...)
+	waiting, _ := w.h.Core.Hub.EngineHeld(t, w.m.ID)
 	got := make(chan any, 1<<16)
 	go func() {
 		for v := w.ctl.Recv(time.Minute); v != nil; v = w.ctl.Recv(time.Minute) {
@@ -352,6 +390,10 @@ func TestGuestsDoNotHoldUpTheOwner(t *testing.T) {
 	}()
 	head := flushCandidate + " ufrag "
 	longest := head + strings.Repeat("a", live.MaxCandidateBytes-len(head))
+	answer := func(sig *cptest.Socket, cid string) {
+		sig.Send(&wire.BrowserConnectionAnswer{Envelope: cptest.Env(), CID: cid, SDP: strings.Repeat("a", 64<<10)})
+	}
+	stay := map[string]*cptest.Socket{}
 	for i := range 60 {
 		x := shares[i%len(shares)]
 		sig := x.by.Signal()
@@ -360,44 +402,66 @@ func TestGuestsDoNotHoldUpTheOwner(t *testing.T) {
 		sig.Send(&wire.ConnectionOpen{Envelope: cptest.Env(), CID: cr.CID})
 		allRead(t, sig, cr.CID)
 		w.ctl.Send(&wire.ConnectionEstablished{Envelope: cptest.Env(), CID: cr.CID})
-		// The machine's messages are not read while a pong waits for the link.
 		cptest.Expect[wire.ConnectionEstablished](t, sig, 10*time.Second)
 		askRestart(sig, cr.CID)
 		cptest.Expect[wire.ConnectionRestarting](t, sig, 10*time.Second)
-		sig.Send(&wire.BrowserConnectionAnswer{Envelope: cptest.Env(), CID: cr.CID, SDP: strings.Repeat("a", 64<<10)})
+		if i >= 48 { // two of each person's on each terminal may stay
+			stay[cr.CID] = sig
+			continue
+		}
+		answer(sig, cr.CID)
 		for range live.MaxICEPerCID {
 			sig.Send(&wire.ConnectionICE{Envelope: cptest.Env(), CID: cr.CID, Candidate: longest})
 		}
 		allRead(t, sig, cr.CID)
-		if i < 48 { // two of each person's on each terminal may stay
-			w.orphaned(sig, cr.CID)
-		}
+		w.orphaned(sig, cr.CID)
 	}
-	start := time.Now()
+	stop.Store(true)
+	for cid, sig := range stay {
+		answer(sig, cid)
+		allRead(t, sig, cid)
+	}
 	sig := w.alice.Signal()
 	cr := cptest.Body[wire.ConnectionCreateResponse](t, w.alice.Connections(w.m.ID, trm, "auto"), "connection.create.response")
 	sig.Send(&wire.ConnectionOpen{Envelope: cptest.Env(), CID: cr.CID})
+	allRead(t, sig, cr.CID)
+	before, _ := waiting()
 	sig.Send(&wire.BrowserConnectionAnswer{Envelope: cptest.Env(), CID: cr.CID, SDP: strings.Repeat("a=x\r\n", 200)})
 	for range 20 {
 		sig.Send(&wire.ConnectionICE{Envelope: cptest.Env(), CID: cr.CID, Candidate: flushCandidate})
 	}
+	allRead(t, sig, cr.CID)
+	after, shared := waiting()
+	own := after - before
+	if others := before + shared; own == 0 || others <= 64<<10 {
+		t.Fatalf("%d bytes of the owner's and %d of the guests' wait for the link, want some and more than one answer: the test shows nothing", own, others)
+	}
+	stop.Store(false)
+	requested, guests := false, 0
 	for n := 0; n < 20; {
 		select {
 		case v := <-got:
-			if a, ok := v.(*wire.ConnectionAnswer); ok && a.CID == cr.CID {
-				t.Logf("the owner's answer after %v", time.Since(start))
+			switch m := v.(type) {
+			case *wire.ConnectionRequest:
+				requested = requested || m.CID == cr.CID
+			case *wire.ConnectionAnswer:
+				if requested && m.CID != cr.CID {
+					guests += len(m.SDP)
+				}
+			case *wire.ConnectionICE:
+				if m.CID == cr.CID {
+					n++
+				} else if requested {
+					guests += len(m.Candidate)
+				}
 			}
-			if c, ok := v.(*wire.ConnectionICE); ok && c.CID == cr.CID {
-				n++
-			}
-		case <-time.After(time.Until(start.Add(time.Minute))):
-			t.Fatalf("%d of the owner's 20 candidates in a minute", n)
+		case <-time.After(time.Minute):
+			t.Fatalf("%d of the owner's 20 candidates, and nothing for a minute", n)
 		}
 	}
-	took := time.Since(start)
-	t.Logf("the last of the owner's candidates after %v", took)
-	if took > 10*time.Second {
-		t.Errorf("the owner's answer and candidates took %v behind the guests', and the engine gives a handshake 30 s", took)
+	t.Logf("%d bytes of the guests' went ahead of the owner's %d", guests, own)
+	if guests > own+64<<10 {
+		t.Errorf("%d bytes of the guests' went ahead of the owner's %d, want at most as many and one answer of 64 KiB", guests, own)
 	}
 }
 

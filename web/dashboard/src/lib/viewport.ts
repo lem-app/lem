@@ -11,10 +11,10 @@ import {
 } from '@lem/design-system/react/viewport';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
-// How far a touch screen's page and the terminals at its end reach below the viewport: Safari on an
-// iPhone shows that under its floating toolbar. More than any toolbar is high. And more than 5 % of a
-// screen's height: over a fixed box no taller than that WebKit lays one colour, the box's own
-// (LocalFrameView::fixedContainerEdges), and a terminal's is its theme's.
+// How far a touch screen's page and the terminals at its end reach below the viewport. More than any
+// toolbar is high. And more than 5 % of a screen's height: a fixed box no taller than that would be
+// the one WebKit takes the colour under its toolbar from, and it keeps the first it took
+// (LocalFrameView::fixedContainerEdges). ToolbarColour is the one it is to take.
 const OVERHANG = 160;
 
 export const overhangNow = (): number => (coarseNow() ? OVERHANG : 0);

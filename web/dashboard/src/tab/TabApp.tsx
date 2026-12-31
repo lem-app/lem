@@ -32,7 +32,13 @@ import { ConnectionDetails } from '@/components/dialogs/ConnectionDetails';
 import { AppearancePanel } from '@/components/TerminalAppearance';
 import { ROLE_ICON, Text } from '@/components/sharing/bits';
 import { GuestMarker, personName, roleWord } from '@/components/sharing/Presence';
-import { shownState, showLayout, useAgentBar, useRoomForBoth } from '@/components/workspace/agent-bar';
+import {
+  shownState,
+  showLayout,
+  useAgentBar,
+  useBackdropOf,
+  useRoomForBoth,
+} from '@/components/workspace/agent-bar';
 import { AgentState, ViewSwitch } from '@/components/workspace/AgentControls';
 import { CopyQuestion, type CopyWords } from '@/components/workspace/CopyAsk';
 import {
@@ -45,6 +51,7 @@ import {
   tone,
 } from '@/components/workspace/conn';
 import { BelowPage } from '@/components/shell/BelowPage';
+import { ToolbarColour } from '@/components/shell/ToolbarColour';
 import { StillLoading } from '@/components/workspace/StillLoading';
 import { useArming, useSeenToEnd } from '@/lib/arming';
 import { PresenceContext, usePresenceOf } from '@/lib/presence-store';
@@ -541,6 +548,7 @@ function Live({
   const area = useRef<HTMLDivElement>(null);
   const { kb } = useKeyboardLayout();
   const over = useOverhang();
+  const backdrop = useBackdropOf(shell.host, me.kind);
   useEffect(() => {
     // Once per connection: a second start would post init (an app's path with it) and connect
     // again.
@@ -580,6 +588,7 @@ function Live({
           )}
         </div>
       </div>
+      <ToolbarColour colour={backdrop} />
       <BelowPage />
     </PresenceContext.Provider>
   );
