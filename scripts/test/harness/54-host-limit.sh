@@ -102,16 +102,16 @@ HL_GOES=("docker run --detach --network n img" "docker run --rm --net=container:
 hl_full() { # every start waits, and goes once there is room
   local c
   for c in "${HL_STARTS[@]}"; do
-    hl_reset; hl_ifaces 200; hl_run a "$c"
+    hl_reset; hl_ifaces 350; hl_run a "$c"
     hl_waits a && [ ! -s "$HD/log" ] || { echo "did not wait: $c" >&2; return 1; }
-    hl_ifaces 199; hl_has a && grep -q "^end " "$HD/log" || { echo "did not go on: $c" >&2; return 1; }
+    hl_ifaces 349; hl_has a && grep -q "^end " "$HD/log" || { echo "did not go on: $c" >&2; return 1; }
   done
 }
-check "host limit: at 200 interfaces what makes or joins a network waits, and goes on below it" hl_full
+check "host limit: at 350 interfaces what makes or joins a network waits, and goes on below it" hl_full
 hl_goes() {
   local c
   for c in "${HL_GOES[@]}"; do
-    hl_reset; hl_ifaces 200; hl_run a "$c"
+    hl_reset; hl_ifaces 350; hl_run a "$c"
     hl_has a || { echo "waited: $c" >&2; return 1; }
   done
 }
@@ -126,14 +126,14 @@ HL_FAST='sleep() { SECONDS=$((SECONDS + 50)); command sleep 0; };' # a clock tha
 # One that runs for its first six tries: a wait to tell of, and never its end.
 HL_MINUTE='tries=0; sleep() { case $((tries += 1)) in [1-6]) SECONDS=$((SECONDS + 10)) ;; esac; command sleep 0; };'
 hl_says() {
-  hl_reset; hl_ifaces 230
+  hl_reset; hl_ifaces 380
   hl_run a "$HL_FAST docker network create n"
-  hl_sees a grep -q '^==> waiting for the network, for [0-9]* s: 230 network interfaces are up on this machine, and the limit is 200 (harness containers up: 0 of this checkout)$' "$HD/a.err"
+  hl_sees a grep -q '^==> waiting for the network, for [0-9]* s: 380 network interfaces are up on this machine, and the limit is 350 (harness containers up: 0 of this checkout)$' "$HD/a.err"
 }
 check "host limit: one that waits says why" hl_says
 
 hl_whose() { # whose they are: containers on a network, by checkout
-  hl_reset; hl_ifaces 230
+  hl_reset; hl_ifaces 380
   printf '%s\n' "n|$LEM_CHECKOUT" "m|/else" "m|/else" "none|/else" >"$HD/ps"
   hl_run a "$HL_FAST docker network create n"
   hl_sees a grep -qF "(harness containers up: 1 of this checkout, 2 of /else)" "$HD/a.err"
@@ -146,10 +146,10 @@ hl_first() { # another checkout's runs have every place
 }
 check "host limit: ... and that another checkout's run is first, with what to run instead" hl_first
 hl_gives_up() {
-  hl_reset; hl_ifaces 230
+  hl_reset; hl_ifaces 380
   hl_run a "$HL_FAST docker network create n || echo \"code \$?\" >\"\$HL_OUT.code\""
   hl_has a && grep -qx "code 1" "$HD/a.code" && ! grep -q "network create" "$HD/log" &&
-    grep -q '^lem: gave up after waiting 12[0-9][0-9] s to start on the network: 230 network interfaces are up' "$HD/a.err"
+    grep -q '^lem: gave up after waiting 12[0-9][0-9] s to start on the network: 380 network interfaces are up' "$HD/a.err"
 }
 check "host limit: a start gives up after its longest wait, with the reason, and makes nothing" hl_gives_up
 hl_never_down() { # a teardown never gives up its work
@@ -164,14 +164,14 @@ hl_once() { # a run with something up is not asked for room again
   hl_reset
   hl_run a 'docker network create n; until [ -e "$HD/full" ]; do sleep 0.05; done; docker compose -p p up; docker run --rm img'
   hl_until grep -qs "^end network create" "$HD/log" || return 1
-  hl_ifaces 230; : >"$HD/full"; hl_has a
+  hl_ifaces 380; : >"$HD/full"; hl_has a
 }
 check "host limit: a run asks for room once, not again with something up" hl_once
 hl_bridge() { # ... but one container that came and went is nothing up
   hl_reset
   hl_run a 'docker run --rm img; echo x >"$HL_OUT.one"; until [ -e "$HD/full" ]; do sleep 0.05; done; docker run --rm img'
   hl_until test -e "$HD/a.one" || return 1
-  hl_ifaces 230; : >"$HD/full"; hl_waits a
+  hl_ifaces 380; : >"$HD/full"; hl_waits a
 }
 check "host limit: ... and a container by itself, once ended, counts for nothing" hl_bridge
 
@@ -226,7 +226,7 @@ hl_killed() {
 check "host limit: a run killed outright gives its place back" hl_killed
 hl_free() { # those that wait for room leave the places to a teardown
   local i
-  hl_reset; hl_ifaces 200
+  hl_reset; hl_ifaces 350
   for i in 1 2 3 4; do hl_run "w$i" "docker network create n"; done
   hl_until eval '[ "$(cat "$HD"/w?.tries 2>/dev/null | wc -l)" -ge 8 ]' || return 1
   hl_run a "docker compose -p p down"
@@ -261,13 +261,13 @@ check "host limit: ... nor does one that has ended or was killed, and it leaves 
 # told where the person looks.
 hl_told() {
   local i
-  hl_reset; hl_ifaces 230; mkdir "$HD/waits"
+  hl_reset; hl_ifaces 380; mkdir "$HD/waits"
   export LEM_WAITS="$HD/waits"
   for i in 1 2; do hl_run "w$i" "$HL_MINUTE E2E_LANE=smoke; docker network create n"; done
   unset LEM_WAITS
   hl_sees w1 test -e "$HD/waits/${HL_PID[w1]}" && hl_sees w2 test -e "$HD/waits/${HL_PID[w2]}" || return 1
   hl_run gate 'exec 2>&1 >"$HD/gate.out"; lem_waits "$HD/waits"; until [ -e "$HD/stop" ]; do /bin/sleep 0.05; done; kill "$LEM_WAITS_PID"'
-  hl_until grep -qsE '^==> waiting for the network: .* \(2, for [0-9]+ s\): 230 network interfaces are up' "$HD/gate.out" || return 1
+  hl_until grep -qsE '^==> waiting for the network: .* \(2, for [0-9]+ s\): 380 network interfaces are up' "$HD/gate.out" || return 1
   hl_ifaces 40
   hl_has w1 && hl_has w2 && hl_until grep -qx "==> nothing waits now" "$HD/gate.out" && [ -z "$(ls -A "$HD/waits")" ] && : >"$HD/stop" && hl_has gate
 }
@@ -309,7 +309,7 @@ hl_left() { # N: a run that is gone left N containers up
   seq -f "${LEM_RUN%/*/*}/$pid/$REPLY|container|c%g|" "$1" >"$HD/ps"
 }
 hl_wakes() { # what holds a start back may be what a gone run left up
-  hl_reset; hl_ifaces 230; hl_left 2
+  hl_reset; hl_ifaces 380; hl_left 2
   hl_run a "$HL_FAST docker network create n"
   hl_sees a grep -qs "^end rm -f c2" "$HD/log"
 }

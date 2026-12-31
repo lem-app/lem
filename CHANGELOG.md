@@ -10,6 +10,12 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ## [Unreleased]
 
+### Changed
+
+- A machine that runs the line from **Add machine** is no longer added at once. The dialog shows its name,
+  which you can change, and adds it when you press **Add**. The machine waits for as long as its line
+  lasts, 10 minutes, and is not added if nobody presses.
+
 ### Fixed
 
 - A browser whose connection a machine refuses, or that ends while it opens, gives its place on the relay
@@ -19,6 +25,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   restart OpenCode.
 - A terminal or app opened in Chrome takes one place on the relay, not three. With six or more open, some
   did not come back when their direct path was lost.
+- Removing a machine ends its sessions and its open connections at once, and "unless seen since" counts
+  only a machine that is online.
 
 ## [0.3.3] - 2026-12-30
 
