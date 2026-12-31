@@ -249,6 +249,7 @@ type caseHuman struct {
 	ID          string `json:"id"`
 	Pub         string `json:"pub_hex"`
 	Fingerprint string `json:"fingerprint"`
+	ShortCode   string `json:"short_code"`
 }
 
 type casePermitHash struct {
@@ -381,7 +382,7 @@ func identityVectors() (*identityFile, error) {
 		id string
 		k  testKey
 	}{{"human-device", deviceKey}, {"human-other", otherKey}} {
-		f.HumanFP = append(f.HumanFP, caseHuman{ID: k.id, Pub: k.k.Pub, Fingerprint: humanFP(k.k.pub())})
+		f.HumanFP = append(f.HumanFP, caseHuman{ID: k.id, Pub: k.k.Pub, Fingerprint: humanFP(k.k.pub()), ShortCode: humanFP(k.k.pub())[:9]})
 	}
 	conn := baseConnToken()
 	f.PermitHash = []casePermitHash{

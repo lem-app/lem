@@ -127,7 +127,7 @@ for (const w of WIDTHS) {
   });
 }
 
-// A machine named as one the account has: its key fingerprint shows beside the name.
+// A machine named as one the account has.
 for (const w of WIDTHS) {
   test(`the /add page, a name the account has, at ${w}`, async ({ page }) => {
     await page.setViewportSize({ width: w, height: height(w) });
@@ -137,7 +137,6 @@ for (const w of WIDTHS) {
     await plant(rid, true, await machineHello(k, rid, enrollingKeys(), 'alpha'));
     await signIn(page, 'u1', '/machines');
     await page.goto(`${D}/add#k=${b64(new Uint8Array([...rid, ...secret]))}`);
-    await expect(page.getByTestId('add-fingerprint')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Add', exact: true })).toBeEnabled();
     await snap(page, `add-page-samename-${w}`);
     await page.getByLabel('Name').fill('Alpha');

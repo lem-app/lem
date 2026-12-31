@@ -8,6 +8,7 @@ import {
   encodeBase64Url,
   encodeStr16,
   humanFingerprint,
+  shortCode,
 } from '@lem/runtime/lem-protocol.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError } from '@/api/client';
@@ -286,7 +287,6 @@ describe('EnrolFlow', () => {
       s: 'added',
       hostname: L.hostname,
       name: L.hostname,
-      fingerprint: await humanFingerprint(keys.slice(0, 32)),
       machineId: NEW,
       up: 'online',
     });
@@ -341,7 +341,7 @@ describe('EnrolFlow', () => {
     expect(h.flow.snapshot).toEqual({
       s: 'confirm',
       hostname: L.hostname,
-      fingerprint: await humanFingerprint(keys.slice(0, 32)),
+      code: await shortCode(keys.slice(0, 32)),
     });
     expect(h.calls).toEqual(['hello']);
     await h.flow.add();

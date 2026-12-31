@@ -1084,7 +1084,17 @@
       "put": "      this.set({ s: 'confirm', hostname: ok.hostname, fingerprint });\n      void this.add();\n",
       "test": {
         "file": "components/dialogs/AddMachineDialog.test.tsx",
-        "name": "AddMachineDialog > the machine that ran the line is named here, and nothing is claimed until Add is pressed"
+        "name": "AddMachineDialog > the machine that ran the line is named here, with the code its terminal shows, and nothing is claimed until Add is pressed"
+      }
+    },
+    {
+      "id": "add-code-of-another-key",
+      "file": "machine/link.ts",
+      "find": "await shortCode(ok.machine.pub)",
+      "put": "await shortCode(new Uint8Array(32))",
+      "test": {
+        "file": "components/AddPage.test.tsx",
+        "name": "AddPage > shows the code of the machine's key, so that one swapped in under the same name and secret has another"
       }
     },
     {

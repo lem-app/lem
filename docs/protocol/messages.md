@@ -616,7 +616,9 @@ shows them; the person carries them to the other. `rid` names the meeting point 
   E[32] ‖ str16 "" ‖ u32 0, a machine not enrolled yet; sealed = `{hostname}`; mac =
   HMAC-SHA-256(k_mac, `lem-link-v1 responder` ‖ rid ‖ str16 "machine" ‖ keys ‖ SHA-256(sealed)).
   The CP learns E, the platform and nothing of the name.
-- The browser checks mac and shows the hostname as a name the person can change. Nothing more happens
+- The browser checks mac and shows the hostname as a name the person can change, and a short code.
+  The machine's terminal shows the same code while it waits: base32(SHA-256(E)), its first 8 characters
+  in two groups, so a person sees a machine that is not theirs. Nothing more happens
   until they press Add. `link.claim.request` then has the CP file the enrollment under its
   account and fix the machine id. **Browser → machine** (`link.reply.request`, read with
   `enrollment.reply.request`): sealed = `{name, enrol}`, enrol = `{machine_id, key_version, owner,

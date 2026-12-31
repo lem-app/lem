@@ -168,9 +168,14 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 	if err != nil || len(challenge) != 32 {
 		return nil, fmt.Errorf("enroll: bad enroll_challenge")
 	}
+	code, err := protocol.ShortCode(pub[:])
+	if err != nil {
+		return nil, err
+	}
 	if shown != "" {
-		c.show(shown)
+		c.show(shown, code)
 	} else {
+		fmt.Fprintf(c.Out, "Code: %s\n", code)
 		fmt.Fprintln(c.Out, "Press Add in the browser that made this line.")
 	}
 	reply, err := c.poll(ctx, start)
@@ -249,12 +254,13 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 }
 
 // The link and its QR code, on the terminal only: no log or pipe gets them.
-func (c *Config) show(link string) {
+func (c *Config) show(link, code string) {
 	fmt.Fprintf(c.TTY, "\n%s\n\n    %s\n\n", ShownWarning, link)
-	if code, err := qr.Encode(link); err == nil {
-		fmt.Fprint(c.TTY, code.Terminal())
+	if picture, err := qr.Encode(link); err == nil {
+		fmt.Fprint(c.TTY, picture.Terminal())
 	}
-	fmt.Fprintln(c.TTY, "\nWaiting for a browser to add this machine. The link works once, for 10 minutes.")
+	fmt.Fprintf(c.TTY, "\nCode: %s\n", code)
+	fmt.Fprintln(c.TTY, "Waiting for a browser to add this machine. The link works once, for 10 minutes.")
 }
 
 // What the terminal says once the machine is added: who added it and how to undo it.

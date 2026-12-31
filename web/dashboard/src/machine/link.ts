@@ -7,12 +7,7 @@
 // is not the control plane can drop a message and nothing else.
 
 import { parseStrictJSON } from '@lem/runtime/lem-wire.js';
-import {
-  decodeBase64Url,
-  encodeBase64Url,
-  encodeStr16,
-  humanFingerprint,
-} from '@lem/runtime/lem-protocol.js';
+import { decodeBase64Url, encodeBase64Url, encodeStr16, shortCode } from '@lem/runtime/lem-protocol.js';
 import { ProblemError } from '@/api/client';
 import type { LinkClaim, LinkHello, MachineSummary } from '@/api/types';
 import { LABEL_MAX_BYTES, plainName } from '@/lib/names';
@@ -253,19 +248,18 @@ export type EnrolState =
   | { s: 'opening' }
   | { s: 'reauth' }
   | { s: 'waiting'; command: string; token: string }
-  // fingerprint: the machine key's, shown beside a name another machine has too.
-  | { s: 'confirm'; hostname: string; fingerprint: string }
+  // code: of the machine's key, which its terminal shows too.
+  | { s: 'confirm'; hostname: string; code: string }
   // This browser needs a touch before it may name the lock: resume() goes on.
-  | { s: 'unlock'; hostname: string; fingerprint: string }
+  | { s: 'unlock'; hostname: string; code: string }
   // No machine said whether there is a lock: retry() asks again, withoutLock() goes on.
-  | { s: 'unsure'; hostname: string; fingerprint: string }
-  | { s: 'adding'; hostname: string; fingerprint: string }
+  | { s: 'unsure'; hostname: string; code: string }
+  | { s: 'adding'; hostname: string; code: string }
   // name: the one the control plane saved, with a number where another machine had it first.
   | {
       s: 'added';
       hostname: string;
       name: string;
-      fingerprint: string;
       machineId: string;
       // null: it was, and the account's list cannot be read any more.
       up: 'connecting' | 'online' | 'offline' | null;
@@ -316,7 +310,7 @@ interface Pending {
   rid: Uint8Array;
   ridText: string;
   hello: CheckedHello;
-  fingerprint: string;
+  code: string;
   alias: string;
 }
 
@@ -431,10 +425,10 @@ export class EnrolFlow {
         return;
       }
       this.clearTimers();
-      const fingerprint = await humanFingerprint(ok.machine.pub);
+      const code = await shortCode(ok.machine.pub);
       if (this.stopped) return;
-      this.pending = { k, rid, ridText, hello: ok, fingerprint, alias: aliasOf(ok.hostname) };
-      this.set({ s: 'confirm', hostname: ok.hostname, fingerprint });
+      this.pending = { k, rid, ridText, hello: ok, code, alias: aliasOf(ok.hostname) };
+      this.set({ s: 'confirm', hostname: ok.hostname, code });
     };
     void poll();
   }
@@ -496,8 +490,8 @@ export class EnrolFlow {
     if (p === null || this.stopped) return;
     this.pending = null;
     const { hostname } = p.hello;
-    const { fingerprint } = p;
-    this.set({ s: 'adding', hostname, fingerprint });
+    const { code } = p;
+    this.set({ s: 'adding', hostname, code });
     let known: ReturnType<Lock['forNew']>;
     try {
       known = this.lock.forNew();
@@ -506,14 +500,14 @@ export class EnrolFlow {
         known = this.lock.forNew();
         if (known === null && unsure) {
           this.pending = p;
-          this.set({ s: 'unsure', hostname, fingerprint });
+          this.set({ s: 'unsure', hostname, code });
           return;
         }
       }
     } catch (e) {
       if (e instanceof LockStop && e.what === 'unlock') {
         this.pending = p;
-        this.set({ s: 'unlock', hostname, fingerprint });
+        this.set({ s: 'unlock', hostname, code });
       } else this.end({ s: 'failed', text: e instanceof LockStop ? e.message : ENROL_TEXT.failed });
       return;
     }
@@ -585,11 +579,11 @@ export class EnrolFlow {
         return;
       }
     }
-    await this.follow({ hostname, name: claim.alias, fingerprint, machineId: claim.machine_id });
+    await this.follow({ hostname, name: claim.alias, machineId: claim.machine_id });
   }
 
   // The account lists a machine once it has confirmed, and only then is it added.
-  private async follow(m: { hostname: string; name: string; fingerprint: string; machineId: string }) {
+  private async follow(m: { hostname: string; name: string; machineId: string }) {
     let since = Date.now();
     do {
       const hidden = Date.now();

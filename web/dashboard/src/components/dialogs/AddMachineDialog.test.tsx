@@ -2,12 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import {
-  decodeBase64Url,
-  encodeBase64Url,
-  encodeStr16,
-  humanFingerprint,
-} from '@lem/runtime/lem-protocol.js';
+import { decodeBase64Url, encodeBase64Url, encodeStr16, shortCode } from '@lem/runtime/lem-protocol.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError, type Api } from '@/api/client';
 import type { LinkHello, MachineSummary } from '@/api/types';
@@ -156,15 +151,15 @@ describe('AddMachineDialog', () => {
     expect(read?.enrol).toEqual({ machine_id: NEW, key_version: 1, owner: 'u_1', tenant: 't_1' });
     expect(screen.getByRole('button', { name: 'Open machine' })).toBeTruthy();
     expect(screen.getByTestId('new-up').textContent).toBe('Online');
-    // No other machine goes by its name: no fingerprint to tell them apart.
-    expect(screen.queryByTestId('added-fingerprint')).toBeNull();
   });
 
-  it('the machine that ran the line is named here, and nothing is claimed until Add is pressed', async () => {
+  it('the machine that ran the line is named here, with the code its terminal shows, and nothing is claimed until Add is pressed', async () => {
     const t = setup();
     const line = (await screen.findByText(/lem1_/)).textContent ?? '';
-    t.answer((await machineHello(line, NOT_ENROLLED)).hello);
+    const { hello, pub } = await machineHello(line, NOT_ENROLLED);
+    t.answer(hello);
     expect((await field()).value).toBe('build-box');
+    expect(screen.getByTestId('add-code').textContent).toBe(await shortCode(pub));
     expect(screen.getByRole('heading', { name: 'Add this machine?' })).toBeTruthy();
     await act(() => vi.advanceTimersByTimeAsync(60_000));
     expect(t.order).toEqual(['open']);
@@ -231,15 +226,13 @@ describe('AddMachineDialog', () => {
     history.replaceState(null, '', '/');
   });
 
-  it('a machine named as one in the account’s list, case aside, is shown with its key fingerprint', async () => {
+  it('a machine named as one in the account’s list, case aside, is offered the next free name', async () => {
     const t = setup({ listed: [machine('m_01JY0000000000000000000000', 'Build-Box')] });
     const line = (await screen.findByText(/lem1_/)).textContent ?? '';
     const m = await machineHello(line, NOT_ENROLLED);
     t.answer(m.hello);
     await pressAdd();
     expect(await screen.findByText('Added to your machines', undefined, { timeout: 4000 })).toBeTruthy();
-    const fp = await screen.findByTestId('added-fingerprint');
-    expect(fp.textContent).toBe(await humanFingerprint(m.pub));
     // The name is isolated from the text around it.
     expect(screen.getByText('build-box 2').tagName).toBe('BDI');
   });

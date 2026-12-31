@@ -12,7 +12,7 @@ import { Button } from '@lem/design-system/react/button';
 import { Alert, Card } from '@lem/design-system/react/card';
 import { stepUpUrl } from '@/api/client';
 import { useLem } from '@/app-context';
-import { AddButton, NameField, useNewName } from '@/components/AddForm';
+import { AddButton, CodeLine, NameField, useNewName } from '@/components/AddForm';
 import {
   NewLocked,
   NewUp,
@@ -21,7 +21,6 @@ import {
   UNSURE_TEXT,
   useEnrolFlow,
   useNewUp,
-  useSameName,
 } from '@/components/dialogs/AddMachineDialog';
 import { UNTOLD } from '@/components/lock/standing';
 import { UnlockCard } from '@/components/lock/UnlockCard';
@@ -81,10 +80,9 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
   );
   const [notice, setNotice] = useState<string | null>(came?.press === 'gave-up' ? ADD_TEXT.gaveUp : null);
   const signedIn = useRef(came?.press === 'goes-on');
-  const machine = useRef<{ hostname: string; fingerprint: string } | null>(null);
+  const machine = useRef<{ hostname: string; code: string } | null>(null);
   if (state.s === 'confirm' || state.s === 'adding') machine.current = state;
   const hostname = machine.current?.hostname ?? null;
-  const sameName = useSameName(hostname);
   const { name, wrong, setName } = useNewName(hostname, came?.name);
 
   const leave = () => {
@@ -146,11 +144,7 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
       <h1 className="text-xl font-semibold tracking-tight">Add this machine?</h1>
       <form className="flex flex-col gap-5" onSubmit={(e) => e.preventDefault()}>
         <NameField name={name} wrong={wrong} setName={setName} ready={ready} />
-        {sameName && (
-          <p className="font-mono text-sm text-muted-foreground" data-testid="add-fingerprint">
-            {machine.current?.fingerprint}
-          </p>
-        )}
+        {machine.current !== null && <CodeLine code={machine.current.code} />}
         <div className="flex flex-col gap-1.5 text-sm">
           <span className="text-[13px] font-medium leading-none text-secondary-foreground">Account</span>
           <bdi className="break-words">{account}</bdi>

@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import { encodeBase64Url, encodeStr16, humanFingerprint } from '@lem/runtime/lem-protocol.js';
+import { encodeBase64Url, encodeStr16, shortCode } from '@lem/runtime/lem-protocol.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError, type Api } from '@/api/client';
 import type { LinkHello } from '@/api/types';
@@ -41,8 +41,8 @@ const press = (el: HTMLElement) => {
 };
 const ASKED = 'Add this machine?';
 const field = () => screen.findByLabelText<HTMLInputElement>('Name');
-async function helloFrom(hostname: string): Promise<LinkHello> {
-  const [rid, secret, keys] = [fromHex(L.rid_hex), fromHex(L.secret_hex), fromHex(L.keys_hex)];
+async function helloFrom(hostname: string, keys = fromHex(L.keys_hex)): Promise<LinkHello> {
+  const [rid, secret] = [fromHex(L.rid_hex), fromHex(L.secret_hex)];
   const k = await linkKeys(rid, secret, true);
   const sealed = await seal(k, 'responder', rid, new TextEncoder().encode(JSON.stringify({ hostname })));
   const said = [ascii('lem-link-v1 responder'), rid, encodeStr16('machine'), keys, await sha256(sealed)];
@@ -131,7 +131,6 @@ describe('AddPage', () => {
     expect(p.claimLink).toHaveBeenCalledWith(expect.any(String), 't_1', 'build-box');
     expect(p.replyLink).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('button', { name: 'Open machine' })).toBeTruthy();
-    expect(screen.queryByTestId('add-fingerprint')).toBeNull();
     // Used: the tab keeps no secret.
     await waitFor(() => expect(sessionStorage.getItem('lem.add')).toBeNull());
   });
@@ -241,14 +240,26 @@ describe('AddPage', () => {
     });
   }
 
-  it('a machine named as one the account has: the next free name, and its key fingerprint', async () => {
+  it('a machine named as one the account has: the next free name', async () => {
     const p = page({ machines: [machine('m_01JY0000000000000000000000', 'BUILD-BOX')] });
-    const fp = await screen.findByTestId('add-fingerprint');
-    expect(fp.textContent).toBe(await humanFingerprint(fromHex(L.keys_hex).slice(0, 32)));
     expect((await field()).value).toBe('build-box 2');
     await pressAdd();
     expect(await screen.findByRole('heading', { name: 'Added build-box 2' })).toBeTruthy();
     expect(p.claimLink).toHaveBeenCalledWith(expect.any(String), 't_1', 'build-box 2');
+  });
+
+  it("shows the code of the machine's key, so that one swapped in under the same name and secret has another", async () => {
+    const mine = fromHex(L.keys_hex);
+    const swapped = mine.map((b, i) => (i === 0 ? b ^ 1 : b));
+    const shown: (string | null)[] = [];
+    for (const keys of [mine, swapped]) {
+      page({ hello: await helloFrom('build-box', keys) });
+      const { textContent } = await screen.findByTestId('add-code');
+      expect(textContent).toBe(await shortCode(keys.slice(0, 32)));
+      shown.push(textContent);
+      cleanup();
+    }
+    expect(shown[0]).not.toBe(shown[1]);
   });
 
   it('a machine that was removed holds its name no longer', async () => {
@@ -258,7 +269,6 @@ describe('AddPage', () => {
     expect(await screen.findByText('You already have a machine named atlas.')).toBeTruthy();
     fireEvent.change(await field(), { target: { value: 'build-box' } });
     expect(screen.queryByText(/You already have/)).toBeNull();
-    expect(screen.queryByTestId('add-fingerprint')).toBeNull();
   });
 
   it('adds it by the name the person gave it', async () => {

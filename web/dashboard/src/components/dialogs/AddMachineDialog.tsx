@@ -15,13 +15,12 @@ import {
   DialogTitle,
 } from '@lem/design-system/react/dialog';
 import { useLem, useLock } from '@/app-context';
-import { AddButton, NameField, useNewName, type NewName } from '@/components/AddForm';
+import { AddButton, CodeLine, NameField, useNewName, type NewName } from '@/components/AddForm';
 import { UnlockCard } from '@/components/lock/UnlockCard';
 import { browserName } from '@/machine/codec';
 import { ENROL_TEXT, EnrolFlow, type EnrolState } from '@/machine/link';
 import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
-import { isTaken, machineNames } from '@/lib/names';
 import { machineUp } from '@/lib/resource-status';
 import { machinePath, navigate } from '@/lib/router';
 import { tabStorage } from '@/lib/sharing';
@@ -74,15 +73,6 @@ export function useEnrolFlow(
 // Back from a step-up the dialog asked for: it opens again, with a new line.
 export const ADD_MACHINE_RESUME = 'add=machine';
 
-// True when another machine of this account goes by the same name: the two then read the same, and the
-// new one is told apart by its key. self: the new machine's id once it is added.
-export function useSameName(hostname: string | null, self?: string): boolean {
-  const { machines } = useInventory();
-  return (
-    hostname !== null && machines.state === 'ok' && isTaken(hostname, machineNames(machines.value, self))
-  );
-}
-
 export function AddMachineResume() {
   const dialogs = useDialogs();
   useEffect(() => {
@@ -101,7 +91,6 @@ export function AddMachineDialog({ close }: DialogProps<'add-machine'>) {
   const unsure = state.s === 'unsure';
   const asked = state.s === 'confirm' || state.s === 'adding';
   const form = useId();
-  const sameName = useSameName(added || asked ? state.hostname : null, added ? state.machineId : undefined);
   const up = useNewUp(state);
   const named = useNewName(asked ? state.hostname : null);
   const { machines, reload } = useInventory();
@@ -145,7 +134,6 @@ export function AddMachineDialog({ close }: DialogProps<'add-machine'>) {
             form={form}
             named={named}
             notice={notice}
-            sameName={sameName}
             up={up}
             onUnlocked={() => void flow?.resume()}
           />
@@ -203,7 +191,6 @@ function AddMachineBody({
   form,
   named,
   notice,
-  sameName,
   up,
   onUnlocked,
 }: {
@@ -211,7 +198,6 @@ function AddMachineBody({
   form: string;
   named: NewName;
   notice: string | null;
-  sameName: boolean;
   up: Up;
   onUnlocked: () => void;
 }) {
@@ -240,18 +226,14 @@ function AddMachineBody({
       return (
         <form id={form} className="flex flex-col gap-4" onSubmit={(e) => e.preventDefault()}>
           <NameField {...named} ready={state.s === 'confirm'} />
-          {sameName && (
-            <p className="font-mono text-sm text-muted-foreground" data-testid="add-fingerprint">
-              {state.fingerprint}
-            </p>
-          )}
+          <CodeLine code={state.code} />
           {notice !== null && <Alert>{notice}</Alert>}
         </form>
       );
     case 'added':
       return (
         <>
-          <Added name={state.name} fingerprint={sameName ? state.fingerprint : null} />
+          <Added name={state.name} />
           <div className="flex flex-col gap-1">
             <NewUp up={up} />
             <NewLocked machineId={state.machineId} />
@@ -380,7 +362,7 @@ export function NewLocked({ machineId }: { machineId: string }) {
   );
 }
 
-export function Added({ name, fingerprint }: { name: string; fingerprint: string | null }) {
+export function Added({ name }: { name: string }) {
   return (
     <div role="status" className="flex items-center gap-3 rounded-lg border border-border bg-subtle p-3.5">
       <span
@@ -391,11 +373,6 @@ export function Added({ name, fingerprint }: { name: string; fingerprint: string
       </span>
       <p className="min-w-0 text-sm">
         <bdi className="block truncate font-medium">{name}</bdi>
-        {fingerprint !== null && (
-          <span className="block font-mono text-xs" data-testid="added-fingerprint">
-            {fingerprint}
-          </span>
-        )}
         <span className="text-muted-foreground">Added to your machines</span>
       </p>
     </div>

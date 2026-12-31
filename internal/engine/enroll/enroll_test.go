@@ -493,6 +493,53 @@ func TestAShownLink(t *testing.T) {
 	}
 }
 
+// A person compares the code on the terminal with the one on the page, which makes it of the key in the hello
+// it checked. Another machine in this one's place, even one that holds the secret, has another key and so
+// another code.
+func TestTheTerminalShowsTheCodeOfThisMachinesKey(t *testing.T) {
+	for _, shown := range []bool{false, true} {
+		t.Run(fmt.Sprintf("shown=%v", shown), func(t *testing.T) {
+			token, rid, s := line(t)
+			run := func() (printed, onPage string) {
+				f := newFakeCP(t)
+				var out, tty bytes.Buffer
+				c := f.config(testDir(t), &out, token)
+				screen, link := &out, protocol.NewLinkSecret
+				if shown {
+					c.Token, c.TTY, c.Rand = "", &tty, bytes.NewReader(append(rid[:], s[:]...))
+					screen, link = &tty, protocol.NewShownLinkSecret
+				}
+				f.answer = browser(func() protocol.LinkSecret { k, _ := link(rid, s); return k }, aliceEnrol)
+				if _, err := Run(context.Background(), c); err != nil {
+					t.Fatal(err)
+				}
+				m := regexp.MustCompile(`(?m)^Code: ([A-Z2-7]{4}-[A-Z2-7]{4})$`).FindStringSubmatch(screen.String())
+				if m == nil {
+					t.Fatalf("no code on the terminal:\n%s", screen)
+				}
+				k, _ := link(rid, s)
+				_, hello := f.hello()
+				keys, _, err := k.OpenMachineHello(hello)
+				if err != nil {
+					t.Fatal(err)
+				}
+				code, err := protocol.ShortCode(keys.Pub[:])
+				if err != nil {
+					t.Fatal(err)
+				}
+				return m[1], code
+			}
+			mine, page := run()
+			if mine != page {
+				t.Fatalf("the terminal shows %s, the page %s", mine, page)
+			}
+			if _, swapped := run(); swapped == mine {
+				t.Fatalf("a machine swapped in under the same secret has the same code, %s", mine)
+			}
+		})
+	}
+}
+
 func TestPollingStopsAtExpiry(t *testing.T) {
 	f := newFakeCP(t)
 	f.expiresIn = 3

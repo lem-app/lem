@@ -351,3 +351,8 @@ export async function humanFingerprint(pub) {
     }
     return s.match(/.{4}/g).join('-');
 }
+
+// What the terminal of a machine being added and the page that adds it both show, for a person to compare.
+export async function shortCode(pub) {
+    return (await humanFingerprint(pub)).slice(0, 'XXXX-XXXX'.length);
+}

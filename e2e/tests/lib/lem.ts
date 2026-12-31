@@ -140,6 +140,11 @@ export function shownLink(m: MachineName): string | null {
   return /https:\/\/app\.lem\.test\/add#k=[A-Za-z0-9_-]{43}/.exec(log(`${m}-enroll.log`))?.[0] ?? null;
 }
 
+/** The code the terminal of machine m shows while it waits to be added. */
+export function shownCode(m: MachineName): string | null {
+  return /Code: ([A-Z2-7]{4}-[A-Z2-7]{4})/.exec(log(`${m}-enroll.log`))?.[1] ?? null;
+}
+
 /** The name machine m gave itself, as its hello carries it. */
 export function hostnameOf(m: MachineName): string {
   return log(`${m}-hostname`).replace('machine hostname:', '').trim();
