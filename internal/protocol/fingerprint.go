@@ -149,3 +149,12 @@ func HumanFingerprint(pub []byte) (string, error) {
 	s := humanB32.EncodeToString(h[:])[:20]
 	return s[0:4] + "-" + s[4:8] + "-" + s[8:12] + "-" + s[12:16] + "-" + s[16:20], nil
 }
+
+// What the terminal of a machine being added and the page that adds it both show, for a person to compare.
+func ShortCode(pub []byte) (string, error) {
+	fp, err := HumanFingerprint(pub)
+	if err != nil {
+		return "", err
+	}
+	return fp[:len("XXXX-XXXX")], nil
+}

@@ -25,9 +25,9 @@ import (
 
 func (r *fakeResources) HasAgents() bool { return false }
 
-func (r *fakeResources) OpenAgent(_ *protocol.ConnectionLease, ref protocol.Ref, _ string, _ uint64) (AgentRead, error) {
+func (r *fakeResources) OpenAgent(_ *protocol.ConnectionLease, ref protocol.Ref, key, _ string, _ uint64) (AgentRead, error) {
 	r.mu.Lock()
-	r.opens = append(r.opens, openCall{ref: ref, kind: "agent"})
+	r.opens = append(r.opens, openCall{ref: ref, kind: "agent" + key})
 	r.mu.Unlock()
 	return nil, resource.NotFound()
 }
@@ -203,6 +203,19 @@ func TestAgentStreamEndToEnd(t *testing.T) {
 		if l := again.whole(); l[0]["resumed"] != true || len(l) != 3 || l[1]["id"] != "n" {
 			t.Fatalf("resumed: %d lines", len(l))
 		}
+		// By its key, which a list gives too, it is the same session.
+		key, _ := got[0]["session"].(map[string]any)["key"].(string)
+		held := br.agentOpen(7, fmt.Sprintf(`{"type":"agent","resource":%q,"v":1,"session":%q,"from":{"epoch":%q,"seq":1}}`, id, key, got[0]["epoch"]))
+		if l := held.whole(); l[0]["resumed"] != true || l[0]["session"].(map[string]any)["key"] != key {
+			t.Fatalf("read by its key: %v", l[0])
+		}
+		if l, _ := br.agentOpen(9, fmt.Sprintf(`{"type":"sessions","resource":%q,"v":1,"panes":"every"}`, id)).next(); !strings.Contains(fmt.Sprint(l["sessions"]), "session:"+key+" ") {
+			t.Fatalf("the list has not the key %s: %v", key, l)
+		}
+		held.b = h.establish(browserOpts{res: b})
+		if _, reset := held.b.open(1, fmt.Sprintf(`{"type":"agent","resource":%q,"v":1,"session":%q}`, b, key)); reset == nil || reset.Code != "not_found" {
+			t.Fatalf("a key of another terminal's: %+v", reset)
+		}
 		// The terminal's end is the stream's.
 		if r := h.operate(protocol.ActTerminalStop, protocol.Ref{Kind: protocol.KindTerminal, ID: id}, `{}`, nil); r.State != "succeeded" {
 			t.Fatalf("terminal.stop: %+v", r)
@@ -365,6 +378,8 @@ func TestAgentStreamTakesNothing(t *testing.T) {
 		`,"v":1,"from":{"epoch":"0123456789abcdef"}}`, `,"v":1,"from":{"epoch":"0123456789abcdef","seq":-1}}`,
 		`,"v":1,"from":{"epoch":"0123456789abcdef","seq":null}}`, `,"v":1,"from":{"epoch":"../../../../etc/","seq":1}}`,
 		`,"v":1,"from":{"epoch":"0123456789abcdef","seq":1,"x":1}}`,
+		`,"v":1,"session":""}`, `,"v":1,"session":null}`, `,"v":1,"session":4242}`, `,"v":1,"session":"4242.77"}`,
+		`,"v":1,"session":"0123456789ABCDEF"}`, `,"v":1,"session":"../../../../etc/"}`,
 	} {
 		syn := fmt.Sprintf(`{"type":"agent","resource":%q`, id) + rest
 		if _, reset := b.open(stream, syn); reset == nil || reset.Code != "invalid_argument" {

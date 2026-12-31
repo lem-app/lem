@@ -55,6 +55,9 @@ type openAsk struct {
 	id, address string
 	page        *OpenPage
 	at          time.Time
+	// A sign-in that ends on the machine. back is where, until its page has said what with.
+	signIn bool
+	back   opener.Back
 	// Closed once the page has answered, after shown is set.
 	answered chan struct{}
 	shown    bool
@@ -96,6 +99,7 @@ type OpenPage struct {
 	l     lease
 	ref   protocol.Ref
 	out   chan []byte
+	back  chan []byte // what became of a sign-in's return
 	done  chan struct{}
 	close func()
 }
@@ -114,7 +118,7 @@ func (m *Manager) openOpens(l lease, ref protocol.Ref) (*OpenPage, error) {
 	if err := m.admitOwner(l, ref); err != nil {
 		return nil, err
 	}
-	p := &OpenPage{m: m, l: l, ref: ref, out: make(chan []byte, 1), done: make(chan struct{})}
+	p := &OpenPage{m: m, l: l, ref: ref, out: make(chan []byte, 1), back: make(chan []byte, 1), done: make(chan struct{})}
 	p.close = sync.OnceFunc(func() { close(p.done) })
 	unregister, ok := m.register(ref.ID, p.close)
 	if !ok {
@@ -158,7 +162,8 @@ func (m *Manager) leaveOpens(p *OpenPage) {
 	if len(m.opens.pages[id]) == 0 {
 		delete(m.opens.pages, id)
 	}
-	if a := m.opens.asks[id]; a != nil && a.page == p {
+	// The person is at a sign-in elsewhere, on a phone with this page asleep: it waits for them.
+	if a := m.opens.asks[id]; a != nil && a.page == p && !(a.signIn && a.shown) {
 		delete(m.opens.asks, id)
 	}
 }
@@ -169,10 +174,12 @@ func (o *opens) any() bool {
 	return len(o.pages) > 0
 }
 
-// Next is the next ask, or one withdrawn, on a line of its own.
+// Next is the next ask, one withdrawn, or what became of a return, on a line of its own.
 func (p *OpenPage) Next() ([]byte, error) {
 	select {
 	case line := <-p.out:
+		return line, nil
+	case line := <-p.back:
 		return line, nil
 	case <-p.done:
 		return nil, agent.ErrClosed
@@ -186,16 +193,23 @@ func (p *OpenPage) Close() { p.close() }
 
 // Answer takes one line of the page's. One about an ask that is no longer waited for is none.
 func (p *OpenPage) Answer(line []byte) error {
-	var id, state string
+	var id, state, address string
 	fields, err := protocol.ParseStrictObject(line)
-	if err != nil || len(fields) != 2 || json.Unmarshal(fields["id"], &id) != nil || json.Unmarshal(fields["state"], &state) != nil {
+	if err != nil || len(fields) != 2 || json.Unmarshal(fields["id"], &id) != nil {
+		return ErrOpenAnswer
+	}
+	if json.Unmarshal(fields["return"], &address) == nil {
+		p.giveBack(id, address)
+		return nil
+	}
+	if json.Unmarshal(fields["state"], &state) != nil {
 		return ErrOpenAnswer
 	}
 	o := &p.m.opens
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	a := o.asks[p.ref.ID]
-	mine := a != nil && a.page == p && a.id == id
+	a := o.of(p, id)
+	mine := a != nil
 	switch state {
 	case "shown":
 		if mine && !a.shown {
@@ -213,6 +227,65 @@ func (p *OpenPage) Answer(line []byte) error {
 		return ErrOpenAnswer
 	}
 	return nil
+}
+
+// giveBack gives the program that asked for sign-in id the address it ended on, and the page word
+// of that. Once: then, or ten minutes after the ask, the program waits for no other.
+func (p *OpenPage) giveBack(id, address string) {
+	now := p.m.cfg.Now()
+	_, err := p.m.ownerOnly(p.l, p.ref)
+	var back opener.Back
+	var left time.Duration
+	o := &p.m.opens
+	o.mu.Lock()
+	if a := o.of(p, id); err == nil && a != nil && a.shown && a.back != nil && a.back.Takes(address) {
+		if left = openKept - now.Sub(a.at); left > 0 {
+			back, a.back = a.back, nil
+		}
+	}
+	o.mu.Unlock()
+	go func() {
+		took := false
+		if back != nil {
+			// The program may be at work on it when this page goes, and is not to be cut short.
+			ctx, cancel := context.WithTimeout(context.Background(), left)
+			defer cancel()
+			took = back.Give(ctx, address)
+			log.Printf("open: a program in terminal %s took a sign-in's return: %v", p.ref.ID, took)
+		}
+		line, _ := json.Marshal(struct {
+			ID       string `json:"id"`
+			Returned bool   `json:"returned"`
+		}{id, took}) // a string and a bool encode
+		select {
+		case p.back <- append(line, '\n'):
+		default: // more than one at once is no page of ours
+		}
+	}()
+}
+
+// of is ask id where p may speak of it: p's own, or a sign-in whose page has lost its stream since,
+// which is p's from then on.
+func (o *opens) of(p *OpenPage, id string) *openAsk {
+	a := o.asks[p.ref.ID]
+	switch {
+	case a == nil || a.id != id:
+		return nil
+	case a.page != p && !a.left():
+		return nil
+	}
+	a.page = p
+	return a
+}
+
+// left says whether a is a sign-in whose page has lost its stream.
+func (a *openAsk) left() bool {
+	select {
+	case <-a.page.done:
+		return a.signIn
+	default:
+		return false
+	}
 }
 
 // typedLast is the connection whose attachment to terminal id was typed in last; nil when none was.
@@ -233,7 +306,7 @@ func (m *Manager) typedLast(id string) (last lease) {
 // askOpen has the page typed in last ask its person whether to open address, and says whether it
 // does. No other page is asked in its place: the person is at that one. Not while a guest types
 // either, as for copies: what runs may be theirs.
-func (m *Manager) askOpen(ctx context.Context, id, address string) bool {
+func (m *Manager) askOpen(ctx context.Context, id, address string, back opener.Back) bool {
 	if m.copiesPaused(id) {
 		return false
 	}
@@ -244,46 +317,60 @@ func (m *Manager) askOpen(ctx context.Context, id, address string) bool {
 	if _, err := m.ownerOnly(l, protocol.Ref{Kind: protocol.KindTerminal, ID: id}); err != nil {
 		return false
 	}
-	a := m.opens.ask(id, address, l, m.cfg.Now())
+	a, p := m.opens.ask(id, address, back, l, m.cfg.Now())
 	if a == nil {
 		return false
 	}
 	select {
 	case <-a.answered:
-	case <-a.page.done:
+	case <-p.done:
 	case <-ctx.Done():
 	}
 	return m.opens.settled(id, a)
 }
 
 // ask is the ask of terminal id for address in l's page: the one there is when it is the same,
-// else a new one, or nil when there may be none.
-func (o *opens) ask(id, address string, l lease, now time.Time) *openAsk {
+// else a new one, or nil when there may be none; and that page. A sign-in whose page has lost its
+// stream makes room.
+func (o *opens) ask(id, address string, back opener.Back, l lease, now time.Time) (*openAsk, *OpenPage) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	p := o.pages[id][l]
 	if p == nil {
-		return nil
+		return nil, nil
 	}
-	if a := o.asks[id]; a != nil && now.Sub(a.at) < openKept {
+	if a := o.asks[id]; a != nil && now.Sub(a.at) < openKept && !a.left() {
 		if a.page == p && a.address == address {
 			a.waiting++
-			return a
+			return a, p
 		}
-		return nil
+		return nil, nil
 	}
 	if !o.spend(id, now) {
-		return nil
+		return nil, nil
 	}
-	a := &openAsk{id: openID(), address: address, page: p, at: now, answered: make(chan struct{}), waiting: 1}
+	asked := openID()
+	a := &openAsk{id: asked, address: address, page: p, at: now, signIn: back != nil, back: back,
+		answered: make(chan struct{}), waiting: 1}
 	select {
-	case p.out <- openLine(a.id, a.address):
+	case p.out <- openLine(asked, address):
 	default:
-		return nil
+		return nil, nil
 	}
 	o.asks[id] = a
+	time.AfterFunc(openKept, func() { o.forget(id, asked) })
 	log.Printf("open: a program in terminal %s asks for a page", id)
-	return a
+	return a, p
+}
+
+// forget lets ask asked of terminal id go, where it still is: its address may hold a secret, and its
+// page may be gone for good.
+func (o *opens) forget(id, asked string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if a := o.asks[id]; a != nil && a.id == asked {
+		delete(o.asks, id)
+	}
 }
 
 // spend takes one ask off what terminal id and the machine have left.
