@@ -378,6 +378,7 @@ func (hc *hostConn) newPeerConnection(cert webrtc.Certificate, servers []wire.IC
 	if err := hc.takeAddresses(); err != nil {
 		return nil, err
 	}
+	se.LoggerFactory = hc.a.cfg.hooks.iceLog
 	listed := listedNet{Net: &stdnet.Net{}, ifs: &hc.ifs}
 	if hc.relay {
 		se.SetNet(listed)

@@ -37,6 +37,8 @@ type path struct {
 	wait, until time.Duration
 }
 
+var diagnose func(string, ...any)
+
 type pathPair struct {
 	local, remote netip.AddrPort
 	relay         bool
@@ -93,6 +95,9 @@ func (p *path) checked(pair *ice.CandidatePair) {
 	remote := addrPort(pair.Remote.Address(), uint16(pair.Remote.Port()))
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if diagnose != nil {
+		diagnose("handler: %v -> %v, types %v/%v, a relay's %v", local, remote, pair.Local.Type(), pair.Remote.Type(), p.relays[remote])
+	}
 	if pair.Remote.Type() != ice.CandidateTypeRelay && !p.relays[remote] {
 		return
 	}
@@ -109,6 +114,9 @@ func (p *path) checked(pair *ice.CandidatePair) {
 func (p *path) relaysAreFar() {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
+	if diagnose != nil {
+		diagnose("far: %d pairs over a relay, the pair in use %+v", len(p.overRelay), p.pair)
+	}
 	for _, pair := range p.overRelay {
 		pair.UpdateRoundTripTime(math.MaxInt64)
 	}

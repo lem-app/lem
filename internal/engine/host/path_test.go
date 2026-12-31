@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pion/logging"
 	"github.com/pion/stun/v3"
 	"github.com/pion/transport/v5"
 	"github.com/pion/transport/v5/stdnet"
@@ -64,6 +65,9 @@ func (w *walledNet) ListenUDP(network string, a *net.UDPAddr) (transport.UDPConn
 
 func (w *walledNet) passes(at net.Addr) bool {
 	port := w.port.Load()
+	if d := diagnose; d != nil && port != 0 && at.(*net.UDPAddr).Port != int(port) {
+		d("the NAT turned %v away, its port is %d", at, port)
+	}
 	return port == 0 || at.(*net.UDPAddr).Port == int(port)
 }
 
@@ -380,6 +384,28 @@ func asReflexive(c string) string {
 // The library's own weights leave such a connection on its relay. The second relay is one that no
 // round trip would part from. The third browser's NAT lets every port through, so that the machine
 // has more than one direct pair to stay on.
+type traced struct {
+	mu    sync.Mutex
+	from  time.Time
+	lines []string
+}
+
+func (w *traced) say(f string, a ...any) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.lines = append(w.lines, fmt.Sprintf("%6d ", time.Since(w.from).Milliseconds())+strings.TrimSpace(fmt.Sprintf(f, a...)))
+}
+
+func (w *traced) Write(b []byte) (int, error) { w.say("%s", b); return len(b), nil }
+
+func (w *traced) NewLogger(scope string) logging.LeveledLogger {
+	level := logging.LogLevelWarn
+	if scope == "ice" {
+		level = logging.LogLevelTrace
+	}
+	return logging.NewDefaultLeveledLoggerForScope(scope, level, w)
+}
+
 func TestARelayedConnectionMovesToADirectPathBetweenTwoNATs(t *testing.T) {
 	for _, lag := range []struct {
 		direct, relay time.Duration
@@ -390,8 +416,28 @@ func TestARelayedConnectionMovesToADirectPathBetweenTwoNATs(t *testing.T) {
 		{40 * time.Millisecond, 50 * time.Millisecond, "pair host/srflx"},
 	} {
 		t.Run(fmt.Sprintf("%s, %v away, the relay %v", lag.pair, lag.direct, lag.relay), func(t *testing.T) {
-			parallel(t)
 			var toRelay atomic.Int32
+			trace := &traced{from: time.Now()}
+			diagnose = trace.say
+			t.Cleanup(func() { diagnose = nil })
+			own, _ := listAddresses()
+			for _, i := range own {
+				as, _ := i.Addrs()
+				trace.say("interface %s %v", i.Name, as)
+			}
+			var h *harness
+			var b *browser
+			t.Cleanup(func() {
+				trace.mu.Lock()
+				defer trace.mu.Unlock()
+				lines := trace.lines
+				if len(lines) > 700 {
+					lines = append(slices.Clone(lines[:350]), lines[len(lines)-350:]...)
+				}
+				if t.Failed() {
+					t.Log("DIAG\n" + strings.Join(lines, "\n"))
+				}
+			})
 			wall := walled(t)
 			wall.lag, wall.relayLag = lag.direct, lag.relay
 			var dies atomic.Bool
@@ -401,12 +447,15 @@ func TestARelayedConnectionMovesToADirectPathBetweenTwoNATs(t *testing.T) {
 				}
 			}
 			ask := []wire.ICEServer{{URLs: []string{stunServer(t)}}}
-			h := newHarness(t, harnessOpts{cp: restartCP, fakeClock: true, hooks: hooks{onGathered: func(c *webrtc.ICECandidate) {
+			h = newHarness(t, harnessOpts{cp: restartCP, fakeClock: true, hooks: hooks{iceLog: trace, onGathered: func(c *webrtc.ICECandidate) {
+				if c != nil {
+					trace.say("gathered %s", c)
+				}
 				if c.Typ == webrtc.ICECandidateTypeSrflx && lag.pair == "pair srflx/srflx" {
 					wall.port.Store(int32(c.Port))
 				}
 			}}})
-			b := h.establish(browserOpts{res: trmA, net: wall, ice: ask, browserICE: countedRelayServer(t, "udp", &toRelay),
+			b = h.establish(browserOpts{res: trmA, net: wall, ice: ask, browserICE: countedRelayServer(t, "udp", &toRelay),
 				mangleAnswer: withoutCandidates, mangleCandidate: asReflexive})
 			if _, reset := b.open(1, terminalSYN(trmA)); reset != nil {
 				t.Fatalf("stream refused: %+v", reset)
@@ -424,7 +473,19 @@ func TestARelayedConnectionMovesToADirectPathBetweenTwoNATs(t *testing.T) {
 			// A direct path that dies as it is asked for is not taken.
 			dies.Store(true)
 			wall.open.Store(true)
-			waitFor(t, func() bool { echo(); return !dies.Load() }, "the direct path asked for")
+			asked := time.Now()
+			waitFor(t, func() bool {
+				echo()
+				if time.Since(asked) > 13*time.Second {
+					asked = time.Now().Add(time.Hour)
+					for _, v := range h.engine.conn(b.cid).pc.GetStats() {
+						if p, ok := v.(webrtc.ICECandidatePairStats); ok {
+							trace.say("stats %+v", p)
+						}
+					}
+				}
+				return !dies.Load()
+			}, "the direct path asked for")
 			through(5*time.Second, func() {
 				if p := h.pathOf(b); !relayed(p) || h.disconnected(b.cid) {
 					t.Fatalf("%s, disconnected %v, by a direct path that stopped answering", p, h.disconnected(b.cid))
