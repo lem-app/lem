@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"golang.org/x/sys/unix"
 
@@ -23,13 +24,12 @@ const (
 // Opener is a path that stays while versions come and go.
 func (l Layout) Opener() string { return filepath.Join(l.Lib(), OpenerName) }
 
-// PlaceOpener has Opener name self, the binary of the engine that runs, and on Linux, where the
-// machine has no xdg-open, xdg-open in ~/.local/bin name Opener. It is the engine's to do as it
+// PlaceOpener has Opener name self, the binary of the engine that runs, and on Linux xdg-open in
+// ~/.local/bin name Opener, unless something of that name is there. It is the engine's to do as it
 // starts and not the installer's: an update is made by the version before. It names the version
 // and not the current one: after a rollback to a version that knows nothing of it, what a program
-// then calls is still a lem that does. pathEnv is where the engine's user finds programs. A self
-// that is not an installed version places nothing.
-func PlaceOpener(l Layout, self, pathEnv string) error {
+// then calls is still a lem that does. A self that is not an installed version places nothing.
+func PlaceOpener(l Layout, self string) error {
 	// The service manager starts the engine by way of "current", and macOS says so.
 	self, err := filepath.EvalSymlinks(self)
 	if err != nil {
@@ -59,15 +59,14 @@ func PlaceOpener(l Layout, self, pathEnv string) error {
 	if l.darwin() {
 		return nil
 	}
-	return l.placeXDGOpen(self, pathEnv)
+	return l.placeXDGOpen()
 }
 
 func openerTarget(target string) bool {
 	return filepath.Base(target) == "lem" && release.IsVersionDir(filepath.Dir(target))
 }
 
-// The machine's own xdg-open is never stood in front of: one that came later has ours go.
-func (l Layout) placeXDGOpen(self, pathEnv string) error {
+func (l Layout) placeXDGOpen() error {
 	bin, err := openDir(l.BinDir())
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -76,19 +75,8 @@ func (l Layout) placeXDGOpen(self, pathEnv string) error {
 		return err
 	}
 	defer bin.close()
-	// The engine's PATH is the service manager's, which may lack what the user's shell adds.
-	dirs := append(filepath.SplitList(pathEnv), l.BinDir(), filepath.Join(l.Home, "bin"), filepath.Join(l.Home, ".nix-profile/bin"),
-		"/usr/local/bin", "/usr/bin", "/bin", "/snap/bin", "/home/linuxbrew/.linuxbrew/bin", "/run/current-system/sw/bin")
-	other := FindXDGOpen(self, dirs) != ""
-	switch ours := l.oursXDGOpen(bin); {
-	case ours && other:
-		return bin.unlink(XDGOpen)
-	case !ours && !other:
-		// Fails on anything of that name, unlike every way that replaces.
-		err := unix.Symlinkat(l.Opener(), bin.fd(), XDGOpen)
-		if errors.Is(err, unix.EEXIST) {
-			return nil
-		}
+	// Fails on anything of that name, unlike every way that replaces.
+	if err := unix.Symlinkat(l.Opener(), bin.fd(), XDGOpen); !errors.Is(err, unix.EEXIST) {
 		return err
 	}
 	return nil
@@ -99,15 +87,26 @@ func (l Layout) oursXDGOpen(bin *dir) bool {
 	return err == nil && there && cur == l.Opener()
 }
 
-// FindXDGOpen is the first xdg-open of dirs that is not self, "" for none.
-func FindXDGOpen(self string, dirs []string) string {
+// NextXDGOpen is the xdg-open that a shell with dirs for its PATH would run if self and all before
+// it were not there, "" for none. So of several that each run the next, none is run twice, though
+// a folder be in the PATH twice.
+func NextXDGOpen(self string, dirs []string) string {
+	var all []string
 	for _, d := range dirs {
 		p := filepath.Join(d, XDGOpen)
-		if fi, err := os.Stat(p); filepath.IsAbs(d) && err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0 && !sameFile(self, p) {
-			return p
+		fi, err := os.Stat(p)
+		if !filepath.IsAbs(d) || err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0o111 == 0 {
+			continue
+		}
+		if !slices.ContainsFunc(all, func(q string) bool { return sameFile(p, q) }) {
+			all = append(all, p)
 		}
 	}
-	return ""
+	next := 1 + slices.IndexFunc(all, func(p string) bool { return sameFile(self, p) })
+	if next == len(all) {
+		return ""
+	}
+	return all[next]
 }
 
 func sameFile(a, b string) bool {

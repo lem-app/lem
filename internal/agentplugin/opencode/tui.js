@@ -78,7 +78,9 @@ const SAYS = {
 }
 
 export function translate(name, input) {
-  if (!Object.hasOwn(TOOLS, name)) return { name: name === 'patch' ? 'Patch' : plain(name), input }
+  // Which files a patch changed is known once it has: see endEvents.
+  if (name === 'patch') return { name: 'Edit', input: input && { 'as the agent gave it': input } }
+  if (!Object.hasOwn(TOOLS, name)) return { name: plain(name), input }
   const [to, words] = TOOLS[name]
   return drawn({ name, to, words, input })
 }
@@ -492,7 +494,7 @@ function adapter(context) {
           read.told = (read.told ?? new Set()).add(child)
           addRows(out, read, child, item)
         }
-        if (part.state.status === 'completed') out.push(resultEvent(item, 'done', part.state))
+        if (part.state.status === 'completed') out.push(...endEvents(item, part.name, part.state, part.time.created, agent))
         else if (part.state.status === 'error') out.push(resultEvent(item, failure(part.state.error), part.state))
         else running.set(item, { name: part.name, session: id })
       } else if (part.type === 'text' || part.type === 'reasoning') {
@@ -549,6 +551,18 @@ function adapter(context) {
     const text = (content ?? []).map(c => (c.type === 'text' ? c.text : `[${c.name ?? c.type}]`))
     if (error) text.unshift(String(error.message))
     return result({ id, state, text: text.join('\n'), patch: Array.isArray(files) && files.length === 1 ? hunks(files[0].patch) : undefined })
+  }
+
+  // What a call that worked comes to. The page has one file to an edit, and a patch may change many:
+  // each is an edit of its own, the first of them the call itself.
+  function endEvents(id, name, state, at, agent) {
+    const files = state.metadata && state.metadata.files
+    if (name !== 'patch' || !Array.isArray(files) || !files.length || !files.every(f => typeof f.file === 'string')) return [resultEvent(id, 'done', state)]
+    return files.flatMap((f, i) => {
+      // In front, where an id that is too long is not cut.
+      const own = i === 0 ? id : `${i}.${id}`
+      return [tool({ id: own, name: 'Edit', input: { file_path: f.file }, state: 'running', at, agent }), resultEvent(own, 'done', { metadata: { files: [f] } })]
+    })
   }
 
   function shellResult(id, shell, output) {
@@ -645,8 +659,11 @@ function adapter(context) {
         const child = d.metadata && d.metadata.sessionID
         if (typeof child === 'string' && running.get(item)?.name === 'subagent') startedBy.set(child, item)
         if (e.type === 'session.tool.progress') return
+        const { name } = running.get(item) ?? {}
         running.delete(item)
-        return link.emit(resultEvent(item, e.type === 'session.tool.success' ? 'done' : failure(d.error), d))
+        if (e.type === 'session.tool.failed') return link.emit(resultEvent(item, failure(d.error), d))
+        for (const event of endEvents(item, name, d, e.created, agent)) link.emit(event)
+        return
       }
       case 'session.shell.started': {
         const item = `shell.${d.shell.id}`
