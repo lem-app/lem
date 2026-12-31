@@ -6,6 +6,7 @@ package host
 import (
 	"context"
 	"errors"
+	"io"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -66,6 +67,7 @@ func newTwoMachines(t *testing.T, locked bool, o harnessOpts) *twoMachines {
 	m.far.res.mu.Lock()
 	m.far.res.exists[protocol.Ref{Kind: protocol.KindService, ID: svcFar}] = true
 	m.far.res.mu.Unlock()
+	m.far.serviceIs(svcFar, serves(t, echoes))
 	m.carry(m.harness, m.fromAsker)
 	m.carry(m.far, m.fromFar)
 	return m
@@ -140,20 +142,36 @@ func (m *twoMachines) fromFar(v any) {
 	}
 }
 
-func (m *twoMachines) opens() error {
+func (m *twoMachines) opens() (*dial.Stream, error) {
 	ctx, stop := context.WithTimeout(context.Background(), waitLong)
 	defer stop()
-	_, err := m.engine.Dialer().Open(ctx, aLinkID)
+	return m.engine.Dialer().Open(ctx, aLinkID)
+}
+
+func (m *twoMachines) fails() error {
+	_, err := m.opens()
 	return err
 }
 
-// reaches opens a stream as far as the other machine's refusal, which every machine's stream meets until services
-// are served: the refusal comes over the connection.
 func (m *twoMachines) reaches() {
 	m.t.Helper()
-	var reset *dial.ResetError
-	if err := m.opens(); !errors.As(err, &reset) || reset.Code != refuseNotFound.Code {
-		m.t.Fatalf("no word from the other machine: %v", err)
+	st, err := m.opens()
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	defer st.Close()
+	m.answers(st)
+}
+
+func (m *twoMachines) answers(st *dial.Stream) {
+	m.t.Helper()
+	word := []byte("still here")
+	if _, err := st.Write(word); err != nil {
+		m.t.Fatal(err)
+	}
+	got := make([]byte, len(word))
+	if _, err := io.ReadFull(st, got); err != nil || string(got) != string(word) {
+		m.t.Fatalf("the service of the other machine says %q: %v", got, err)
 	}
 }
 
@@ -181,7 +199,7 @@ func (m *twoMachines) ends(why string) {
 	m.t.Helper()
 	waitFor(m.t, func() bool { return m.state() == dial.Idle }, why+": the end of the connection")
 	times := len(m.asked())
-	if err := m.opens(); !errors.Is(err, dial.ErrEnded) || len(m.asked()) != times {
+	if err := m.fails(); !errors.Is(err, dial.ErrEnded) || len(m.asked()) != times {
 		m.t.Errorf("%s: asked for again: %v, %d requests more", why, err, len(m.asked())-times)
 	}
 }
@@ -189,12 +207,13 @@ func (m *twoMachines) ends(why string) {
 func TestAMachineReachesAnother(t *testing.T) {
 	bothWays(t, func(t *testing.T, locked bool) {
 		m := newTwoMachines(t, locked, harnessOpts{})
-		if err := m.opens(); !errors.Is(err, dial.ErrEnded) || len(m.asked()) != 0 {
+		if err := m.fails(); !errors.Is(err, dial.ErrEnded) || len(m.asked()) != 0 {
 			t.Fatalf("without access: %v", err)
 		}
 		m.does(m.set(aLinkID, "postgres", 0, m.hour()))
 		m.reaches()
-		m.reaches()
+		st := m.stream()
+		m.answers(st)
 		if n := len(m.asked()); n != 1 || m.state() != dial.Connected {
 			t.Errorf("asked %d times, state %d", n, m.state())
 		}
@@ -202,6 +221,9 @@ func TestAMachineReachesAnother(t *testing.T) {
 		m.find(func(v any) bool { e, ok := v.(*wire.PeerEstablished); return ok && e.CID == cid }, "its report that it was made")
 		m.does(m.takeAway(protocol.ActLinkRemove, aLinkID))
 		m.ends("removed")
+		if _, err := st.Read(make([]byte, 1)); err == nil || err == io.EOF {
+			t.Errorf("a stream of it: %v", err)
+		}
 		m.far.expectClosed(cid)
 	})
 }
@@ -228,7 +250,7 @@ func TestConnectionsToMachinesEndWithTheEngine(t *testing.T) {
 	if m.state() != dial.Idle {
 		t.Error("the connection outlives the engine")
 	}
-	if err := m.opens(); !errors.Is(err, dial.ErrStopped) {
+	if err := m.fails(); !errors.Is(err, dial.ErrStopped) {
 		t.Errorf("asked for again: %v", err)
 	}
 	m.far.expectClosed(cid)
@@ -247,12 +269,12 @@ func TestAMachineAsksOnceItHasSaidWhatItHolds(t *testing.T) {
 	}
 	unread(true)
 	m.back(0, 0)
-	if err := m.opens(); !errors.Is(err, dial.ErrOffline) || len(m.asked()) != 0 {
+	if err := m.fails(); !errors.Is(err, dial.ErrOffline) || len(m.asked()) != 0 {
 		t.Fatalf("before its first list: %v, asked %d times", err, len(m.asked()))
 	}
 	unread(false)
 	m.does(m.set(aLinkID, "postgres", 0, m.hour().Add(time.Minute)))
-	waitFor(t, func() bool { return !errors.Is(m.opens(), dial.ErrOffline) }, "its request")
+	waitFor(t, func() bool { return !errors.Is(m.fails(), dial.ErrOffline) }, "its request")
 	m.reaches()
 }
 
@@ -379,7 +401,7 @@ func TestAMachineReachesAnotherOverTheRelay(t *testing.T) {
 			})
 			m.does(m.set(aLinkID, "postgres", 0, m.hour()))
 			done := make(chan error, 1)
-			go func() { done <- m.opens() }()
+			go func() { done <- m.fails() }()
 			select {
 			case <-lost:
 			case <-time.After(waitLong):
@@ -390,9 +412,8 @@ func TestAMachineReachesAnotherOverTheRelay(t *testing.T) {
 			m.mu.Unlock()
 			m.clock.Advance(protocol.HandshakeDeadline)
 			waitFor(t, func() bool { m.clock.Advance(100 * time.Millisecond); return len(m.asked()) == 2 }, "the second request")
-			var reset *dial.ResetError
-			if err := <-done; !errors.As(err, &reset) {
-				t.Fatalf("no word from the other machine: %v", err)
+			if err := <-done; err != nil {
+				t.Fatal(err)
 			}
 			if a := m.asked(); a[0].Transport != "auto" || a[1].Transport != "relay" {
 				t.Errorf("asked for %s and then %s", a[0].Transport, a[1].Transport)

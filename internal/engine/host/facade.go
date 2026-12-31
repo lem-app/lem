@@ -36,6 +36,8 @@ type Resources interface {
 
 	OpenTerminalStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, mode AttachMode, cols, rows uint16, copies, follow bool) (TerminalStream, error)
 	OpenAppStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref) (AppUpstream, error)
+	// A connection to service ref, for the machine whose access l is made under.
+	OpenServiceStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref) (ServiceStream, error)
 	// A file the owner's typing permit puts on the machine through terminal ref (resources.OpenFile);
 	// folder is the one the page showed for a drop, "" for a paste.
 	OpenFile(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, into, folder, name string, size int64) (FileWrite, error)
@@ -126,6 +128,14 @@ type AppUpstream interface {
 	Close() error
 }
 
+// ServiceStream is the connection to a service. CloseWrite tells the service that it has everything; Done is
+// closed once Close has ended both ways.
+type ServiceStream interface {
+	io.ReadWriteCloser
+	CloseWrite() error
+	Done() <-chan struct{}
+}
+
 type HelloInfo struct {
 	StateID      string
 	InventorySeq uint64
@@ -187,6 +197,7 @@ const (
 	StreamAgentSetup StreamType = "agent-setup"
 	StreamSessions   StreamType = "sessions"
 	StreamOpen       StreamType = "open"
+	StreamTCP        StreamType = "tcp"
 )
 
 func FromManager(m *resources.Manager) Resources { return managerResources{m} }
@@ -257,6 +268,14 @@ func (r managerResources) OpenAppStream(ctx context.Context, l *protocol.Connect
 		return nil, err
 	}
 	return u, nil
+}
+
+func (r managerResources) OpenServiceStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref) (ServiceStream, error) {
+	s, err := r.m.OpenServiceStream(ctx, l, ref)
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
 }
 
 func (r managerResources) Ran(op protocol.VerifiedOperation) bool { return r.m.Ran(op) }

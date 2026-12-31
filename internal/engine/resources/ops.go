@@ -195,7 +195,11 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 		return m.rename(op, a.rn.Label, req.Args, refuse)
 	}
 	if kind == resource.OpServiceDelete {
-		return m.atOnce(op, req.Args, refuse, func(st *state.State) error { removeResource(st, op.Target); return nil })
+		o := m.atOnce(op, req.Args, refuse, func(st *state.State) error { removeResource(st, op.Target); return nil })
+		if o.State == resource.OpSucceeded {
+			m.closeStreams(op.Target.ID, true)
+		}
+		return o
 	}
 	if kind.Links() {
 		return m.changeAccess(op, a, req.Args, refuse)

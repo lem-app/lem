@@ -183,7 +183,7 @@ func TestReadWaitsForTheConnection(t *testing.T) {
 	s := &heldStream{unitStream: newUnitStream()}
 	s.buffered.Store(readBuffered + 1)
 	body := strings.Repeat("x", 100_000)
-	go pumpRead(s, newFakeRead(body))
+	go pumpRead(s, newFakeRead(body), readBuffered)
 	time.Sleep(200 * time.Millisecond)
 	s.mu.Lock()
 	n := len(s.dats)
@@ -212,7 +212,7 @@ func TestReadEndedWhileWaiting(t *testing.T) {
 	r := newFakeRead("some bytes")
 	left := make(chan struct{})
 	go func() {
-		pumpRead(s, r)
+		pumpRead(s, r, readBuffered)
 		close(left)
 	}()
 	time.Sleep(50 * time.Millisecond)

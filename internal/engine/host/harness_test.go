@@ -212,6 +212,7 @@ func (r *fakeResources) Snapshot() (Inventory, bool) {
 	if r.access.Load() != nil {
 		real, links, _ := r.access.Load().Inventory()
 		inv.Items = append(inv.Items, real.Resources...)
+		inv.AttachedBy = append(inv.AttachedBy, real.AttachedBy...)
 		inv.AccessRev, inv.MachineGrants, inv.Links = real.AccessRev, real.MachineGrants, links
 	}
 	return inv, !r.unread

@@ -7,9 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"fmt"
-	"maps"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -177,56 +175,32 @@ func TestAProofIsForAMachinesFirstAnswerAlone(t *testing.T) {
 	}
 }
 
-func TestAMachineIsGivenNoStream(t *testing.T) {
-	parallel(t)
-	h, d := machineHarness(t, harnessOpts{})
-	h.machinesOn()
-	b := h.establish(d.asks(linkID))
-	hc := h.engine.conn(b.cid)
-	streams := everyStream()
-	for name, syn := range maps.Clone(streams) {
-		for _, id := range []string{trmA, trmB, appA, testMachine} {
-			if strings.Contains(syn, id) {
-				streams[name+", on the service"] = strings.ReplaceAll(syn, id, svcA)
-			}
-		}
-	}
-	for _, typ := range []string{"tcp", "service"} {
-		streams[typ] = fmt.Sprintf(`{"type":%q,"resource":%q}`, typ, svcA)
-	}
-	if got := hc.given(t, streams); len(got) != 0 {
-		t.Errorf("a machine is given %q", got)
-	}
-	if hc.byOwner() {
-		t.Error("a machine's connection passes for its owner's")
-	}
-	if _, reset := b.open(1, terminalSYN(trmA)); reset == nil || reset.Code != refuseNotFound.Code || reset.Message != refuseNotFound.Message {
-		t.Errorf("a machine's terminal: %+v", reset)
-	}
-	if n := h.res.openCount(); n != 0 {
-		t.Errorf("the resource side was asked %d times", n)
-	}
-}
-
 func TestWhoMayAskForAStream(t *testing.T) {
 	owner := protocol.Principal{Issuer: "https://app.lem.example", Subject: "u_owner", Tenant: "t"}
 	with := func(bend func(*protocol.Principal)) protocol.Principal { p := owner; bend(&p); return p }
+	people, service := []protocol.Action{protocol.ActTerminalAttach, protocol.ActTerminalView, protocol.ActAppOpen}, []protocol.Action{protocol.ActServiceConnect}
 	for name, c := range map[string]struct {
 		p   protocol.Principal
 		via string
-		may bool
+		may []protocol.Action
 	}{
-		"the owner":                   {owner, "", true},
-		"a guest under a share":       {with(func(p *protocol.Principal) { p.Subject = "u_guest" }), shareID, true},
-		"a stranger":                  {with(func(p *protocol.Principal) { p.Subject = "u_guest" }), "", false},
-		"a guest of another account":  {with(func(p *protocol.Principal) { p.Tenant = "t2" }), shareID, false},
-		"a guest of another host":     {with(func(p *protocol.Principal) { p.Issuer = "https://other.example" }), shareID, false},
-		"a machine under its grant":   {with(func(p *protocol.Principal) { p.Machine = deviceID }), linkID, false},
-		"a machine under a share":     {with(func(p *protocol.Principal) { p.Machine = deviceID }), shareID, false},
-		"a machine that has no grant": {with(func(p *protocol.Principal) { p.Machine = deviceID }), "", false},
+		"the owner":                   {owner, "", people},
+		"a guest under a share":       {with(func(p *protocol.Principal) { p.Subject = "u_guest" }), shareID, people},
+		"a stranger":                  {with(func(p *protocol.Principal) { p.Subject = "u_guest" }), "", nil},
+		"a guest of another account":  {with(func(p *protocol.Principal) { p.Tenant = "t2" }), shareID, nil},
+		"a guest of another host":     {with(func(p *protocol.Principal) { p.Issuer = "https://other.example" }), shareID, nil},
+		"a machine under its grant":   {with(func(p *protocol.Principal) { p.Machine = deviceID }), linkID, service},
+		"another account's machine":   {with(func(p *protocol.Principal) { p.Subject, p.Machine = "u_guest", deviceID }), linkID, nil},
+		"a machine that has no grant": {with(func(p *protocol.Principal) { p.Machine = deviceID }), "", nil},
 	} {
-		if got := mayAsk(protocol.Grant{Principal: c.p, Via: c.via}, owner); got != c.may {
-			t.Errorf("%s: %t, want %t", name, got, c.may)
+		var may []protocol.Action
+		for _, act := range slices.Concat(people, service) {
+			if mayAsk(protocol.Grant{Principal: c.p, Via: c.via}, owner, act) {
+				may = append(may, act)
+			}
+		}
+		if !slices.Equal(may, c.may) {
+			t.Errorf("%s: %q, want %q", name, may, c.may)
 		}
 	}
 }
@@ -243,7 +217,7 @@ func TestMachinesSpendTheirOwnBudget(t *testing.T) {
 	h.machinesOn()
 	h.share(protocol.RoleTerminalViewer, time.Hour)
 	b := h.establish(d.asks(linkID))
-	if _, reset := b.open(1, terminalSYN(trmA)); reset == nil || reset.Code != session.BusyCode {
+	if _, reset := b.open(1, tcpSYN(svcA)); reset == nil || reset.Code != session.BusyCode {
 		t.Errorf("a machine past the machines' budget: %+v", reset)
 	}
 	if _, reset := h.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)}).open(1, viewSYN(trmA)); reset != nil {

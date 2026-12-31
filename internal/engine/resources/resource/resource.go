@@ -211,4 +211,11 @@ func (h *Hash) UnmarshalText(b []byte) error {
 	return err
 }
 
-func PrincipalString(p protocol.Principal) string { return p.Issuer + "|" + p.Subject }
+// The operation log is looked up by a person's, so that form never changes.
+func PrincipalString(p protocol.Principal) string {
+	s := p.Issuer + "|" + p.Subject
+	if p.Machine != "" {
+		s += "|" + p.Machine
+	}
+	return s
+}

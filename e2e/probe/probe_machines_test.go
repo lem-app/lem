@@ -84,39 +84,54 @@ func TestMachinesReachEachOther(t *testing.T) {
 			state.Link{ID: machinesToAll, Host: state.PinnedMachine{Machine: holder.enr.MachineID}, Resource: machinesService, Name: "postgres-of-all",
 				MachineName: "devbox", NotAfter: until, CreatedAt: time.Now().UTC()})
 	})
+	postgres := echoService(t)
 	holder.starts(func(st *state.State) {
 		st.Resources = append(st.Resources, state.Resource{
 			Meta: resource.Meta{Ref: resource.Ref{Kind: resource.KindService, ID: machinesService}, Label: "postgres", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()},
-			Service: &state.ServiceRecord{Spec: resource.AppSpec{Upstream: resource.Upstream{Kind: "loopback",
-				Addr: netip.MustParseAddrPort("127.0.0.1:5432")}}}})
+			Service: &state.ServiceRecord{Spec: resource.AppSpec{Upstream: resource.Upstream{Kind: "loopback", Addr: postgres}},
+				Pin: resource.ListenerPin{UID: uint32(os.Getuid())}}})
 		st.MachineGrants = append(st.MachineGrants, state.MachineGrant{ID: machinesAccess, Resource: machinesService, NotAfter: until, Display: "laptop",
 			Grantee: state.MachineGrantee{Kind: "machine", PinnedMachine: asker.pinned()}, CreatedAt: time.Now().UTC()},
 			state.MachineGrant{ID: machinesToAll, Resource: machinesService, NotAfter: until, Display: "All machines",
 				Grantee: state.MachineGrantee{Kind: state.GranteeNetwork}, CreatedAt: time.Now().UTC()})
 	})
 
-	// Until services are served every stream is refused, and the refusal comes over the connection.
-	reaches := func(access string) bool {
+	answers := func(st *dial.Stream) bool {
+		word := []byte("still here")
+		got := make([]byte, len(word))
+		_, err := st.Write(word)
+		_, rerr := io.ReadFull(st, got)
+		return err == nil && rerr == nil && bytes.Equal(got, word)
+	}
+	opens := func(access string) *dial.Stream {
 		ctx, done := context.WithTimeout(context.Background(), time.Minute)
 		defer done()
-		_, err := asker.engine.Dialer().Open(ctx, access)
-		var reset *dial.ResetError
-		if !errors.As(err, &reset) {
+		st, err := asker.engine.Dialer().Open(ctx, access)
+		if err != nil {
 			t.Logf("not yet: %v", err)
+			return nil
+		}
+		return st
+	}
+	reaches := func(access string) bool {
+		st := opens(access)
+		if st == nil {
 			return false
 		}
-		return reset.Code == "not_found" && asker.engine.Dialer().State(access) == dial.Connected
+		defer st.Close()
+		return answers(st) && asker.engine.Dialer().State(access) == dial.Connected
 	}
 	both := []string{machinesAccess, machinesToAll}
 	first := map[string]int{}
+	kept := map[string]*dial.Stream{}
 	for _, access := range both {
 		Eventually(t, 2*time.Minute, "one machine to reach the other under "+access, func() bool { return reaches(access) })
-		first[access] = asker.timesConnected(access)
+		first[access], kept[access] = asker.timesConnected(access), opens(access)
 	}
 	lives := func(what string) {
 		t.Helper()
 		for _, access := range both {
-			if n := first[access]; !reaches(access) || asker.timesConnected(access) != n {
+			if n := first[access]; !answers(kept[access]) || !reaches(access) || asker.timesConnected(access) != n {
 				t.Fatalf("%s: the connection under %s ended, or another was made: %d", what, access, asker.timesConnected(access))
 			}
 		}
@@ -138,6 +153,9 @@ func TestMachinesReachEachOther(t *testing.T) {
 	if held := holder.store.Snapshot().MachineGrants; len(held) != 1 || held[0].ID != machinesToAll {
 		t.Errorf("the machine still holds %+v", held)
 	}
+	if _, err := kept[machinesAccess].Read(make([]byte, 1)); err == nil || err == io.EOF {
+		t.Errorf("a stream of it: %v", err)
+	}
 	if reaches(machinesAccess) {
 		t.Error("reached once more")
 	}
@@ -155,9 +173,31 @@ func TestMachinesReachEachOther(t *testing.T) {
 
 	r.does("/v1/machines/" + asker.enr.MachineID + "/revoke")
 	Eventually(t, time.Minute, "the end of a connection whose machine left the network", func() bool { return asker.engine.Dialer().State(machinesToAll) != dial.Connected })
+	if _, err := kept[machinesToAll].Read(make([]byte, 1)); err == nil || err == io.EOF {
+		t.Errorf("a stream of the machine that left: %v", err)
+	}
 	if reaches(machinesToAll) {
 		t.Error("a machine that was removed reached the service")
 	}
+}
+
+func echoService(t *testing.T) netip.AddrPort {
+	t.Helper()
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() { defer c.Close(); _, _ = io.Copy(c, c) }()
+		}
+	}()
+	return l.Addr().(*net.TCPAddr).AddrPort()
 }
 
 type machinesRig struct {

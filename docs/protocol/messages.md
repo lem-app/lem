@@ -1035,6 +1035,26 @@ manages for Claude Code, which can block the marketplace or the plugin; and a `C
 `OPENCODE_CONFIG_DIR` set only in the user's shell, where the agent reads another folder than the one
 the engine changes.
 
+### Service stream
+
+One TCP connection to a service of this machine, for another machine of the owner's under its access
+(control v17). SYN exactly `{"type":"tcp","resource":<svc_ id>}`: with any other member, for another
+service, or from anyone's browser, the owner's included, it is reset `not_found`. A service is named
+and never addressed. The engine dials the loopback address and port the owner recorded, where the OS
+user recorded with them listens at that moment. It answers `{}`, or resets the stream in fixed words:
+`unavailable` where nothing listens, `foreign_listener` where another user does.
+
+- DATs each way are the bytes as they are, and where one ends says nothing. `MORE` is refused.
+- A FIN ends one of the two ways: the engine shuts its side of the socket for writing at the asking
+  machine's, and sends its own once the service has.
+- A reset, or the end of the connection, before the asking machine's FIN cuts the socket off (RST), so
+  that the service never takes a part for the whole. A socket that breaks is a reset, never a FIN.
+- What waits for a service that does not read is bounded in bytes, however small the pieces: by the
+  stream's window, by 16 MiB for a connection and by 16 MiB for a service, for all the machines
+  connected to it together. Past either 16 MiB the stream is reset `busy`.
+- The owner's machines together hold at most 128 streams and 32 MiB on one machine, which neither the
+  owner's browsers nor a guest's share.
+
 ### Open stream
 
 What the programs in a terminal want opened: a program runs Lem's helper with a web address, as it

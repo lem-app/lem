@@ -37,12 +37,14 @@ type streamState struct {
 	id      uint32
 	handler streamtype.StreamHandler
 	flow    bool
-	queue   chan protocol.Frame
+	queue   chan *protocol.Frame
+	joins   bool // its handler is a streamtype.ByteStream
 	done    chan struct{}
 	stop    sync.Once
 
 	mu               sync.Mutex
 	closed           bool
+	last             *protocol.Frame // the last in queue, where a DAT may join it
 	queuedBytes      int
 	queuedFrames     int
 	received         uint64
@@ -66,11 +68,13 @@ type streamState struct {
 }
 
 func newStreamState(id uint32, handler streamtype.StreamHandler, flow bool) *streamState {
+	_, joins := handler.(streamtype.ByteStream)
 	st := &streamState{
+		joins:    joins,
 		id:       id,
 		handler:  handler,
 		flow:     flow,
-		queue:    make(chan protocol.Frame, protocol.MaxQueuedStreamFrames),
+		queue:    make(chan *protocol.Frame, protocol.MaxQueuedStreamFrames),
 		done:     make(chan struct{}),
 		sendWake: make(chan struct{}),
 	}
@@ -104,7 +108,9 @@ func (st *streamState) enqueue(frame protocol.Frame) error {
 			}
 		}
 	}
-	if st.queuedFrames >= protocol.MaxQueuedStreamFrames ||
+	plain := st.joins && !frame.IsSYN() && !frame.IsFIN() && !frame.IsMORE()
+	join := plain && st.last != nil && len(st.last.Payload)+bytes <= protocol.MaxChunkSize
+	if !join && st.queuedFrames >= protocol.MaxQueuedStreamFrames ||
 		bytes > protocol.InitialStreamWindow-st.queuedBytes {
 		return &streamReceiveError{
 			code:    "receive_overflow",
@@ -117,13 +123,22 @@ func (st *streamState) enqueue(frame protocol.Frame) error {
 	}
 
 	st.received += flowBytes
+	if join {
+		st.last.Payload = append(st.last.Payload, frame.Payload...)
+		st.queuedBytes += bytes
+		return nil
+	}
 	if frame.IsFIN() {
 		st.receiveQueuedFIN = true
 	}
 	st.queuedFrames++
 	st.queuedBytes += bytes
 	select {
-	case st.queue <- frame:
+	case st.queue <- &frame:
+		st.last = nil
+		if plain {
+			st.last = &frame
+		}
 		return nil
 	default:
 		// Unreachable unless an invariant changes: roll back conservatively.
@@ -136,6 +151,16 @@ func (st *streamState) enqueue(frame protocol.Frame) error {
 		st.budgets.giveBytes(bytes)
 		return &streamReceiveError{code: "receive_overflow", message: "stream receive queue is full"}
 	}
+}
+
+// taken is frame as it goes to the handler: nothing joins it any more.
+func (st *streamState) taken(frame *protocol.Frame) protocol.Frame {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.last == frame {
+		st.last = nil
+	}
+	return *frame
 }
 
 func (st *streamState) dequeued(frame protocol.Frame) {

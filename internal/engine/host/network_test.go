@@ -518,12 +518,12 @@ func TestAMachineIsNotReachedUnderAnotherKeyThanTheLists(t *testing.T) {
 		m.openedToAll()
 		m.networkIs(m.asker, m.linkRig.host.keyed(newDevice(t)))
 		m.does(m.setListed(aLinkID, m.hour()))
-		if err := m.opens(); !errors.Is(err, dial.ErrChanged) {
+		if err := m.fails(); !errors.Is(err, dial.ErrChanged) {
 			t.Errorf("the other machine answers under a key that is not the list's: %v", err)
 		}
 		m.networkIs(m.asker)
 		times := len(m.asked())
-		if err := m.opens(); !errors.Is(err, dial.ErrEnded) || len(m.asked()) != times {
+		if err := m.fails(); !errors.Is(err, dial.ErrEnded) || len(m.asked()) != times {
 			t.Errorf("one that is not in the list: %v, asked for %d times", err, len(m.asked())-times)
 		}
 	})

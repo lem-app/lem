@@ -600,10 +600,21 @@ func TestAConnectionTheOtherMachineClosesBeforeItIsMadeIsReportedClosed(t *testi
 			return true
 		}
 	})
-	n.opening(accessID)
+	failed := n.opening(accessID)
 	n.until("the report", func() bool { return len(sentOf[*wire.PeerClosed](n.far)) == 1 })
 	if got, want := sentOf[*wire.PeerClosed](n.far)[0].CID, n.far.connections()[0].cid; got != want {
 		t.Errorf("closed %q, want %q", got, want)
+	}
+	n.until("the wait", func() bool { return n.clock.waits(BackoffMin * 12 / 10) })
+	n.clock.Advance(BackoffMin * 12 / 10)
+	n.until("the second answer", func() bool { return len(sentOf[*wire.PeerAnswer](n.far)) == 2 })
+	n.clock.Advance(protocol.HandshakeDeadline)
+	if err := soon(t, "the end of the attempt", failed); err == nil {
+		t.Error("a stream over a connection that was closed")
+	}
+	asked := sentOf[*wire.PeerConnect](n.far)
+	if len(asked) != 2 || asked[0].Transport != "auto" || asked[1].Transport != "relay" {
+		t.Errorf("this machine sent %s, want one ask more, for the relay", n.far.said())
 	}
 }
 
