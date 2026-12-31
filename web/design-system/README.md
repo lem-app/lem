@@ -1,6 +1,6 @@
 # Lem's design system
 
-What Lem looks like, in one place: colours, typeface, brand files and components. The products take
+What Lem looks like, in one place: colors, typeface, brand files and components. The products take
 from here, and nothing here imports from them. This page is for people and coding agents alike: where
 the system sits, how to tell what in the product is made of it, and how to change it.
 
@@ -14,7 +14,7 @@ the system sits, how to tell what in the product is made of it, and how to chang
 
 ```text
 web/design-system/     what Lem looks like
-  tokens.css             colours and font stacks
+  tokens.css             colors and font stacks
   theme.css              the same, as Tailwind's names, and the page's base styles
   fonts.css  fonts/      Instrument Sans
   brand/                 the logo and the icons
@@ -32,11 +32,11 @@ A value reaches each surface in its own way:
 | Dashboard, and its admin pages   | `web/dashboard/src/`                                     | Imports it                                                                    |
 | An app or terminal's own tab     | `web/dashboard/src/tab/`                                 | Imports it, but for the typeface: the page may load no font                   |
 | Agent view                       | `internal/control/web/agent.css`, `agent-*.js` beside it | Its light look copies the tokens. Buttons, cards, reds and greens are its own |
-| Terminal                         | `internal/control/web/term.css`                          | Not at all: the user chooses its theme, and its controls have their own greys |
-| Where a sign-in ends in an error | `internal/cp/auth/outcome.go`                            | Colours and logo are copies                                                   |
+| Terminal                         | `internal/control/web/term.css`                          | Not at all: the user chooses its theme, and its controls have their own grays |
+| Where a sign-in ends in an error | `internal/cp/auth/outcome.go`                            | Colors and logo are copies                                                    |
 | The website                      | A repository of its own                                  | Not yet. It can [install the package](#use-it)                                |
 
-So a new colour in `tokens.css` is in the dashboard at once, and a change to `react/button.tsx`
+So a new color in `tokens.css` is in the dashboard at once, and a change to `react/button.tsx`
 never reaches the Agent view. A copy that no longer matches fails the dashboard's check, which names
 the file. The sign-in page itself is the dashboard's.
 
@@ -49,7 +49,7 @@ A screen is made of up to four things. Its imports and classes say which:
 | `@lem/design-system/react/...`                            | A component of the design system                              |
 | `bg-surface`, `text-muted-foreground`, `var(--color-...)` | A token                                                       |
 | `@/components/...`                                        | The dashboard's own: it knows of machines, sessions, accounts |
-| `bg-amber-50`, `text-[#1f1f1f]`                           | A colour from outside the tokens                              |
+| `bg-amber-50`, `text-[#1f1f1f]`                           | A color from outside the tokens                               |
 
 Take renaming a machine, in
 [`RenameDialog.tsx`](../dashboard/src/components/dialogs/RenameDialog.tsx). The dialog, field, error
@@ -71,13 +71,13 @@ git grep -l 'design-system/react/switch' -- web/dashboard/src
 # Where is this token used?
 git grep -nE -e '-brand\b' -- web/dashboard/src web/design-system
 
-# Which colours are not tokens?
+# Which colors are not tokens?
 git grep -nE -e '-(red|amber|green|emerald|sky)-[0-9]+|-(white|black)\b|\[#' -- web/dashboard/src web/design-system/react
 ```
 
 ## What is not in it
 
-- **Status colours are not tokens.** Success, warning and error are Tailwind's green, amber and red,
+- **Status colors are not tokens.** Success, warning and error are Tailwind's green, amber and red,
   written out in `react/` and in the dashboard. A new amber is a change in both, and not every amber
   is a warning: it also says that an agent needs you, that something is new, and that a machine is
   connecting. Blue says that an agent is at work.
@@ -95,8 +95,8 @@ repository runs on your machine outside a container.
 
 | You want to change                        | Edit                                                                                             |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| A colour or font stack everywhere         | Its line in `tokens.css`, the copies the check names, and the browser tests that expect it       |
-| A colour the system has no name for       | A new line in `tokens.css`, and its name in `theme.css`                                          |
+| A color or font stack everywhere          | Its line in `tokens.css`, the copies the check names, and the browser tests that expect it       |
+| A color the system has no name for        | A new line in `tokens.css`, and its name in `theme.css`                                          |
 | How a component looks or behaves          | Its file in `react/`                                                                             |
 | A choice a component offers, as a variant | The same file, and its story in `catalog/stories/`                                               |
 | A new component                           | A file in `react/`, its line in `exports` of `package.json`, a story, and a test of what it does |
@@ -150,7 +150,7 @@ Have it read this page and [AGENTS.md](../../AGENTS.md) first. Before it edits, 
 of the table in step 1 the change is, and which screens it reaches. Some things to ask it:
 
 - "Which parts of the Activity dialog are the design system's, and which are its own?"
-- "I want warnings to feel calmer. Show me every place that draws one, and where each colour is set."
+- "I want warnings to feel calmer. Show me every place that draws one, and where each color is set."
 - "This screen has a button that matches none of our variants. Should it use one, or is one missing?"
 - "Make cards less round. Show me the catalog and three screens before and after."
 
@@ -158,8 +158,8 @@ of the table in step 1 the change is, and which screens it reaches. Some things 
 
 | Import                 | What it is                                                                | Needs                                          |
 | ---------------------- | ------------------------------------------------------------------------- | ---------------------------------------------- |
-| `tokens.css`           | Colours and font stacks, as CSS custom properties                         | nothing                                        |
-| `fonts.css`, `fonts/*` | Instrument Sans, and its licence                                          | nothing                                        |
+| `tokens.css`           | Colors and font stacks, as CSS custom properties                          | nothing                                        |
+| `fonts.css`, `fonts/*` | Instrument Sans, and its license                                          | nothing                                        |
 | `brand/*`              | The logo and the icons                                                    | nothing                                        |
 | `theme.css`            | The tokens as Tailwind's names (`bg-surface`), and the page's base styles | Tailwind 4                                     |
 | `react/*`              | The components, one import each                                           | React 19, `theme.css`, `@phosphor-icons/react` |

@@ -1,7 +1,5 @@
 # Working on Lem
 
-For coding agents and people.
-
 ## What Lem is
 
 A private network for your own machines, built on identity and the browser.
@@ -27,8 +25,7 @@ neighbours first and leave nothing you would not want copied.
 in its pull request.
 
 **No comment where the code speaks for itself.** Write the code plain enough to need none. What is
-left for a comment is a reason that lies outside the code. A comment never excuses a compromise or
-a poor decision: nothing written beside it makes it right, so change the code.
+left for a comment is a reason that lies outside the code.
 
 **Every test, comment and line of prose proves or tells you something,** or it is deleted.
 
@@ -36,7 +33,6 @@ a poor decision: nothing written beside it makes it right, so change the code.
 control. Loosening one, or a secure default, waits for the maintainer's explicit yes.
 
 **A rule a program can hold becomes a program,** and its refusal says why and what to do instead.
-Before writing a rule here, write the check.
 
 **We say no.** No scheduler, plugin system, public edge, native QUIC or identity provider of our
 own. Changes from BitBang, which Lem is a fork of, come in by hand, each reviewed as its own.
@@ -56,5 +52,5 @@ files and services, which on your machine are the real ones. The head of each sc
 
 ## Design system
 
-`web/design-system/` holds the colours, fonts, logo, icons and shared React components. Its README
+`web/design-system/` holds the colors, fonts, logo, icons and shared React components. Its README
 says which parts of the product use them and how to change them.

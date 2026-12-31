@@ -46,7 +46,7 @@
 //      file we ship does, and a bundler may drop comments by default.
 //   7. copies: what is written out where the design system's stylesheets do not
 //      reach is still the design system's: each document's theme-color, the
-//      Agent view's light look (agent.css), and the colours and the logo of the
+//      Agent view's light look (agent.css), and the colors and the logo of the
 //      control plane's sign-in pages (outcome.go).
 //
 // Plain Node, no dependencies.
@@ -341,12 +341,12 @@ export function checkCopies(root) {
     /body\{[^}]*background:([^;]+);/.exec(page)?.[1],
     '--color-background',
   );
-  const colours = new Set(Object.values(tokens));
-  for (const [colour] of page.matchAll(
+  const colors = new Set(Object.values(tokens));
+  for (const [color] of page.matchAll(
     /#[0-9a-f]{3,8}\b|\b(rgb|hsl|hwb|lab|lch|oklab|oklch|color)\([^)]*\)/gi,
   ))
-    if (!colours.has(colour.length === 4 ? colour.replace(/[0-9a-f]/gi, '$&$&') : colour))
-      failures.push(`${SIGN_IN}: ${colour} is no colour of the design system, as tokens.css writes it`);
+    if (!colors.has(color.length === 4 ? color.replace(/[0-9a-f]/gi, '$&$&') : color))
+      failures.push(`${SIGN_IN}: ${color} is no color of the design system, as tokens.css writes it`);
   const shapes = (svg) => [...svg.matchAll(/points="([^"]+)"/g)].map((m) => m[1]).join();
   if (shapes(page) === '' || shapes(page) !== shapes(read(`${DESIGN}/brand/lem-black.svg`)))
     failures.push(`${SIGN_IN}: its logo is not brand/lem-black.svg of the design system`);
