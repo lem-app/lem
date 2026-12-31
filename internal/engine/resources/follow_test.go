@@ -193,6 +193,9 @@ func TestPaneOfAnotherServerIsNotFollowed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if srv, linked, _ := e.m.serverOf(agentKey); !linked || srv != real {
+		t.Fatalf("the server of a pane an agent linked in: %v, %v", srv, linked)
+	}
 
 	h := &fakeHerdr{client: other, focusAt: other, pane: "w1:p1"}
 	useFakeHerdr(t, h)
@@ -240,6 +243,9 @@ func TestAServerNamesOnlyItsOwnPanes(t *testing.T) {
 	e.agentInPane(oneHerdr, "w1:p1", "s1")
 	if got := e.followed(ids[1]); got != "" {
 		t.Fatalf("linked where the liar said: follows %q", got)
+	}
+	if slices.ContainsFunc(e.m.agents.Live(), func(s agent.Live) bool { return s.Terminal == ids[1] }) {
+		t.Fatal("linked where the liar said: its terminal still shows the agent")
 	}
 	p.has(t, "linked", "s1 in "+ids[0])
 	h.set(func(h *fakeHerdr) { h.says = nil })
