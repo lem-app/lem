@@ -18,6 +18,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/lock"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -49,8 +50,8 @@ func newAccessEnv(t *testing.T) *env {
 	return e
 }
 
-func pin(machine, alg string) wire.PinnedMachine {
-	return wire.PinnedMachine{Machine: machine, KeyVersion: 1, Alg: alg, KeyID: aKeyID}
+func pin(machine, alg string) wire.LinkedMachine {
+	return wire.LinkedMachine{Machine: machine, KeyVersion: 1, Alg: alg, KeyID: aKeyID}
 }
 
 func (e *env) access(kind resource.OpKind, target resource.Ref, args any) Outcome {
@@ -67,13 +68,13 @@ func (e *env) access(kind resource.OpKind, target resource.Ref, args any) Outcom
 	return e.m.applyOperation(e.t.Context(), e.grant(target, kind.Action()), []byte(raw), req, wire.MaxVersion, nil)
 }
 
-func (e *env) giveTo(service, id string, who wire.PinnedMachine) Outcome {
+func (e *env) giveTo(service, id string, who wire.LinkedMachine) Outcome {
 	e.t.Helper()
 	return e.access(resource.OpLinkGrant, svc(service), wire.LinkGrantArgs{Rev: e.m.AccessRev(), GrantID: id,
-		Grantee: wire.MachineGrantee{Kind: "machine", PinnedMachine: who}, NotAfter: e.now().Add(time.Hour).UnixMilli(), Display: "laptop"})
+		Grantee: wire.MachineGrantee{Kind: "machine", LinkedMachine: who}, NotAfter: e.now().Add(time.Hour).UnixMilli(), Display: "laptop"})
 }
 
-func (e *env) use(id string, host wire.PinnedMachine, machineName, name string) Outcome {
+func (e *env) use(id string, host wire.LinkedMachine, machineName, name string) Outcome {
 	e.t.Helper()
 	return e.access(resource.OpLinkSet, machine, wire.LinkSetArgs{Rev: e.m.AccessRev(), LinkID: id, Host: host, Resource: svcTwo,
 		Name: name, MachineName: machineName, NotAfter: e.now().Add(time.Hour).UnixMilli()})
@@ -110,8 +111,61 @@ func TestNoAccessUnderALabelThisEngineCannotCheck(t *testing.T) {
 	e.refusesAccess("a service there is not", resource.ErrNotFound, func() Outcome { return e.giveTo("svc_01ARZ3NDEKTSV4RRFFQ69G5FA9", mgrA, pin("m_laptop", "Ed25519")) })
 	e.refusesAccess("90 days and an hour", resource.ErrInvalidArgument, func() Outcome {
 		return e.access(resource.OpLinkGrant, svc(svcOne), wire.LinkGrantArgs{Rev: e.m.AccessRev(), GrantID: mgrA, Display: "laptop",
-			Grantee: wire.MachineGrantee{Kind: "machine", PinnedMachine: pin("m_laptop", "Ed25519")}, NotAfter: e.now().Add(90*24*time.Hour + time.Hour).UnixMilli()})
+			Grantee: wire.MachineGrantee{Kind: "machine", LinkedMachine: pin("m_laptop", "Ed25519")}, NotAfter: e.now().Add(90*24*time.Hour + time.Hour).UnixMilli()})
 	})
+}
+
+type network struct {
+	noLock
+	ms []lock.RosterMachine
+}
+
+func (n network) InNetwork() []lock.RosterMachine { return n.ms }
+
+// The network's grant is, for each that asks, what the list has of it then: nothing of it is kept in the grant.
+func TestAGrantToTheNetworkIsForWhoeverIsListedWhenAsked(t *testing.T) {
+	parallel(t)
+	e := newAccessEnv(t)
+	toAll := func(who wire.LinkedMachine) Outcome {
+		return e.access(resource.OpLinkGrant, svc(svcOne), wire.LinkGrantArgs{Rev: e.m.AccessRev(), GrantID: mgrA, Display: "All machines",
+			Grantee: wire.MachineGrantee{Kind: wire.GranteeNetwork, LinkedMachine: who}, NotAfter: e.now().Add(time.Hour).UnixMilli()})
+	}
+	succeeded(t, "a grant to the network", toAll(wire.LinkedMachine{}))
+	succeeded(t, "a grant to one", e.giveTo(svcOne, mgrB, pin("m_laptop", "Ed25519")))
+	for _, ms := range [][]lock.RosterMachine{
+		nil,
+		{{ID: "m_laptop", KeyVersion: 2, KeyAlg: "Ed25519", KeyID: protocol.KeyID{2}}},
+		{{ID: "m_laptop", KeyVersion: 3, KeyAlg: "Ed25519", KeyID: protocol.KeyID{3}}, {ID: "m_other", KeyVersion: 1, KeyAlg: "Ed25519", KeyID: protocol.KeyID{4}}},
+	} {
+		e.m.SetProven(network{ms: ms})
+		for _, asker := range []string{"m_laptop", "m_other", "m_stranger", ""} {
+			who, listed := lock.MachineIn(ms, asker)
+			g, ok := e.m.MachineGrant(mgrA, asker)
+			if ok != listed || ok && (lock.RosterMachine{ID: g.Machine, KeyVersion: g.KeyVersion, KeyAlg: g.KeyAlg, KeyID: g.KeyID}) != who {
+				t.Errorf("%q, of %+v: %v %+v", asker, ms, ok, g)
+			}
+		}
+		if g, ok := e.m.MachineGrant(mgrB, "m_other"); !ok || g.Machine != "m_laptop" || g.KeyVersion != 1 {
+			t.Errorf("a grant to one is %v %+v", ok, g)
+		}
+	}
+}
+
+func TestAMachineHeldWithNoKeyIsAnotherOneOfTheNetwork(t *testing.T) {
+	parallel(t)
+	e := newAccessEnv(t)
+	devbox := wire.LinkedMachine{Machine: "m_devbox"}
+	use := func(host wire.LinkedMachine) func() Outcome {
+		return func() Outcome { return e.use(mgrA, host, "devbox", "db") }
+	}
+	e.refusesAccess("with no list", resource.ErrInvalidArgument, use(devbox))
+	e.m.SetProven(network{ms: []lock.RosterMachine{{ID: "m_devbox", KeyVersion: 1}, {ID: machineID, KeyVersion: 1}}})
+	e.refusesAccess("not in the list", resource.ErrInvalidArgument, use(wire.LinkedMachine{Machine: "m_laptop"}))
+	e.refusesAccess("this machine", resource.ErrInvalidArgument, use(wire.LinkedMachine{Machine: machineID}))
+	succeeded(t, "one in the list", use(devbox)())
+	if l, ok := e.m.Link(mgrA); !ok || !l.Host.Listed() {
+		t.Errorf("held as %+v", l.Host)
+	}
 }
 
 func TestTheListsOfAccessAreBounded(t *testing.T) {
@@ -257,17 +311,15 @@ func TestAServiceTakesItsAccessWithIt(t *testing.T) {
 	}
 	var told atomic.Int32
 	e.m.OnSharesChanged(func() { told.Add(1) })
-	held := wire.LinkGrantArgs{Rev: e.m.AccessRev(), GrantID: mgrA, Grantee: wire.MachineGrantee{Kind: "machine", PinnedMachine: laptop},
+	held := wire.LinkGrantArgs{Rev: e.m.AccessRev(), GrantID: mgrA, Grantee: wire.MachineGrantee{Kind: "machine", LinkedMachine: laptop},
 		NotAfter: e.now().Add(time.Hour).UnixMilli(), Display: "laptop"}
-	if err := e.m.update(func(st *state.State) error {
-		i := st.Find(svcOne)
-		st.Resources = append(st.Resources[:i], st.Resources[i+1:]...)
-		return nil
-	}); err != nil {
-		t.Fatal(err)
+	seq := e.m.cfg.Store.Snapshot().InventorySeq
+	succeeded(t, "service.delete", e.access(resource.OpServiceDelete, svc(svcOne), wire.EmptyArgs{}))
+	if got := e.m.cfg.Store.Snapshot().InventorySeq; got != seq+1 {
+		t.Errorf("the service and its access went in %d writes", got-seq)
 	}
 	for id, there := range map[string]bool{mgrA: false, mgrB: false, mgrC: true} {
-		if _, ok := e.m.MachineGrant(id); ok != there {
+		if _, ok := e.m.MachineGrant(id, "m_laptop"); ok != there {
 			t.Errorf("%s is held: %t, want %t", id, ok, there)
 		}
 	}
@@ -303,4 +355,39 @@ func TestTheAccessIsKeptAndKeepsOlderEnginesOut(t *testing.T) {
 	if s := stateSchema(t, e.dir); s != "1" {
 		t.Errorf("with none of it left the schema is %s", s)
 	}
+}
+
+// Planted: a port here that whoever may reach one of this machine's own would find the other machine's at.
+func TestALocalPortIsNoneThatIsInUseHere(t *testing.T) {
+	parallel(t)
+	e := newAccessEnv(t)
+	at := func(port uint16) resource.AppSpec {
+		return resource.AppSpec{Upstream: resource.Upstream{Kind: "loopback", Addr: netip.AddrPortFrom(netip.MustParseAddr("::1"), port)}}
+	}
+	if err := e.m.update(func(st *state.State) error {
+		st.Resources[st.Find(svcOne)].Service.Spec = at(3000)
+		st.Resources = append(st.Resources, state.Resource{Meta: resource.Meta{Ref: resource.Ref{Kind: resource.KindApp, ID: "app_01ARZ3NDEKTSV4RRFFQ69G5FA3"}, Label: "app", CreatedAt: e.now(), UpdatedAt: e.now()},
+			App: &state.AppRecord{Spec: at(3001), Reachability: resource.AppUnreachable}})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	set := func(id, name string, port int) Outcome {
+		args := wire.LinkSetArgs{Rev: e.m.AccessRev(), LinkID: id, Host: pin("m_devbox", "Ed25519"), Resource: svcTwo, Name: name, MachineName: "devbox",
+			NotAfter: e.now().Add(time.Hour).UnixMilli()}
+		if port != 0 {
+			args.Listen = &wire.Listen{Port: port, Kind: "tcp"}
+		}
+		return e.access(resource.OpLinkSet, machine, args)
+	}
+	succeeded(t, "one nobody has", set(mgrA, "postgres", 3002))
+	succeeded(t, "one with no port", set(mgrB, "redis", 0))
+	for what, port := range map[string]int{"a service's here": 3000, "an app's here": 3001, "another access's": 3002} {
+		e.refusesAccess(what, resource.ErrInvalidArgument, func() Outcome { return set(mgrB, "redis", port) })
+		e.refusesAccess(what+", for a new one", resource.ErrInvalidArgument, func() Outcome { return set(mgrC, "mysql", port) })
+	}
+	e.serviceIs(svcOne, netip.MustParseAddrPort("127.0.0.1:3002"), 0)
+	succeeded(t, "the one it has, though a service was made there", set(mgrA, "postgres", 3002))
+	succeeded(t, "another", set(mgrA, "postgres", 3003))
+	e.refusesAccess("back to it", resource.ErrInvalidArgument, func() Outcome { return set(mgrA, "postgres", 3002) })
 }

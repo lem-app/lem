@@ -24,7 +24,11 @@ func (m *Manager) admitGrant(g protocol.Grant, live bool, act protocol.Action, t
 	if !live || (!degraded && (g.PolicyEpoch < m.cfg.Store.PolicyEpochMax() || m.cfg.Store.Revoked(g.PermitID))) {
 		return resource.NotFound()
 	}
-	if g.Principal != m.cfg.Owner && (degraded || !m.guestAdmitted(g, act, target)) {
+	if act == protocol.ActServiceConnect {
+		if degraded || !m.machineAdmitted(g, act, target) {
+			return resource.NotFound()
+		}
+	} else if g.Principal != m.cfg.Owner && (degraded || !m.guestAdmitted(g, act, target)) {
 		return resource.NotFound()
 	}
 	if g.Machine != m.cfg.MachineID || !inScope(g, target, act) {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -40,20 +41,20 @@ func (r *rig) takesNone(what, refused string, m *wire.LockChanges) {
 	if got := r.g.TakeCopy(m); got != refused {
 		r.t.Errorf("%s: refused %q, want %q", what, got, refused)
 	}
-	if r.onDisk() != before || r.g.Place() != at {
+	if r.onDisk() != before || !reflect.DeepEqual(r.g.Place(), at) {
 		r.t.Errorf("%s: it changed the lock: %+v, was %+v", what, r.g.Place(), at)
 	}
 }
 
 func (r *rig) at(what string, want wire.LockPlace) {
 	r.t.Helper()
-	if got := r.g.Place(); got != want {
+	if got := r.g.Place(); !reflect.DeepEqual(got, want) {
 		r.t.Errorf("%s: says %+v, want %+v", what, got, want)
 	}
 }
 
 func placeIn(state string, l *locktest.Lock) wire.LockPlace {
-	return wire.LockPlace{State: state, LockID: text(l.ID), Head: text(l.Head()), Seq: 1 + len(l.Changes)}
+	return wire.LockPlace{State: state, LockID: text(l.ID), Head: text(l.Head()), Seq: 1 + len(l.Changes), Roster: &wire.RosterPlace{}}
 }
 
 func TestAMachineWithLockOffTakesNothingFromTheCopy(t *testing.T) {
@@ -165,7 +166,7 @@ func TestAMachineJoinsFromTheCopyAtItsHeadAlone(t *testing.T) {
 	at1 := *l
 	l.Change(r.passkey, locktest.Remove(1))
 	r.join(l)
-	waiting := wire.LockPlace{State: wire.LockJoining, LockID: text(l.ID), Head: text(l.Head())}
+	waiting := wire.LockPlace{State: wire.LockJoining, LockID: text(l.ID), Head: text(l.Head()), Roster: &wire.RosterPlace{}}
 	r.at("at first", waiting)
 	r.waits("with nothing from the control plane")
 
@@ -194,7 +195,7 @@ func TestAMachineJoinsFromTheCopyAtItsHeadAlone(t *testing.T) {
 
 func TestPlace(t *testing.T) {
 	r := newRig(t)
-	none, unknown := wire.LockPlace{State: wire.LockNone}, wire.LockPlace{State: wire.LockUnknown}
+	none, unknown := wire.LockPlace{State: wire.LockNone, Roster: &wire.RosterPlace{}}, wire.LockPlace{State: wire.LockUnknown}
 	r.at("with no lock", none)
 	r.turnOn()
 	r.at("turned on", placeIn(wire.LockOn, r.lock))

@@ -9,11 +9,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { beforeEach, mock, test } from 'node:test';
 import { FLAG_DAT, FLAG_FIN, FLAG_SYN } from '../connection.js';
-import { openAddress, validateFrameMessage } from '../lem-wire.js';
+import { openAddress, returnedAddress, validateFrameMessage } from '../lem-wire.js';
 import { OPENS, OpenStream, openLine } from '../open-stream.js';
 import { synOpen } from '../term.js';
 
-const { cases } = JSON.parse(readFileSync(new URL('../../../../protocol/vectors/wire/open-ask.json', import.meta.url), 'utf8'));
+const { cases, returns, backs } = JSON.parse(readFileSync(new URL('../../../../protocol/vectors/wire/open-ask.json', import.meta.url), 'utf8'));
 const TERMINAL = 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW';
 const ID = (n) => String(n).padStart(32, '0');
 const enc = (s) => new TextEncoder().encode(s);
@@ -79,15 +79,25 @@ test('openAddress: the machine itself over http is its own, and no other form of
     }
 });
 
-test('openAddress: an address that returns to the machine is refused, however it is written', () => {
+test('openAddress: where a sign-in returns to on the machine, by the shared cases', () => {
+    assert.ok(returns.length > 20 && backs.length > 10);
+    for (const c of returns) {
+        assert.equal(openAddress(c.url)?.back ?? '', c.at, c.id);
+        if (c.at !== '') assert.equal(returnedAddress(c.at, `${c.at}?code=a`), `${c.at}?code=a`, c.id);
+    }
+    for (const c of backs) assert.equal(returnedAddress(returns[0].at, c.url), c.ok ? c.url : null, c.id);
+    for (const v of [undefined, null, 7, {}, [returns[0].at]]) assert.equal(returnedAddress(returns[0].at, v), null);
+});
+
+test('openAddress: any other address that returns to the machine is refused, however it is written', () => {
     const back = 'http://localhost:1234/cb';
     const once = encodeURIComponent(back);
     const twice = encodeURIComponent(once);
-    for (const v of [back, once, twice, encodeURIComponent('http://127.0.0.1:1234'), encodeURIComponent('http://[::1]:1/'), encodeURIComponent('HTTPS://LocalHost/'),
+    for (const v of [twice, encodeURIComponent('http://localhost/'), encodeURIComponent('HTTPS://LocalHost/'),
         encodeURIComponent('http://127.1:9/'), encodeURIComponent('http://u@localhost:1/'), encodeURIComponent('http://app.localhost/'), encodeURIComponent('http:/localhost:1/'), encodeURIComponent('http:\\\\localhost:1/'), '//localhost:1/', encodeURIComponent('//localhost:1/'), encodeURIComponent('/\\localhost:1/'), encodeURIComponent('\\\\localhost:1/')]) {
         assert.equal(openAddress(`https://id.example/authorize?client_id=a&redirect_uri=${v}&state=b`), null, v);
-        assert.equal(openAddress(`https://id.example/authorize#redirect_uri=${v}`), null, v);
     }
+    for (const v of [back, once, twice]) assert.equal(openAddress(`https://id.example/authorize#redirect_uri=${v}`), null, v);
     assert.equal(openAddress(`https://id.example/a?next=${encodeURIComponent(`https://b.example/?redirect_uri=${once}`)}`), null);
     // Encoded deeper than is read.
     let deep = back;
@@ -105,6 +115,7 @@ test('synOpen: only a boolean true in the reply offers the stream', () => {
 
 test('openLine: an ask has the engine\'s id; anything else is none', () => {
     assert.deepEqual(openLine(`{"id":"${ID(1)}","url":"x"}`), { id: ID(1), url: 'x' });
+    assert.deepEqual(openLine(`{"id":"${ID(1)}","returned":false}`), { id: ID(1), returned: false });
     for (const s of ['', 'x', 'null', '7', '[]', '{}', '{"id":1,"url":"x"}', '{"id":"1","url":"x"}', `{"id":"${'A'.repeat(32)}","url":"x"}`]) assert.equal(openLine(s), null, s);
 });
 
@@ -218,4 +229,74 @@ test('an ask withdrawn as it arrives is never posted; one withdrawn later is tak
     assert.deepEqual(x.posted.map((m) => [m.t, m.id]), [['open_ask', ID(2)], ['open_gone', ID(2)]]);
     x.o.answer(ID(2), 'closed');
     assert.deepEqual(x.said(), []);
+});
+
+const SIGN_IN = 'https://id.example/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A54545%2Fcallback';
+const ENDED = 'http://localhost:54545/callback?code=a';
+
+// One the dashboard shows.
+function signIn() {
+    const x = setup();
+    x.ask(1, SIGN_IN);
+    x.later();
+    x.o.answer(ID(1), 'shown');
+    x.said();
+    x.posted.length = 0;
+    x.back = (returned, id = ID(1)) => x.frame(enc(`${JSON.stringify({ id, returned })}\n`));
+    return x;
+}
+
+test('the address a sign-in ended on goes to the engine, one at a time, and what became of it to the dashboard', () => {
+    const x = signIn();
+    x.back(true);
+    assert.deepEqual(x.posted, [], 'told of a return nobody made');
+    x.o.giveBack(ID(1), ENDED);
+    x.o.giveBack(ID(1), ENDED);
+    assert.deepEqual(x.said(), [{ id: ID(1), return: ENDED }]);
+    x.back(true, ID(2));
+    x.back(false);
+    x.back(true);
+    assert.deepEqual(x.posted, [{ v: 1, t: 'open_returned', id: ID(1), ok: false }]);
+    x.o.giveBack(ID(1), ENDED);
+    assert.equal(x.said().length, 1, 'not tried again');
+    x.o.answer(ID(1), 'closed');
+    x.said();
+    x.o.giveBack(ID(1), ENDED);
+    assert.deepEqual(x.said(), [], 'given once it was over');
+});
+
+test('the frame alone: an address that is not the sign-in\'s, or of an ask that is none, goes nowhere', () => {
+    for (const c of backs) {
+        const x = signIn();
+        x.o.giveBack(ID(1), c.url);
+        assert.equal(x.said().length, c.ok ? 1 : 0, c.id);
+    }
+    const x = setup();
+    x.ask(1, 'https://a.example/');
+    x.later();
+    x.o.answer(ID(1), 'shown');
+    x.said();
+    x.o.giveBack(ID(1), ENDED);
+    x.o.giveBack(ID(2), ENDED);
+    assert.deepEqual(x.said(), []);
+});
+
+test('a sign-in outlives its stream: its return and its end go to the next', () => {
+    const x = signIn();
+    x.frame(new Uint8Array(0), FLAG_FIN);
+    x.o.giveBack(ID(1), ENDED);
+    assert.deepEqual(x.posted, [{ v: 1, t: 'open_returned', id: ID(1), ok: false }], 'silent without a stream');
+    x.o.answer(ID(1), 'shown');
+    assert.deepEqual(x.said(), []);
+    x.o.connect(x.channel());
+    x.o.giveBack(ID(1), ENDED);
+    x.o.answer(ID(1), 'closed');
+    assert.deepEqual(x.said(), [{ id: ID(1), return: ENDED }, { id: ID(1), state: 'closed' }]);
+});
+
+test('a stream that ends with a return on its way takes the question with it', () => {
+    const x = signIn();
+    x.o.giveBack(ID(1), ENDED);
+    x.frame(new Uint8Array(0), FLAG_FIN);
+    assert.deepEqual(x.posted, [{ v: 1, t: 'open_gone', id: ID(1) }]);
 });

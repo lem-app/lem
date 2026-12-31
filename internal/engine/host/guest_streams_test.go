@@ -34,6 +34,8 @@ func everyStream() map[string]string {
 		"sessions on an app":   sessionsSYN(appA),
 		"agent on an app":      agentSYN(appA),
 		"control on an app":    terminalSYN(appA),
+		"tcp":                  tcpSYN(trmA),
+		"tcp on an app":        tcpSYN(appA),
 		"http on the terminal": fmt.Sprintf(`{"type":"http","resource":%q,"method":"GET","pathname":"/"}`, trmA),
 	}
 }

@@ -107,7 +107,7 @@ type Manager struct {
 	// waiting on a provider.
 	opMu       sync.Mutex
 	active     map[string]string
-	creating   map[string]string
+	creating   map[string]creation
 	appsReady  bool
 	termsReady bool
 	adopt      bool
@@ -171,6 +171,8 @@ type Manager struct {
 	// The terminals whose multiplexer's focus is followed. Taken before the hub's lock.
 	followMu sync.Mutex
 	follows  map[string]*follower
+	// The panes an agent was linked in, by their keys.
+	panes map[string]linkedPane
 
 	// Taken after attMu when both are held.
 	noteMu sync.Mutex
@@ -188,6 +190,12 @@ type Manager struct {
 	opens  opens
 
 	hooks hooks
+}
+
+// A create that runs has no row yet.
+type creation struct {
+	kind  resource.Kind
+	label string
 }
 
 type hooks struct {
@@ -269,7 +277,7 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 		terminals: cfg.terminals,
 		apps:      cfg.apps,
 		active:    map[string]string{},
-		creating:  map[string]string{},
+		creating:  map[string]creation{},
 		attached:  map[string]int{},
 		who:       map[string]map[uint64]presence{},
 		notes:     map[string]*noteQueue{},
@@ -293,6 +301,7 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 
 		guestAgents: map[string]map[*agent.Sub]string{},
 		follows:     map[string]*follower{},
+		panes:       map[string]linkedPane{},
 		opens: opens{pages: map[string]map[lease]*OpenPage{}, asks: map[string]*openAsk{},
 			spent: map[string]openBudget{}},
 	}

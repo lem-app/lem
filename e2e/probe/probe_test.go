@@ -629,6 +629,14 @@ func TestProxyTargetCannotBeChosen(t *testing.T) {
 			t.Errorf("Host %s: the request reached another listener or the upstream saw another Host: %s %v", h, body, err)
 		}
 	}
+	for _, id := range []string{app, side} {
+		st := c.Open(map[string]any{"type": "tcp", "resource": id, "host": "127.0.0.1", "port": sidePort}, true)
+		if _, err := st.Next(10 * time.Second); err == nil {
+			t.Fatal("a person's connection was given a socket")
+		} else if re, ok := err.(*ResetError); !ok || re.Code != "not_found" || re.Message != "not found" {
+			t.Fatalf("tcp: %v", err)
+		}
+	}
 	st := c.Open(map[string]any{"type": "http", "resource": other, "method": "GET", "pathname": "/"}, true)
 	if _, err := st.Next(10 * time.Second); err == nil {
 		t.Fatal("a SYN for another app was served under this permit")

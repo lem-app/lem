@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -25,8 +26,11 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// hello holds eight versions, so one makes room.
-var offersMachines = append(slices.DeleteFunc(slices.Clone(supportedProto), func(v int) bool { return v == wire.VersionSealed }), wire.VersionMachines)
+var offersMachines = func() []int {
+	var c Config
+	c.OfferMachines()
+	return c.hooks.offers
+}()
 
 func serviceRow(id, name string) state.Resource {
 	now := time.Now().UTC()
@@ -44,17 +48,35 @@ func (h *harness) keepAccess(store *state.Store, opened state.Opened) {
 	}); err != nil {
 		h.t.Fatal(err)
 	}
-	m, err := resources.New(context.Background(), resources.Config{MachineID: testMachine, Owner: h.cp.owner,
+	m, err := resources.New(context.Background(), resources.Config{MachineID: h.cp.machine, Owner: h.cp.owner,
 		CPNow: func() (time.Time, bool) { return h.cp.cpNow(), true },
 		Store: store, Opened: opened, Debounce: 10 * time.Millisecond, ReconcileInterval: time.Hour})
 	if err != nil {
 		h.t.Fatal(err)
 	}
 	h.t.Cleanup(m.Close)
-	h.res.mu.Lock()
-	defer h.res.mu.Unlock()
 	h.res.access.Store(m)
-	h.res.exists[protocol.Ref{Kind: protocol.KindService, ID: svcA}] = true
+}
+
+func (r *fakeResources) Link(id string) (state.Link, bool) {
+	if f := r.beforeLink.Swap(nil); f != nil {
+		(*f)()
+	}
+	if r.access.Load() == nil {
+		return state.Link{}, false
+	}
+	return r.access.Load().Link(id)
+}
+
+func (r *fakeResources) Links() []state.Link {
+	if r.access.Load() == nil {
+		return nil
+	}
+	return r.access.Load().Links()
+}
+
+func (r *fakeResources) HasPort(port int) bool {
+	return r.access.Load() != nil && r.access.Load().HasPort(port)
 }
 
 func (r *fakeResources) MachineAccess(id string) (int64, int64, bool) {
@@ -101,6 +123,7 @@ type linkRig struct {
 	*lockRig
 	device, host device
 	keys         int
+	rosters      uint32
 }
 
 func newLinkRig(t *testing.T, locked bool, o harnessOpts) *linkRig {
@@ -122,12 +145,17 @@ type made struct {
 
 func (r *lockRig) makes(key string, kind protocol.Action, args string) made {
 	r.t.Helper()
-	target := fmt.Sprintf(`{"kind":"service","id":%q}`, svcA)
+	target := protocol.Ref{Kind: protocol.KindService, ID: svcA}
 	if kind == protocol.ActLinkSet || kind == protocol.ActLinkRemove {
-		target = fmt.Sprintf(`{"kind":"machine","id":%q}`, testMachine)
+		target = protocol.Ref{Kind: protocol.KindMachine, ID: testMachine}
 	}
+	return r.makesAt(key, kind, target, args)
+}
+
+func (r *lockRig) makesAt(key string, kind protocol.Action, target protocol.Ref, args string) made {
+	r.t.Helper()
 	end := uint64(r.now().Add(browserWaits + 7*time.Minute).UnixMilli())
-	doc := fmt.Sprintf(`{"key":%q,"not_after":%d,"kind":%q,"target":%s,"args":%s}`, key, end, kind, target, args)
+	doc := fmt.Sprintf(`{"key":%q,"not_after":%d,"kind":%q,"target":{"kind":%q,"id":%q},"args":%s}`, key, end, kind, target.Kind, target.ID, args)
 	m := made{lockOp: lockOp{key: key, doc: doc, end: end, request: r.seal(doc)}, kind: kind}
 	if r.lock != nil {
 		m.shown = r.opProof(r.browser, m.lockOp)
@@ -160,8 +188,8 @@ func (r *linkRig) make(kind protocol.Action, args string) made {
 }
 
 func (d device) grantArgs(rev, id string, until time.Time) string {
-	return fmt.Sprintf(`{"rev":%q,"grant_id":%q,"grantee":{"kind":"machine","machine":%q,"key_version":1,"alg":"Ed25519","key_id":%q},"not_after":%d,"display":"laptop"}`,
-		rev, id, deviceID, protocol.EncodeBase64URL(d.key[:]), until.UnixMilli())
+	return fmt.Sprintf(`{"rev":%q,"grant_id":%q,"grantee":{"kind":"machine","machine":%q,"key_version":%d,"alg":"Ed25519","key_id":%q},"not_after":%d,"display":"laptop"}`,
+		rev, id, d.id, d.version, protocol.EncodeBase64URL(d.key[:]), until.UnixMilli())
 }
 
 func (r *linkRig) hour() time.Time { return r.cp.cpNow().Add(time.Hour).Truncate(time.Millisecond) }
@@ -179,9 +207,13 @@ func (r *linkRig) renew(id string, until time.Time, keep bool) made {
 }
 
 func (r *linkRig) set(id, name string, port int, until time.Time) made {
+	return r.setKind(id, name, port, "tcp", until)
+}
+
+func (r *linkRig) setKind(id, name string, port int, kind string, until time.Time) made {
 	listen := ""
 	if port != 0 {
-		listen = fmt.Sprintf(`,"listen":{"port":%d,"kind":"tcp"}`, port)
+		listen = fmt.Sprintf(`,"listen":{"port":%d,"kind":%q}`, port, kind)
 	}
 	return r.make(protocol.ActLinkSet, fmt.Sprintf(`{"rev":%q,"link_id":%q,"host":{"machine":%q,"key_version":1,"alg":"Ed25519","key_id":%q},"resource":%q,"name":%q,"machine_name":"devbox","not_after":%d%s}`,
 		r.res.AccessRev(), id, hostID, protocol.EncodeBase64URL(r.host.key[:]), svcFar, name, until.UnixMilli(), listen))
@@ -500,7 +532,7 @@ func TestOnlyWhatIsInForceIsRenewed(t *testing.T) {
 		}
 		rev := r.res.AccessRev()
 		r.does(r.renew(linkID, until.Add(time.Hour), false))
-		if g, ok := r.res.MachineGrant(linkID); !ok || !g.NotAfter.Equal(until.Add(time.Hour)) || r.res.AccessRev() != rev {
+		if g, ok := r.res.MachineGrant(linkID, deviceID); !ok || !g.NotAfter.Equal(until.Add(time.Hour)) || r.res.AccessRev() != rev {
 			t.Errorf("renewed: %+v %t, rev %q, was %q", g, ok, r.res.AccessRev(), rev)
 		}
 		r.back(3*time.Hour, 3*time.Hour)
@@ -664,7 +696,7 @@ func TestTheReportHasEachRowWhole(t *testing.T) {
 		}
 		rep := r.askMachines()
 		wantLink := wire.LockMachineLink{LinkItem: wire.LinkItem{ID: aLinkID, Resource: svcFar, NotAfter: until.UnixMilli(),
-			Host: wire.PinnedMachine{Machine: hostID, KeyVersion: 1, Alg: "Ed25519", KeyID: protocol.EncodeBase64URL(r.host.key[:])}}}
+			Host: wire.LinkedMachine{Machine: hostID, KeyVersion: 1, Alg: "Ed25519", KeyID: protocol.EncodeBase64URL(r.host.key[:])}}}
 		if len(rep.Links) != 1 || rep.Links[0].Listen == nil || *rep.Links[0].Listen != (wire.Listen{Port: 15432, Kind: "tcp"}) {
 			t.Fatalf("links: %+v", rep.Links)
 		}
@@ -677,7 +709,7 @@ func TestTheReportHasEachRowWhole(t *testing.T) {
 			t.Errorf("links: %+v, want %+v", rep.Links[0], wantLink)
 		}
 		want := wire.LockMachineGrant{MachineGrantItem: wire.MachineGrantItem{ID: linkID, Resource: svcA, NotAfter: until.UnixMilli(),
-			Grantee: wire.MachineGrantee{Kind: "machine", PinnedMachine: wire.PinnedMachine{Machine: deviceID, KeyVersion: 1, Alg: "Ed25519", KeyID: protocol.EncodeBase64URL(r.device.key[:])}}}}
+			Grantee: wire.MachineGrantee{Kind: "machine", LinkedMachine: wire.LinkedMachine{Machine: deviceID, KeyVersion: 1, Alg: "Ed25519", KeyID: protocol.EncodeBase64URL(r.device.key[:])}}}}
 		if len(rep.MachineGrants) != 1 || rep.MachineGrants[0] != want {
 			t.Errorf("grants: %+v, want %+v", rep.MachineGrants, want)
 		}
@@ -735,7 +767,8 @@ func TestBelowItsVersionNothingOfTheMachinesAccessGoesOutOrComesIn(t *testing.T)
 	s := r.nextSession()
 	r.barrier()
 	for _, m := range []made{r.grant(otherLinkID, r.hour()), r.renew(linkID, r.hour().Add(time.Hour), false), r.takeAway(protocol.ActLinkRevoke, linkID),
-		r.set(aLinkID, "redis", 0, r.hour()), r.takeAway(protocol.ActLinkRemove, aLinkID)} {
+		r.set(aLinkID, "redis", 0, r.hour()), r.takeAway(protocol.ActLinkRemove, aLinkID),
+		r.serviceCreate("redis"), r.serviceRename(svcA, "redis"), r.serviceDelete(svcA)} {
 		if a := r.deliver(m); a.State != "failed" || a.Error == nil || a.Error.Code != "not_found" || a.Rev != "" {
 			t.Errorf("%s: %+v %+v", m.kind, a, a.Error)
 		}
@@ -770,6 +803,9 @@ func TestBelowItsVersionNothingOfTheMachinesAccessGoesOutOrComesIn(t *testing.T)
 	if after := r.lists(); after != held {
 		t.Errorf("the lists went from %s to %s", held, after)
 	}
+	if got := r.services(); !maps.Equal(got, map[string]string{svcA: "postgres"}) {
+		t.Errorf("the services are now %v", got)
+	}
 }
 
 // The control plane puts a machine's proof on a browser's answer.
@@ -788,8 +824,17 @@ func TestABrowsersAnswerWithAMachinesProofIsRefused(t *testing.T) {
 func TestOnlyTheAccessOperationsAnswerWithARev(t *testing.T) {
 	parallel(t)
 	r := newLinkRig(t, false, harnessOpts{real: true})
-	for kind, args := range map[protocol.Action]string{protocol.ActTerminalCreate: `{"label":"work","cols":80,"rows":24}`, protocol.ActAppDiscover: `{}`} {
-		if a := r.harness.operate(kind, protocol.Ref{Kind: protocol.KindMachine, ID: testMachine}, args, nil); a.State != "succeeded" || a.Rev != "" {
+	here, service := protocol.Ref{Kind: protocol.KindMachine, ID: testMachine}, protocol.Ref{Kind: protocol.KindService, ID: svcA}
+	for kind, op := range map[protocol.Action]struct {
+		target protocol.Ref
+		args   string
+	}{
+		protocol.ActTerminalCreate: {here, `{"label":"work","cols":80,"rows":24}`},
+		protocol.ActAppDiscover:    {here, `{}`},
+		protocol.ActServiceCreate:  {here, `{"label":"redis","port":6379}`},
+		protocol.ActServiceDelete:  {service, `{}`},
+	} {
+		if a := r.harness.operate(kind, op.target, op.args, nil); a.State != "succeeded" || a.Rev != "" {
 			t.Errorf("%s: %+v %+v", kind, a, a.Error)
 		}
 	}
@@ -1211,5 +1256,19 @@ func TestAnOperationFromBeforeTheEndDoesNotUndoItAfterARestart(t *testing.T) {
 			}
 			r.saysEnded("delivered again")
 		})
+	}
+}
+
+func TestTheHostSeesWhatTheManagerHasOfAccess(t *testing.T) {
+	parallel(t)
+	r := newLinkRig(t, true, harnessOpts{})
+	until := r.hour()
+	r.does(r.set(aLinkID, "postgres", 0, until))
+	f := managerResources{m: r.res.access.Load()}
+	if end, after, held := f.MachineAccess(aLinkID); end != until.UnixMilli() || after != 0 || !held {
+		t.Errorf("ends at %d, after %d, held %v", end, after, held)
+	}
+	if !f.HasPort(5432) || f.HasPort(5433) || len(f.Links()) != 1 {
+		t.Errorf("port 5432 %v, port 5433 %v, links %v", f.HasPort(5432), f.HasPort(5433), f.Links())
 	}
 }
