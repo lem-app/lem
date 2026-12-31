@@ -14,8 +14,8 @@ import {
   type Icon,
 } from '@phosphor-icons/react';
 import { useContext, useEffect, useSyncExternalStore } from 'react';
+import { cn } from '@lem/design-system/react/cn';
 import { LemContext } from '@/app-context';
-import { cn } from '@/lib/utils';
 import {
   NO_SIGNALS,
   peekSignals,

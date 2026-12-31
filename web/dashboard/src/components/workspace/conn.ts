@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { useRef, useSyncExternalStore, type MouseEvent } from 'react';
-import type { Tone } from '@/components/brand';
+import type { Tone } from '@lem/design-system/react/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { grantMark } from '@/runtime/focus-guard';
 import type { ShareItem } from '@/api/types';

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { Alert, Badge, Card, Label, Select } from '@/components/ui/card';
-import { Progress } from '@/components/ui/progress';
+import { Alert, Badge, Card, Label, Select } from '@lem/design-system/react/card';
+import { Progress } from '@lem/design-system/react/progress';
 import type { Relay } from '../api/types';
 import { AdminBars } from '../components/AdminBars';
 import { DataTable, type Column } from '../components/DataTable';

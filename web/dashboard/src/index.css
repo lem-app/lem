@@ -4,28 +4,4 @@
  */
 
 @import './theme.css';
-
-/* Bundled, never fetched from another origin. */
-@font-face {
-  font-family: 'Instrument Sans';
-  src: url('./assets/fonts/instrument-sans/InstrumentSans-Regular.woff2') format('woff2');
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: 'Instrument Sans';
-  src: url('./assets/fonts/instrument-sans/InstrumentSans-Medium.woff2') format('woff2');
-  font-weight: 500;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: 'Instrument Sans';
-  src: url('./assets/fonts/instrument-sans/InstrumentSans-SemiBold.woff2') format('woff2');
-  font-weight: 600;
-  font-style: normal;
-  font-display: swap;
-}
+@import '@lem/design-system/fonts.css';

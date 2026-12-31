@@ -7,8 +7,8 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { menusSettled } from '@lem/design-system/react/menu';
 import type { AgentBar } from '@/api/types';
-import { menusSettled } from '@/components/ui/menu';
 import { fakeClock } from '@/test-notify';
 import { signalsOf } from '@/runtime/terminal-signals';
 import type { Tab } from '@/runtime/workspace';

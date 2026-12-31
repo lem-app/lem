@@ -3,11 +3,11 @@
 
 import { SignOutIcon } from '@phosphor-icons/react';
 import { useId, useState, useSyncExternalStore } from 'react';
+import { Button } from '@lem/design-system/react/button';
+import { Alert } from '@lem/design-system/react/card';
+import { Switch } from '@lem/design-system/react/switch';
 import { useLem, useLock, useSignInEnd } from '@/app-context';
 import { NOT_TRUSTED } from '@/components/TrustQuestion';
-import { Button } from '@/components/ui/button';
-import { Alert } from '@/components/ui/card';
-import { Switch } from '@/components/ui/switch';
 import { delegatedLine } from '@/lib/own-tab';
 import { settingsPath } from '@/lib/settings-pages';
 import { tabStorage } from '@/lib/sharing';

@@ -4,8 +4,8 @@
 // The control plane answers an offline machine's last reported list, so an item's own state is
 // current only while its machine is up.
 
+import type { Tone } from '@lem/design-system/react/brand';
 import type { AppItem, InventoryItem, MachineSummary, TerminalItem } from '@/api/types';
-import type { Tone } from '@/components/brand';
 import { since } from '@/lib/utils';
 
 export type MachineState = Pick<MachineSummary, 'status' | 'online' | 'last_seen'>;

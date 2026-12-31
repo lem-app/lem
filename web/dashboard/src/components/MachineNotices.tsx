@@ -6,9 +6,9 @@
 
 import { useCallback, useContext, useState, useSyncExternalStore } from 'react';
 import { CircleNotchIcon, ShieldWarningIcon } from '@phosphor-icons/react';
+import { Button } from '@lem/design-system/react/button';
+import { Alert, AlertRow } from '@lem/design-system/react/card';
 import type { MachineNotice } from '@/api/types';
-import { Button } from '@/components/ui/button';
-import { Alert, AlertRow } from '@/components/ui/card';
 import { InventoryContext } from '@/lib/inventory';
 import { useNotices } from '@/lib/notices';
 import { navigate } from '@/lib/router';

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { Skeleton } from '@/components/ui/card';
+import { Skeleton } from '@lem/design-system/react/card';
 
 export function Loading({ label }: { label: string }) {
   return (

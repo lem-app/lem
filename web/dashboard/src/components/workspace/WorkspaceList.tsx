@@ -17,13 +17,13 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
+import { Button } from '@lem/design-system/react/button';
+import { FieldError, Input, Label } from '@lem/design-system/react/card';
+import { cn } from '@lem/design-system/react/cn';
+import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '@lem/design-system/react/dialog';
+import { MenuButton, menusSettled, type MenuItem } from '@lem/design-system/react/menu';
 import { useLem } from '@/app-context';
-import { Button } from '@/components/ui/button';
-import { FieldError, Input, Label } from '@/components/ui/card';
-import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { MenuButton, menusSettled, type MenuItem } from '@/components/ui/menu';
 import { navigate, useRoute, WORKSPACES_PATH } from '@/lib/router';
-import { cn } from '@/lib/utils';
 import { MAX_WORKSPACES, panesOf, type Item } from '@/runtime/layout/model';
 import { tile } from '@/runtime/layout/tile';
 import { isSuspended, livePanes, type OpenTiles, type Tab } from '@/runtime/workspace';

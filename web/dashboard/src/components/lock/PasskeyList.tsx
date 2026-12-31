@@ -7,10 +7,10 @@
 import { KeyIcon, PlusIcon, ShieldWarningIcon } from '@phosphor-icons/react';
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { useState } from 'react';
+import { Button } from '@lem/design-system/react/button';
+import { Alert, Card } from '@lem/design-system/react/card';
 import { useLock } from '@/app-context';
 import { Text } from '@/components/sharing/bits';
-import { Button } from '@/components/ui/button';
-import { Alert, Card } from '@/components/ui/card';
 import type { PasskeyView } from '@/lock/keeper';
 import { addedOn, called, keeperName, UNKNOWN } from '@/lock/passkey-kind';
 import { AddPasskeyDialog } from './AddPasskey';

@@ -3,10 +3,11 @@
 
 import { DesktopIcon, DeviceMobileIcon, HardDrivesIcon } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
+import { Badge } from '@lem/design-system/react/card';
+import { cn } from '@lem/design-system/react/cn';
 import type { MachineNotice, SessionInfo } from '@/api/types';
 import { noticeText, useCurrentNames } from '@/components/MachineNotices';
-import { Badge } from '@/components/ui/card';
-import { cn, since } from '@/lib/utils';
+import { since } from '@/lib/utils';
 
 export const NOT_YOU =
   'Not you? Remove the machine, sign out everywhere, and secure your sign-in provider account.';

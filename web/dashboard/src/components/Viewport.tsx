@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import type { ReactNode } from 'react';
-import { cn } from '@/lib/utils';
+import { cn } from '@lem/design-system/react/cn';
 
 // The document never scrolls, so no viewport unit Safari sizes past what it shows can make it.
 export function Viewport({ className, children }: { className?: string; children: ReactNode }) {

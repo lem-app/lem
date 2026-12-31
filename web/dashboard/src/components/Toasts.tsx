@@ -3,9 +3,9 @@
 
 import { XIcon } from '@phosphor-icons/react';
 import { useContext } from 'react';
-import { Button } from '@/components/ui/button';
+import { Button } from '@lem/design-system/react/button';
+import { cn } from '@lem/design-system/react/cn';
 import { ToastContext, useToasts } from '@/lib/toasts';
-import { cn } from '@/lib/utils';
 
 export function Toasts() {
   const list = useToasts();

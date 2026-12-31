@@ -5,8 +5,8 @@
 
 import { ArrowLeftIcon } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
-import { Badge } from '@/components/ui/card';
-import { Progress } from '@/components/ui/progress';
+import { Badge } from '@lem/design-system/react/card';
+import { Progress } from '@lem/design-system/react/progress';
 import type { SessionRow, UserDetail, UserMachine } from '../api/types';
 import { AdminBars } from '../components/AdminBars';
 import { AdminCommand } from '../components/Command';

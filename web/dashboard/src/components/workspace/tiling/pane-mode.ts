@@ -7,7 +7,7 @@
 // the pane.
 
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { closeMenus } from '@/components/ui/menu';
+import { closeMenus } from '@lem/design-system/react/menu';
 import { grantMark, SWALLOW_MAX_MS } from '@/runtime/focus-guard';
 import { neighbour } from '@/runtime/layout/tile';
 import {

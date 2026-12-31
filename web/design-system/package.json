@@ -1,0 +1,95 @@
+{
+  "name": "@lem/design-system",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "license": "AGPL-3.0-or-later",
+  "description": "Lem's visual identity: tokens, typeface, brand files and React components.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lem-app/lem.git",
+    "directory": "web/design-system"
+  },
+  "files": [
+    "brand",
+    "fonts",
+    "react",
+    "fonts.css",
+    "theme.css",
+    "tokens.css"
+  ],
+  "sideEffects": [
+    "*.css"
+  ],
+  "exports": {
+    "./tokens.css": "./tokens.css",
+    "./fonts.css": "./fonts.css",
+    "./theme.css": "./theme.css",
+    "./brand/*": "./brand/*",
+    "./fonts/*": "./fonts/*",
+    "./react/brand": "./react/brand.tsx",
+    "./react/button": "./react/button.tsx",
+    "./react/card": "./react/card.tsx",
+    "./react/cn": "./react/cn.ts",
+    "./react/dialog": "./react/dialog.tsx",
+    "./react/icons": "./react/icons.tsx",
+    "./react/kbd": "./react/kbd.tsx",
+    "./react/menu": "./react/menu.tsx",
+    "./react/popover": "./react/popover.tsx",
+    "./react/press": "./react/press.ts",
+    "./react/progress": "./react/progress.tsx",
+    "./react/separator": "./react/separator.tsx",
+    "./react/switch": "./react/switch.tsx",
+    "./react/tooltip": "./react/tooltip.tsx",
+    "./react/viewport": "./react/viewport.ts"
+  },
+  "scripts": {
+    "catalog": "pnpm --dir catalog dev",
+    "type-check": "tsc -b --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "format": "prettier --write ."
+  },
+  "dependencies": {
+    "@radix-ui/react-slot": "1.5.3",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
+    "tailwind-merge": "3.7.3"
+  },
+  "peerDependencies": {
+    "@phosphor-icons/react": "^2.1.10",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@phosphor-icons/react": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
+    "react-dom": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@phosphor-icons/react": "2.1.10",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "eslint": "10.17.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "globals": "17.15.0",
+    "jsdom": "26.1.0",
+    "prettier": "3.10.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "5.8.3",
+    "typescript-eslint": "8.75.0",
+    "vite": "8.4.2",
+    "vitest": "5.1.2"
+  }
+}

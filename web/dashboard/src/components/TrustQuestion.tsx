@@ -3,9 +3,16 @@
 
 import { CircleNotchIcon } from '@phosphor-icons/react';
 import { useId, useState } from 'react';
-import { LemLogo } from '@/components/brand';
-import { Button } from '@/components/ui/button';
-import { Alert, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { LemLogo } from '@lem/design-system/react/brand';
+import { Button } from '@lem/design-system/react/button';
+import {
+  Alert,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@lem/design-system/react/card';
 import { Viewport } from '@/components/Viewport';
 
 export const NOT_TRUSTED = "This browser couldn't be trusted. Try again.";

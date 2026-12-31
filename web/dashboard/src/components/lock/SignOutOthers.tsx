@@ -6,11 +6,7 @@
 
 import { FingerprintIcon } from '@phosphor-icons/react';
 import { useEffect, useMemo, useState } from 'react';
-import { stepUpUrl } from '@/api/client';
-import { settingsPath } from '@/lib/settings-pages';
-import { leavePage, problemCode } from '@/lib/sharing';
-import { useLem, useLock } from '@/app-context';
-import { Button } from '@/components/ui/button';
+import { Button } from '@lem/design-system/react/button';
 import {
   Dialog,
   DialogBody,
@@ -18,7 +14,11 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@/components/ui/dialog';
+} from '@lem/design-system/react/dialog';
+import { stepUpUrl } from '@/api/client';
+import { settingsPath } from '@/lib/settings-pages';
+import { leavePage, problemCode } from '@/lib/sharing';
+import { useLem, useLock } from '@/app-context';
 import { useArming } from '@/lib/arming';
 import { passkeys } from '@/lock/keeper';
 import { Busy } from './AddPasskey';

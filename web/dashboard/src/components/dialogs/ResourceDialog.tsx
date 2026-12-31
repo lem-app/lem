@@ -13,14 +13,9 @@ import {
 } from '@phosphor-icons/react';
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { appDelete, terminalStop } from '@/api/operations';
-import type { InventoryItem, MachineSummary } from '@/api/types';
-import { useLem } from '@/app-context';
-import { Dot } from '@/components/brand';
-import { MachineStatus } from '@/components/MachineRows';
-import { loopback } from '@/components/ResourceCard';
-import { Button } from '@/components/ui/button';
-import { Alert, Skeleton } from '@/components/ui/card';
+import { Dot } from '@lem/design-system/react/brand';
+import { Button } from '@lem/design-system/react/button';
+import { Alert, Skeleton } from '@lem/design-system/react/card';
 import {
   Dialog,
   DialogBody,
@@ -28,7 +23,12 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@/components/ui/dialog';
+} from '@lem/design-system/react/dialog';
+import { appDelete, terminalStop } from '@/api/operations';
+import type { InventoryItem, MachineSummary } from '@/api/types';
+import { useLem } from '@/app-context';
+import { MachineStatus } from '@/components/MachineRows';
+import { loopback } from '@/components/ResourceCard';
 import { engineUpdateWay, newerEngineNeeded } from '@/lib/engine-features';
 import { useInventory } from '@/lib/inventory';
 import { canOpen, openInWorkspace } from '@/lib/open-resource';

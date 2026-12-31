@@ -2,9 +2,9 @@
 // Copyright (c) 2025 Lem
 
 import { useEffect, useState } from 'react';
+import { Button } from '@lem/design-system/react/button';
+import { Alert } from '@lem/design-system/react/card';
 import { useLem, useSignInEnd } from '@/app-context';
-import { Button } from '@/components/ui/button';
-import { Alert } from '@/components/ui/card';
 import { clock } from '@/lib/utils';
 
 const MINUTE = 60_000;

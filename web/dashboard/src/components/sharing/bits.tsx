@@ -10,10 +10,10 @@ import {
   type Icon,
 } from '@phosphor-icons/react';
 import { useEffect, useId, useRef, type ReactNode, type RefObject } from 'react';
+import { Badge, Card } from '@lem/design-system/react/card';
+import { cn } from '@lem/design-system/react/cn';
 import type { ShareItem, ShareRole } from '@/api/types';
-import { Badge, Card } from '@/components/ui/card';
 import { accountAge, isOver, isPending, plain, ROLE_LABEL } from '@/lib/sharing';
-import { cn } from '@/lib/utils';
 
 // Another person's text: a React text node only, control and bidi characters removed, isolated in
 // <bdi> so a right-to-left name does not reorder the sentence around it.

@@ -3,9 +3,7 @@
 
 import { ArrowCounterClockwiseIcon, CopyIcon } from '@phosphor-icons/react';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import type { FrameOut, TerminalTimings } from '@/api/types';
-import { useLem } from '@/app-context';
-import { Button } from '@/components/ui/button';
+import { Button } from '@lem/design-system/react/button';
 import {
   Dialog,
   DialogBody,
@@ -13,7 +11,9 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@/components/ui/dialog';
+} from '@lem/design-system/react/dialog';
+import type { FrameOut, TerminalTimings } from '@/api/types';
+import { useLem } from '@/app-context';
 import { pathWord, useConn } from '@/components/workspace/conn';
 import {
   OPENING_STEPS,

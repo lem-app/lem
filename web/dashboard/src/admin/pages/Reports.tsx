@@ -5,8 +5,8 @@
 
 import { EyeIcon } from '@phosphor-icons/react';
 import { useState } from 'react';
-import { Button } from '@/components/ui/button';
-import { Badge, Card } from '@/components/ui/card';
+import { Button } from '@lem/design-system/react/button';
+import { Badge, Card } from '@lem/design-system/react/card';
 import { describeError } from '../api/client';
 import type { ReportRow } from '../api/types';
 import { DataTable, Pager, type Column } from '../components/DataTable';

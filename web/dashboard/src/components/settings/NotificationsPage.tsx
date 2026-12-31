@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
+import { Card } from '@lem/design-system/react/card';
 import { BrowserNotifications } from '@/components/BrowserNotifications';
 import { SettingsSection } from '@/components/pages/SettingsSection';
 import { PushNotifications } from '@/components/PushNotifications';
-import { Card } from '@/components/ui/card';
 
 export function NotificationsPage() {
   return (

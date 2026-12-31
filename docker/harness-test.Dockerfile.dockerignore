@@ -33,8 +33,11 @@
 !e2e/images/Dockerfile.dockerignore
 !go.mod
 !go.sum
+!web/package.json
+!web/pnpm-workspace.yaml
+!web/pnpm-lock.yaml
 !web/dashboard/package.json
-!web/dashboard/pnpm-lock.yaml
+!web/design-system/package.json
 !web/tests-runtime/tests/package.json
 !web/tests-runtime/tests/pnpm-lock.yaml
 !e2e/tests/package.json

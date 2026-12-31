@@ -5,13 +5,13 @@
 // More menu, drawn in every terminal as it changes and kept only on Save.
 
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Button } from '@/components/ui/button';
-import { Alert, Input, Label, Select, Textarea } from '@/components/ui/card';
-import { Switch } from '@/components/ui/switch';
+import { Button } from '@lem/design-system/react/button';
+import { Alert, Input, Label, Select, Textarea } from '@lem/design-system/react/card';
+import { cn } from '@lem/design-system/react/cn';
+import { Switch } from '@lem/design-system/react/switch';
 import { FONT_NAME, readGhostty, readNothing } from '@/lib/ghostty';
 import { installedFonts } from '@/lib/fonts';
 import { THEMES, contrast, type Colours } from '@/lib/term-themes';
-import { cn } from '@/lib/utils';
 import { TerminalPreview } from './TerminalPreview';
 import {
   BOUNDS,

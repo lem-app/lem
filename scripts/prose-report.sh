@@ -56,6 +56,7 @@ echo "|---|---|---|---|"
 row Go "$SLASHES" '*.go'
 row "the frames' JavaScript" "$SLASHES" 'internal/control/web/*.js' 'internal/control/web/*.mjs'
 row "the dashboard" "$SLASHES" 'web/dashboard/*.ts' 'web/dashboard/*.tsx'
+row "the design system" "$SLASHES" 'web/design-system/*.ts' 'web/design-system/*.tsx'
 row "the browser suites" "$SLASHES" 'web/tests-runtime/*.ts' 'web/tests-runtime/*.mjs' 'e2e/*.ts'
 row scripts "$HASHES" '*.sh' 'deploy/bin/*'
 row workflows "$HASHES" '.github/workflows/*'

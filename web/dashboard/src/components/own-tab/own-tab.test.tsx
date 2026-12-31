@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { menusSettled } from '@/components/ui/menu';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { menusSettled } from '@lem/design-system/react/menu';
 import type { Api } from '@/api/client';
 import type { MeResponse, ResourceRef } from '@/api/types';
 import { INTENT_PREFIX, MOVED_PREFIX, tabNav, takeIntent } from '@/lib/own-tab';

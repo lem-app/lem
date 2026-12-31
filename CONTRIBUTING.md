@@ -48,6 +48,9 @@ scripts/go-test.sh        # proves the setup works: Go build, vet and tests in D
 
 [AGENTS.md](./AGENTS.md) says how the project works. New code comes with tests.
 
+Colours, type, icons and shared components are in
+[`web/design-system`](./web/design-system/README.md), with a catalog to work on them in.
+
 ## Checks
 
 `scripts/gate.sh` runs what the pull-request gate runs for your change, but for the bundle,

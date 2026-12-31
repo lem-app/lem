@@ -3,14 +3,8 @@
 
 import { ArrowClockwiseIcon, CircleNotchIcon } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { HttpApi, signInUrl, type Api } from '@/api/client';
-import type { SignalingSocket } from '@/api/signaling';
-import type { MeResponse } from '@/api/types';
-import { LemLogo } from '@/components/brand';
-import { ProviderButtons } from '@/components/ProviderButtons';
-import { AppShell } from '@/components/shell/AppShell';
-import { TrustQuestion } from '@/components/TrustQuestion';
-import { Button } from '@/components/ui/button';
+import { LemLogo } from '@lem/design-system/react/brand';
+import { Button } from '@lem/design-system/react/button';
 import {
   Alert,
   Badge,
@@ -19,7 +13,13 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@/components/ui/card';
+} from '@lem/design-system/react/card';
+import { HttpApi, signInUrl, type Api } from '@/api/client';
+import type { SignalingSocket } from '@/api/signaling';
+import type { MeResponse } from '@/api/types';
+import { ProviderButtons } from '@/components/ProviderButtons';
+import { AppShell } from '@/components/shell/AppShell';
+import { TrustQuestion } from '@/components/TrustQuestion';
 import { Viewport } from '@/components/Viewport';
 import type { DashboardConfig, Provider } from '@/lib/config';
 import { NoticesStore } from '@/lib/notices';

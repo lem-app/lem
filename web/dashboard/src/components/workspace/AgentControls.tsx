@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
+import { cn } from '@lem/design-system/react/cn';
+import { menusSettled } from '@lem/design-system/react/menu';
 import type { AgentBar } from '@/api/types';
-import { menusSettled } from '@/components/ui/menu';
-import { cn } from '@/lib/utils';
 import {
   AGENT_ICON,
   AGENT_VIEW,

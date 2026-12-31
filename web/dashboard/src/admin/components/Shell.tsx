@@ -14,8 +14,8 @@ import {
   type Icon,
 } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
-import { LemLogo } from '@/components/brand';
-import { cn } from '@/lib/utils';
+import { LemLogo } from '@lem/design-system/react/brand';
+import { cn } from '@lem/design-system/react/cn';
 import type { Service } from '../api/types';
 import { BASE, navigate, type Route } from '../router';
 

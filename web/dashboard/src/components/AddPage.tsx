@@ -8,6 +8,8 @@
 import { CheckIcon, CircleNotchIcon, HardDrivesIcon, PlusIcon } from '@phosphor-icons/react';
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from 'react';
+import { Button } from '@lem/design-system/react/button';
+import { Alert, Card, FieldError, Input, Label } from '@lem/design-system/react/card';
 import { stepUpUrl } from '@/api/client';
 import { useLem } from '@/app-context';
 import {
@@ -22,8 +24,6 @@ import {
 } from '@/components/dialogs/AddMachineDialog';
 import { UNTOLD } from '@/components/lock/standing';
 import { UnlockCard } from '@/components/lock/UnlockCard';
-import { Button } from '@/components/ui/button';
-import { Alert, Card, FieldError, Input, Label } from '@/components/ui/card';
 import { aliasOf, ENROL_TEXT, type EnrolFlow, type EnrolState } from '@/machine/link';
 import { ADD_PATH, addLink, forgetAddLink } from '@/lib/add-link';
 import { useArming } from '@/lib/arming';

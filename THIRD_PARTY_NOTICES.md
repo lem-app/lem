@@ -361,15 +361,15 @@ THE SOFTWARE.
 
 ## 4. Dashboard typeface: Instrument Sans (redistributed)
 
-The dashboard (`web/dashboard/`) bundles its UI typeface, so the page loads
-nothing from another origin. The files are the upstream project's own web
+The dashboard (`web/dashboard/`) bundles its UI typeface from the design system
+(`web/design-system/`), so the page loads nothing from another origin. The files are the upstream project's own web
 fonts, copied byte for byte from
 [Instrument/instrument-sans](https://github.com/Instrument/instrument-sans)
 at commit `7fa22308a3d0c94ee2b3cd537a1196b65db34a3e` (`fonts/webfonts/`), and
 its `OFL.txt`; each file's git blob ID matched the upstream tree's. Fetched
 on 2026-11-29. Licence: SIL Open Font License 1.1, Copyright 2022 The
 Instrument Sans Project Authors. The licence text is kept beside the fonts
-(`web/dashboard/src/assets/fonts/instrument-sans/OFL.txt`); the served font
+(`web/design-system/fonts/instrument-sans/OFL.txt`); the served font
 files carry their copyright and licence notice in their own name table, as
 upstream built them. Lem does not modify, rename or sell the fonts.
 `third_party/vendored.sha256` lists the same file hashes.
@@ -377,15 +377,15 @@ The terminal frame serves byte-identical copies of the Regular and SemiBold
 files, with `OFL.txt` beside them, from `internal/control/web/fonts/` for the
 Agent view, since its page takes fonts from its own origin only.
 
-| Vendored file (under `web/dashboard/src/assets/fonts/instrument-sans/`) | Upstream path | SHA-256 |
+| Vendored file (under `web/design-system/fonts/instrument-sans/`) | Upstream path | SHA-256 |
 |---|---|---|
 | `InstrumentSans-Regular.woff2` | `fonts/webfonts/InstrumentSans-Regular.woff2` | `f28af62faa9eec1e5482cf6e2a3e06bc865fa2fa6937bd56c14d2be23c9b4c46` |
 | `InstrumentSans-Medium.woff2` | `fonts/webfonts/InstrumentSans-Medium.woff2` | `65d25fc111c40fd6b481d9db860af365730752228dfd8a246e79648d8a01f02a` |
 | `InstrumentSans-SemiBold.woff2` | `fonts/webfonts/InstrumentSans-SemiBold.woff2` | `04235f235483213906d69cafb7a87ee197adaffacb081c8a7f809d00f9b353cd` |
 | `OFL.txt` | `OFL.txt` | `9e27a72ed30eb49a08678f6a5d6ed98ec7ba5368f541637ee0683ec9134ef966` |
 
-The Lem logo (drawn inline in `web/dashboard/src/components/brand.tsx`) and
-the icons in `web/dashboard/src/assets/brand/` are Lem's own brand assets,
+The Lem logo (drawn inline in `web/design-system/react/brand.tsx`) and
+the files in `web/design-system/brand/` are Lem's own brand assets,
 from the lem.gg website; they are not third-party material.
 `apple-touch-icon.png` (the home-screen icon of the dashboard and of an own
 tab) is lem.gg's, re-encoded as RGB with its alpha channel dropped: every
@@ -394,7 +394,7 @@ pixel was already opaque, so the picture is the same.
 ## 5. Dashboard icons: Phosphor (bundled)
 
 The dashboard's icons are Phosphor's, as on lem.gg, from the npm package
-below, installed from `web/dashboard/pnpm-lock.yaml` (which pins its
+below, installed from `web/pnpm-lock.yaml` (which pins its
 integrity) and bundled into the dashboard's script at build time; nothing is
 loaded from another origin. Only the icons the dashboard imports are bundled,
 and of those only the bold and regular weights (`web/dashboard/vite.config.ts`).

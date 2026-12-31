@@ -5,7 +5,11 @@
 !internal/
 !protocol/vectors/wire/workspace-v2.json
 !protocol/vectors/return-to-v1.json
+!web/package.json
+!web/pnpm-workspace.yaml
+!web/pnpm-lock.yaml
 !web/dashboard/
+!web/design-system/
 !web/tests-runtime/
 !quarantine.json
 **/node_modules

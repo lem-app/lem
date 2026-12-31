@@ -1,0 +1,12 @@
+packages:
+  - dashboard
+  - design-system
+  - design-system/catalog
+
+onlyBuiltDependencies:
+  - '@tailwindcss/oxide'
+
+# pnpm gives Vite any esbuild in the workspace as its optional peer: here the catalog's, which would
+# then be in every build that a release is made of.
+overrides:
+  vite>esbuild: '-'

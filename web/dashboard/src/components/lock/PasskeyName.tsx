@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { useId } from 'react';
-import { FieldError, Input, Label } from '@/components/ui/card';
+import { FieldError, Input, Label } from '@lem/design-system/react/card';
 import { LABEL_MAX_BYTES, nameTooLong } from '@/lib/names';
 import type { PasskeyView } from '@/lock/keeper';
 import { isLabel, sameLabel, tidyLabel } from '@/lock/label';

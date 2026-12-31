@@ -3,12 +3,8 @@
 
 import { CircleNotchIcon, PlusIcon } from '@phosphor-icons/react';
 import { useState, type FormEvent } from 'react';
-import type { DiscoveredListener } from '@/api/discover';
-import { appCreate, type ListenerApproval } from '@/api/operations';
-import type { MachineSummary } from '@/api/types';
-import { useLem } from '@/app-context';
-import { Button } from '@/components/ui/button';
-import { Alert, FieldError, Input, Label } from '@/components/ui/card';
+import { Button } from '@lem/design-system/react/button';
+import { Alert, FieldError, Input, Label } from '@lem/design-system/react/card';
 import {
   Dialog,
   DialogBody,
@@ -16,7 +12,11 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@/components/ui/dialog';
+} from '@lem/design-system/react/dialog';
+import type { DiscoveredListener } from '@/api/discover';
+import { appCreate, type ListenerApproval } from '@/api/operations';
+import type { MachineSummary } from '@/api/types';
+import { useLem } from '@/app-context';
 import { useInventory } from '@/lib/inventory';
 import { nameTaken, nameTooLong, namesOn } from '@/lib/names';
 import { openInWorkspace } from '@/lib/open-resource';

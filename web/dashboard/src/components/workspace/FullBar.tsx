@@ -2,9 +2,9 @@
 // Copyright (c) 2025 Lem
 
 import { ArrowsInSimpleIcon, DotsThreeIcon } from '@phosphor-icons/react';
+import { Button } from '@lem/design-system/react/button';
+import { MenuButton } from '@lem/design-system/react/menu';
 import { FullPresence, GuestBar } from '@/components/sharing/Presence';
-import { Button } from '@/components/ui/button';
-import { MenuButton } from '@/components/ui/menu';
 import type { Tab } from '@/runtime/workspace';
 import { shownState, showLayout, useAgentBar, useRoomForBoth } from './agent-bar';
 import { AgentState, ViewSwitch } from './AgentControls';

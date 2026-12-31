@@ -4,7 +4,7 @@
 // boot first: the address is / before anything else of the shell runs.
 import { landing, readout } from './boot';
 import { createRoot } from 'react-dom/client';
-import { IconDefaults } from '@/lib/icons';
+import { IconDefaults } from '@lem/design-system/react/icons';
 import { keyboardReadout } from '@/lib/keyboard-readout';
 import { replaceUntilGone } from '@/lib/replace';
 import { lockRoot } from '@/lib/root-lock';

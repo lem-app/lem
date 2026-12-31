@@ -6,15 +6,8 @@
 
 import { CircleNotchIcon, FlagIcon } from '@phosphor-icons/react';
 import { useId, useState, type FormEvent } from 'react';
-import { ProblemError } from '@/api/client';
-import type { ReportReason, ShareItem } from '@/api/types';
-import type { Api } from '@/api/client';
-import { useLem } from '@/app-context';
-import type { DialogProps } from '@/components/dialogs/controller';
-import { useLive } from '@/components/dialogs/use-live';
-import { Button } from '@/components/ui/button';
-import { Alert, Label, Select, Textarea } from '@/components/ui/card';
-import { useSharingStore } from '@/lib/share-store';
+import { Button } from '@lem/design-system/react/button';
+import { Alert, Label, Select, Textarea } from '@lem/design-system/react/card';
 import {
   Dialog,
   DialogBody,
@@ -22,7 +15,14 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@/components/ui/dialog';
+} from '@lem/design-system/react/dialog';
+import { ProblemError } from '@/api/client';
+import type { ReportReason, ShareItem } from '@/api/types';
+import type { Api } from '@/api/client';
+import { useLem } from '@/app-context';
+import type { DialogProps } from '@/components/dialogs/controller';
+import { useLive } from '@/components/dialogs/use-live';
+import { useSharingStore } from '@/lib/share-store';
 import {
   failText,
   granteeName,

@@ -5,8 +5,8 @@
 // and drawn at once in every open Agent view.
 
 import { useEffect, useId, useState } from 'react';
-import { Label, Select } from '@/components/ui/card';
-import { Switch } from '@/components/ui/switch';
+import { Label, Select } from '@lem/design-system/react/card';
+import { Switch } from '@lem/design-system/react/switch';
 import {
   BOUNDS,
   onLookChange,

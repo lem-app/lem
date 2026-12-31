@@ -3,12 +3,8 @@
 
 import { CircleNotchIcon } from '@phosphor-icons/react';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { ProblemError } from '@/api/client';
-import { resourceRename } from '@/api/operations';
-import { useLem } from '@/app-context';
-import { Busy } from '@/components/lock/AddPasskey';
-import { Button } from '@/components/ui/button';
-import { Alert, FieldError, Input, Label } from '@/components/ui/card';
+import { Button } from '@lem/design-system/react/button';
+import { Alert, FieldError, Input, Label } from '@lem/design-system/react/card';
 import {
   Dialog,
   DialogBody,
@@ -16,7 +12,12 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@/components/ui/dialog';
+} from '@lem/design-system/react/dialog';
+import { coarseNow } from '@lem/design-system/react/viewport';
+import { ProblemError } from '@/api/client';
+import { resourceRename } from '@/api/operations';
+import { useLem } from '@/app-context';
+import { Busy } from '@/components/lock/AddPasskey';
 import { ENGINE_FEATURES, engineHas, engineUpdateSentence, newerEngineNeeded } from '@/lib/engine-features';
 import { useInventory } from '@/lib/inventory';
 import {
@@ -29,7 +30,6 @@ import {
   namesOn,
 } from '@/lib/names';
 import { machineUp } from '@/lib/resource-status';
-import { coarseNow } from '@/lib/viewport';
 import { AllowanceNote } from './AllowanceNote';
 import type { DialogProps } from './controller';
 import { useOperate } from './operate';

@@ -14,8 +14,10 @@ printf "export const y = 1;\n" >"$GQ_LIB/touch.ts"
 for s in own-tab-shell-bar own-tab-shell-copy screens-tab-bar; do printf "import { x } from '../lib/tab-shell.ts';\n" >"$QS/$s.spec.ts"; done
 for s in keybar guest-phone view own-tab; do printf "import { x } from '../lib/rt.ts';\n" >"$QS/$s.spec.ts"; done
 printf "import { y } from '../lib/touch.ts';\n" >>"$QS/keybar.spec.ts"
+mkdir -p web/design-system/react web/design-system/catalog/stories
 touch web/dashboard/src/tab/TabApp.tsx web/dashboard/src/tab/TabApp.test.tsx web/dashboard/src/lib/utils.ts \
-  web/dashboard/src/components/sharing/Presence.tsx web/dashboard/src/components/own-tab/OwnTab.tsx
+  web/dashboard/src/components/sharing/Presence.tsx web/dashboard/src/components/own-tab/OwnTab.tsx \
+  web/design-system/react/button.tsx web/design-system/catalog/stories/Button.stories.tsx
 QF=/tmp/qf
 quick() { # the paths; prints the plan's lines
   printf '%s\n' "$@" >"$QF"
@@ -37,6 +39,10 @@ check "gate --quick: an unmapped path wins over a mapped one" \
   qhas '==> quick: rt-box on every spec a box can run (for web/dashboard/src/lib/utils.ts)' web/dashboard/src/tab/TabApp.tsx web/dashboard/src/lib/utils.ts
 check "gate --quick: a dashboard path outside src (the build): every spec" \
   qhas '==> quick: rt-box on every spec a box can run (for web/dashboard/vite.config.ts)' web/dashboard/vite.config.ts
+check "gate --quick: a component of the design system: every spec, and dev.sh" \
+  eval 'qhas "==> quick: rt-box on every spec a box can run (for web/design-system/react/button.tsx)" web/design-system/react/button.tsx && qhas "==> quick: dev.sh on 1 file(s)" web/design-system/react/button.tsx'
+check "gate --quick: a story of its catalog: dev.sh, and no rt-box" \
+  eval 'qhas "==> quick: dev.sh on 1 file(s)" web/design-system/catalog/stories/Button.stories.tsx && ! quick web/design-system/catalog/stories/Button.stories.tsx | grep rt-box >/dev/null'
 check "gate --quick: the frame runtime: every spec" \
   qhas '==> quick: rt-box on every spec a box can run (for internal/control/web/term.js)' internal/control/web/term.js
 check "gate --quick: the fakes: every spec" \

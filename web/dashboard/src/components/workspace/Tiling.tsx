@@ -18,11 +18,11 @@ import {
   type RefObject,
 } from 'react';
 import { flushSync } from 'react-dom';
+import { cn } from '@lem/design-system/react/cn';
+import { closeMenus, menusSettled } from '@lem/design-system/react/menu';
+import { onFrame } from '@lem/design-system/react/press';
 import type { InventoryItem, MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
-import { closeMenus, menusSettled } from '@/components/ui/menu';
-import { onFrame } from '@/lib/press';
-import { cn } from '@/lib/utils';
 import { canSplit, keyOf, parentOf, type LeafAt, type Side } from '@/runtime/layout/ops';
 import { leaves } from '@/runtime/layout/model';
 import {

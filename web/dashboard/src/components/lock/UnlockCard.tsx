@@ -3,12 +3,12 @@
 
 import { FingerprintIcon, LockIcon } from '@phosphor-icons/react';
 import { useEffect, useId, useState, type ReactNode, type Ref } from 'react';
+import { Button } from '@lem/design-system/react/button';
+import { Card } from '@lem/design-system/react/card';
+import { cn } from '@lem/design-system/react/cn';
 import { useLem, useLock } from '@/app-context';
-import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
 import { useArming } from '@/lib/arming';
 import { plain } from '@/lib/sharing';
-import { cn } from '@/lib/utils';
 import { passkeys, type Outcome } from '@/lock/keeper';
 import { AllLost } from './AllLost';
 import { failure, useAttempt, type Ended } from './attempt';

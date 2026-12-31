@@ -81,6 +81,7 @@ tw_case refuse "sleep(N) in a spec" web/tests-runtime/tests/specs/a.spec.ts "tes
 tw_case refuse "a setTimeout sleep in a dashboard test" web/dashboard/src/lock/a.test.ts "it('x', async () => {\n  await new Promise((r) => setTimeout(r, 30));\n  expect(asked).toBe(0);\n});\n"
 tw_case refuse "one in a dashboard component's test" web/dashboard/src/components/a.test.tsx "it('x', async () => {\n  await sleep(30);\n});\n"
 tw_case refuse "one in a helper of the dashboard's tests" web/dashboard/src/test-a.ts "export const settled = () => new Promise((r) => setTimeout(r, 30));\n"
+tw_case refuse "one in a test of the design system" web/design-system/test/a.test.tsx "it('x', async () => {\n  await sleep(30);\n});\n"
 tw_case pass "a timer in the dashboard's own code" web/dashboard/src/lock/a.ts "export const later = () => new Promise((r) => setTimeout(r, 30));\n"
 tw_case refuse "time.Sleep before an assertion in a Go test" internal/x/a_test.go "func TestX(t *testing.T) {\n\tstart()\n\ttime.Sleep(200 * time.Millisecond)\n\tif !done() {\n\t\tt.Fatal(1)\n\t}\n}\n"
 tw_case refuse "time.Sleep in a table loop" internal/x/a_test.go "func TestX(t *testing.T) {\n\tfor _, tc := range cases {\n\t\ttime.Sleep(time.Second)\n\t}\n}\n"

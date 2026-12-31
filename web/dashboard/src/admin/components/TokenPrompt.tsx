@@ -3,9 +3,9 @@
 
 import { KeyIcon } from '@phosphor-icons/react';
 import { useRef, useState } from 'react';
-import { CommandBox, LemLogo } from '@/components/brand';
-import { Button } from '@/components/ui/button';
-import { Alert, Card, Input, Label } from '@/components/ui/card';
+import { CommandBox, LemLogo } from '@lem/design-system/react/brand';
+import { Button } from '@lem/design-system/react/button';
+import { Alert, Card, Input, Label } from '@lem/design-system/react/card';
 import { AdminError, describeError } from '../api/client';
 import { useApi } from '../lib/resource';
 import { plausibleToken, type TokenStore } from '../lib/token';

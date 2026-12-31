@@ -5,7 +5,7 @@
 // has the keys. In a frame it is the frame's own (term.js): the dashboard never sees it there.
 
 import { useEffect, useRef } from 'react';
-import { menusSettled } from '@/components/ui/menu';
+import { menusSettled } from '@lem/design-system/react/menu';
 import { typable } from '@/runtime/focus-guard';
 import type { Tab } from '@/runtime/workspace';
 import { isViewKey, otherView, showLayout } from '../agent-bar';

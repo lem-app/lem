@@ -2,8 +2,8 @@
 // Copyright (c) 2025 Lem
 
 import { useSyncExternalStore } from 'react';
+import { Button } from '@lem/design-system/react/button';
 import { useLem } from '@/app-context';
-import { Button } from '@/components/ui/button';
 import type { CopyMode } from '@/runtime/program-copy';
 
 const MODES: Record<CopyMode, { label: string; detail: string }> = {

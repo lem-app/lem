@@ -6,12 +6,14 @@
 
 import { CloudSlashIcon } from '@phosphor-icons/react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Button } from '@lem/design-system/react/button';
+import { Alert, AlertRow } from '@lem/design-system/react/card';
+import { cn } from '@lem/design-system/react/cn';
+import { useNarrow } from '@lem/design-system/react/viewport';
 import { terminalCreate } from '@/api/operations';
 import { useLem } from '@/app-context';
 import { useDialogs } from '@/components/dialogs/controller';
 import { useCreateResource } from '@/components/dialogs/create';
-import { Button } from '@/components/ui/button';
-import { Alert, AlertRow } from '@/components/ui/card';
 import { Reminder } from '@/components/lock/Reminder';
 import { ToolbarColour } from '@/components/shell/ToolbarColour';
 import { FullBar } from '@/components/workspace/FullBar';
@@ -45,12 +47,10 @@ import {
   useFocusedElement,
   useKeyboardUp,
   useKeyboardLayout,
-  useNarrow,
   useOverhang,
   watchPress,
 } from '@/lib/viewport';
 import { WorkspaceFull, frameAway, type Tab } from '@/runtime/workspace';
-import { cn } from '@/lib/utils';
 
 const NEW_TERMINAL_NAME = 'shell';
 

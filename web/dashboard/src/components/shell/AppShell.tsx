@@ -2,6 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { cn } from '@lem/design-system/react/cn';
 import { agentViewOn, LemContext, useLem, type Lem } from '@/app-context';
 import { AddMachineResume } from '@/components/dialogs/AddMachineDialog';
 import { EndingSoon } from '@/components/EndingSoon';
@@ -35,7 +36,6 @@ import { BelowPage } from '@/components/shell/BelowPage';
 import { useWithoutWorkspace } from '@/components/workspace/sync-status';
 import { edgeToEdge, useViewPrefs } from '@/components/workspace/tiling/view-prefs';
 import { canonicalWorkspace, navigate, parseRoute, useRoute, type Route } from '@/lib/router';
-import { cn } from '@/lib/utils';
 import type { Workspaces } from '@/runtime/workspace';
 import { useKeyboardLayout, useOverhang, useStillWhilePressed } from '@/lib/viewport';
 import { useWorkspaceAddress } from '@/components/workspace/address';

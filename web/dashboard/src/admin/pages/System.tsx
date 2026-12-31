@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import type { ReactNode } from 'react';
-import { Badge } from '@/components/ui/card';
+import { Badge } from '@lem/design-system/react/card';
 import { DataTable } from '../components/DataTable';
 import { FullTime, Id, KeyValues, PageTop, Section, Time } from '../components/bits';
 import { Empty, ErrorAlert, SkeletonRows } from '../components/states';

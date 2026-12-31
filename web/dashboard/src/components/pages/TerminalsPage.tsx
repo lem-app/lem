@@ -2,9 +2,9 @@
 // Copyright (c) 2025 Lem
 
 import { PlusIcon } from '@phosphor-icons/react';
-import { PageHeader } from '@/components/brand';
+import { PageHeader } from '@lem/design-system/react/brand';
+import { Button } from '@lem/design-system/react/button';
 import { useDialogs } from '@/components/dialogs/controller';
-import { Button } from '@/components/ui/button';
 import { ResourceBrowser } from './ResourceBrowser';
 
 export function TerminalsPage() {

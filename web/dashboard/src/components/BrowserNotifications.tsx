@@ -5,9 +5,9 @@
 // pressed (Notifier.turnOn).
 
 import { useId, useSyncExternalStore } from 'react';
+import { cn } from '@lem/design-system/react/cn';
+import { Switch } from '@lem/design-system/react/switch';
 import { useLem, useSignInEnd } from '@/app-context';
-import { Switch } from '@/components/ui/switch';
-import { cn } from '@/lib/utils';
 import { notifierFor } from '@/runtime/notify';
 
 export const ONLY_TRUSTED = 'Only in a browser you trust.';

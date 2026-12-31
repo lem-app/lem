@@ -5,11 +5,11 @@
 // names are the control plane's word, so nothing is chosen beforehand and there is no way to choose all.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Alert } from '@lem/design-system/react/card';
 import type { ShareItem } from '@/api/types';
 import { useLem } from '@/app-context';
 import { useOwnedSeen, useReports } from '@/components/sharing/actions';
 import { RoleBadge, Text } from '@/components/sharing/bits';
-import { Alert } from '@/components/ui/card';
 import { useInventory } from '@/lib/inventory';
 import { usePoll, useSharing } from '@/lib/share-store';
 import { dateText, granteeName, isAppShare, machineName, resourceName } from '@/lib/sharing';

@@ -2,9 +2,9 @@
 // Copyright (c) 2025 Lem
 
 import type { ReactNode } from 'react';
+import { Button } from '@lem/design-system/react/button';
+import { Alert, Skeleton } from '@lem/design-system/react/card';
 import { NotFoundPage } from '@/components/NotFound';
-import { Button } from '@/components/ui/button';
-import { Alert, Skeleton } from '@/components/ui/card';
 import { AdminError, describeError } from '../api/client';
 import { navigate } from '../router';
 

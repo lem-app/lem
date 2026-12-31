@@ -3,9 +3,7 @@
 
 import { FingerprintIcon } from '@phosphor-icons/react';
 import { useEffect, useMemo, useState } from 'react';
-import { useLem, useLock } from '@/app-context';
-import { Text } from '@/components/sharing/bits';
-import { Button } from '@/components/ui/button';
+import { Button } from '@lem/design-system/react/button';
 import {
   Dialog,
   DialogBody,
@@ -13,7 +11,9 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@/components/ui/dialog';
+} from '@lem/design-system/react/dialog';
+import { useLem, useLock } from '@/app-context';
+import { Text } from '@/components/sharing/bits';
 import { useArming } from '@/lib/arming';
 import { same } from '@/lock/codec';
 import { passkeys, type PasskeyView } from '@/lock/keeper';

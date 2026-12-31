@@ -105,6 +105,16 @@ dashboard
   if: '!cancelled()'
   run: pnpm run build
 dashboard
+- name: Design system (types, lint, format, tests, catalog)
+  if: '!cancelled()'
+  working-directory: web/design-system
+  run: |
+    pnpm exec tsc -b --noEmit
+    pnpm exec eslint .
+    pnpm exec prettier --check .
+    pnpm exec vitest run
+    pnpm --dir catalog build
+dashboard
 - name: Dashboard rules (scripts/check-rules.mjs)
   if: '!cancelled()'
   run: |

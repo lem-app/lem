@@ -3,8 +3,8 @@
 
 import type { Icon } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
+import { cn } from '@lem/design-system/react/cn';
 import { navigate } from '@/lib/router';
-import { cn } from '@/lib/utils';
 
 export function NavLink({
   path,
