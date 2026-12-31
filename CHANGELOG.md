@@ -12,6 +12,9 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ### Added
 
+- With herdr in a terminal, Sessions has the agent session of every pane, and each opens as a conversation
+  of its own. Settings, Appearance, **herdr sessions** has it follow the focused pane instead. Update the
+  machine with `lem update`.
 - A program in a terminal whose sign-in ends on `localhost`, as a coding agent's own login can, has you asked
   in your browser too. When the sign-in is done, your browser cannot open the page it is sent to: copy that
   page's address, paste it into the question in Lem and press Finish. The machine hands it to the program
@@ -59,6 +62,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   only a machine that is online.
 - The Agent view and the list of sessions keep an agent in a herdr pane when the pane is moved to another
   workspace, and find it again after herdr updated in place. Until now it went missing.
+- A terminal or app opened in Chrome or Edge, from a session's row on Home or anywhere else, has the keyboard
+  each time. Now and then it opened without it, and what you typed was lost until you clicked in the pane.
 
 ## [0.3.3] - 2026-12-30
 
