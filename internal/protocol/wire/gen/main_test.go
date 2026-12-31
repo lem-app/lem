@@ -21,7 +21,7 @@ func TestCommittedFilesAreGenerated(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !bytes.Equal(got, want) {
-			t.Errorf("%s differs from the generator's output; run go run ./internal/protocol/wire/gen -root .", name)
+			t.Errorf("%s differs from the generator's output; run scripts/generate.sh", name)
 		}
 	}
 }

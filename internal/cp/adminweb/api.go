@@ -95,12 +95,13 @@ type LiveCounts struct {
 }
 
 type RelayState struct {
-	Enabled         bool
-	Allowance       int64
-	SharedAllowance int64
-	FailClosed      string
-	Alert           string
-	LastReport      time.Time
+	Enabled           bool
+	Allowance         int64
+	SharedAllowance   int64
+	MachinesAllowance int64
+	FailClosed        string
+	Alert             string
+	LastReport        time.Time
 }
 
 type Live interface {
@@ -596,16 +597,17 @@ func (h *Handler) overview(_ http.ResponseWriter, r *http.Request) (any, error) 
 	}
 	onlineActive := len(online)
 	type relayOut struct {
-		Enabled              bool   `json:"enabled"`
-		AllowanceBytes       int64  `json:"allowance_bytes"`
-		SharedAllowanceBytes int64  `json:"shared_allowance_bytes"`
-		BudgetBytes          *int64 `json:"budget_bytes"`
-		Month                string `json:"month"`
-		MonthBytes           int64  `json:"month_bytes"`
-		ProjectedBytes       *int64 `json:"projected_bytes"`
-		UsersOver            int    `json:"users_over"`
-		UsersNear            int    `json:"users_near"`
-		Meter                Meter  `json:"meter"`
+		Enabled                bool   `json:"enabled"`
+		AllowanceBytes         int64  `json:"allowance_bytes"`
+		SharedAllowanceBytes   int64  `json:"shared_allowance_bytes"`
+		MachinesAllowanceBytes int64  `json:"machines_allowance_bytes"`
+		BudgetBytes            *int64 `json:"budget_bytes"`
+		Month                  string `json:"month"`
+		MonthBytes             int64  `json:"month_bytes"`
+		ProjectedBytes         *int64 `json:"projected_bytes"`
+		UsersOver              int    `json:"users_over"`
+		UsersNear              int    `json:"users_near"`
+		Meter                  Meter  `json:"meter"`
 	}
 	return map[string]any{
 		"now_ms":    ms(now),
@@ -617,7 +619,7 @@ func (h *Handler) overview(_ http.ResponseWriter, r *http.Request) (any, error) 
 		"machines": map[string]int{"active": o.MachinesActive, "online": onlineActive, "removed": o.MachinesRemoved,
 			"enrolled_in_window": o.MachinesEnrolled, "behind": behindN},
 		"live": live,
-		"relay": relayOut{Enabled: rs.Enabled, AllowanceBytes: rs.Allowance, SharedAllowanceBytes: rs.SharedAllowance,
+		"relay": relayOut{Enabled: rs.Enabled, AllowanceBytes: rs.Allowance, SharedAllowanceBytes: rs.SharedAllowance, MachinesAllowanceBytes: rs.MachinesAllowance,
 			BudgetBytes: h.budget(), Month: month,
 			MonthBytes: o.RelayMonth, ProjectedBytes: proj, UsersOver: o.RelayOver, UsersNear: o.RelayNear, Meter: meter},
 		"enrollments":      map[string]int{"pending": o.EnrollmentsPending, "denied_in_window": o.EventCounts[string(audit.EnrollmentDenied)]},
@@ -697,9 +699,9 @@ func (h *Handler) user(_ http.ResponseWriter, r *http.Request) (any, error) {
 		m.Behind = m.Status == "active" && behind(m.EngineVersion, h.o.LatestEngineVersion)
 	}
 	rs := h.o.Live.Relay()
-	limits, relayOwn, relayShared := h.limits(d.Overrides)
+	limits, allowed := h.limits(d.Overrides)
 	if !rs.Enabled {
-		relayOwn, relayShared = entitlements.Unlimited, entitlements.Unlimited
+		allowed = unmetered
 	}
 	return map[string]any{
 		"now_ms":           ms(now),
@@ -711,8 +713,8 @@ func (h *Handler) user(_ http.ResponseWriter, r *http.Request) (any, error) {
 		"entitle_command":  Command("entitle", d.User.ID),
 		"sessions":         d.Sessions,
 		"machines":         d.Machines,
-		"relay": map[string]any{"enabled": rs.Enabled, "allowance_bytes": relayOwn, "shared_allowance_bytes": relayShared,
-			"months": d.Relay},
+		"relay": map[string]any{"enabled": rs.Enabled, "allowance_bytes": allowed.Own, "shared_allowance_bytes": allowed.Shared,
+			"machines_allowance_bytes": allowed.Machines, "months": d.Relay},
 		"workspace": d.Workspace,
 		"events":    networks(d.Events),
 	}, nil
@@ -958,19 +960,21 @@ func (h *Handler) relay(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	live := h.o.Live.Counts()
 	return map[string]any{
-		"now_ms":                 ms(now),
-		"enabled":                rs.Enabled,
-		"allowance_bytes":        rs.Allowance,
-		"shared_allowance_bytes": rs.SharedAllowance,
-		"budget_bytes":           h.budget(),
-		"month":                  month,
-		"months":                 rel.Months,
-		"month_bytes":            rel.MonthBytes,
-		"month_shared_bytes":     rel.MonthSharedBytes,
-		"projected_bytes":        proj,
-		"totals":                 rel.Totals,
-		"users":                  rel.Users,
-		"users_truncated":        rel.UsersMore,
+		"now_ms":                   ms(now),
+		"enabled":                  rs.Enabled,
+		"allowance_bytes":          rs.Allowance,
+		"shared_allowance_bytes":   rs.SharedAllowance,
+		"machines_allowance_bytes": rs.MachinesAllowance,
+		"budget_bytes":             h.budget(),
+		"month":                    month,
+		"months":                   rel.Months,
+		"month_bytes":              rel.MonthBytes,
+		"month_shared_bytes":       rel.MonthSharedBytes,
+		"month_machines_bytes":     rel.MonthMachinesBytes,
+		"projected_bytes":          proj,
+		"totals":                   rel.Totals,
+		"users":                    rel.Users,
+		"users_truncated":          rel.UsersMore,
 		"meter": struct {
 			Meter
 			Streams []adminview.MeterStream `json:"streams"`
@@ -1125,21 +1129,22 @@ func (h *Handler) system(_ http.ResponseWriter, r *http.Request) (any, error) {
 		"now_ms":  ms(h.o.Now()),
 		"service": h.service(),
 		"config": map[string]any{
-			"public_origin":               c.PublicOrigin,
-			"origin_suffix":               c.OriginSuffix,
-			"origin_port":                 c.OriginPort,
-			"signup":                      c.SignUp,
-			"session_idle_s":              int64(c.SessionIdle / time.Second),
-			"session_absolute_s":          int64(c.SessionAbsolute / time.Second),
-			"reauth_window_s":             int64(c.ReauthWindow / time.Second),
-			"trust_proxy_headers":         c.TrustProxyHeaders,
-			"log_level":                   c.LogLevel,
-			"turn_urls":                   urls,
-			"turn_ttl_s":                  int64(c.TURN.TTL / time.Second),
-			"turn_allowance_bytes":        c.TURN.Allowance,
-			"turn_shared_allowance_bytes": sharedAllowance(c.TURN),
-			"relay_budget_bytes":          h.budget(),
-			"providers":                   h.providers(),
+			"public_origin":                 c.PublicOrigin,
+			"origin_suffix":                 c.OriginSuffix,
+			"origin_port":                   c.OriginPort,
+			"signup":                        c.SignUp,
+			"session_idle_s":                int64(c.SessionIdle / time.Second),
+			"session_absolute_s":            int64(c.SessionAbsolute / time.Second),
+			"reauth_window_s":               int64(c.ReauthWindow / time.Second),
+			"trust_proxy_headers":           c.TrustProxyHeaders,
+			"log_level":                     c.LogLevel,
+			"turn_urls":                     urls,
+			"turn_ttl_s":                    int64(c.TURN.TTL / time.Second),
+			"turn_allowance_bytes":          c.TURN.Allowance,
+			"turn_shared_allowance_bytes":   sharedAllowance(c.TURN),
+			"turn_machines_allowance_bytes": machinesAllowance(c.TURN),
+			"relay_budget_bytes":            h.budget(),
+			"providers":                     h.providers(),
 		},
 		"redacted":     Redacted,
 		"database":     db,
@@ -1148,12 +1153,17 @@ func (h *Handler) system(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}, nil
 }
 
+var unmetered = adminview.Allowances{Own: entitlements.Unlimited, Shared: entitlements.Unlimited, Machines: entitlements.Unlimited}
+
 func (h *Handler) planRelay(rs RelayState) adminview.Allowances {
 	if !rs.Enabled {
-		return adminview.Allowances{Own: entitlements.Unlimited, Shared: entitlements.Unlimited}
+		return unmetered
 	}
-	e := h.freePlan()
-	return adminview.Allowances{Own: e.RelayBytes, Shared: e.SharedRelayBytes}
+	return relayOf(h.freePlan())
+}
+
+func relayOf(e entitlements.Entitlements) adminview.Allowances {
+	return adminview.Allowances{Own: e.RelayBytes, Shared: e.SharedRelayBytes, Machines: e.MachineRelayBytes}
 }
 
 // Not entitlements.New: its lookup reads through the writable database.
@@ -1165,6 +1175,9 @@ func (h *Handler) freePlan() entitlements.Entitlements {
 	e := entitlements.FreePlan(relay)
 	if h.o.Config.TURN.Allowance > 0 && h.o.Config.TURN.SharedAllowance > 0 {
 		e.SharedRelayBytes = h.o.Config.TURN.SharedAllowance
+	}
+	if h.o.Config.TURN.Allowance > 0 {
+		e.MachineRelayBytes = machinesAllowance(h.o.Config.TURN)
 	}
 	return e
 }
@@ -1179,9 +1192,9 @@ type Limit struct {
 }
 
 // Must resolve as entitlements.Lookup does: a plan this release does not know gets the free plan's limits.
-func (h *Handler) limits(overrides []adminview.Override) ([]Limit, int64, int64) {
+func (h *Handler) limits(overrides []adminview.Override) ([]Limit, adminview.Allowances) {
 	e := h.freePlan()
-	relay, shared := e.RelayBytes, e.SharedRelayBytes
+	relay := relayOf(e)
 	out := make([]Limit, 0, len(entitlements.Keys))
 	for _, k := range entitlements.Keys {
 		l := Limit{Key: k.Name, Doc: k.Doc, Value: k.Format(k.Get(e))}
@@ -1194,14 +1207,16 @@ func (h *Handler) limits(overrides []adminview.Override) ([]Limit, int64, int64)
 			l.Overridden, l.Note, l.SetMs, l.Value = true, o.Note, &t, k.Format(v)
 			switch k.Name {
 			case "relay":
-				relay = v
+				relay.Own = v
 			case "relay_shared":
-				shared = v
+				relay.Shared = v
+			case "relay_machines":
+				relay.Machines = v
 			}
 		}
 		out = append(out, l)
 	}
-	return out, relay, shared
+	return out, relay
 }
 
 func (h *Handler) reports(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -1252,6 +1267,16 @@ func replaced(s, keep string) string {
 		}
 		return r
 	}, strings.ToValidUTF8(s, "\uFFFD"))
+}
+
+func machinesAllowance(t config.TURN) int64 {
+	switch {
+	case t.Allowance <= 0:
+		return 0
+	case t.MachinesAllowance > 0:
+		return t.MachinesAllowance
+	}
+	return entitlements.MachineRelayBytes
 }
 
 func sharedAllowance(t config.TURN) int64 {

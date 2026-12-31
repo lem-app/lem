@@ -107,7 +107,7 @@ type Manager struct {
 	// waiting on a provider.
 	opMu       sync.Mutex
 	active     map[string]string
-	creating   map[string]string
+	creating   map[string]creation
 	appsReady  bool
 	termsReady bool
 	adopt      bool
@@ -192,6 +192,12 @@ type Manager struct {
 	hooks hooks
 }
 
+// A create that runs has no row yet.
+type creation struct {
+	kind  resource.Kind
+	label string
+}
+
 type hooks struct {
 	beforeNewSession func() error
 	afterNewSession  func() error
@@ -271,7 +277,7 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 		terminals: cfg.terminals,
 		apps:      cfg.apps,
 		active:    map[string]string{},
-		creating:  map[string]string{},
+		creating:  map[string]creation{},
 		attached:  map[string]int{},
 		who:       map[string]map[uint64]presence{},
 		notes:     map[string]*noteQueue{},

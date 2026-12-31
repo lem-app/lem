@@ -181,6 +181,7 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 	})
 	links := link.New(now, cfg.TrustProxyHeaders, func(p auth.Principal) bool { return a.StepUpFresh(p.Session) },
 		func(p auth.Principal) bool { return auth.VouchedFor(p.Session) })
+	o.Enroll.OnEnrolled = hub.MachineAdded
 	c := &Core{
 		Config: cfg, DB: db, Auth: a, Authz: az, Signer: signer,
 		Enroll:       enroll.New(cfg, db, az, a, signer, links, now, o.Enroll),
