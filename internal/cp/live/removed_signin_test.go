@@ -5,7 +5,9 @@ package live_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -130,7 +132,7 @@ func TestMachineThatNeverComesOnlineIsNotSeen(t *testing.T) {
 // The status is put back, so that only the removal's own close can end the session, not the second read.
 func TestMachineRemovedAsItComesOnlineIsFoundByTheRemoval(t *testing.T) {
 	parallel(t)
-	w := enrolled(t)
+	w := enrolled(t, noLeaseRounds)
 	db := w.h.Core.DB
 	w.h.Core.Hub.BeforeAttach(func() {
 		if _, err := db.RevokeMachine(t.Context(), w.m.ID, w.h.Clock.Now(), audit.Event{Type: audit.MachineRevoked}); err != nil {
@@ -163,7 +165,7 @@ func TestMachineThatCannotBeReadIsNotToldItWasRemoved(t *testing.T) {
 // Whether it was removed is not known, so it signs in again and hears it then.
 func TestMachineRemovedAndNotReadSignsInAgain(t *testing.T) {
 	parallel(t)
-	w := setup(t)
+	w := setup(t, noLeaseRounds)
 	db := w.h.Core.DB
 	if _, err := db.RevokeMachine(t.Context(), w.m.ID, w.h.Clock.Now(), audit.Event{Type: audit.MachineRevoked}); err != nil {
 		t.Fatal(err)
@@ -187,7 +189,7 @@ func TestMachineRemovedAndNotReadSignsInAgain(t *testing.T) {
 
 func TestMachineRemovedAgainIsCut(t *testing.T) {
 	parallel(t)
-	w := setup(t)
+	w := setup(t, noLeaseRounds)
 	if _, err := w.h.Core.DB.RevokeMachine(t.Context(), w.m.ID, w.h.Clock.Now(), audit.Event{Type: audit.MachineRevoked}); err != nil {
 		t.Fatal(err)
 	}
@@ -239,6 +241,49 @@ func TestASessionThatDoesNotReadHoldsUpNoRemoval(t *testing.T) {
 	toldRemoved(t, w, stuck)
 }
 
+func TestNoMachineIsOnlineOnceItsRemovalReturns(t *testing.T) {
+	parallel(t)
+	w := enrolled(t, noLeaseRounds)
+	const machines = 20
+	online := 0
+	for i := range machines {
+		m := cptest.EnrollMachine(t, w.b, w.h.NewEngine(fmt.Sprintf("198.51.%d.10", i)))
+		m.Snapshot(t, m.Connect(t, w.h), 1)
+		if !w.h.Core.Hub.Online(m.ID) {
+			t.Fatal("not online before its removal")
+		}
+		if _, err := w.h.Core.DB.RevokeMachine(t.Context(), m.ID, w.h.Clock.Now(), audit.Event{Type: audit.MachineRevoked}); err != nil {
+			t.Fatal(err)
+		}
+		w.h.Core.Hub.MachineChanged(t.Context(), m.ID)
+		if w.h.Core.Hub.Online(m.ID) {
+			online++
+		}
+	}
+	if online != 0 {
+		t.Errorf("%d of %d are online after their removal", online, machines)
+	}
+}
+
+// Not parallel: it counts goroutines.
+func TestRemovingAgainAddsNoWaitForASessionThatDoesNotRead(t *testing.T) {
+	w := enrolled(t, noLeaseRounds, placeWait(time.Hour))
+	for range 4 {
+		waiting(t, w)
+	}
+	release := w.h.Core.Hub.HoldWrites()
+	defer release()
+	if _, err := w.h.Core.DB.RevokeMachine(t.Context(), w.m.ID, w.h.Clock.Now(), audit.Event{Type: audit.MachineRevoked}); err != nil {
+		t.Fatal(err)
+	}
+	w.h.Core.Hub.MachineChanged(t.Context(), w.m.ID)
+	before := runtime.NumGoroutine()
+	for range 20 {
+		w.h.Core.Hub.MachineChanged(t.Context(), w.m.ID)
+	}
+	eventually(t, "the removals after the first to leave nothing waiting", func() bool { return runtime.NumGoroutine() <= before })
+}
+
 // The page may go away between the commit and what follows from it.
 func gone(t *testing.T) context.Context {
 	ctx, cancel := context.WithCancel(t.Context())
@@ -248,7 +293,7 @@ func gone(t *testing.T) context.Context {
 
 func TestMachineRemovedByAPageThatIsGone(t *testing.T) {
 	parallel(t)
-	w := setup(t)
+	w := setup(t, noLeaseRounds)
 	if _, err := w.h.Core.DB.RevokeMachine(t.Context(), w.m.ID, w.h.Clock.Now(), audit.Event{Type: audit.MachineRevoked}); err != nil {
 		t.Fatal(err)
 	}

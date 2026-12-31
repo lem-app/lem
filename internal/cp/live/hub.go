@@ -718,15 +718,21 @@ func (h *Hub) MachineChanged(ctx context.Context, machineID string) {
 	if err == nil && m.Status != "active" {
 		h.endTabs(h.db.EndTabsOfMachine(ctx, machineID, h.now()))
 	}
-	// A close waits for a machine that does not read: none waits for another's, nor the caller for any.
+	// None is online once this returns. Saying so waits for a machine that does not read: none waits for
+	// another's, nor the caller for any.
+	end := func(p *peer, code int, reason string) {
+		if p.end(code, reason) {
+			go p.sayClosed()
+		}
+	}
 	for _, a := range sessions {
 		switch {
 		case err != nil:
-			go a.p.close(wire.CloseReauth, "machine not read")
+			end(a.p, wire.CloseReauth, "machine not read")
 		case m.Status != "active":
-			go a.p.close(wire.CloseRevoked, "machine revoked")
+			end(a.p, wire.CloseRevoked, "machine revoked")
 		case m.KeyVersion != a.keyVersion:
-			go a.p.close(wire.CloseReauth, "machine key replaced")
+			end(a.p, wire.CloseReauth, "machine key replaced")
 		default:
 			a.setEpoch(m.PolicyEpoch)
 			a.p.send(&wire.PolicyRevoke{Envelope: env(), Epoch: m.PolicyEpoch, PermitIDs: []string{}})
