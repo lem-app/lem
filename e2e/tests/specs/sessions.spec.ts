@@ -73,7 +73,8 @@ test('with no pane open, a session is on Home and in the sidebar, by a permit fo
   expect(panes, 'a permit for a terminal or an app').toEqual([]);
   const cids = of(lists, a).map((l) => l.cid);
   const admitted = admissions('a', from).filter((l) => cids.includes(l.cid));
-  expect(admitted.map((l) => [l.action, l.resource, l.outcome])).toEqual([['sessions.list', a, 'admitted']]);
+  // An engine that does not know `panes` refuses the first stream, and admits the one without it.
+  expect([...new Set(admitted.map((l) => `${l.action} ${l.resource} ${l.outcome}`))]).toEqual([`sessions.list ${a} admitted`]);
   expect(of(lists, a).filter((l) => l.status === 201)).toHaveLength(1);
 
   await signOut(page);
