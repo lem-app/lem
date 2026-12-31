@@ -29,6 +29,12 @@ func (h *Hub) LiveSockets() int {
 	return len(h.live)
 }
 
+func (h *Hub) SignedIn() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.signedIn)
+}
+
 func (h *Hub) TabSockets() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()

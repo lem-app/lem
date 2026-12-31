@@ -347,6 +347,19 @@ func TestARemovedMachinesInventoryIsNotStored(t *testing.T) {
 	}
 }
 
+func TestARemovalLooksAtNoSessionThatEnded(t *testing.T) {
+	parallel(t)
+	w := setup(t)
+	if n := w.h.Core.Hub.SignedIn(); n != 1 {
+		t.Fatalf("%d sessions signed in, want 1", n)
+	}
+	w.ctl.Close()
+	eventually(t, "the session to end", func() bool { return w.h.Core.Hub.LiveSockets() == 0 })
+	if n := w.h.Core.Hub.SignedIn(); n != 0 {
+		t.Errorf("%d sessions kept after the only one ended", n)
+	}
+}
+
 // The page may go away between the commit and what follows from it.
 func gone(t *testing.T) context.Context {
 	ctx, cancel := context.WithCancel(t.Context())
