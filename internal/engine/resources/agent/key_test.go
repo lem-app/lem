@@ -73,6 +73,15 @@ func TestAKeyLastsAsLongAsTheAgentsProcess(t *testing.T) {
 	}
 }
 
+// Planted: whoever knows an agent's process works out its key. Two engines give one process two keys.
+func TestAKeyIsRandom(t *testing.T) {
+	agent := peer.Process{PID: 10, Start: 1}
+	one, two := &server{keys: map[peer.Process]string{}}, &server{keys: map[peer.Process]string{}}
+	if one.keyOf(agent) == two.keyOf(agent) {
+		t.Fatal("the key is made of the process")
+	}
+}
+
 // Planted: agents that end, one whose number is given again. Nothing is kept of either.
 func TestKeysOfEndedAgentsAreForgotten(t *testing.T) {
 	starts := map[int]uint64{10: 1, 20: 1, 30: 1}

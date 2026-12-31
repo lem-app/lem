@@ -192,6 +192,10 @@ func TestATerminalThatEndedShowsNothing(t *testing.T) {
 		t.Fatal(o.Error)
 	}
 	p.has(t, "one ended", "s1 in "+ids[1])
+	// An agent's link may outlast its terminal by a moment.
+	if in := e.m.terminalsOf([]agent.Live{{In: ids[0]}, {In: ids[1]}}); len(in[0]) != 0 || len(in[1]) != 1 {
+		t.Fatalf("the terminals of a session in one that ended, and of one in another: %v", in)
+	}
 	if _, err := e.m.openSessions(e.lease(machine, protocol.ActSessionsList), machine, true); err != nil {
 		t.Fatalf("the machine's own permit: %v", err)
 	}
