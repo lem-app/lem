@@ -28,6 +28,10 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ### Changed
 
+- On a Linux desktop too, a program in a terminal that opens a web page with `xdg-open` has you asked in your
+  browser, and no longer opens it on that machine's screen. Lem puts its own `xdg-open` in `~/.local/bin`,
+  unless you have one there. It hands everything else to the system's: files, and whatever is opened outside
+  Lem's terminals or while no page of yours can ask. `lem uninstall` takes it out.
 - A program that paints its own background reaches the edges of its terminal: no border in the theme's
   colour round it, on a phone or a computer, down to the end of a phone's screen. A shell looks as it did.
 - A terminal that reconnects keeps its last screen up until the new one is there, and says that it is
