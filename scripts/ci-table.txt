@@ -131,7 +131,7 @@ class viewer               security web,go,page,page-ffwk,smoke                 
 class terminal             security web,go,page,page-ffwk,smoke                        ^internal/control/([^/]+$|web/(term\.|keybar|dictation|saved-screen|agent-(ask|box|decide|panel|sessions|start|stream|view)\.))
 class terminal-look        review   web,go,page,smoke                                  ^internal/control/
 class sign-in              security web,page,page-ffwk,e2e,ffwk,lock,lock-net          ^web/dashboard/src/(components/(ProviderButtons|SecurityLists|settings/(SignIns|SignInProviders|SecurityPage|AccountPage|AccountSection|ThisBrowser))|lib/(router|arming))\.
-class machine              security web,page,page-ffwk,e2e,ffwk,lock,cut,lock-net      ^web/dashboard/src/(machine/|(components/(AddForm|AddPage|UpdateMachine|MachineNotices|settings/MachineChanges|dialogs/AddMachineDialog)|lib/(add-link|machine-update))\.)
+class machine              security web,page,page-ffwk,e2e,ffwk,lock,cut,lock-net      ^web/dashboard/src/(machine/|(components/(AddForm|AddPage|UpdateMachine|MachineNotices|UnsureCard|settings/MachineChanges|dialogs/AddMachineDialog)|lib/(add-link|machine-update))\.)
 class dashboard-rules      open     web,harness                                        ^web/dashboard/scripts/
 class account              security web,page,page-ffwk,e2e,samesite,ffwk               ^web/dashboard/src/components/(dialogs/ActivityDialog|shell/AccountMenu)\.
 class dashboard-faults     review   web,page,smoke,lock-net                            ^web/dashboard/src/(components/(dialogs/RenameDialog|shell/AppShell)|lib/(inventory|names))\.tsx?$
