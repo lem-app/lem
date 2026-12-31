@@ -13,6 +13,9 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 ### Changed
 
 - A machine your browser cannot reach directly opens about 2.5 s sooner.
+- A machine that runs the line from **Add machine** is no longer added at once. The dialog shows its name,
+  which you can change, and adds it when you press **Add**. The machine waits for as long as its line
+  lasts, 10 minutes, and is not added if nobody presses.
 
 ### Fixed
 
@@ -25,6 +28,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 - The Agent view's Changes list has the files that OpenCode changes with its patch tool, as GPT models do:
   each file that a patch adds, changes, moves or deletes. Update the machine with `lem update`, then
   restart OpenCode.
+- Removing a machine ends its sessions and its open connections at once, and "unless seen since" counts
+  only a machine that is online.
 
 ## [0.3.3] - 2026-12-30
 
