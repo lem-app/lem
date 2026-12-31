@@ -770,8 +770,11 @@ for (const [how, after] of [
         s.send(offer({ ice_servers: PRODUCTION_ICE }));
         await settle();
         const pc = FakePC.instances[1];
+        const dc = { readyState: 'open', close() { this.readyState = 'closed'; } };
+        pc.ondatachannel({ channel: dc });
         s.send({ v: 1, t: 'close', cid: CID, reason: 'error' });
         await settle();
+        assert.equal(dc.readyState, 'closed', 'its channel stays open with its PC');
         assert.deepEqual(s.posted.at(-1).msg, { v: 1, t: 'state', cid: CID, s: 'closed' });
         s.send({ v: 1, t: 'prepare' });
         await settle();
