@@ -187,7 +187,9 @@ test('the control plane is never told a session, its key or the choice', async (
   // What a layout is saved with comes some seconds after the change.
   await page.waitForTimeout(6_000); // wait-ok: that nothing is told has no event to wait for
   expect(await cpSaw(t0, [...Object.values(key), ...Object.values(title).map((t) => t.split(' ')[1] ?? '')])).toEqual([]);
-  expect((await cpWire(t1)).filter((w) => /panes|focused|herdr/i.test(w.text)).map((w) => `${w.kind} ${w.text.slice(0, 200)}`)).toEqual([]);
+  // A saved layout has a list of its own by the name `panes`.
+  const told = (await cpWire(t1)).map((w) => `${w.kind} ${w.text.replaceAll('"panes":[', '[')}`);
+  expect(told.filter((w) => /panes|focused|herdr/i.test(w))).toEqual([]);
   expect((await hostLog('agent')).some((l) => l['session'] === key.linter), 'the spec opened no session by its key').toBe(true);
   expect(page.url()).not.toContain(key.linter);
 });
