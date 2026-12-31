@@ -15,8 +15,9 @@
 #   WATCH=<run id> scripts/ci-main-red.sh    # the flake watch run that ended
 #
 # Red: the newest full.yml run of main that ended failed, whatever started it
-# (one run stands for every merge up to its commit; cancelled, it was replaced
-# and says nothing; started again, it closes nothing until it is green); or
+# (one run stands for every merge up to its commit; cancelled once a job of it
+# ran, at a time limit or by hand, it is red; cancelled before, it was replaced and
+# says nothing; started again, it closes nothing until it is green); or
 # another push run failed on main's newest commit, or on RUN_SHA, an older
 # commit of main whose long run ended after a newer push, unless the newest
 # commit is already green.
@@ -36,6 +37,7 @@ RUN_SHA="${RUN_SHA:-}"
 WATCH="${WATCH:-}"
 TITLE="main is red"
 [ -z "$WATCH" ] || TITLE="The flake watch is red"
+RED_JOB='(.conclusion == "failure" or .conclusion == "timed_out" or (.conclusion == "cancelled" and (.steps | length) > 0))'
 MAX_LINES=15
 MAX_BODY=50000
 MAX_REPORT=35000
@@ -53,12 +55,12 @@ runs_of() {
      | [.path, (.id | tostring), .status, (.conclusion // "-"), .created_at, .name, .html_url, .head_sha] | @tsv' |
     sort -t$'\t' -k1,1 -k5,5r | awk -F'\t' -v f="$FULL" '$1 != f && !seen[$1]++'
 }
-# full_runs: main's runs of full.yml, the newest first, but for one not ended or
-# replaced on its first attempt. One started again is not green until that ends so.
+# full_runs: main's runs of full.yml, the newest first, but for one not ended on
+# its first attempt. One started again is not green until that ends so.
 full_runs() {
   api "repos/$REPO/actions/workflows/full.yml/runs?branch=main&per_page=100" --jq \
-    '.workflow_runs[] | select(.head_branch == "main" and .head_repository.full_name == "'"$REPO"'" and (.event == "push" or .event == "schedule" or .event == "workflow_dispatch") and (.run_attempt > 1 or (.status == "completed" and .conclusion != "cancelled")))
-     | [.path, (.id | tostring), .status, (if (.conclusion // "") == "" then "-" else .conclusion end), .created_at, .name, .html_url, .head_sha] | @tsv' | sort -t$'\t' -k2,2nr
+    '.workflow_runs[] | select(.head_branch == "main" and .head_repository.full_name == "'"$REPO"'" and (.event == "push" or .event == "schedule" or .event == "workflow_dispatch") and (.run_attempt > 1 or .status == "completed"))
+     | [.path, (.id | tostring), .status, (if (.conclusion // "") == "" then "-" else .conclusion end), .created_at, .name, .html_url, .head_sha, .run_attempt] | @tsv' | sort -t$'\t' -k2,2nr
 }
 # since_green GREEN RED FAILED-JOBS: the merges after the one commit up to the
 # other, and the failed jobs each one's paths reach (scripts/ci-table.txt): the
@@ -130,7 +132,16 @@ else
   runs="$(runs_of "$head")"
   failed="$(failed_of "$runs")"
   fulls="$(full_runs)"
-  full="$(sed -n 1p <<<"$fulls")"
+  full="" full_red=""
+  while IFS= read -r run; do
+    full="$(cut -f1-8 <<<"$run")"
+    full_red="$(failed_of "$full")"
+    [ "$(cut -f4 <<<"$full")" = cancelled ] || break
+    ran="$(jobs_ran "$REPO" "$(cut -f2 <<<"$full")")"
+    [ -z "$ran" ] || full_red="$full"
+    [ -z "$ran" ] && [ "$(cut -f9 <<<"$run")" = 1 ] || break
+    full=""
+  done <<<"$fulls"
   green=0
   [ "$(cut -f4 <<<"$full")" != success ] || [ -z "$runs" ] || [ -n "$failed" ] || [ -n "$(awk -F'\t' '$3 != "completed"' <<<"$runs")" ] || green=1
   # An older commit's run that ended red after main moved on still counts,
@@ -140,16 +151,15 @@ else
   fi
   is_green="Main is green again: full.yml passed on $(cut -f8 <<<"$full"), and every other push run of $head ended, none failed."
   echo "Main's newest commit is $head. This issue is updated while main stays red and closes itself once it is green." >"$body"
-  full_red="$(failed_of "$full")"
   if [ -n "$full_red" ]; then
     failed="$(printf '%s\n%s\n' "$full_red" "$failed" | grep .)"
     red_sha="$(cut -f8 <<<"$full_red")"
     last="$(awk -F'\t' '$4 == "success" {print $8; exit}' <<<"$fulls")"
     names="$(run_jobs "$REPO" "$(cut -f2 <<<"$full_red")" latest --jq \
-      '.jobs[] | select((.conclusion == "failure" or .conclusion == "timed_out") and .name != "full verdict") | .name')"
+      ".jobs[] | select($RED_JOB and .name != \"full verdict\") | .name")"
     {
       echo
-      echo "**The merge queue is shut** (scripts/main-open.sh). Revert first: \`gh pr revert\` the merge's number, label that pull request \`fixes-main\`, and queue it. A flake: \`gh run rerun $(cut -f2 <<<"$full_red") --failed\`, once."
+      echo "**The merge queue is shut** (scripts/main-open.sh). Revert first: \`gh pr revert\` the merge's number, label that pull request \`fixes-main\`, and queue it. A flake or a time limit: \`gh run rerun $(cut -f2 <<<"$full_red") --failed\`, once: what fails twice is no flake."
       echo
       echo "Merged since the last green full run (${last:-there is none}), the newest first, and the failed jobs each one's paths reach:"
       echo
@@ -202,7 +212,7 @@ while IFS=$'\t' read -r path id _ concl _ name url sha; do
     fi
     cat "$part" >>"$body"
   done < <(run_jobs "$REPO" "$id" latest --jq \
-    '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | [(.id | tostring), .name, .conclusion] | @tsv')
+    ".jobs[] | select($RED_JOB)"' | [(.id | tostring), .name, .conclusion] | @tsv')
 done <<<"$failed"
 [ "$left" = 0 ] || printf '\n+%s more failed jobs: see the runs above.\n' "$left" >>"$body"
 
