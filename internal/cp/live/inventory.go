@@ -67,6 +67,10 @@ func mergeInventory(prev *store.Inventory, snap *wire.InventorySnapshot) (items 
 }
 
 func (h *Hub) intake(ctx context.Context, a *engineSession, snap *wire.InventorySnapshot) {
+	// An ended session is read until its machine has heard of the end.
+	if a.p.closed() {
+		return
+	}
 	// An engine from before sealed names sends its own in the clear, and any other could.
 	for i := range snap.Resources {
 		snap.Resources[i].Label = wire.ConstantLabel(snap.Resources[i].Ref.Kind)

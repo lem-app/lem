@@ -297,6 +297,56 @@ func TestAMachineThatLeavesOnceRemovedIsCut(t *testing.T) {
 	toldRemoved(t, w, w.ctl)
 }
 
+func TestALeaseRoundEndsTheSessionsOfAMachineAnAdminRemoved(t *testing.T) {
+	parallel(t)
+	for name, connect := range map[string]func(*testing.T, *world) *cptest.Socket{
+		"online": func(t *testing.T, w *world) *cptest.Socket {
+			ctl := w.m.Connect(t, w.h)
+			w.m.Snapshot(t, ctl, 1, cptest.Terminal(trm))
+			return ctl
+		},
+		"signed in and not online": waiting,
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := enrolled(t, placeWait(time.Hour))
+			other := cptest.EnrollMachine(t, w.b, w.h.NewEngine("192.0.2.21"))
+			kept := other.Connect(t, w.h)
+			other.Snapshot(t, kept, 1, cptest.Terminal(trm))
+			ctl := connect(t, w)
+			w.h.MustAdmin("revoke-machine", w.m.ID)
+			if d := cptest.Expect[wire.Disconnect](t, ctl, wait); d.Code != wire.CloseRevoked {
+				t.Errorf("the machine was told %+v, want 4010", d)
+			}
+			if code := ctl.CloseCode(wait); code != wire.CloseRevoked {
+				t.Errorf("its session closed with %d, want 4010", code)
+			}
+			for _, m := range cptest.Body[wire.MachineListResponse](t, w.b.Do(http.MethodGet, "/v1/machines", nil), "machine.list.response").Machines {
+				if want := m.MachineID == other.ID; m.Online != want || (m.Status == "active") != want {
+					t.Errorf("listed %+v, want only %s active and online", m, other.ID)
+				}
+			}
+			other.Snapshot(t, kept, 2, cptest.Terminal(trm))
+		})
+	}
+}
+
+// The socket of a session that was ended is read until the machine has heard of it.
+func TestARemovedMachinesInventoryIsNotStored(t *testing.T) {
+	parallel(t)
+	w := setup(t)
+	release := w.h.Core.Hub.HoldWrites()
+	defer release()
+	w.h.MustAdmin("revoke-machine", w.m.ID)
+	eventually(t, "its session to be ended", func() bool { return !w.h.Core.Hub.Online(w.m.ID) })
+	w.ctl.Send(&wire.InventorySnapshot{Envelope: cptest.Env(), StateID: w.m.StateID, Seq: 2, Resources: []wire.InventoryItem{}})
+	w.ctl.Close()
+	release()
+	eventually(t, "all it sent to be read", func() bool { return w.h.Core.Hub.LiveSockets() == 0 })
+	if inv, err := w.h.Core.DB.InventoryOf(t.Context(), w.m.ID); err != nil || inv.Seq != 1 {
+		t.Errorf("inventory %d is stored, %v, want the one from before the removal", inv.Seq, err)
+	}
+}
+
 // The page may go away between the commit and what follows from it.
 func gone(t *testing.T) context.Context {
 	ctx, cancel := context.WithCancel(t.Context())

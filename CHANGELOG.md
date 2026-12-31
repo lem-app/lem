@@ -16,6 +16,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   back. It could keep one of a person's 16 for up to 10 minutes.
 - Removing a machine ends its sessions and its open connections at once, and "unless seen since" counts
   only a machine that is online.
+- A machine an admin removes with `lem-admin revoke-machine` has its sessions ended too, within about 2
+  minutes, and is no longer listed as online.
 
 ## [0.3.3] - 2026-12-30
 

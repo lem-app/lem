@@ -66,7 +66,7 @@ func (h *Hub) BeforeTabRegister(f func()) { h.beforeTabRegister.Store(&f) }
 // Runs between each connection's lease check and its extension's send.
 func (h *Hub) LeaseChecked(f func()) { h.leaseChecked.Store(&f) }
 
-func (h *Hub) ExtendLeases() { h.extendLeases(context.Background(), "") }
+func (h *Hub) ExtendLeases() { h.leaseRound(context.Background()) }
 
 func (h *Hub) SweepShares() { h.sweepShares(context.Background()) }
 

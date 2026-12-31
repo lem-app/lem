@@ -349,7 +349,14 @@ func TestLeasesAreRechecked(t *testing.T) {
 			if _, err := w.h.Core.DB.SQL().Exec(stmt); err != nil {
 				t.Fatal(err)
 			}
-			revokes(t, w.ctl, jti(t, cr.Permit))
+			if name == "machine revoked" {
+				// The machine ends all it has open on 4010.
+				if d := cptest.Expect[wire.Disconnect](t, w.ctl, wait); d.Code != wire.CloseRevoked {
+					t.Fatalf("the machine was told %+v, want 4010", d)
+				}
+			} else {
+				revokes(t, w.ctl, jti(t, cr.Permit))
+			}
 			if c := cptest.Expect[wire.ConnectionClosed](t, sig, wait); c.Reason != "revoked" {
 				t.Fatalf("closed %+v", c)
 			}

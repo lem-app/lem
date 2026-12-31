@@ -395,7 +395,7 @@ func (h *Hub) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			h.extendLeases(ctx, "")
+			h.leaseRound(ctx)
 		case <-sweep.C:
 			h.sweep()
 		case <-shares:
@@ -494,6 +494,26 @@ func (h *Hub) sweep() {
 			tell(&wire.ConnectionClosed{Envelope: env(), CID: c.cid, Reason: "lease"})
 		} else {
 			tell(&wire.BrowserConnectionError{Envelope: env(), CID: c.cid, Code: "rejected"})
+		}
+	}
+}
+
+func (h *Hub) leaseRound(ctx context.Context) {
+	h.endRemoved(ctx)
+	h.extendLeases(ctx, "")
+}
+
+// An admin's removal is another process's write to the database: nothing else tells the hub of it.
+func (h *Hub) endRemoved(ctx context.Context) {
+	h.mu.Lock()
+	machines := map[string]bool{}
+	for a := range h.signedIn {
+		machines[a.machineID] = true
+	}
+	h.mu.Unlock()
+	for id := range machines {
+		if m, err := h.db.MachineByID(ctx, id); err == nil && m.Status != "active" {
+			h.MachineChanged(ctx, id)
 		}
 	}
 }
