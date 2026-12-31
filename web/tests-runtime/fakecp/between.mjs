@@ -77,10 +77,10 @@ export function betweenMachines({ CP, hostKeys, machineSecret, now, ulid, str16,
                 [id, { rev: newRev(), key: { alg: 'Ed25519', key_id: keyId(id) }, services: [], grants: [], links: [], ...x }])));
         },
         now: (user) => accounts.get(user) ?? {},
-        listed(user, id) {
+        listed(user, id, asksHeld) {
             const at = accounts.get(user)?.[id];
             if (at === undefined) return {};
-            return { ...(at.held && { held: true }), key: at.key };
+            return { ...(asksHeld && at.held && { held: true }), key: at.key };
         },
         resources(user, userId, id, plain) {
             const at = accounts.get(user)?.[id];

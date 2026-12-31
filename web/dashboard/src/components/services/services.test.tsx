@@ -3,6 +3,7 @@
 
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Api } from '@/api/client';
 import { OperationUnsettled, runOperation } from '@/api/operations';
 import type {
   HeldLink,
@@ -684,24 +685,40 @@ describe('From other machines', () => {
 });
 
 describe('a machine that came back as an older copy', () => {
-  it('is asked about, and it is one press to say it was me', async () => {
-    let held = true;
-    const copySeen = vi.fn(async () => void (held = false));
+  let held: boolean;
+  const machines = vi.fn<Api['machines']>();
+  const copySeen = vi.fn(async () => void (held = false));
+  const show = (lock: FakeLock) =>
     renderSignedIn(<CopiedMachines />, {
-      api: {
-        machines: async () => ({ machines: [LAPTOP, { ...DEVBOX, ...(held && { held }) }] }),
-        resources: async (m: string) => list(m, []),
-        copySeen,
-      },
+      api: { machines, resources: async (m: string) => list(m, []), copySeen },
+      lem: { lock },
     });
-    await flush();
-    expect(screen.getAllByRole('region')).toHaveLength(1);
+  beforeEach(() => {
+    held = true;
+    machines.mockReset();
+    machines.mockImplementation(async (opts) => ({
+      machines: [LAPTOP, { ...DEVBOX, ...(opts?.held && held && { held }) }],
+    }));
+  });
+
+  it('is asked about, and it is one press to say it was me', async () => {
+    show(fakeLock({ state: 'open', network: network() }));
+    expect(await screen.findAllByRole('region')).toHaveLength(1);
     expect(screen.getByRole('region').textContent).toBe(
       'devboxThis machine connected from an older copy.It was meRemove machine',
     );
     await click('It was me');
     await waitFor(() => expect(screen.queryByRole('region')).toBeNull());
     expect(copySeen).toHaveBeenCalledWith('m_b');
+  });
+
+  it('is not asked about where there is no network, nor is the control plane', async () => {
+    machines.mockImplementation(async () => ({ machines: [LAPTOP, { ...DEVBOX, held: true }] }));
+    show(fakeLock({ state: 'open', network: null }));
+    await flush();
+    expect(machines).toHaveBeenCalled();
+    expect(machines.mock.calls.filter(([opts]) => opts?.held)).toEqual([]);
+    expect(screen.queryByRole('region')).toBeNull();
   });
 });
 

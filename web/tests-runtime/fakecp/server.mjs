@@ -500,7 +500,7 @@ async function api(req, res, url) {
             const machines = Object.entries(MACHINES).filter(([, m]) => m.owner === s.user).map(([id, m]) => {
                 const online = hosts[id] !== undefined || id === 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MG';
                 const v = version(id);
-                const base = { machine_id: id, alias: m.alias, status: 'active', online, key_version: 1, ...between.listed(s.user, id), ...(v === undefined ? {} : { engine_version: v }) };
+                const base = { machine_id: id, alias: m.alias, status: 'active', online, key_version: 1, ...between.listed(s.user, id, url.searchParams.get('held') === '1'), ...(v === undefined ? {} : { engine_version: v }) };
                 return online ? base : { ...base, last_seen: now() - 120_000 };
             });
             // One a page added confirms at once, unless the spec says it never does (/__rt/links/mute), and comes online when the spec says (/__rt/links/online). Listed in

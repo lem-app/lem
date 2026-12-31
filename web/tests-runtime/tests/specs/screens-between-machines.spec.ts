@@ -115,14 +115,6 @@ for (const width of WIDTHS) {
       await shot(page, 'local-port');
     });
 
-    test('an older copy', async ({ page }) => {
-      await signIn(page);
-      await twoMachines(page, { alpha: { held: true } });
-      await page.goto(`${D}/machines`);
-      await expect(page.getByRole('region', { name: 'alpha: an older copy' })).toBeVisible();
-      await shot(page, 'older-copy');
-    });
-
     test('relay usage', async ({ page }) => {
       await signIn(page);
       await twoMachines(page);

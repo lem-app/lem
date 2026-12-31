@@ -296,7 +296,7 @@ test('with Lock on, access is what the machine signed and not what the control p
   });
   await between(page, {
     [ALPHA]: { services, grants: [{ ...given, grantee: { kind: 'machine', ...(await keyOf(page, BETA)) } }, { id: 'mgr_01JDX5Q0Z8K3M4N5P6R7S8T9W2', resource: SSH, grantee: { kind: 'network' }, not_after }] },
-    [BETA]: { links: [{ ...given, host: await keyOf(page, ALPHA), label: 'alpha/postgres' }] },
+    [BETA]: { held: true, links: [{ ...given, host: await keyOf(page, ALPHA), label: 'alpha/postgres' }] },
   });
   const listed = await page.request.get(`${D}/v1/machines/${BETA}/resources`, { headers: { 'Lem-User': U1 } });
   name = ((await listed.json()) as { links: { name: string }[] }).links[0]?.name ?? '';
@@ -315,6 +315,11 @@ test('with Lock on, access is what the machine signed and not what the control p
   await page.goto(`${D}/machines/${BETA}`);
   await expect(page.getByRole('list', { name: 'From other machines' })).toContainText('postgres on alpha', { timeout: 30_000 });
   await picture(page, 'from-others', page.getByRole('list', { name: 'From other machines' }));
+  const copied = page.getByRole('region', { name: 'beta: an older copy' });
+  await expect(copied).toBeVisible();
+  await picture(page, 'older-copy', copied);
+  await copied.getByRole('button', { name: 'It was me' }).click();
+  await expect(copied).toHaveCount(0);
 });
 
 test('nobody hears of a network while the machines keep no list', async ({ page }) => {

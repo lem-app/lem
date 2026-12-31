@@ -4,13 +4,14 @@
 // The after-the-fact defence against someone holding the account who approves their own machine:
 // there is no email channel, so this banner is where the owner learns of it.
 
-import { useCallback, useContext, useState, useSyncExternalStore } from 'react';
+import { useCallback, useContext, useEffect, useState, useSyncExternalStore } from 'react';
 import { CircleNotchIcon, ShieldWarningIcon } from '@phosphor-icons/react';
 import { Button } from '@lem/design-system/react/button';
 import { Alert, AlertRow } from '@lem/design-system/react/card';
 import type { MachineNotice } from '@/api/types';
 import { useLem } from '@/app-context';
 import { useDialogs } from '@/components/dialogs/controller';
+import { useNetwork } from '@/components/lock/use-network';
 import { Text } from '@/components/sharing/bits';
 import { InventoryContext, useInventory } from '@/lib/inventory';
 import { useNotices } from '@/lib/notices';
@@ -105,10 +106,14 @@ export function MachineNotices() {
 // Each came back with an older copy's state, and asks nothing of the other machines until its owner answers.
 export function CopiedMachines() {
   const { api } = useLem();
+  const store = useContext(InventoryContext);
   const { active, reload } = useInventory();
+  const hasNetwork = useNetwork() !== null;
   const dialogs = useDialogs();
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+
+  useEffect(() => store?.askHeld(hasNetwork), [store, hasNetwork]);
 
   const itWasMe = async (id: string) => {
     setBusy(id);
@@ -122,6 +127,7 @@ export function CopiedMachines() {
       setBusy(null);
     }
   };
+  if (!hasNetwork) return null;
   return active
     .filter((m) => m.held === true)
     .map(({ machine_id: id, alias }) => (

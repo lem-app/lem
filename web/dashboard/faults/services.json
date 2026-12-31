@@ -269,6 +269,26 @@
       }
     },
     {
+      "id": "hold-without-network",
+      "file": "components/MachineNotices.tsx",
+      "find": "if (!hasNetwork) return null;",
+      "put": "",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "a machine that came back as an older copy > is not asked about where there is no network, nor is the control plane"
+      }
+    },
+    {
+      "id": "hold-asked-without-network",
+      "file": "components/MachineNotices.tsx",
+      "find": "askHeld(hasNetwork)",
+      "put": "askHeld(true)",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "a machine that came back as an older copy > is not asked about where there is no network, nor is the control plane"
+      }
+    },
+    {
       "id": "hold-unseen",
       "file": "components/MachineNotices.tsx",
       "find": "m.held === true",

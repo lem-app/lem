@@ -66,7 +66,8 @@ export type WorkspacePut =
 
 export interface Api {
   me(): Promise<MeResponse | null>;
-  machines(opts?: { signal?: AbortSignal }): Promise<MachineListResponse>;
+  // held: also which of them came back with an older copy's state.
+  machines(opts?: { signal?: AbortSignal; held?: boolean }): Promise<MachineListResponse>;
   resources(machineId: string): Promise<ResourceListResponse>;
   createConnection(req: ConnectionCreateRequest): Promise<ConnectionCreateResponse>;
   createOperation(req: OperationCreateRequest): Promise<OperationCreateResponse>;
@@ -292,11 +293,11 @@ export class HttpApi implements Api {
     return me;
   }
 
-  async machines(opts: { signal?: AbortSignal } = {}): Promise<MachineListResponse> {
+  async machines(opts: { signal?: AbortSignal; held?: boolean } = {}): Promise<MachineListResponse> {
     const r = must(
       await this.call(
         'GET',
-        '/v1/machines?removed_by=1&held=1&keys=1',
+        `/v1/machines?removed_by=1${opts.held ? '&held=1' : ''}&keys=1`,
         'machine.list.response',
         200,
         undefined,
