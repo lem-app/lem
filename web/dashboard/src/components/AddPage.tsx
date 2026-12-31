@@ -5,13 +5,14 @@
 // anything (main.tsx). The machine is named from its own sealed message, and added only when the
 // person says so; nothing is done on load.
 
-import { CheckIcon, CircleNotchIcon, HardDrivesIcon, PlusIcon } from '@phosphor-icons/react';
+import { CheckIcon, CircleNotchIcon, HardDrivesIcon } from '@phosphor-icons/react';
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
-import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@lem/design-system/react/button';
-import { Alert, Card, FieldError, Input, Label } from '@lem/design-system/react/card';
+import { Alert, Card } from '@lem/design-system/react/card';
 import { stepUpUrl } from '@/api/client';
 import { useLem } from '@/app-context';
+import { AddButton, NameField, useNewName } from '@/components/AddForm';
 import {
   NewLocked,
   NewUp,
@@ -24,18 +25,9 @@ import {
 } from '@/components/dialogs/AddMachineDialog';
 import { UNTOLD } from '@/components/lock/standing';
 import { UnlockCard } from '@/components/lock/UnlockCard';
-import { aliasOf, ENROL_TEXT, type EnrolFlow, type EnrolState } from '@/machine/link';
+import { ENROL_TEXT, type EnrolFlow, type EnrolState } from '@/machine/link';
 import { ADD_PATH, addLink, forgetAddLink } from '@/lib/add-link';
-import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
-import {
-  freeName,
-  LABEL_MAX_BYTES,
-  machineNameTaken,
-  machineNames,
-  nameNotPlain,
-  nameTooLong,
-} from '@/lib/names';
 import { machinePath, navigate } from '@/lib/router';
 import { leavePage, tabStorage } from '@/lib/sharing';
 import { afterAdd, pressAdd } from '@/session/add-press';
@@ -93,11 +85,7 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
   if (state.s === 'confirm' || state.s === 'adding') machine.current = state;
   const hostname = machine.current?.hostname ?? null;
   const sameName = useSameName(hostname);
-  const taken = inv.machines.state === 'ok' ? machineNames(inv.machines.value) : [];
-  const [typed, setTyped] = useState(came?.name ?? null);
-  const name = typed ?? (hostname === null ? '' : freeName(aliasOf(hostname), taken));
-
-  const wrong = nameTooLong(name) ?? nameNotPlain(name) ?? machineNameTaken(name, taken);
+  const { name, wrong, setName } = useNewName(hostname, came?.name);
 
   const leave = () => {
     setGoing('leaving');
@@ -145,7 +133,7 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
 
   const add = () => {
     setNotice(null);
-    setTyped(name);
+    setName(name);
     if (listed === 'error') void inv.reload();
     if (session.step_up_fresh) setGoing('pressed');
     else leave();
@@ -156,14 +144,8 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
     <Frame>
       <MachineMark />
       <h1 className="text-xl font-semibold tracking-tight">Add this machine?</h1>
-      <AddForm
-        name={name}
-        onName={setTyped}
-        wrong={ready ? wrong : null}
-        ready={ready}
-        action={session.step_up_fresh ? 'Add' : 'Sign in and add'}
-        onAdd={add}
-      >
+      <form className="flex flex-col gap-5" onSubmit={(e) => e.preventDefault()}>
+        <NameField name={name} wrong={wrong} setName={setName} ready={ready} />
         {sameName && (
           <p className="font-mono text-sm text-muted-foreground" data-testid="add-fingerprint">
             {machine.current?.fingerprint}
@@ -174,7 +156,16 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
           <bdi className="break-words">{account}</bdi>
         </div>
         {notice !== null && <Alert>{notice}</Alert>}
-      </AddForm>
+        <AddButton
+          name={name}
+          wrong={wrong}
+          ready={ready}
+          action={session.step_up_fresh ? 'Add' : 'Sign in and add'}
+          size="lg"
+          className="w-full sm:w-auto sm:self-end"
+          onAdd={add}
+        />
+      </form>
     </Frame>
   );
 
@@ -266,74 +257,6 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
     case 'waiting':
       return null;
   }
-}
-
-function AddForm({
-  name,
-  onName,
-  wrong,
-  ready,
-  action,
-  onAdd,
-  children,
-}: {
-  name: string;
-  onName: (name: string) => void;
-  wrong: string | null;
-  ready: boolean;
-  action: string;
-  onAdd: () => void;
-  children: ReactNode;
-}) {
-  const id = useId();
-  const canAdd = ready && wrong === null && name.trim() !== '';
-  const { armed, guard, say } = useArming(String(ready), false, 'add');
-  return (
-    <form className="flex flex-col gap-5" onSubmit={(e) => e.preventDefault()}>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor={`${id}-name`}>Name</Label>
-        <Input
-          id={`${id}-name`}
-          value={name}
-          maxLength={LABEL_MAX_BYTES}
-          disabled={!ready}
-          data-arm="add"
-          autoComplete="off"
-          autoCapitalize="none"
-          spellCheck={false}
-          aria-invalid={wrong !== null}
-          aria-describedby={wrong === null ? undefined : `${id}-wrong`}
-          onChange={(e) => onName(e.target.value)}
-        />
-        {wrong !== null && <FieldError id={`${id}-wrong`}>{wrong}</FieldError>}
-      </div>
-      {children}
-      <Button
-        type="submit"
-        size="lg"
-        className="w-full sm:w-auto sm:self-end"
-        disabled={!canAdd}
-        data-arm="add"
-        aria-disabled={!armed}
-        onClick={guard('add', onAdd)}
-      >
-        {ready ? (
-          say(
-            'add',
-            <span className="flex items-center justify-center gap-2">
-              <PlusIcon aria-hidden="true" />
-              {action}
-            </span>,
-          )
-        ) : (
-          <>
-            <CircleNotchIcon className="animate-spin" aria-hidden="true" />
-            Adding…
-          </>
-        )}
-      </Button>
-    </form>
-  );
 }
 
 function MachineMark({ done = false }: { done?: boolean }) {
