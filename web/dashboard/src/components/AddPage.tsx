@@ -5,37 +5,20 @@
 // anything (main.tsx). The machine is named from its own sealed message, and added only when the
 // person says so; nothing is done on load.
 
-import { CheckIcon, CircleNotchIcon, HardDrivesIcon, PlusIcon } from '@phosphor-icons/react';
+import { CheckIcon, CircleNotchIcon, HardDrivesIcon } from '@phosphor-icons/react';
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
-import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@lem/design-system/react/button';
-import { Alert, Card, FieldError, Input, Label } from '@lem/design-system/react/card';
+import { Alert, Card } from '@lem/design-system/react/card';
 import { stepUpUrl } from '@/api/client';
 import { useLem } from '@/app-context';
-import {
-  NewLocked,
-  NewUp,
-  NotListed,
-  UnsureButtons,
-  UNSURE_TEXT,
-  useEnrolFlow,
-  useNewUp,
-  useSameName,
-} from '@/components/dialogs/AddMachineDialog';
-import { UNTOLD } from '@/components/lock/standing';
+import { AddButton, CodeLine, NameField, useNewName } from '@/components/AddForm';
+import { NewLocked, NewUp, NotListed, useEnrolFlow, useNewUp } from '@/components/dialogs/AddMachineDialog';
 import { UnlockCard } from '@/components/lock/UnlockCard';
-import { aliasOf, ENROL_TEXT, type EnrolFlow, type EnrolState } from '@/machine/link';
-import { ADD_PATH, addLink, forgetAddLink } from '@/lib/add-link';
-import { useArming } from '@/lib/arming';
+import { UNSURE_TITLE, UnsureButtons, UnsureText } from '@/components/UnsureCard';
+import { ENROL_TEXT, type EnrolFlow, type EnrolState } from '@/machine/link';
+import { ADD_PATH, addLink, forgetAddLink, GAVE_UP } from '@/lib/add-link';
 import { useInventory } from '@/lib/inventory';
-import {
-  freeName,
-  LABEL_MAX_BYTES,
-  machineNameTaken,
-  machineNames,
-  nameNotPlain,
-  nameTooLong,
-} from '@/lib/names';
 import { machinePath, navigate } from '@/lib/router';
 import { leavePage, tabStorage } from '@/lib/sharing';
 import { afterAdd, pressAdd } from '@/session/add-press';
@@ -44,7 +27,7 @@ import { forget } from '@/session/waiting';
 export const ADD_TEXT = {
   none: 'Open the link from your terminal again.',
   expired: 'This link expired or was used. Run lem enroll on the machine for a new one.',
-  gaveUp: 'You did not sign in. Nothing was added.',
+  gaveUp: GAVE_UP,
   bad: `${ENROL_TEXT.bad} Run lem enroll on the machine for a new link.`,
 } as const;
 
@@ -89,24 +72,24 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
   );
   const [notice, setNotice] = useState<string | null>(came?.press === 'gave-up' ? ADD_TEXT.gaveUp : null);
   const signedIn = useRef(came?.press === 'goes-on');
-  const machine = useRef<{ hostname: string; fingerprint: string } | null>(null);
+  const machine = useRef<{ hostname: string; code: string } | null>(null);
   if (state.s === 'confirm' || state.s === 'adding') machine.current = state;
   const hostname = machine.current?.hostname ?? null;
-  const sameName = useSameName(hostname);
-  const taken = inv.machines.state === 'ok' ? machineNames(inv.machines.value) : [];
-  const [typed, setTyped] = useState(came?.name ?? null);
-  const name = typed ?? (hostname === null ? '' : freeName(aliasOf(hostname), taken));
+  const { name, wrong, setName } = useNewName(hostname, came?.name);
+  const [removing, setRemoving] = useState(came?.remove ?? null);
 
-  const wrong = nameTooLong(name) ?? nameNotPlain(name) ?? machineNameTaken(name, taken);
-
+  const signIn = (remove?: string) => {
+    if (!pressAdd(tabStorage(), session, rid, name.trim(), remove)) leavePage.to(stepUpUrl(ADD_PATH));
+  };
   const leave = () => {
     setGoing('leaving');
-    if (!pressAdd(tabStorage(), session, rid, name.trim())) leavePage.to(stepUpUrl(ADD_PATH));
+    signIn();
   };
   // The link is read again: the flow may be over.
   const backToCard = (why: string) => {
     forget(tabStorage(), 'trip');
     setGoing(null);
+    setRemoving(null);
     setNotice(why);
     setRound((n) => n + 1);
   };
@@ -123,11 +106,13 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
   const goOn = useEffectEvent(() => {
     setGoing(null);
     if (listed === 'error') setNotice(ENROL_TEXT.failed);
-    else if (wrong === null) void flow?.add(name.trim());
+    else if (wrong === null) void flow?.add(name.trim(), removing !== null);
   });
   // Safari's Back shows the page as it was left.
   const onShown = useEffectEvent((e: PageTransitionEvent) => {
-    if (e.persisted && going === 'leaving') backToCard(ADD_TEXT.gaveUp);
+    if (!e.persisted) return;
+    if (going === 'leaving') backToCard(ADD_TEXT.gaveUp);
+    else forget(tabStorage(), 'trip');
   });
 
   useEffect(() => {
@@ -145,7 +130,7 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
 
   const add = () => {
     setNotice(null);
-    setTyped(name);
+    setName(name);
     if (listed === 'error') void inv.reload();
     if (session.step_up_fresh) setGoing('pressed');
     else leave();
@@ -156,25 +141,24 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
     <Frame>
       <MachineMark />
       <h1 className="text-xl font-semibold tracking-tight">Add this machine?</h1>
-      <AddForm
-        name={name}
-        onName={setTyped}
-        wrong={ready ? wrong : null}
-        ready={ready}
-        action={session.step_up_fresh ? 'Add' : 'Sign in and add'}
-        onAdd={add}
-      >
-        {sameName && (
-          <p className="font-mono text-sm text-muted-foreground" data-testid="add-fingerprint">
-            {machine.current?.fingerprint}
-          </p>
-        )}
+      <form className="flex flex-col gap-5" onSubmit={(e) => e.preventDefault()}>
+        <NameField name={name} wrong={wrong} setName={setName} ready={ready} />
+        {machine.current !== null && <CodeLine code={machine.current.code} />}
         <div className="flex flex-col gap-1.5 text-sm">
           <span className="text-[13px] font-medium leading-none text-secondary-foreground">Account</span>
           <bdi className="break-words">{account}</bdi>
         </div>
         {notice !== null && <Alert>{notice}</Alert>}
-      </AddForm>
+        <AddButton
+          name={name}
+          wrong={wrong}
+          ready={ready}
+          action={session.step_up_fresh ? 'Add' : 'Sign in and add'}
+          size="lg"
+          className="w-full sm:w-auto sm:self-end"
+          onAdd={add}
+        />
+      </form>
     </Frame>
   );
 
@@ -198,10 +182,16 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
     case 'unsure':
       return (
         <Frame>
-          <h1 className="text-xl font-semibold tracking-tight">{UNTOLD}</h1>
-          <p className="-mt-2 text-sm text-muted-foreground">{UNSURE_TEXT}</p>
+          <h1 className="text-xl font-semibold tracking-tight">{UNSURE_TITLE}</h1>
+          <UnsureText
+            state={state}
+            flow={flow}
+            removing={removing}
+            setRemoving={setRemoving}
+            signIn={signIn}
+          />
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <UnsureButtons flow={flow} />
+            <UnsureButtons state={state} flow={flow} />
           </div>
         </Frame>
       );
@@ -266,74 +256,6 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
     case 'waiting':
       return null;
   }
-}
-
-function AddForm({
-  name,
-  onName,
-  wrong,
-  ready,
-  action,
-  onAdd,
-  children,
-}: {
-  name: string;
-  onName: (name: string) => void;
-  wrong: string | null;
-  ready: boolean;
-  action: string;
-  onAdd: () => void;
-  children: ReactNode;
-}) {
-  const id = useId();
-  const canAdd = ready && wrong === null && name.trim() !== '';
-  const { armed, guard, say } = useArming(String(ready), false, 'add');
-  return (
-    <form className="flex flex-col gap-5" onSubmit={(e) => e.preventDefault()}>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor={`${id}-name`}>Name</Label>
-        <Input
-          id={`${id}-name`}
-          value={name}
-          maxLength={LABEL_MAX_BYTES}
-          disabled={!ready}
-          data-arm="add"
-          autoComplete="off"
-          autoCapitalize="none"
-          spellCheck={false}
-          aria-invalid={wrong !== null}
-          aria-describedby={wrong === null ? undefined : `${id}-wrong`}
-          onChange={(e) => onName(e.target.value)}
-        />
-        {wrong !== null && <FieldError id={`${id}-wrong`}>{wrong}</FieldError>}
-      </div>
-      {children}
-      <Button
-        type="submit"
-        size="lg"
-        className="w-full sm:w-auto sm:self-end"
-        disabled={!canAdd}
-        data-arm="add"
-        aria-disabled={!armed}
-        onClick={guard('add', onAdd)}
-      >
-        {ready ? (
-          say(
-            'add',
-            <span className="flex items-center justify-center gap-2">
-              <PlusIcon aria-hidden="true" />
-              {action}
-            </span>,
-          )
-        ) : (
-          <>
-            <CircleNotchIcon className="animate-spin" aria-hidden="true" />
-            Adding…
-          </>
-        )}
-      </Button>
-    </form>
-  );
 }
 
 function MachineMark({ done = false }: { done?: boolean }) {

@@ -99,10 +99,11 @@ func TestMacPlaceOpener(t *testing.T) {
 // Planted: the user's own file and link of each name. Neither is replaced, and neither is removed.
 func TestPlaceOpenerNeverTouchesWhatIsNotLems(t *testing.T) {
 	for name, c := range map[string]struct{ make func(*testing.T, string) }{
-		"a program":     {program},
-		"a plain file":  {func(t *testing.T, p string) { plant(t, p, "mine") }},
-		"a link":        {func(t *testing.T, p string) { symlink(t, "/bin/true", p) }},
-		"a broken link": {func(t *testing.T, p string) { symlink(t, "/nowhere/xdg-open", p) }},
+		"a program":                  {program},
+		"a plain file":               {func(t *testing.T, p string) { plant(t, p, "mine") }},
+		"a link":                     {func(t *testing.T, p string) { symlink(t, "/bin/true", p) }},
+		"a broken link":              {func(t *testing.T, p string) { symlink(t, "/nowhere/xdg-open", p) }},
+		"a link to another lem-open": {func(t *testing.T, p string) { symlink(t, "/nowhere/"+install.OpenerName, p) }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := installed(t, "0.1.0")
