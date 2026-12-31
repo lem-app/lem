@@ -7,7 +7,7 @@
 // there on nothing readable is written: a browser that cannot open the documents shows placeholders and
 // writes nothing.
 
-import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
+import { bytesEqual, decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { ProblemError, type Api, type SealedPut, type WorkspacePut } from '@/api/client';
 import { isLimited, OPERATION_TEXT, TURN_MS, type HeldSecret } from '@/api/operations';
 import type {
@@ -73,6 +73,7 @@ export interface SealedDeps {
   mayHold: (machineId: string) => boolean;
   holdsNothing: (machineId: string) => boolean;
   lockOpen: () => boolean;
+  // Or it cannot be told yet.
   lockKnown: () => boolean;
   // Whether any of them says now that there is a lock, for a browser that knows none.
   locked: (machines: readonly MachineSummary[]) => Promise<boolean>;
@@ -103,6 +104,8 @@ export class SealedAccount {
   private held: HeldAccount | null = null;
   // As the control plane gave it last: null for nothing, undefined before it was read.
   private stored: Stored | null | undefined;
+  // That something is sealed. The control plane saying later that nothing is does not undo it.
+  private wasSealed = false;
   private lastRead = 0;
   // What `stored` says opened here. names and layout stay as they were last known when a later one does not.
   private open = false;
@@ -127,6 +130,8 @@ export class SealedAccount {
     this.d = d;
     this.ready = d.store.load().then((held) => {
       this.held = held;
+      this.removed = held?.removed === true;
+      this.wasSealed = held !== null;
       this.on = d.asked || held !== null;
     });
   }
@@ -153,7 +158,10 @@ export class SealedAccount {
       this.ahead = null;
     };
     forget();
-    void this.turn(async () => forget());
+    void this.turn(async () => {
+      await this.ready;
+      forget();
+    });
     return this.d.store.dropAccount();
   }
 
@@ -212,6 +220,9 @@ export class SealedAccount {
   // It knew the key until now.
   revoked(): void {
     this.removed = true;
+    void this.turn(async () => {
+      if (this.held !== null) await this.keep({ ...this.held, removed: true });
+    });
     void this.reach();
   }
 
@@ -222,10 +233,7 @@ export class SealedAccount {
     if (this.on !== true) return this.d.api.workspace();
     return this.turn(async () => {
       await this.read();
-      if (this.none() || (this.open && this.layout === null)) {
-        const r = await this.d.api.workspace();
-        return this.none() ? r : { ...r, revision: SEALED_FROM };
-      }
+      if (this.none()) return this.d.api.workspace();
       if (!this.open || this.layout === null) throw new Error(OPERATION_TEXT.notSent);
       const { revision, state } = this.layout;
       return { user_id: this.d.account.id, revision: SEALED_FROM + revision, state };
@@ -296,9 +304,12 @@ export class SealedAccount {
   }
 
   // Whether to write under the key held here. With Lock on, one that came through a machine that nobody
-  // vouched for may be of somebody who only signed in: it is read with, and no more.
+  // vouched for may be of somebody who only signed in, and a wrap added since may be for their machine: it
+  // is read with, and no more, until one that was vouched for opens this very set.
   private sure(): boolean {
-    return !this.d.lockKnown() || this.held?.vouched === true;
+    const vouched = this.held?.vouched;
+    if (!this.d.lockKnown()) return vouched !== 'nobody';
+    return vouched instanceof Uint8Array && bytesEqual(vouched, this.stored?.wraps ?? NONE);
   }
 
   // One at a time, and at once when nothing else is under way.
@@ -316,10 +327,9 @@ export class SealedAccount {
     return (this.d.now ?? Date.now)();
   }
 
-  // Nothing is sealed yet. Never where this browser holds the account's key: then it was, and a control
-  // plane that says otherwise is not written to.
+  // Nothing is sealed yet.
   private none(): boolean {
-    return this.stored === null && this.held === null;
+    return this.stored === null && !this.wasSealed;
   }
 
   private stands = (machineId: string): boolean =>
@@ -358,6 +368,7 @@ export class SealedAccount {
             names: doc(r.names),
             workspace: r.workspace === undefined ? null : doc(r.workspace),
           };
+    if (this.stored !== null) this.wasSealed = true;
     if (this.stored === null || encodeBase64Url(this.stored.wraps) !== encodeBase64Url(was?.wraps ?? NONE))
       this.tried.clear();
     await this.openStored(this.held);
@@ -369,27 +380,30 @@ export class SealedAccount {
     this.open = false;
     const s = this.stored;
     if (held === null || s === null || s === undefined || standing(held, s.wraps) !== 'current') return;
+    // The two are first written together, so one without the other is not what a browser stored.
+    if (s.workspace === null) return;
     const names = await openNames(held, s.names.blob);
     if (names === null) return;
-    const layout = s.workspace === null ? null : await openWorkspace(names.held, s.workspace.blob);
-    if (s.workspace !== null && layout === null) return;
-    const now = layout?.held ?? names.held;
+    const layout = await openWorkspace(names.held, s.workspace.blob);
+    if (layout === null) return;
+    const now = { ...layout.held, removed: this.removed };
     this.names = new Map(names.value.map((m) => [m.machineId, m]));
-    this.layout =
-      s.workspace === null || layout === null
-        ? null
-        : { revision: s.workspace.revision, state: layout.value };
+    this.layout = { revision: s.workspace.revision, state: layout.value };
     this.open = true;
     const same = (k: DocKind) => held.seen[k]?.version === now.seen[k]?.version;
-    const news = this.held?.id !== held.id || !same('names') || !same('workspace');
+    const news = this.held?.id !== held.id || !same('names') || !same('workspace') || now.removed;
     this.held = now;
     if (news) await this.d.store.keep(now);
   }
 
   private async saw(kind: DocKind, by: HeldAccount): Promise<void> {
     if (this.held === null) return;
-    this.held = { ...this.held, seen: { ...this.held.seen, [kind]: by.seen[kind] } };
-    await this.d.store.keep(this.held);
+    await this.keep({ ...this.held, seen: { ...this.held.seen, [kind]: by.seen[kind] } });
+  }
+
+  private async keep(held: HeldAccount): Promise<void> {
+    this.held = held;
+    await this.d.store.keep(held);
   }
 
   // Under a turn. change: on what `names` holds now, once more for each other browser that came first.
@@ -400,6 +414,7 @@ export class SealedAccount {
     for (let i = 0; i < TRIES; i++) {
       const { stored, held } = this;
       if (!this.open || !this.sure() || held === null || stored === null || stored === undefined) break;
+      const vouched = this.d.lockKnown();
       const ms = new Map(this.names);
       change(ms);
       const wraps = await wrapped(held, stored.wraps);
@@ -416,6 +431,7 @@ export class SealedAccount {
       }
       this.stored = { ...stored, wraps, names: { revision: r.names, blob: next.blob } };
       this.names = ms;
+      if (vouched && this.held !== null) this.held = { ...this.held, vouched: wraps };
       await this.saw('names', next.held);
       return;
     }
@@ -445,7 +461,11 @@ export class SealedAccount {
   };
 
   private shown(): string {
-    return JSON.stringify([this.open, ...this.listed.map((m) => this.nameOf(m.machine_id, m.alias))]);
+    return JSON.stringify([
+      this.open,
+      this.sure(),
+      ...this.listed.map((m) => this.nameOf(m.machine_id, m.alias)),
+    ]);
   }
 
   // Machines that `names` does not have yet: added elsewhere, or here before it could be opened.
@@ -483,7 +503,8 @@ export class SealedAccount {
 
   // Not for a key that was vouched for: another machine's word does not take its place.
   private opensBy(machineId: string): boolean {
-    return !this.d.lockKnown() || this.held?.vouched !== true || this.d.mayHold(machineId);
+    const vouched = this.held?.vouched instanceof Uint8Array;
+    return !this.d.lockKnown() || !vouched || this.d.mayHold(machineId);
   }
 
   private wants(m: MachineSummary): boolean {
@@ -551,22 +572,24 @@ export class SealedAccount {
     const { held, stored } = this;
     if (held === null || stored === null || stored === undefined) return false;
     if (!(await wrapOpens(held, stored.wraps, m))) return false;
-    this.held = { ...held, vouched: true };
-    await this.d.store.keep(this.held);
+    await this.keep({ ...held, vouched: this.d.lockKnown() ? stored.wraps : undefined });
     return true;
   }
 
   private async unlockBy(m: HeldMachine): Promise<boolean> {
     const s = this.stored;
     if (s === null || s === undefined) return false;
-    const vouched = this.d.lockKnown() && this.d.mayHold(m.machineId);
+    const by = this.d.mayHold(m.machineId) ? s.wraps : 'nobody';
+    const vouched = this.d.lockKnown() ? by : undefined;
     const held = await unlock(this.d.account, m, s.wraps, this.held);
     await this.openStored(held && { ...held, vouched });
     return this.open;
   }
 
-  // The account's first key, or its next, with everything this browser knows sealed under it.
+  // The account's first key, or its next, with everything this browser knows sealed under it. One that had
+  // the key and has not read the documents knows only what the control plane says is in them.
   private async begin(m: HeldMachine): Promise<void> {
+    if (this.held !== null && this.layout === null) return;
     const s = this.stored ?? null;
     const state = this.layout?.state ?? (await this.d.api.workspace()).state;
     const names = new Map(this.names);
@@ -588,6 +611,7 @@ export class SealedAccount {
     if (r.kind === 'conflict') await this.take(r.now);
     else {
       this.removed = false;
+      this.wasSealed = true;
       this.stored = {
         wraps: made.wraps,
         names: { revision: r.names, blob: made.names },

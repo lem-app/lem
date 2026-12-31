@@ -187,8 +187,12 @@ export class AccountStore {
           }
           if (was.generation > h.generation || !bytesEqual(was.id, h.id)) return;
           const seen = (d: DocKind) => newer(was.seen[d], h.seen[d]);
-          const vouched = was.vouched === true || h.vouched === true;
-          s.put({ ...h, vouched, seen: { names: seen('names'), workspace: seen('workspace') } }, this.a.id);
+          const vouched = [h.vouched, was.vouched].find((v) => v instanceof Uint8Array) ?? h.vouched;
+          const removed = was.removed === true || h.removed === true;
+          s.put(
+            { ...h, vouched, removed, seen: { names: seen('names'), workspace: seen('workspace') } },
+            this.a.id,
+          );
         };
       });
     } catch {

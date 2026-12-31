@@ -392,6 +392,10 @@ export function mayOpen(v: LockView, machineId: string): boolean {
   return v.state === 'open' && m?.stands === 'locked' && !m.other && !m.split;
 }
 
+// Whether there is one, or may be: the store of this browser has not said yet, or cannot.
+export const mayHaveLock = (v: LockView): boolean =>
+  v.state !== 'off' || v.kept === 'loading' || v.kept === 'unreadable';
+
 // Whether it says itself that it would give its secret to one.
 export const holdsNothing = (v: LockView, machineId: string): boolean =>
   v.state === 'open' && v.machines.get(machineId)?.stands === 'unlocked';

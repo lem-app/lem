@@ -148,7 +148,9 @@ that is unlocked wraps it only for a machine that is on this lock and that a per
 browser, by the first of the two rules above. A machine added without Lock gets none. Through any other
 machine on the lock a browser only reads: that machine's word is its own, and the key may be one that
 somebody who is signed in without a passkey stored for it. Nothing is written under a key until a machine
-that was vouched for has opened it.
+that was vouched for has opened it, nor after a wrap was added by another browser until one has opened that
+set too. Turning Lock on or off gives a machine a new secret, so a set from before is opened by none, and the
+key is replaced.
 
 ## The lock ID
 

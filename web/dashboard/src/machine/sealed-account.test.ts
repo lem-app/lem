@@ -383,6 +383,56 @@ describe('the names and the layout that the control plane is given sealed', () =
       expect(await page().names()).toEqual(['moonbase']);
     });
 
+    it('puts no layout of its own in place of the sealed one by leaving that out', async () => {
+      const p = page();
+      await p.names();
+      const { wraps, names } = host.sealed;
+      host.sealed = { wraps, names };
+      host.readable = { revision: 99, state: layout('Of the host') };
+      await expect(page().sealed.workspace()).rejects.toThrow('Nothing was changed');
+      const q = page();
+      await q.names();
+      q.sealed.revoked();
+      await settle(q.sealed);
+      await expect(q.sealed.workspace()).rejects.toThrow('Nothing was changed');
+      expect(host.sealed).toEqual({ wraps, names });
+    });
+
+    it('nor what it calls them by a later set that nothing opens', async () => {
+      await page().names();
+      const later = new Uint8Array(22);
+      later[3] = 7;
+      host.sealed = { ...host.sealed, wraps: encodeBase64Url(later) };
+      host.aliases.set(M1, 'what the host says');
+      const was = sealedText();
+      expect(await page().names()).toEqual([HIDDEN]);
+      expect(sealedText()).toBe(was);
+    });
+
+    it('is told nothing readable by a page without the key that saw something sealed', async () => {
+      await page().names();
+      const all = host.sealed;
+      const early = page();
+      await early.sealed.drop();
+      const forgot = page();
+      await forgot.names();
+      await forgot.sealed.drop();
+      fresh();
+      host.offline = new Set([M1]);
+      const never = page();
+      await never.names();
+      for (const q of [forgot, never]) {
+        host.sealed = {};
+        const heard = host.heard.length;
+        now += READ_AGE;
+        await expect(q.api.renameMachine(M1, 'moonbase')).rejects.toThrow('Nothing was changed');
+        await expect(q.sealed.putWorkspace('u_1', 3, layout('Rent'))).rejects.toThrow('Nothing was changed');
+        expect(host.heard).toHaveLength(heard);
+      }
+      host.sealed = all;
+      expect(await early.names()).toEqual([HIDDEN]);
+    });
+
     it('cannot give one machine another’s name, nor the layout for the names', async () => {
       host.aliases.set(M2, 'shed');
       machines.set(M2, await FakeMachine.make(M2));
@@ -523,6 +573,42 @@ describe('the names and the layout that the control plane is given sealed', () =
       expect(new DataView(bytes(must(host.sealed.wraps))).getUint32(0)).toBe(2);
     });
 
+    it('loses the wrap it was given while Lock was off, by this browser or another', async () => {
+      for (const elsewhere of [false, true]) {
+        host = new Host();
+        host.aliases.set(M1, 'attic');
+        fresh();
+        await page({ lock: lock([M1]) }).names();
+        await theirs();
+        const ours = globalThis.indexedDB;
+        const renew = () => machines.set(M1, must(machines.get(M1)).renewed());
+        if (elsewhere) fresh();
+        else renew();
+        await page().names();
+        expect(wrapped()).toEqual([M1, M2]);
+        vi.stubGlobal('indexedDB', ours);
+        renew();
+        const p = page({ lock: lock([M1]) });
+        await p.names();
+        await p.api.renameMachine(M1, 'moonbase');
+        expect(wrapped()).toEqual([M1]);
+      }
+    });
+
+    it('and a key read through it is not written under where the lock is not known for a while', async () => {
+      await theirs();
+      host.offline = new Set([M1]);
+      await page().names();
+      fresh();
+      await page({ lock: lock([]) }).names();
+      const q = page({ lock: { ...NO_LOCK, may: () => false } });
+      await expect(q.api.renameMachine(M1, 'moonbase')).rejects.toThrow('Nothing was changed');
+      const r = page();
+      await r.names();
+      await r.api.renameMachine(M1, 'moonbase');
+      expect((await r.names())[0]).toBe('moonbase');
+    });
+
     // Whoever is signed in can store a set of their own, wrapped for their machine alone.
     const plant = async () => {
       const real = host.sealed;
@@ -614,6 +700,22 @@ describe('the names and the layout that the control plane is given sealed', () =
     await settle(p.sealed);
     expect(must(host.sealed.wraps).slice(0, 27)).not.toBe(before.slice(0, 27));
     expect(await p.names()).toEqual(['attic']);
+  });
+
+  it('nor does it stay where the page is gone before another machine answers', async () => {
+    const p = page();
+    await p.names();
+    const before = must(host.sealed.wraps);
+    host.offline = new Set([M1]);
+    p.had.clear();
+    p.sealed.revoked();
+    await settle(p.sealed);
+    host.offline.clear();
+    await page().names();
+    const after = must(host.sealed.wraps);
+    expect(after).not.toBe(before);
+    await page().names();
+    expect(must(host.sealed.wraps)).toBe(after);
   });
 
   it('starts over where no machine opens it any more, and not while one might', async () => {

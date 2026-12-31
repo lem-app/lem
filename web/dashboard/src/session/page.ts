@@ -15,7 +15,16 @@ import { Names } from '@/machine/open-names';
 import { SealedAccount } from '@/machine/sealed-account';
 import { machineSecret, runOperation, type HeldSecret } from '@/api/operations';
 import { LockKeeper } from '@/lock/core';
-import { holdsNothing, makesHere, mayAsk, mayHold, mayOpen, signalGone, signalName } from '@/lock/keeper';
+import {
+  holdsNothing,
+  makesHere,
+  mayAsk,
+  mayHaveLock,
+  mayHold,
+  mayOpen,
+  signalGone,
+  signalName,
+} from '@/lock/keeper';
 import { LockStop } from '@/lock/stop';
 import { IdbLockStore } from '@/lock/store';
 import { Workspaces } from '@/runtime/workspace';
@@ -122,7 +131,7 @@ export class PageSignIn {
       mayHold: (machineId) => mayHold(this.lock.view, machineId),
       holdsNothing: (machineId) => holdsNothing(this.lock.view, machineId),
       lockOpen: () => this.lock.view.state === 'open',
-      lockKnown: () => this.lock.view.state !== 'off',
+      lockKnown: () => mayHaveLock(this.lock.view),
       locked: async (machines) => {
         try {
           return (await this.lock.look(machines, true)) === 'locked';
