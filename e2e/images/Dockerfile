@@ -160,7 +160,13 @@ COPY e2e/config/nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY e2e/config/evil /srv/evil
 RUN rm -f /etc/nginx/conf.d/default.conf
 
+# As deploy/coturn/Dockerfile.
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS turnserver
+COPY deploy/coturn/build-turnserver.sh deploy/coturn/bandwidth-counters.patch /build/
+RUN sh /build/build-turnserver.sh /build/bandwidth-counters.patch /turnserver
+
 FROM ${COTURN_IMAGE} AS coturn
+COPY --from=turnserver /turnserver /usr/bin/turnserver
 COPY deploy/coturn/turnserver.conf /etc/coturn/turnserver.conf.template
 COPY e2e/config/coturn.sh e2e/config/relay-cancel.sh /usr/local/bin/
 ENTRYPOINT ["sh", "/usr/local/bin/coturn.sh"]

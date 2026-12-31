@@ -109,6 +109,30 @@ E2E_CONTROL_CONFIG=control-ttl1m.json LEM_E2E_TURN_MEASURE=13 E2E_PHASES="probe"
   scripts/e2e.sh -test.run TestTURNExpiry
 ```
 
+## The patched relay
+
+[`deploy/coturn/Dockerfile`](../../deploy/coturn/Dockerfile) builds the pinned image with one
+correction, `bandwidth-counters.patch` beside it: both of a relay socket's byte counters are set back
+each second, where one was not. `max-bps` limits as before. The end-to-end tests run this image. The
+bundle runs the pinned one as it is, until an instance is given this:
+
+```sh
+# On the workstation, in a clean checkout:
+. deploy/pins.env
+docker buildx build --load --platform linux/amd64 --build-arg COTURN_IMAGE="$COTURN_IMAGE" \
+  --tag lem-coturn --file deploy/coturn/Dockerfile .
+docker save lem-coturn | gzip >/tmp/lem-coturn.tar.gz && sha256sum /tmp/lem-coturn.tar.gz
+# On the instance, once the tar is there and its SHA-256 is the same:
+gunzip -c /tmp/lem-coturn.tar.gz | sudo docker load
+sudo docker image inspect --format '{{.Id}}' lem-coturn     # sha256:...
+```
+
+Put that id in the instance's own settings, never in `pins.env`: on the bundle's TURN instance
+`COTURN_IMAGE=sha256:...` in `/etc/lem/lem.env`, which goes before `pins.env`, then
+`sudo /opt/lem/deploy/bin/lem-up`; for a relay outside the bundle, as staging's is, the image its own
+compose file names. coturn restarts, and every relayed tab reconnects once. To go back, take the line
+out (or put the pinned image back) and do the same.
+
 ## Checking it
 
 - `turnutils_uclient -u "$(($(date +%s)+600)):test" -w <credential> turn.example.org` with a

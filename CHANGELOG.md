@@ -25,6 +25,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   restart OpenCode.
 - Removing a machine ends its sessions and its open connections at once, and "unless seen since" counts
   only a machine that is online.
+- A large transfer over the relay no longer loses its connection. Self-hosters: this needs
+  [the patched relay](./docs/operations/coturn.md#the-patched-relay).
 
 ## [0.3.3] - 2026-12-30
 
