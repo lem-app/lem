@@ -44,6 +44,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   only a machine that is online.
 - The Agent view and the list of sessions keep an agent in a herdr pane when the pane is moved to another
   workspace, and find it again after herdr updated in place. Until now it went missing.
+- A terminal or app opened in Chrome or Edge, from a session's row on Home or anywhere else, has the keyboard
+  each time. Now and then it opened without it, and what you typed was lost until you clicked in the pane.
 
 ## [0.3.3] - 2026-12-30
 
