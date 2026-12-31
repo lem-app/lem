@@ -4,8 +4,9 @@
 /**
  * An app's connection frame: https://a<core>.<suffix>/__bb/start, framed by
  * the dashboard or, where own tabs are on, by its tab shell. Either may name the content frame's
- * first page (init path and hash), the dashboard may move it later (go), each only after the
- * user chose that page in its own chrome; a tab's shell alone is told where it is (at). It holds this connection's certificate and
+ * first page (init path and hash), after the user chose it in its own chrome or on a reload of the
+ * browser tab that was on it; the dashboard may move it later (go), only after the user chose the
+ * page. Either is told where it is (at). It holds this connection's certificate and
  * RTCPeerConnection, registers the label worker, carries the worker's HTTP
  * requests and the app's WebSockets over SWSP, and frames the app's
  * documents (the content frame) in this same origin. It tells the dashboard,
@@ -110,7 +111,7 @@ function documentIds(win, out = []) {
 
 // How often the content frame is looked at until its document has committed.
 const COMMIT_POLL_MS = 250;
-// How often a tab's content frame's location is looked at while the tab is shown, where no
+// How often the content frame's location is looked at while the browser tab is shown, where no
 // event says it changed (history.pushState fires none without the Navigation API).
 const AT_POLL_MS = 1000;
 
@@ -224,13 +225,11 @@ function main() {
             el.src = firstPath;
         }
     };
-    // A tab's shell keeps the content frame's location in its own address, so a reload in that tab
-    // opens the same page. Only to a tab's shell (viaTab), never to the dashboard, and only when it
-    // changes. App script can forge it: it names a page of this app only, which the app can open
-    // itself.
+    // Kept in that browser tab alone, by a tab's shell in its own address and by the dashboard in its
+    // sessionStorage, so a reload opens the same page. Sent only when it changes. App script can
+    // forge it: it names a page of this app only, which the app can open itself.
     let atSaid = null;
     const tellAt = () => {
-        if (!frame.viaTab) return;
         const at = contentAt(content.el);
         if (at === null) return;
         const key = at.path + (at.hash ?? '');
@@ -241,7 +240,6 @@ function main() {
     let atPoll = null;
     const atWatched = new WeakSet();
     const watchAt = () => {
-        if (!frame.viaTab) return;
         tellAt();
         // Each document of the content frame has a window of its own, whose events are watched
         // anew: by its document, since the frame's window proxy stays the same object.

@@ -10,6 +10,11 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ## [Unreleased]
 
+### Added
+
+- After a refresh, an app in a pane is on the page it was last on, and not on its start page. That page is
+  kept in that browser tab alone, never by Lem's servers, and goes when you close the pane or sign out.
+
 ### Changed
 
 - A machine that runs the line from **Add machine** is no longer added at once. The dialog shows its name,

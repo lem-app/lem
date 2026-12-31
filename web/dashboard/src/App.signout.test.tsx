@@ -7,6 +7,7 @@ import { App } from './App';
 import { HttpApi } from './api/client';
 import { SESSION_ENDED, SignalingSocket } from './api/signaling';
 import type { DashboardConfig } from './lib/config';
+import { pageKey } from './runtime/app-pages';
 import { pushEnv } from './runtime/push';
 import { LockKeeper } from './lock/core';
 import { WorkspaceSync } from './runtime/workspace-sync';
@@ -55,14 +56,17 @@ function keep() {
   sessionStorage.setItem(`lem-pending-open:${SHR}`, String(Date.now()));
   sessionStorage.setItem('lem-invitation', TOKEN);
   sessionStorage.setItem('lem.add', ADD);
+  sessionStorage.setItem(APP_PAGE, '/setup?token=secret');
 }
 const kept = () => ({
   draft: sessionStorage.getItem('lem-share-draft'),
   marker: sessionStorage.getItem(`lem-pending-open:${SHR}`),
   invitation: sessionStorage.getItem('lem-invitation'),
   add: sessionStorage.getItem('lem.add'),
+  page: sessionStorage.getItem(APP_PAGE),
 });
-const NONE = { draft: null, marker: null, invitation: null, add: null };
+const NONE = { draft: null, marker: null, invitation: null, add: null, page: null };
+const APP_PAGE = pageKey(SESSION.user.id, 'pane', 'app');
 const ADD = 'A'.repeat(43);
 
 class FakeSocket extends EventTarget {
@@ -112,7 +116,7 @@ describe('a tab signed out any way forgets what it kept for sharing', () => {
     serve(async () => problem(401, 'unauthenticated'));
     render(<App cfg={CFG} invitationCaptured />);
     await waitFor(() => expect(kept().draft).toBeNull());
-    expect(kept()).toEqual({ draft: null, marker: null, invitation: TOKEN, add: null });
+    expect(kept()).toEqual({ draft: null, marker: null, invitation: TOKEN, add: null, page: null });
   });
 
   it('no session, the add page opened with its link: that link stays (the person signs in for it)', async () => {
@@ -121,7 +125,7 @@ describe('a tab signed out any way forgets what it kept for sharing', () => {
     serve(async () => problem(401, 'unauthenticated'));
     render(<App cfg={CFG} addCaptured />);
     await waitFor(() => expect(kept().draft).toBeNull());
-    expect(kept()).toEqual({ draft: null, marker: null, invitation: null, add: ADD });
+    expect(kept()).toEqual({ draft: null, marker: null, invitation: null, add: ADD, page: null });
   });
 
   it('no session, the add page opened bare: a link kept from before goes', async () => {
@@ -218,6 +222,16 @@ describe('a tab signed out any way forgets what it kept for sharing', () => {
     render(<App cfg={CFG} />);
     await waitFor(() => expect(kept.before()).toBe(false));
     expect(kept.mine()).toBe(true);
+  });
+
+  it('signed in: the pages another user left in this tab go, this one’s stay', async () => {
+    const theirs = pageKey('u_before', 'pane', 'app');
+    sessionStorage.setItem(theirs, '/theirs');
+    sessionStorage.setItem(APP_PAGE, '/mine');
+    serve(signedIn, () => new Response(null, { status: 503 }));
+    render(<App cfg={CFG} />);
+    await waitFor(() => expect(sessionStorage.getItem(theirs)).toBeNull());
+    expect(sessionStorage.getItem(APP_PAGE)).toBe('/mine');
   });
 
   it("another user signed in elsewhere: this page's account keys go", async () => {
