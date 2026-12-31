@@ -16,6 +16,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 - A machine that runs the line from **Add machine** is no longer added at once. The dialog shows its name,
   which you can change, and adds it when you press **Add**. The machine waits for as long as its line
   lasts, 10 minutes, and is not added if nobody presses.
+- A terminal whose connection goes quiet comes back in about 3 seconds, not 7. Update the machine with
+  `lem update`.
 
 ### Fixed
 

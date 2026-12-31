@@ -25,11 +25,14 @@ import {
 } from '../lib/lem.ts';
 import type { Frame, Page } from '@playwright/test';
 
-/** Longer than either end lets a path go unanswered before it says disconnected (5 s). */
+/** Longer than either end lets a path go unanswered before it says disconnected (at most 5 s). */
 const WINDOW_MS = 10_000;
+/** The longest time without output when a direct path is lost: 2 s of silence, one look and the restart. */
+const LOST_MS = 5_000;
 /** From the loss of a direct path until the next is tried (directWait in internal/engine/host). */
 const WAIT_MS = 30_000;
-/** A keepalive every 2 s from either end, and its answer, with room for the page's own traffic. */
+/** The machine's check every 500 ms, the browser's every 2 s or so and the answers, with room for the
+ * page's own traffic. */
 const IDLE_RELAY_PACKETS = 60;
 /** Chromium and WebKit go on checking the relayed pair a few times by themselves. */
 const BROWSERS_OWN_CHECKS = 5;
@@ -174,6 +177,7 @@ test('a terminal works over the relay, moves to a direct path that opens later a
     await expect(path).toHaveAttribute('data-path', 'relay', { timeout: 40_000 });
   });
   console.log(`MEASURE path: ${browserName}: the direct path died: ${gone} ms without output`);
+  expect(gone, 'ms without output').toBeLessThan(LOST_MS);
   expect(await signalled('connection.restart'), 'one restart brought it back').toBe(restarts + 1);
 
   let back = 0;

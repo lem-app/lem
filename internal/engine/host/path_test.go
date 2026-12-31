@@ -711,6 +711,96 @@ func (h *harness) losses(cid string) int {
 
 // Such a browser's address is known only by its checks. The planted order of the second: the
 // relay's candidate comes once its address is already in use.
+
+// directOnly is a terminal on a direct path that the wall can cut, and no other path.
+func directOnly(t *testing.T) (*harness, *browser, *walledNet) {
+	t.Helper()
+	wall := walled(t)
+	wall.open.Store(true)
+	h := newHarness(t, harnessOpts{cp: restartCP})
+	b := h.establish(browserOpts{res: trmA, net: wall})
+	if _, reset := b.open(1, terminalSYN(trmA)); reset != nil {
+		t.Fatalf("stream refused: %+v", reset)
+	}
+	b.echoes("direct")
+	return h, b, wall
+}
+
+func TestASilentPathIsLostAfterTwoSecondsAndGivenUpAfterThirty(t *testing.T) {
+	parallel(t)
+	h, b, wall := directOnly(t)
+	wall.open.Store(false)
+	silent := time.Now()
+	waitFor(t, func() bool { return h.disconnected(b.cid) }, "the loss, as the machine sees it")
+	if d := time.Since(silent); d < 1900*time.Millisecond || d > 3500*time.Millisecond {
+		t.Errorf("lost after %v of silence, want 2 s and one look", d)
+	}
+	for h.engine.conn(b.cid) != nil && time.Since(silent) < 32*time.Second {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if d := time.Since(silent); d < 29500*time.Millisecond || d > 32*time.Second {
+		t.Errorf("given up after %v of silence, want 30 s", d)
+	}
+}
+
+func TestAStallShorterThanTheSilenceOfALostPathIsNoLoss(t *testing.T) {
+	parallel(t)
+	h, b, wall := directOnly(t)
+	wall.open.Store(false)
+	time.Sleep(1500 * time.Millisecond) // wait-ok: the planted stall
+	wall.open.Store(true)
+	b.echoes("after the stall")
+	if h.disconnected(b.cid) {
+		t.Error("a path that stalled for 1.5 s counts as lost")
+	}
+}
+
+// The path works again by the time the restart comes, and the browser types all along.
+func TestARestartOfAPathThatOnlyStalledLosesNothing(t *testing.T) {
+	parallel(t)
+	h, b, wall := directOnly(t)
+	typed := 0
+	key := func() {
+		b.send(1, swsp.FlagDAT, append([]byte{0}, fmt.Sprint("key", typed)...))
+		typed++
+	}
+	wall.open.Store(false)
+	for silent := time.Now(); !h.disconnected(b.cid); time.Sleep(50 * time.Millisecond) {
+		if time.Since(silent) > waitLong {
+			t.Fatal("the stall was not taken for a loss")
+		}
+		key()
+	}
+	wall.open.Store(true)
+	h.askRestart(b, nil)
+	ping := b.ping()
+	key()
+	b.pong(ping)
+	waitFor(t, func() bool { return h.established(b.cid) == 2 }, "established after the restart")
+	key()
+
+	got := 0
+	take := func(f swsp.Frame) {
+		if want := fmt.Sprint("\x01key", got); f.StreamID == 1 && strings.HasPrefix(string(f.Payload), "\x01key") {
+			if string(f.Payload) != want {
+				t.Fatalf("echo %q, want %q", f.Payload, want)
+			}
+			got++
+		}
+	}
+	b.mu.Lock()
+	seen := b.seen
+	b.mu.Unlock()
+	for _, f := range seen {
+		take(f)
+	}
+	for got < typed {
+		take(b.next())
+	}
+}
+
+// By round trip and kind the library would leave such a browser on a relay close to it. The
+// planted order of the second: the relay's candidate comes once its address is already in use.
 func TestARelayedConnectionMovesToABrowserHiddenBehindAnMDNSName(t *testing.T) {
 	for name, browser := range map[string]struct {
 		late time.Duration
@@ -807,9 +897,9 @@ func TestOnlyTheChosenPairUsesTheRelay(t *testing.T) {
 	time.Sleep(time.Second) // wait-ok: what the opening sent is to arrive before the count
 	before := toRelay.Load()
 	time.Sleep(6 * time.Second) // wait-ok: a count over a time
-	// A keepalive every 2 s, and the answers to the browser's.
-	if n := toRelay.Load() - before; n == 0 || n > 10 {
-		t.Errorf("%d packets to the relay in 6 s of an idle connection, want 1 to 10", n)
+	// A look every 500 ms, and the answers to the browser's of every 2 s.
+	if n := toRelay.Load() - before; n < 10 || n > 20 {
+		t.Errorf("%d packets to the relay in 6 s of an idle connection, want 10 to 20", n)
 	}
 }
 
@@ -1125,7 +1215,7 @@ func TestAPathThatKeepsFailingSpendsFourRestartsInFiveMinutes(t *testing.T) {
 	p := newPath()
 	losses := 0
 	for p.direct(); p.clock.Now() < 5*time.Minute; p.direct() {
-		p.clock.Advance(5 * time.Second) // until the library says disconnected
+		p.clock.Advance(silentFor)
 		p.lose()
 		losses++
 		p.waited(t)
