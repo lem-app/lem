@@ -619,7 +619,7 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, typed = (
         render();
         void ask(action, (id) => { entry.id = id; }, files.map(({ name, path, file, into }) => ({ name, path, file, into }))).then((o) => {
             clearTimeout(entry.timer);
-            if (gone) return;
+            if (gone || !outbox.has(entry)) return;
             if (o.code === 'unknown' && waits(entry)) {
                 entry.lost = true;
                 return;
@@ -735,10 +735,11 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, typed = (
                 }, a.stop.signal);
                 a.state = typeof a.path === 'string' ? 'sent' : 'failed';
             } catch (e) {
+                if (!attached.includes(a)) return;
                 a.state = 'failed';
                 a.why = uploads.why?.(e?.code, a.name, a.done) ?? 'Not sent';
             }
-            if (gone) return;
+            if (gone || !attached.includes(a)) return;
             draw(a);
             render();
         });
@@ -798,7 +799,8 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, typed = (
     function putFiles(files) {
         for (const a of files) {
             attached.push(a);
-            draw(a);
+            if (a.state === 'sending') upload(a);
+            else draw(a);
         }
     }
 
@@ -1130,6 +1132,25 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, typed = (
             return raw;
         },
         put(raw) { setField(field.value === '' ? raw : `${raw}\n\n${field.value}`); },
+        // The user goes to another session: what was not sent stays with this one, the messages it may
+        // not have taken among it, and nothing of it can be sent there. enter() puts the files back.
+        leave() {
+            const back = [...outbox].filter((x) => x.again !== null);
+            const files = [...back.flatMap((x) => x.files), ...takeFiles()];
+            const draft = [...back.map((x) => x.text), field.value].filter((t) => t !== '').join('\n\n');
+            for (const x of outbox) {
+                clearTimeout(x.timer);
+                drop(x, true);
+            }
+            for (const a of files) if (a.state === 'sending') a.stop?.abort();
+            setField('');
+            tell('');
+            return { draft, files };
+        },
+        enter(files) {
+            putFiles(files);
+            render();
+        },
         // Its height for what it holds, now that it is on the page.
         fit: grow,
         // Lines of a file named in the message (withRef), for the panel they are picked in.

@@ -17,6 +17,7 @@ export declare function parseStrictJSON(text: string, maxDepth?: number): unknow
 export declare function validate(contract: WireContract, channel: string, name: string | null, value: unknown, version?: number): string;
 export declare function validateText(contract: WireContract, channel: string, name: string | null, text: string, version?: number): string;
 export declare function validateType(contract: WireContract, typeName: string, value: unknown): string;
+export declare function isSessionKey(value: unknown): boolean;
 export declare function validateFrameMessage(value: unknown): string;
 export declare function sanitizeText(s: string, maxBytes: number): string;
 export declare function appFirstPath(path: string | undefined, origin: string, hash?: string): string;

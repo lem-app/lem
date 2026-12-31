@@ -2382,6 +2382,8 @@ export class EarlyHooks {
             onAgentAsk: (...args) => this.real?.onAgentAsk?.(...args),
             onAgentLayout: (...args) => this.real?.onAgentLayout?.(...args),
             // Settings: they may come right after init, before the terminal is built.
+            onAgentPanes: hold('onAgentPanes'),
+            onAgentSession: hold('onAgentSession'),
             onSessionsAsk: hold('onSessionsAsk'),
             onOpenAnswer: (...args) => this.real?.onOpenAnswer?.(...args),
             onAgentPush: hold('onAgentPush'),
@@ -2570,6 +2572,9 @@ function terminal(frame, trip, early) {
     // A coding agent's session in this terminal as a conversation (openAgent), null until offered.
     let agentView = null;
     let agentPush = null;
+    let agentPanes = 'focused';
+    // The session the user opened, until there is a view to show it.
+    let agentOpens = null;
     let boxHeld = null;
     const gated = (e) => {
         if (gate.live) {
@@ -4436,13 +4441,15 @@ function terminal(frame, trip, early) {
                         keybar.update();
                         layPane();
                     },
-                    tell: (state, layout) => frame.post({ v: 1, t: 'agent', state, layout }),
+                    tell: (state, layout, session) => frame.post({ v: 1, t: 'agent', state, layout, ...(session === null ? {} : { session }) }),
                     mark: (s) => tellAgentStatus(s),
                     files: agentFiles,
                 },
             });
             agentView.look(look);
             if (agentPush !== null) agentView.push(agentPush);
+            agentView.panes(agentPanes);
+            if (agentOpens !== null) agentView.open(agentOpens);
             firstMessage();
             // The stream may have ended, or become another's, meanwhile.
             if (stream?.agent === true) agentView.connect(stream.swsp);
@@ -4550,12 +4557,12 @@ function terminal(frame, trip, early) {
     // terminal's connection while it asks, so that it needs none of its own to the machine.
     let sessions = null;
     let sessionsOn = null;
-    let sessionsWanted = false;
+    let sessionsWanted = [false];
     let sessionsLoading = false;
-    function askSessions(on) {
-        sessionsWanted = on;
+    function askSessions(on, panes) {
+        sessionsWanted = [on, panes];
         if (sessions !== null) {
-            sessions.want(on);
+            sessions.want(on, panes);
             return;
         }
         if (!on || sessionsLoading) return;
@@ -4563,7 +4570,7 @@ function terminal(frame, trip, early) {
         import('./agent-sessions.js').then(({ SessionsStream }) => {
             sessions = new SessionsStream({ resource: () => frame.resourceId, post: (m) => frame.post(m) });
             // What was asked for, and connected, meanwhile.
-            sessions.want(sessionsWanted);
+            sessions.want(...sessionsWanted);
             if (sessionsOn !== null) sessions.connect(sessionsOn);
         }).catch(() => {
             sessionsLoading = false;
@@ -6461,8 +6468,16 @@ function terminal(frame, trip, early) {
         onScreenOff() {
             void parseWatch.checked.then(() => lastScreen.off());
         },
-        onSessionsAsk(on) {
-            askSessions(on);
+        onAgentPanes(panes) {
+            agentPanes = panes;
+            agentView?.panes(panes);
+        },
+        onAgentSession(key) {
+            if (agentView === null) agentOpens = key;
+            else agentView.open(key);
+        },
+        onSessionsAsk(on, panes) {
+            askSessions(on, panes);
         },
         onOpenAnswer(id, state) {
             opens?.answer(id, state);

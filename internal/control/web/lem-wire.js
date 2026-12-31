@@ -450,6 +450,16 @@ export function validateType(contract, typeName, value) {
     return typeName;
 }
 
+// A session's own name on its machine: the engine's, and never made or read into here.
+export function isSessionKey(value) {
+    try {
+        validateType(FRAME_CONTRACT, 'session_key', value);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 export function validateText(contract, channel, name, text, version) {
     const c = contract.channels[channel];
     if (c === undefined) fail(channel, 'unknown channel');

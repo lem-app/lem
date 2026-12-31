@@ -207,7 +207,7 @@ const PATH_AGAIN_MS = 1000;
 /** A restart's session.ping n: 16 bytes, base64url without padding. */
 const PING_N = /^[A-Za-z0-9_-]{22}$/;
 
-export const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'files', 'agent_ask', 'agent_start', 'agent_layout', 'overhang', 'sessions_ask', 'open_answer', 'agent_push', 'agent_unpush', 'screen', 'screen_off', 'wheel', 'touch', 'look', 'go']);
+export const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'files', 'agent_ask', 'agent_start', 'agent_layout', 'agent_panes', 'agent_session', 'overhang', 'sessions_ask', 'open_answer', 'agent_push', 'agent_unpush', 'screen', 'screen_off', 'wheel', 'touch', 'look', 'go']);
 
 /**
  * One resource frame. env carries what the browser provides, so the
@@ -235,9 +235,11 @@ export const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'cl
  *   onFiles()               a terminal: D asks it to open its Files panel
  *   onAgentAsk()            a terminal: D asks it to open its question about the
  *                           Claude Code plugin
+ *   onAgentPanes(panes)     a terminal: 'focused' or 'every', whose conversation it shows
+ *   onAgentSession(key)     a terminal: the user opened this session
  *   onOpenAnswer(id, state) a terminal: what became of an open_ask
- *   onSessionsAsk(on)       a terminal, or a machine's own connection: whether D wants the
- *                           machine's live agent sessions told
+ *   onSessionsAsk(on, panes) a terminal, or a machine's own connection: whether D wants the
+ *                           machine's live agent sessions told, and of which panes
  *   onAgentPush(sub)        a terminal: this browser's push subscription, for the machine
  *   onAgentUnpush(endpoint) a terminal: that subscription is over
  *   onScreen(msg)           a terminal: this browser may keep its last screen
@@ -374,7 +376,9 @@ export class ResourceFrame {
         else if (t === 'agent_layout' && this.kind === 'terminal') this.hooks.onAgentLayout?.(msg.layout);
         // Never an app's: its realm is app script's, which is told nothing of the machine's agents.
         // Nor through a tab's shell, which shows one resource and is told of no other terminal.
-        else if (t === 'sessions_ask' && this.kind === 'terminal' && !this.viaTab) this.hooks.onSessionsAsk?.(msg.on === true);
+        else if (t === 'sessions_ask' && this.kind === 'terminal' && !this.viaTab) this.hooks.onSessionsAsk?.(msg.on === true, msg.panes ?? 'focused');
+        else if (t === 'agent_panes' && this.kind === 'terminal' && !this.viaTab) this.hooks.onAgentPanes?.(msg.panes);
+        else if (t === 'agent_session' && this.kind === 'terminal' && !this.viaTab) this.hooks.onAgentSession?.(msg.session);
         else if (t === 'open_answer' && this.kind === 'terminal' && !this.viaTab) this.hooks.onOpenAnswer?.(msg.id, msg.state);
         // A terminal's alone: an app's realm is app script's, which is never handed the browser's
         // subscription.
