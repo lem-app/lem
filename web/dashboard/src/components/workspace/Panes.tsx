@@ -789,7 +789,7 @@ export function FrameSlot({
   return (
     <div
       className={cn(
-        'relative flex min-h-0 flex-col bg-surface',
+        'relative flex min-h-0 flex-col bg-background',
         !(t?.edge && t.last) && 'overflow-hidden',
         t === undefined && 'rounded-b-xl border border-t-0',
         t === undefined && (keys ? 'border-brand' : 'border-border'),

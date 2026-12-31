@@ -160,6 +160,15 @@ function main() {
             if (document.hasFocus()) content.el.contentWindow?.focus();
         });
     });
+    const show = () => content.el.classList.add('shown');
+    // A document can be on the screen long before it is parsed. Not before its first paint: a dark
+    // app would flash white.
+    const showAtPaint = () => {
+        if (content.el.classList.contains('shown')) return;
+        try {
+            new content.el.contentWindow.PerformanceObserver(show).observe({ type: 'paint', buffered: true });
+        } catch { /* another origin's document: shown once loaded */ }
+    };
     // What the dashboard is told of the content frame (`content`, display
     // only: loading, loaded, failed; nothing of the app's, no title or
     // location), and only when it changes.
@@ -167,7 +176,7 @@ function main() {
     const say = (s) => {
         if (s === said) return;
         said = s;
-        if (s === 'loaded') content.el.classList.add('shown');
+        if (s === 'loaded') show();
         frame.post({ v: 1, t: 'content', s });
     };
     let workerFailed = false;
@@ -296,6 +305,7 @@ function main() {
         // A document below has its ID: the worker sends its requests to this
         // frame from now on, not to another tab's on this app.
         window.addEventListener('bb-document', () => {
+            showAtPaint();
             navigator.serviceWorker.controller?.postMessage({ type: 'documents', ...below() });
         });
         // ws-shim.js in the content frame. Exactly that window, from

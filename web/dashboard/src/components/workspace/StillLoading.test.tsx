@@ -57,8 +57,9 @@ describe('StillLoading', () => {
     };
     f.set({ status: 'open' });
     says('Loading grafana…', 0);
+    act(() => vi.advanceTimersByTime(STILL_LOADING_MS - 1000));
     f.set({ content: 'loading' });
-    act(() => vi.advanceTimersByTime(STILL_LOADING_MS - 1));
+    act(() => vi.advanceTimersByTime(999));
     says('Loading grafana…', 0);
     act(() => vi.advanceTimersByTime(1));
     says('Still loading grafana…', 1);
@@ -80,8 +81,10 @@ describe('StillLoading', () => {
   });
 
   it("a press within ARM_MS of the hint appearing does nothing: a forged failed cannot put Reload under the user's click", () => {
-    const f = fakeConn({ content: 'loaded' });
+    const f = fakeConn({ content: 'loading' });
     render(<StillLoading conn={f.conn} label="grafana" />);
+    // The time that the words alone were up arms nothing.
+    act(() => vi.advanceTimersByTime(ARM_MS * 2));
     // Forged at the moment the user clicks inside the app.
     f.set({ content: 'failed' });
     fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
