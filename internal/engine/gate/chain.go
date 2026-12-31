@@ -205,9 +205,18 @@ const (
 
 // Take takes Changes the machine missed, all or none, and says why not. Each counts by the passkey
 // that signed it, so whoever hands them over needs no pass: somebody whose own is over must still
-// be able to bring the removal of a stolen passkey.
+// be able to bring the removal of a stolen passkey. A roster in t is TakeAll's.
 func (g *Gate) Take(t wire.LockTake) (refused string) {
 	return g.take(t, func() bool { return true })
+}
+
+// TakeAll is Take, and then takes the roster that t brings. Where the Changes were refused it is not looked
+// at, and rosterRefused is empty too.
+func (g *Gate) TakeAll(t wire.LockTake) (refused, rosterRefused string) {
+	if refused = g.Take(t); refused != "" || t.Roster == "" {
+		return refused, ""
+	}
+	return "", g.TakeRoster(t.Roster)
 }
 
 // TakeCopy takes them from the control plane's copy, which is asked for nothing: only for the lock this
@@ -242,6 +251,10 @@ func (g *Gate) take(t wire.LockTake, wanted func() bool) (refused string) {
 		}
 		return g.takeNamesKey(t.NamesKey)
 	})
+	return outcome(err, refused)
+}
+
+func outcome(err error, refused string) string {
 	if errors.Is(err, errWrite) {
 		refused = string(Unwritable)
 	} else if err != nil && refused == "" {
@@ -357,6 +370,7 @@ func (g *Gate) takeChanges(t wire.LockTake, refused *string) error {
 	if !after.state.Locked() {
 		c.end(next.LockID)
 		c.SecretEpoch, c.NamesKey = g.epoch+1, ""
+		c.Roster = ""
 	} else if now.Epoch != was.Epoch {
 		c.SecretEpoch = g.epoch + 1
 		c.endShares()
@@ -675,11 +689,11 @@ type MachineAccess struct {
 // in: nil shares are ones it could not read, which is not to have none.
 // names adds what a dashboard from before a lock's names would refuse the report for. machines is likewise
 // for a browser that asks for it, and nil for any other or where the machine could not read it.
-func (g *Gate) Report(from uint32, refused string, shares []wire.LockShare, names bool, machines *MachineAccess) ([]byte, error) {
+func (g *Gate) Report(from uint32, refused string, shares []wire.LockShare, names bool, machines *MachineAccess, roster RosterAnswer) ([]byte, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.sync()
-	r := wire.LockReport{State: "off", Key: protocol.EncodeBase64URL(g.key.PublicKey().Bytes()), Refused: refused}
+	r := wire.LockReport{State: "off", Key: protocol.EncodeBase64URL(g.key.PublicKey().Bytes()), Refused: refused, RosterRefused: roster.Refused}
 	size := 1024
 	if names {
 		if err := g.addNames(&r); err != nil {
@@ -709,9 +723,20 @@ func (g *Gate) Report(from uint32, refused string, shares []wire.LockShare, name
 			r.Changes = append(r.Changes, c.Changes[i])
 		}
 	}
+	if roster.Held != nil && g.broken == nil {
+		at := g.built.roster.place()
+		r.RosterSeq, r.RosterHead = &at.Seq, at.Head
+		if !r.More && at.Head != roster.Held.Head {
+			r.Roster = g.content.Roster
+			size += len(r.Roster)
+		}
+	}
 	if !r.More {
 		if err := g.lastPart(&r, size, shares, machines); err != nil {
 			return nil, err
+		}
+		if r.More {
+			r.Roster = ""
 		}
 	}
 	b, err := json.Marshal(r)
@@ -795,8 +820,8 @@ type row struct {
 	keep func()
 }
 
-// OpenTake opens Changes sealed to the machine's lock key.
-func (g *Gate) OpenTake(sealed []byte) (wire.LockTake, error) {
+// OpenTake opens Changes sealed to the machine's lock key, on a session of this version.
+func (g *Gate) OpenTake(sealed []byte, version int) (wire.LockTake, error) {
 	g.mu.Lock()
 	key := g.key
 	g.mu.Unlock()
@@ -805,7 +830,7 @@ func (g *Gate) OpenTake(sealed []byte) (wire.LockTake, error) {
 	if err != nil {
 		return t, err
 	}
-	if err := wire.ValidateType("lock_take", b); err != nil {
+	if err := wire.ValidateTypeAt("lock_take", version, b); err != nil {
 		return t, err
 	}
 	return t, json.Unmarshal(b, &t)
@@ -826,6 +851,9 @@ type Status struct {
 	By    string
 	// The latest of what Changes did, oldest first.
 	Latest []Event
+
+	// Nil, the machine holds none.
+	Roster *RosterStatus
 
 	names *[32]byte
 }
@@ -858,6 +886,7 @@ func status(c content, b built) Status {
 	if key, err := hash32(c.NamesKey); err == nil {
 		st.names = &key
 	}
+	st.Roster = b.roster.status(st)
 	return st
 }
 
@@ -897,7 +926,7 @@ func Forget(d *devstate.Dir) error {
 		c.NamesKey = ""
 		if c.Chain != nil {
 			c.end(c.Chain.LockID)
-			c.Chain = nil
+			c.Chain, c.Roster = nil, ""
 		}
 		if c.Joining != nil {
 			c.end(c.Joining.LockID)

@@ -222,5 +222,215 @@
     "Find": "len(r.MachineGrants) < len(machines.Grants), len(r.Links) < len(machines.Links)",
     "Put": "false, false",
     "Test": "TestAReportOfTheMachinesAccessSaysWhatItCut"
+  },
+  {
+    "ID": "roster-any-signer",
+    "File": "../../protocol/lock/roster.go",
+    "Find": "\tif err := s.signed(signed); err != nil {\n\t\treturn Roster{}, err\n\t}\n",
+    "Put": "",
+    "Test": "TestARosterThatIsNotGoodIsRefused"
+  },
+  {
+    "ID": "roster-any-lock-or-account",
+    "File": "../../protocol/lock/roster.go",
+    "Find": "\tif err := s.mine(r.AccountID, r.LockID); err != nil {\n\t\treturn Roster{}, err\n\t}\n",
+    "Put": "",
+    "Test": "TestARosterThatIsNotGoodIsRefused"
+  },
+  {
+    "ID": "roster-any-epoch",
+    "File": "../../protocol/lock/roster.go",
+    "Find": "\tif r.Epoch != s.t.Epoch {\n\t\treturn Roster{}, ErrEpoch\n\t}\n",
+    "Put": "",
+    "Test": "TestTheRosterGoesWithItsEpoch"
+  },
+  {
+    "ID": "roster-older-again",
+    "File": "../../protocol/lock/roster.go",
+    "Find": "\t\tif r.Seq < held.Seq {\n\t\t\treturn false, ErrSequence\n\t\t}\n",
+    "Put": "",
+    "Test": "TestARosterThatIsNotGoodIsRefused"
+  },
+  {
+    "ID": "roster-fork-taken",
+    "File": "../../protocol/lock/roster.go",
+    "Find": "\tif mine != theirs {\n\t\treturn false, ErrFork\n\t}\n\treturn false, nil",
+    "Put": "\treturn mine != theirs, nil",
+    "Test": "TestARosterThatIsNotGoodIsRefused"
+  },
+  {
+    "ID": "roster-out-of-order",
+    "File": "../../protocol/lock/roster.go",
+    "Find": "m.ID <= r.Machines[i-1].ID",
+    "Put": "m.ID == r.Machines[i-1].ID",
+    "Test": "TestARosterThatIsNotGoodIsRefused"
+  },
+  {
+    "ID": "roster-machine-twice",
+    "File": "../../protocol/lock/roster.go",
+    "Find": "m.ID <= r.Machines[i-1].ID",
+    "Put": "m.ID < r.Machines[i-1].ID",
+    "Test": "TestARosterThatIsNotGoodIsRefused"
+  },
+  {
+    "ID": "roster-no-machine",
+    "File": "../../protocol/lock/roster.go",
+    "Find": "len(r.Machines) < 1 || ",
+    "Put": "",
+    "Test": "TestARosterThatIsNotGoodIsRefused"
+  },
+  {
+    "ID": "roster-too-many-machines",
+    "File": "../../protocol/lock/roster.go",
+    "Find": "len(r.Machines) < 1 || len(r.Machines) > MaxRosterMachines",
+    "Put": "len(r.Machines) < 1",
+    "Test": "TestARosterThatIsNotGoodIsRefused"
+  },
+  {
+    "ID": "roster-kept-over-an-epoch",
+    "File": "file.go",
+    "Find": "c.Shares, c.SharesFrom, c.Roster = nil, c.SecretEpoch, \"\"",
+    "Put": "c.Shares, c.SharesFrom = nil, c.SecretEpoch",
+    "Test": "TestTheRosterGoesWithItsEpoch"
+  },
+  {
+    "ID": "roster-with-lock-off",
+    "File": "../../protocol/lock/roster.go",
+    "Find": "\tif !s.t.Locked {\n\t\treturn Roster{}, ErrNotLocked\n\t}\n",
+    "Put": "",
+    "Test": "TestOnlyAMachineUnderItsLockTakesARoster"
+  },
+  {
+    "ID": "roster-kept-when-turned-off",
+    "File": "chain.go",
+    "Find": "\t\tc.Roster = \"\"\n",
+    "Put": "",
+    "Test": "TestOnlyAMachineUnderItsLockTakesARoster"
+  },
+  {
+    "ID": "roster-kept-by-hand",
+    "File": "chain.go",
+    "Find": "c.Chain, c.Roster = nil, \"\"",
+    "Put": "c.Chain = nil",
+    "Test": "TestOnlyAMachineUnderItsLockTakesARoster"
+  },
+  {
+    "ID": "roster-though-changes-refused",
+    "File": "chain.go",
+    "Find": "refused != \"\" || t.Roster == \"\"",
+    "Put": "t.Roster == \"\"",
+    "Test": "TestARosterComesWithItsChange"
+  },
+  {
+    "ID": "roster-lapsed-breaks-the-lock",
+    "File": "roster.go",
+    "Find": "\t_, h.lapsed = state.VerifyRoster(h.signed)\n\treturn h, nil",
+    "Put": "\t_, h.lapsed = state.VerifyRoster(h.signed)\n\treturn h, h.lapsed",
+    "Test": "TestARosterLapsesWithWhatItWasSignedUnder"
+  },
+  {
+    "ID": "roster-lapsed-still-counts",
+    "File": "roster.go",
+    "Find": "\t_, h.lapsed = state.VerifyRoster(h.signed)\n",
+    "Put": "",
+    "Test": "TestARosterLapsesWithWhatItWasSignedUnder"
+  },
+  {
+    "ID": "roster-lapsed-frees-its-sequence",
+    "File": "roster.go",
+    "Find": "held != nil {",
+    "Put": "held != nil && held.lapsed == nil {",
+    "Test": "TestARosterLapsesWithWhatItWasSignedUnder"
+  },
+  {
+    "ID": "roster-told-unasked",
+    "File": "chain.go",
+    "Find": "\tif roster.Held != nil && g.broken == nil {",
+    "Put": "\tif roster.Held == nil {\n\t\troster.Held = &wire.RosterPlace{}\n\t}\n\tif g.broken == nil {",
+    "Test": "TestWithoutARosterAllIsAsBefore"
+  },
+  {
+    "ID": "roster-none-though-unread",
+    "File": "chain.go",
+    "Find": "roster.Held != nil && g.broken == nil",
+    "Put": "roster.Held != nil",
+    "Test": "TestOnlyAMachineUnderItsLockTakesARoster"
+  },
+  {
+    "ID": "roster-format-always",
+    "File": "file.go",
+    "Find": "if c.Roster != \"\" {\n",
+    "Put": "if true {\n",
+    "Test": "TestWithoutARosterAllIsAsBefore"
+  },
+  {
+    "ID": "roster-in-a-format-from-before",
+    "File": "file.go",
+    "Find": "if c.Roster != \"\" {\n",
+    "Put": "if false {\n",
+    "Test": "TestOnlyAMachineUnderItsLockTakesARoster"
+  },
+  {
+    "ID": "roster-in-a-part-before-the-last",
+    "File": "chain.go",
+    "Find": "\t\tif r.More {\n\t\t\tr.Roster = \"\"\n\t\t}\n",
+    "Put": "",
+    "Test": "TestTheReportCarriesTheRosterInItsLastPart"
+  },
+  {
+    "ID": "roster-lapsed-never-mended",
+    "File": "roster.go",
+    "Find": "!follows && held.lapsed == nil",
+    "Put": "!follows",
+    "Test": "TestARosterLapsesWithWhatItWasSignedUnder"
+  },
+  {
+    "ID": "roster-lapsed-mended-by-anybody",
+    "File": "roster.go",
+    "Find": "\tnext, err := g.built.state.VerifyRoster(signed)\n\tif err != nil {\n\t\treturn err\n\t}\n\tif held := g.built.roster; held != nil {",
+    "Put": "\tnext, err := lock.DecodeRoster(signed.Statement)\n\tif err != nil {\n\t\treturn err\n\t}\n\tif held := g.built.roster; held != nil {",
+    "Test": "TestARosterLapsesWithWhatItWasSignedUnder"
+  },
+  {
+    "ID": "roster-same-written-again",
+    "File": "roster.go",
+    "Find": "!follows && held.lapsed == nil",
+    "Put": "!follows && false",
+    "Test": "TestARosterIsTaken"
+  },
+  {
+    "ID": "roster-lapsed-names-machines",
+    "File": "roster.go",
+    "Find": "h != nil && h.lapsed == nil",
+    "Put": "h != nil",
+    "Test": "TestARosterLapsesWithWhatItWasSignedUnder"
+  },
+  {
+    "ID": "roster-below-its-version",
+    "File": "chain.go",
+    "Find": "wire.ValidateTypeAt(\"lock_take\", version, b)",
+    "Put": "wire.ValidateType(\"lock_take\", b)",
+    "Test": "TestATakeIsReadAtTheVersionOfItsSession"
+  },
+  {
+    "ID": "roster-in-every-part",
+    "File": "chain.go",
+    "Find": "!r.More && at.Head",
+    "Put": "at.Head",
+    "Test": "TestNoPartOfALongChainCarriesTheRoster"
+  },
+  {
+    "ID": "roster-unread-is-none",
+    "File": "file.go",
+    "Find": "if b.roster, err = rosterIn(c.Roster, b.state); err != nil {",
+    "Put": "if b.roster, err = rosterIn(c.Roster, b.state); false {",
+    "Test": "TestARosterThatCannotBeReadIsNotNone"
+  },
+  {
+    "ID": "roster-refusal-said-of-the-changes",
+    "File": "chain.go",
+    "Find": "\treturn \"\", g.TakeRoster(t.Roster)",
+    "Put": "\treturn g.TakeRoster(t.Roster), \"\"",
+    "Test": "TestARosterComesWithItsChange"
   }
 ]

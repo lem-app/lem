@@ -27,6 +27,18 @@ var namesKey = [32]byte{5}
 // An enrolled machine in this test's own state directory, with Lock on if asked.
 func lockHome(t *testing.T, on bool, changes ...func(*lock.Trust)) *devstate.Dir {
 	t.Helper()
+	return newLockHome(t, on, changes...).dir
+}
+
+type lockedHome struct {
+	dir     *devstate.Dir
+	gate    *gate.Gate
+	lock    *locktest.Lock
+	passkey *locktest.Passkey
+}
+
+func newLockHome(t *testing.T, on bool, changes ...func(*lock.Trust)) lockedHome {
+	t.Helper()
 	stateHome(t)
 	d, err := openState()
 	if err != nil {
@@ -47,8 +59,9 @@ func lockHome(t *testing.T, on bool, changes ...func(*lock.Trust)) *devstate.Dir
 		ContinuityToken: protocol.EncodeBase64URL(make([]byte, 32))}); err != nil {
 		t.Fatal(err)
 	}
+	h := lockedHome{dir: d}
 	if !on {
-		return d
+		return h
 	}
 	m := lock.Machine{CPOrigin: origin, MachineID: "m_test", KeyVersion: 1}
 	g, err := gate.Open(gate.Config{Dir: d, Machine: m, Account: owner, Now: time.Now})
@@ -71,15 +84,21 @@ func lockHome(t *testing.T, on bool, changes ...func(*lock.Trust)) *devstate.Dir
 	if err := g.Start(l.StartArgs(), o, protocol.EncodeBase64URL(shown)); err != nil {
 		t.Fatal(err)
 	}
+	h.gate, h.lock, h.passkey = g, l, p
 	for _, bend := range changes {
-		c := l.Change(p, bend)
-		take := locktest.Take(l.Head(), c)
-		take.NamesKey = protocol.EncodeBase64URL(namesKey[:])
-		if refused := g.Take(take); refused != "" {
-			t.Fatal(refused)
-		}
+		h.change(t, bend)
 	}
-	return d
+	return h
+}
+
+func (h lockedHome) change(t *testing.T, bend func(*lock.Trust)) {
+	t.Helper()
+	c := h.lock.Change(h.passkey, bend)
+	take := locktest.Take(h.lock.Head(), c)
+	take.NamesKey = protocol.EncodeBase64URL(namesKey[:])
+	if refused := h.gate.Take(take); refused != "" {
+		t.Fatal(refused)
+	}
 }
 
 // A machine takes a name unread, so what reaches the terminal is judged here.
@@ -274,5 +293,49 @@ func TestLockSaysWhatThereIs(t *testing.T) {
 	}
 	if !isLocked(t, d) {
 		t.Error("one of them turned Lock off")
+	}
+}
+
+func TestLockStatusListsTheNetwork(t *testing.T) {
+	const other = "https://lem.app.lem.test"
+	h := newLockHome(t, true, func(t *lock.Trust) { t.Origins = []string{locktest.Origin, other} })
+	if _, out := lockStatus(t); strings.Contains(out, "network") || strings.Contains(out, "key ID") {
+		t.Errorf("a machine that holds no list says\n%s", out)
+	}
+	key, err := h.dir.LoadKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := key.Public()
+	mine := protocol.KeyID(sha256.Sum256([]byte(`{"crv":"Ed25519","kty":"OKP","x":"` + protocol.EncodeBase64URL(pub[:]) + `"}`)))
+	list := h.lock.Roster(h.passkey, 3, lock.RosterMachine{ID: "m_b", KeyVersion: 1, KeyAlg: "ML-DSA-65", KeyID: protocol.KeyID{2}},
+		lock.RosterMachine{ID: "m_test", KeyVersion: 1, KeyAlg: "Ed25519", KeyID: mine})
+	if refused := h.gate.TakeRoster(locktest.Text(h.passkey.SignAt(other, list.Statement))); refused != "" {
+		t.Fatal(refused)
+	}
+	by, own := h.passkey.Entry().Name(), lock.ShortHash(mine)
+	_, out := lockStatus(t)
+	for _, want := range []string{
+		"\n  your network:   list number 3, signed with passkey " + by + "\n" +
+			"  machine:        m_b, key ID " + lock.ShortHash([32]byte{2}) + ", ML-DSA-65, which this version cannot check\n" +
+			"  machine:        m_test, key ID " + own + "\n",
+		"\n  key ID:         " + own + ", this machine's in the list above\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("not %q in\n%s", want, out)
+		}
+	}
+
+	h.change(t, func(t *lock.Trust) { t.Origins = []string{locktest.Origin} })
+	_, out = lockStatus(t)
+	if !strings.Contains(out, "counts for nothing until you sign it again: it was signed at an address that this lock no longer has\n") || strings.Contains(out, "refused") {
+		t.Errorf("signed at an address that was taken away:\n%s", out)
+	}
+
+	var said bytes.Buffer
+	sayRoster(&said, &gate.RosterStatus{Seq: 3, Lapsed: lock.ErrNotSigned})
+	if want := "  your network:   list number 3, signed with a passkey that was removed\n" +
+		"                  counts for nothing until you sign it again: that passkey no longer opens this machine\n"; said.String() != want {
+		t.Errorf("got\n%swant\n%s", said.String(), want)
 	}
 }
