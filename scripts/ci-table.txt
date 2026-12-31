@@ -113,7 +113,7 @@ class ci-bundle            security bundle,harness                              
 class ci-installer         security installer,harness                                  ^\.github/workflows/installer\.yml$
 class ci-macos             security macos,harness                                      ^\.github/workflows/macos(-installer)?\.yml$
 class ci                   security go,harness,smoke                                   ^(\.github|scripts|docker|\.claude)/
-class lock-net-test        review   web,lock-net                                       ^web/dashboard/(src/((components/)?lock/.*\.test\.tsx?$|machine/link\.test\.ts$|test-(lock[^/]*|still)\.tsx?$|(components/(AccessDelivery|AddPage|RelayUsage|services/services|pages/SettingsPage)|lib/(access|access-ops|arming|inventory|keep-access|typed-names))\.test\.tsx?$)|scripts/faults\.mjs$)
+class lock-net-test        review   web,lock-net                                       ^web/dashboard/(src/((components/)?lock/.*\.test\.tsx?$|machine/link\.test\.ts$|test-(lock[^/]*|still)\.tsx?$|(components/(AccessDelivery|AddPage|RelayUsage|services/services|pages/SettingsPage)|lib/(access|access-ops|all-machines|arming|inventory|keep-access|typed-names))\.test\.tsx?$)|scripts/faults\.mjs$)
 class lock-net-test        review   web,lock-net,harness                               ^web/dashboard/faults/
 class dashboard-guard-test review   web,lock-net                                       ^web/dashboard/src/((App|SignedOut)|(runtime|session|tab|api|admin|lock|machine|components/(lock|own-tab|sharing|workspace|shell|dialogs))/).*\.test\.tsx?$
 class dashboard-test       open     web                                                ^web/dashboard/src/(([^/]+/)*[^/]+\.test\.tsx?|test-[^/]+\.tsx?)$

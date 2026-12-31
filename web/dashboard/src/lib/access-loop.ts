@@ -12,6 +12,7 @@ import {
   accessOf,
   goneFor,
   isDue,
+  isOutside,
   isTakenAway,
   keyOf,
   leftOf,
@@ -41,7 +42,8 @@ export interface AccessDeps {
 }
 
 export class AccessLoop {
-  // By machine, with how many were gone and how much had changed by then: more is news to it.
+  // By machine, with how many were gone and how much had changed by then, and who was in the network: more, or
+  // another list of them, is news to it.
   private readonly looked = new Map<string, string>();
   private readonly running = new Set<string>();
   // What was taken away: the control plane's list has it for a while longer.
@@ -69,7 +71,14 @@ export class AccessLoop {
   }
 
   private mark(id: string): string {
-    return `${goneFor(this.known(), id).size} ${this.d.inventory.accessTurn}`;
+    const { network } = this.d.lem.lock.view;
+    const { accessTurn } = this.d.inventory;
+    const account = this.d.inventory
+      .getSnapshot()
+      .active.map((m) => m.machine_id)
+      .sort();
+    const gone = goneFor(this.known(), id).size;
+    return JSON.stringify([gone, accessTurn, network?.head, account]);
   }
 
   private readonly look = (): void => {
@@ -136,7 +145,7 @@ export class AccessLoop {
     const { view } = this.d.lem.lock;
     const left = leftOf(this.known(), id, this.lists(id));
     for (const l of accessOf(view, id, this.lists(id)).links)
-      if (await this.isOver(l)) left.set(l.id, removal(id, l.id));
+      if (await this.isOver(id, l)) left.set(l.id, removal(id, l.id));
     const rev = this.lists(id)?.access_rev;
     let took = false;
     for (const [grant, doc] of left) {
@@ -153,8 +162,8 @@ export class AccessLoop {
   }
 
   // By a list read after the row: the two machines are told one after the other.
-  private async isOver(l: LinkItem): Promise<boolean> {
-    const isIt = () => isTakenAway(this.known(), this.lists, l);
+  private async isOver(id: string, l: LinkItem): Promise<boolean> {
+    const isIt = () => isTakenAway(this.known(), this.lists, l) || isOutside(this.known(), id, l);
     if (!isIt()) return false;
     const { machine } = l.host;
     await this.d.inventory.reloadMachine(machine);
@@ -210,6 +219,8 @@ export class AccessLoop {
         this.told.delete(whatOf(id, w));
         return false;
       }
+      // It may leave again.
+      this.taken.delete(whatOf(id, w));
       held.push({ pair, host });
     }
     if (isNew) {

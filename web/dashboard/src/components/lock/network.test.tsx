@@ -105,6 +105,8 @@ describe('In your network', () => {
         .getAllByRole('listitem')
         .map((row) => row.textContent);
     expect(said()).toEqual(['alphaMachine key changed. Verify it, then switch it off and on.', 'beta']);
+    act(() => lock.show({ network: network({ members: ['m_b'], rekeyed: ['m_a'], verified: ['m_a'] }) }));
+    expect(said()).toEqual(['alphaMachine key changed. Switch it off and on.', 'beta']);
     act(() => lock.show({ network: network({ members: ['m_a', 'm_b'] }) }));
     expect(said()).toEqual(['alpha', 'beta']);
   });

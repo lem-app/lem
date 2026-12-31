@@ -77,7 +77,10 @@ export function FromOthers({ machine, list }: { machine: MachineSummary; list: R
 }
 
 // The row has the names as they are now, and the command those that the machine goes by.
-export function useReachName(link: ReachRow['link'], pair: TypedPair | null): string {
+export function useReachName(
+  link: Pick<ReachRow['link'], 'host' | 'resource'>,
+  pair: TypedPair | null,
+): string {
   const known = useKnown();
   const lists = useLists();
   const { machine } = link.host;

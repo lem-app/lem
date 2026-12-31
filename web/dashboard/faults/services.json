@@ -9,6 +9,16 @@
   ],
   "faults": [
     {
+      "id": "told-left-out-loses-port",
+      "file": "lib/access.ts",
+      "find": "      if (was === null && isLeftOut(k, at, lists(at), grant.id, now)) continue;\n",
+      "put": "",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "a machine that was given access is told of it > not of what it had no room to sign that it has, which would turn the port off"
+      }
+    },
+    {
       "id": "told-removed",
       "file": "lib/access.ts",
       "find": " || status !== 'active' || isGone(k, at, { machine: host })) continue;",
@@ -375,7 +385,7 @@
       "put": "this.d.removed().size",
       "test": {
         "file": "lib/access.test.ts",
-        "name": "a removed machine > and once the other browser has removed it, or it has left"
+        "name": "a removed machine > and once it is listed as removed, where it was not listed at all"
       }
     },
     {

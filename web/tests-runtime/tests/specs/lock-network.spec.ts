@@ -226,8 +226,8 @@ test('a machine that is removed leaves the account, then the network by a touch'
   await picture(page, 'removed');
 });
 
-test('a machine that is added joins by a touch in the same flow', async ({ page }) => {
-  await world(page);
+test('a machine that is added joins by a touch in the same flow, which says what is open to all', async ({ page }) => {
+  await world(page, { grants: () => ({ [BETA]: [{ ...grant(1, { kind: 'network' }), ended: undefined }] }) });
   await page.goto(`${D}/settings/lock`);
   await settle(page);
   await page.goto(`${D}/machines`);
@@ -240,6 +240,7 @@ test('a machine that is added joins by a touch in the same flow', async ({ page 
   expect(planted.status).toBe(204);
   await page.getByRole('dialog', { name: 'Add this machine?' }).getByRole('button', { name: 'Add', exact: true }).click();
   await expect(dialog.getByText('Add it to your network?')).toBeVisible({ timeout: 60_000 });
+  await expect(dialog.getByRole('list', { name: 'Open to all machines' })).toHaveText('Service (S8T9S1) on beta');
   await picture(page, 'add');
   const touch = dialog.getByRole('button', { name: 'Use passkey' });
   await expect(touch).not.toHaveAttribute('aria-disabled', 'true');

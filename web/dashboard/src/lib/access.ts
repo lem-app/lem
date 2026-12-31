@@ -198,6 +198,19 @@ export interface Wanted {
   was: HeldLink | null;
 }
 
+// Whether a machine has this one by the list, and had no room to sign for all it has. Told of it again it would
+// lose the port, which nobody here knows.
+const isLeftOut = (
+  k: Known,
+  at: string,
+  list: ResourceListResponse | null,
+  id: string,
+  now: number,
+): boolean =>
+  underLock(k.lock, at) &&
+  k.lock.machines.get(at)?.accessCut === true &&
+  list?.links?.some((l) => l.id === id && l.not_after > now) === true;
+
 // The access given to a machine that it has not been told of, or that ended there though it is still given.
 export function wanted(k: Known, lists: Lists, at: string, now: number): Wanted[] {
   const { links } = accessOf(k.lock, at, lists(at));
@@ -216,6 +229,7 @@ export function wanted(k: Known, lists: Lists, at: string, now: number): Wanted[
       if (grantee.kind === 'network' && !(isInNetwork(k, at, host) && isInNetwork(k, host, at))) continue;
       const was = links.find((l) => l.id === grant.id) ?? null;
       if (was?.ended === true || (was !== null && was.not_after > now)) continue;
+      if (was === null && isLeftOut(k, at, lists(at), grant.id, now)) continue;
       const other = links.some(
         (l) =>
           l.id !== grant.id &&
@@ -237,6 +251,39 @@ export function isTakenAway(k: Known, lists: Lists, l: Pick<LinkItem, 'id' | 'ho
   if (isEnding(list, l.id)) return true;
   const all = given(k, l.host.machine, list);
   return all !== null && !all.some((g) => g.id === l.id);
+}
+
+// Whether the network that a machine goes by is known here and has the other one no more.
+function hasLeft(k: Known, machineId: string, for_: string): boolean {
+  if (!underLock(k.lock, for_))
+    return !k.machines.some((m) => m.machine_id === machineId && m.status === 'active');
+  const { network } = k.lock;
+  return network?.head !== undefined && ![...network.members, ...network.rekeyed].includes(machineId);
+}
+
+// Whether what a machine holds of a service open to all machines is over, since one of the two left the network. A
+// machine with Lock off says nothing of the owner's list, so there the other one has to have the newest.
+export function isOutside(k: Known, at: string, { host }: Pick<LinkItem, 'host'>): boolean {
+  if ('key_id' in host || k.machines.length === 0) return false;
+  if (hasLeft(k, host.machine, at)) return true;
+  const isSaid = underLock(k.lock, at) || k.lock.machines.get(host.machine)?.inStep === true;
+  return isSaid && hasLeft(k, at, host.machine);
+}
+
+// Whether a machine can use a service that is open to all machines: each is in the network of the other, and it was
+// told of the service. One that was removed here and is still in the list changes nothing for the others.
+export function hasIt(
+  k: Known,
+  lists: Lists,
+  at: string,
+  grant: HeldGrant,
+  who: string,
+  now: number,
+): boolean {
+  if (!isMember(k, who, at) || !isMember(k, at, who)) return false;
+  return accessOf(k.lock, who, lists(who)).links.some(
+    (l) => l.ended !== true && l.not_after > now && l.host.machine === at && l.resource === grant.resource,
+  );
 }
 
 export interface Named {

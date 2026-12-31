@@ -510,6 +510,14 @@ describe('a machine that was given access is told of it', () => {
     expect(set().map((d) => d.args)).toMatchObject([{ link_id: 'mgr_1', name: 'db', machine_name: 'old' }]);
     expect(set()[0]?.args).not.toHaveProperty('listen');
   });
+  it('not of what it had no room to sign that it has, which would turn the port off', async () => {
+    const a = { ...locked.a, accessCut: true };
+    const has = { ...link('m_b'), id: 'mgr_1', resource: 'svc_1', label: 'devbox/postgres' };
+    await world({ ...locked, a, aList: { ...aList, links: [{ ...has, not_after: FAR }] } });
+    expect(set()).toEqual([]);
+    await world({ ...locked, a });
+    expect(set()).toMatchObject([{ args: { link_id: 'mgr_1' } }]);
+  });
   it('not where Lock ended what it had', async () => {
     const was = {
       ...link('m_b'),
@@ -691,6 +699,15 @@ describe('a removed machine', () => {
     const w = await world({ list: { links: [{ ...gone, not_after: FAR }] }, listed });
     expect(sent).not.toHaveBeenCalled();
     listed[0] = away;
+    await w.inventory.reload();
+    await settle();
+    expect(kinds()).toEqual(['m_b link.remove']);
+  });
+  it('and once it is listed as removed, where it was not listed at all', async () => {
+    const listed = [DEVBOX];
+    const w = await world({ list: { links: [{ ...gone, not_after: FAR }] }, listed });
+    expect(sent).not.toHaveBeenCalled();
+    listed.unshift(away);
     await w.inventory.reload();
     await settle();
     expect(kinds()).toEqual(['m_b link.remove']);

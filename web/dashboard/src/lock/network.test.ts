@@ -3,7 +3,7 @@
 
 // @vitest-environment node
 
-import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
+import { decodeBase64Url, encodeBase64Url, humanFingerprint } from '@lem/runtime/lem-protocol.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MachineSummary } from '@/api/types';
 import {
@@ -567,6 +567,37 @@ describe('against the control plane', () => {
       expect(keyIn(m, 'm_b')).toEqual(await memberOf(anew));
       expect(net(b.lock)?.rekeyed).toEqual(['m_b']);
     });
+
+    it('is verified here once a person has compared it, and not by the old one that they compared', async () => {
+      const { b, anew } = await rekeyed(version);
+      expect(net(b.lock)?.verified).toEqual([]);
+      expect(await b.lock.trust('m_b', await humanFingerprint(anew.machineKey))).toBe(true);
+      expect(net(b.lock)).toMatchObject({ members: ['m_a', 'm_b', 'm_c'], rekeyed: [], verified: [] });
+    });
+  });
+
+  it('a new key that this browser met first is verified once a person has compared it, and stays so', async () => {
+    const { cp, all, b, phone } = await world('m_a', 'm_b');
+    await sign(b.lock, ['m_a', 'm_b'], phone, all);
+    const anew = await LockedMachine.make('m_b', { keyVersion: 2 });
+    anew.networks = true;
+    const chain = await chainOf(cp.machines.get('m_a') as LockedMachine);
+    await anew.lock(chain.state.lockId, chain);
+    cp.machines.set('m_b', anew);
+    const fresh = await second(cp, phone, all);
+    expect(net(fresh.lock)).toMatchObject({ rekeyed: ['m_b'], verified: [] });
+    expect(await fresh.lock.trust('m_b', await humanFingerprint(anew.machineKey))).toBe(true);
+    expect(net(fresh.lock)).toMatchObject({ rekeyed: ['m_b'], verified: ['m_b'] });
+    const later = fresh.page();
+    later.online([]);
+    await vi.waitFor(() => expect(net(later)).toMatchObject({ rekeyed: ['m_b'], verified: ['m_b'] }));
+  });
+
+  it('nor is it by the old one before the machine has answered on this visit', async () => {
+    const { b } = await rekeyed({ old: 1, anew: 2 });
+    const later = b.page();
+    later.online([]);
+    await vi.waitFor(() => expect(net(later)).toMatchObject({ rekeyed: ['m_b'], verified: [] }));
   });
 
   it.each([1, 2])(

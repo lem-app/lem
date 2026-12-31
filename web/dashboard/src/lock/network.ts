@@ -32,6 +32,8 @@ export interface NetworkView {
   members: readonly string[];
   // In the list under another key than that, so nobody lets them in.
   rekeyed: readonly string[];
+  // Of those, the ones whose new key a person has vouched for here.
+  verified: readonly string[];
   // In the last list of an epoch that is over, which no machine goes by any more.
   were: readonly string[];
   // Named by an earlier list of this lock, and not by the newest, whatever epoch that is of.
@@ -224,6 +226,14 @@ export class Network {
     return was !== undefined && (pin === null || isSame(was, own)) ? was : null;
   }
 
+  // The key vouched for here can be the one from before, where another browser signed the new one into the list. So
+  // the machine has to answer with it, or while it has not on this visit, it has to be the later one.
+  private isNewVouched({ id, keyVersion }: RosterMachine): boolean {
+    const { pin, heard } = this.machines.at(id);
+    if (pin?.vouched !== true) return false;
+    return heard === null ? pin.keyVersion > keyVersion : this.machines.believed(id);
+  }
+
   get view(): NetworkView | null {
     const { held } = this;
     if (
@@ -237,13 +247,15 @@ export class Network {
       return pin === null || isSame({ id, ...m }, this.keyOf(pin));
     };
     const ids = (ms: readonly RosterMachine[]) => ms.map((m) => m.id);
+    const rekeyed = listed.filter((m) => !fits(m));
     const known = this.machines.which(MAY_KEEP_LIST, () => true);
     const mayGoByOne = [...new Set([...known, ...ids(listed), ...this.dropped])];
     const waiting = mayGoByOne.filter((id) => this.waits(id));
     return {
       head: this.place.head,
       members: ids(listed.filter(fits)),
-      rekeyed: ids(listed.filter((m) => !fits(m))),
+      rekeyed: ids(rekeyed),
+      verified: ids(rekeyed.filter((m) => this.isNewVouched(m))),
       were: ids(this.were.filter(fits)),
       dropped: this.dropped,
       may: [...new Set([...known, ...ids(listed), ...ids(this.were)])].filter(

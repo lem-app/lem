@@ -600,7 +600,7 @@
     {
       "id": "switch-rekeyed-unsaid",
       "file": "components/lock/LockNetwork.tsx",
-      "find": "isRekeyed ? KEY_CHANGED : statusOf(network, id)",
+      "find": "isRekeyed ? rekeyedText(network, id) : statusOf(network, id)",
       "put": "statusOf(network, id)",
       "test": {
         "file": "components/lock/network.test.tsx",
@@ -610,11 +610,71 @@
     {
       "id": "switch-rekeyed-said-of-all",
       "file": "components/lock/LockNetwork.tsx",
-      "find": "isRekeyed ? KEY_CHANGED : statusOf(network, id)",
+      "find": "isRekeyed ? rekeyedText(network, id) : statusOf(network, id)",
       "put": "KEY_CHANGED",
       "test": {
         "file": "components/lock/network.test.tsx",
         "name": "In your network > one whose key changed says what to do, and no other does"
+      }
+    },
+    {
+      "id": "switch-verified-of-unverified",
+      "file": "components/lock/LockNetwork.tsx",
+      "find": "network.verified.includes(id) ? KEY_VERIFIED : KEY_CHANGED",
+      "put": "KEY_VERIFIED",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "In your network > one whose key changed says what to do, and no other does"
+      }
+    },
+    {
+      "id": "switch-verified-unsaid",
+      "file": "components/lock/LockNetwork.tsx",
+      "find": "network.verified.includes(id) ? KEY_VERIFIED : KEY_CHANGED",
+      "put": "KEY_CHANGED",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "In your network > one whose key changed says what to do, and no other does"
+      }
+    },
+    {
+      "id": "verified-by-nobody",
+      "file": "lock/network.ts",
+      "find": "    if (pin?.vouched !== true) return false;\n    return heard",
+      "put": "    if (pin === null) return false;\n    return heard",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "against the control plane > a new key that this browser met first is verified once a person has compared it, and stays so"
+      }
+    },
+    {
+      "id": "verified-unseen",
+      "file": "lock/names-key.ts",
+      "find": "        await this.page.keep({ ...m, vouched: true });\n        await this.page.refresh();\n",
+      "put": "        await this.page.keep({ ...m, vouched: true });\n",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "against the control plane > a new key that this browser met first is verified once a person has compared it, and stays so"
+      }
+    },
+    {
+      "id": "verified-by-the-old-key",
+      "file": "lock/network.ts",
+      "find": "pin.keyVersion > keyVersion : this.machines.believed(id)",
+      "put": "pin.keyVersion > keyVersion : true",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "against the control plane > a new key in the list, of a later version than the old one here > is verified here once a person has compared it, and not by the old one that they compared"
+      }
+    },
+    {
+      "id": "verified-by-the-old-key-unheard",
+      "file": "lock/network.ts",
+      "find": "heard === null ? pin.keyVersion > keyVersion :",
+      "put": "heard === null ? true :",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "against the control plane > nor is it by the old one before the machine has answered on this visit"
       }
     },
     {

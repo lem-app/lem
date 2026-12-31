@@ -299,6 +299,30 @@ func TestTheNetworkIsAsItIsAtEachUse(t *testing.T) {
 	}
 }
 
+// The service was opened before any of this, and nothing is done to its grant: the owner's list alone says who.
+func TestAMachineThatJoinsLeavesAndComesBackIsLetInAsTheNewestListHasIt(t *testing.T) {
+	parallel(t)
+	r := newLinkRig(t, true, harnessOpts{})
+	d, other := r.device, newDevice(t).named("m_other")
+	r.does(r.toAll(linkID))
+	r.networkIs(other)
+	r.admitsNot("before it joined", d.asks(linkID))
+	r.networkIs(d, other)
+	joined := r.lock.Roster(r.passkey, r.rosters, inOrder([]device{d, other})...)
+	b := r.establish(d.asks(linkID))
+	r.networkIs(other)
+	r.ends("leaving", b)
+
+	r.givesRoster(joined)
+	r.barrier()
+	r.staysOut("with the list from before it left", d.asks(linkID))
+	anew := d.keyed(newDevice(t)).at(2)
+	r.staysOut("under a new key that no list has", anew.asks(linkID))
+	r.networkIs(anew, other)
+	r.staysOut("under the key it left with", d.asks(linkID))
+	r.establish(anew.asks(linkID))
+}
+
 // Another process turned Lock off while the machine had no control session, and the control plane has said nothing.
 func TestLockTakenOffWhileTheMachineWasAwayEndsWhatStoodOnTheOwnersList(t *testing.T) {
 	parallel(t)

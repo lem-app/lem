@@ -24,7 +24,7 @@ import { useDialogs, useHoldDialog, type DialogProps } from '@/components/dialog
 import { useOperate } from '@/components/dialogs/operate';
 import { rowName } from '@/components/lock/standing';
 import { Text } from '@/components/sharing/bits';
-import { isMember, takesAllMachines } from '@/lib/access';
+import { hasIt, isMember, takesAllMachines } from '@/lib/access';
 import { giveAccess, takeAccess, type To } from '@/lib/access-ops';
 import {
   endsSoon,
@@ -40,7 +40,7 @@ import { useInventory } from '@/lib/inventory';
 import { machineUp } from '@/lib/resource-status';
 import { tabStorage } from '@/lib/sharing';
 import { stepUp } from '@/session/step-up';
-import { accessPath, accessTrouble, operateTrouble, useAccessOps, useKnown } from './use-access';
+import { accessPath, accessTrouble, operateTrouble, useAccessOps, useKnown, useLists } from './use-access';
 
 const ALL = 'all';
 
@@ -72,6 +72,7 @@ function Access({
 }) {
   const ops = useAccessOps();
   const known = useKnown();
+  const lists = useLists();
   const dialogs = useDialogs();
   const operate = useOperate();
   const { active, reloadMachine } = useInventory();
@@ -89,6 +90,7 @@ function Access({
   const canGive = (who: string): boolean =>
     who === ALL ? takesAllMachines(known, at) : isMember(known, who, at);
   const isOn = (who: string) => draft.get(who) ?? given.has(who);
+  const isAll = isOn(ALL);
   const choices = [ALL, ...others.map((m) => m.machine_id)];
   const gives = choices.filter((w) => isOn(w) && !given.has(w) && canGive(w));
   const offs = rows.filter((r) => r.state === 'given' && !isOn(whoOf(r)));
@@ -157,12 +159,14 @@ function Access({
     if (on !== undefined) return endsSoon(on.grant.not_after, Date.now());
     if (mine.some((r) => r.state === 'ending')) return 'Ending';
     if (mine.some((r) => r.state === 'changed')) return 'Machine changed';
-    return mine.some((r) => r.state === 'ended') ? 'Ended' : null;
+    if (mine.some((r) => r.state === 'ended')) return 'Ended';
+    const all = rows.find((r) => r.state === 'given' && isNetwork(r.grant.grantee))?.grant;
+    if (who === ALL || all === undefined || !isAll || !canGive(who)) return null;
+    return hasIt(known, lists, at, all, who, Date.now()) ? null : 'Waiting for a change';
   };
   const gone = rows.filter(
     (r) => !isNetwork(r.grant.grantee) && !others.some((m) => m.machine_id === whoOf(r)),
   );
-  const isAll = isOn(ALL);
   const asks = isChanged || draft.size > 0;
   return (
     <Dialog open onOpenChange={(o) => !o && busy === null && close()}>

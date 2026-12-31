@@ -13,7 +13,15 @@ import type {
   ServiceItem,
 } from '@/api/types';
 import { underLock } from '@/lock/shares';
-import { accessWithGone, goneFor, isOtherKey, isTakenAway, type Known, type Lists } from './access';
+import {
+  accessWithGone,
+  goneFor,
+  isOtherKey,
+  isOutside,
+  isTakenAway,
+  type Known,
+  type Lists,
+} from './access';
 import type { TypedPair } from './typed-names';
 
 type Listen = NonNullable<HeldLink['listen']>;
@@ -130,7 +138,7 @@ export function reachRows(k: Known, lists: Lists, at: string, isUp: boolean, now
   const list = lists(at);
   return accessWithGone(k, at, list).links.map((link) => {
     if (link.ended === true || link.not_after <= now) return { link, state: 'ended' };
-    if (goneFor(k, at).has(link.host.machine) || isTakenAway(k, lists, link))
+    if (goneFor(k, at).has(link.host.machine) || isTakenAway(k, lists, link) || isOutside(k, at, link))
       return { link, state: 'ending' };
     if (isOtherKey(k, at, link.host)) return { link, state: 'changed' };
     if (!isUp) return { link, state: null };
