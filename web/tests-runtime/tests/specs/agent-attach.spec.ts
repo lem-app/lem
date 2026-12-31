@@ -215,21 +215,26 @@ test('a file that did not arrive keeps the draft, and is sent again or removed',
   expect(await b.acts()).toEqual([{ do: 'queue', text: 'keep me' }]);
 });
 
-test('files on their way as the user goes to another session stay out of its box, and go again as they come back', async ({ page }) => {
-  const b = await mountBox(page, { files: true, can: [...ALL, 'attach'] });
-  await b.field.fill('for this one alone');
-  await choose(page, [{ name: 'shot.png', mimeType: 'image/png', buffer: PNG }]);
-  await expect.poll(() => b.uploads()).toHaveLength(1);
-  expect(await b.leave()).toBe('for this one alone');
-  await b.arrive(0, { code: 'cancelled' });
-  await expect(b.field).toHaveValue('');
-  await expect(page.getByRole('listitem')).toHaveCount(0);
-  await b.comeBack();
-  await expect.poll(() => b.uploads()).toHaveLength(2);
-  await b.arrive(1, '/home/u/.lem/pasted/paste-1.png');
-  await b.field.press('Enter');
-  expect(await b.acts()).toEqual([{ do: 'queue', text: '', files: ['/home/u/.lem/pasted/paste-1.png'] }]);
-});
+for (const [end, r, sends] of [
+  ['stopped', { code: 'cancelled' }, 2],
+  ['arrived', '/home/u/.lem/pasted/paste-1.png', 1],
+] as const)
+  test(`a file on its way as the user goes to another session stays out of its box, and is there as they come back: ${end} meanwhile`, async ({ page }) => {
+    const b = await mountBox(page, { files: true, can: [...ALL, 'attach'] });
+    await b.field.fill('for this one alone');
+    await choose(page, [{ name: 'shot.png', mimeType: 'image/png', buffer: PNG }]);
+    await expect.poll(() => b.uploads()).toHaveLength(1);
+    expect(await b.leave()).toBe('for this one alone');
+    await b.arrive(0, r);
+    await expect(b.field).toHaveValue('');
+    await expect(page.locator('.lem-box-file')).toHaveCount(0);
+    await b.comeBack();
+    await expect.poll(() => b.uploads()).toHaveLength(sends);
+    if (sends === 2) await b.arrive(1, '/home/u/.lem/pasted/paste-1.png');
+    await expect(page.getByRole('listitem').filter({ hasText: 'shot.png' })).not.toContainText('Sending');
+    await b.field.press('Enter');
+    expect(await b.acts()).toEqual([{ do: 'queue', text: '', files: ['/home/u/.lem/pasted/paste-1.png'] }]);
+  });
 
 test('files alone are a message, and come back with it when the session refuses it', async ({ page }) => {
   const b = await mountBox(page, { files: true, can: [...ALL, 'attach'] });
