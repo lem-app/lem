@@ -738,13 +738,14 @@ func TestRealOpenCodeModeIsSetAndFollowed(t *testing.T) {
 	parallel(t)
 	h := newAgentHarness(t, nil)
 	oc := newOpenCode(h)
+	// A person's own rule on changing files comes after Plan's: with "ask", Plan asks.
+	oc.write(filepath.Join(oc.home, ".config/opencode/opencode.json"), strings.Replace(oc.config, `,{"action":"edit","effect":"ask","resource":"*"}`, "", 1))
 	terminal, keys, v := oc.opened("modes", "")
 	v.done("send", line{"text": "SAY hello"})
 	v.session(false)
 	v.until("the modes", func(line) bool {
 		return v.told(`"modes":[{"label":"Build","name":"Build"},{"label":"Plan","name":"Plan"}]`)
 	})
-	v.idle()
 
 	v.done("set", line{"mode": "Plan"})
 	v.wait(line{"kind": "state", "mode": "Plan"})
@@ -757,7 +758,7 @@ func TestRealOpenCodeModeIsSetAndFollowed(t *testing.T) {
 	v.wait(line{"kind": "state", "mode": "Build"})
 	oc.shows(terminal, "Build ", true)
 	v.done("send", line{"text": "WRITE built.txt"})
-	v.allow(v.wait(line{"kind": "approval", "state": "open", "name": "Write"}))
+	v.wait(line{"kind": "result", "state": "done"})
 	v.idle()
 	if oc.file("planned.txt") != "" || oc.file("built.txt") != "one\ntwo\n" {
 		t.Fatalf("written: %q in Plan, %q in Build", oc.file("planned.txt"), oc.file("built.txt"))
