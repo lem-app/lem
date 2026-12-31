@@ -36,12 +36,14 @@ done < <(git grep -l --all-match -e network -e create -- '*.sh' '*.bash' '*.mjs'
 compose() { # FILE: its networks that name no variable for their subnet
   awk '
     function end() { if (n != "" && !s) print n; n = "" }
-    /^[a-zA-Z]/ {end(); on = /^networks:/; if (on) any = 1; next}
+    /^[a-zA-Z]/ {end(); on = /^networks:/; in_services = /^services:/; if (on) any = 1; next}
+    in_services && /^  [^ #]/ {on_default++}
+    in_services && /^    network_mode:/ {on_default--}
     !on {next}
     /^  [^ #]/ {end(); n = $1; sub(/:$/, "", n); s = 0}
     /^ +external: *true/ || /[{,] *external: *true/ {s = 1}
     /^ +- subnet: *"?\$\{/ {s = 1}
-    END {end(); if (!any) print "default"}' "$1"
+    END {end(); if (!any && on_default) print "default"}' "$1"
 }
 while IFS= read -r f; do
   [[ "$PRODUCTION" != *" $f "* ]] || continue

@@ -42,7 +42,7 @@ check "gate --quick: a dashboard path outside src (the build): every spec" \
 check "gate --quick: a component of the design system: every spec, and dev.sh" \
   eval 'qhas "==> quick: rt-box on every spec a box can run (for web/design-system/react/button.tsx)" web/design-system/react/button.tsx && qhas "==> quick: dev.sh on 1 file(s)" web/design-system/react/button.tsx'
 check "gate --quick: a story of its catalog: dev.sh, and no rt-box" \
-  eval 'qhas "==> quick: dev.sh on 1 file(s)" web/design-system/catalog/stories/Button.stories.tsx && ! quick web/design-system/catalog/stories/Button.stories.tsx | grep -q rt-box'
+  eval 'qhas "==> quick: dev.sh on 1 file(s)" web/design-system/catalog/stories/Button.stories.tsx && ! quick web/design-system/catalog/stories/Button.stories.tsx | grep rt-box >/dev/null'
 check "gate --quick: the frame runtime: every spec" \
   qhas '==> quick: rt-box on every spec a box can run (for internal/control/web/term.js)' internal/control/web/term.js
 check "gate --quick: the fakes: every spec" \

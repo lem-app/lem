@@ -98,6 +98,7 @@ for f in web/tests-runtime/compose.yaml e2e/compose.yaml deploy/test/world.yaml 
 printf '# docker network create x\ndocker network rm x\n' | bn_put "$BN_BASE/scripts/a.sh"
 printf 'services:\n  a: {}\nnetworks:\n  edge: {}\n' | bn_put "$BN_BASE/deploy/turn/compose.yaml"
 printf 'services:\n  a: {}\nnetworks:\n  public: !override { external: true, name: "${N:?}" }\n' | bn_put "$BN_BASE/deploy/test/over.yaml"
+printf 'services:\n  a:\n    network_mode: bridge\n' | bn_put "$BN_BASE/new/bridge.yaml"
 bn_check() { # [FILE], which is then what stdin has
   local d
   d="$(mktemp -d "$BN/repo.XXXXXX")"
@@ -125,6 +126,7 @@ while IFS='|' read -r n text; do
     < <(printf '%b' "services:\n  a: {}\n$text")
 done <<'EOF'
 default|
+default|  b:\n    network_mode: bridge\n
 bare|networks:\n  bare:\n    internal: true\n
 fixed|networks:\n  ok:\n    ipam:\n      config:\n        - subnet: ${N:?}.0/24\n  fixed:\n    ipam:\n      config:\n        - subnet: 172.30.9.0/24\n
 EOF
