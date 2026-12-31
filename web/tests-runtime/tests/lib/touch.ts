@@ -40,6 +40,11 @@ export class Finger {
     await this.synthetic([{ type, pts }]);
   }
 
+  private async together(events: { type: TouchType; pts: Pt[] }[]): Promise<void> {
+    if (this.cdp === null) await this.synthetic(events);
+    else await Promise.all(events.map(({ type, pts }) => this.cdpTouch(type, pts)));
+  }
+
   // CDP's timestamp is in seconds since the epoch.
   private async cdpTouch(type: TouchType, pts: Pt[], timestamp?: number): Promise<void> {
     if (this.cdp === null) throw new Error('no CDP session');
@@ -110,11 +115,17 @@ export class Finger {
   }
 
   // The pause before the lift keeps it from coasting like a flick.
+  // Chromium holds a touch's moves back until it is 15 px from where it began. Sent one round trip a
+  // step, a loaded machine kept it nearer than that for longer than term.js's LONG_PRESS: so the
+  // moves up to there go with the start.
   async drag(from: Pt, to: Pt, { steps = 12, stepMs = 16, pauseMs = 250 } = {}): Promise<void> {
-    await this.fire('start', [from]);
-    for (let i = 1; i <= steps; i++) {
-      await this.fire('move', [{ x: from.x + ((to.x - from.x) * i) / steps, y: from.y + ((to.y - from.y) * i) / steps }]);
+    const at = (i: number): Pt => ({ x: from.x + ((to.x - from.x) * i) / steps, y: from.y + ((to.y - from.y) * i) / steps });
+    const away = Math.min(steps, Math.floor((16 * steps) / Math.hypot(to.x - from.x, to.y - from.y)) + 1);
+    const first = Array.from({ length: away }, (_, i) => ({ type: 'move' as TouchType, pts: [at(i + 1)] }));
+    await this.together([{ type: 'start', pts: [from] }, ...first]);
+    for (let i = away + 1; i <= steps; i++) {
       if (stepMs > 0) await this.page.waitForTimeout(stepMs);
+      await this.fire('move', [at(i)]);
     }
     if (pauseMs > 0) await this.page.waitForTimeout(pauseMs);
     await this.fire('end', [to]);
