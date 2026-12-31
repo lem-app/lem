@@ -10,6 +10,16 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ## [Unreleased]
 
+### Changed
+
+- A machine that runs the line from **Add machine** is no longer added at once. The dialog shows its name,
+  which you can change, and adds it when you press **Add**. The machine waits for as long as its line
+  lasts, 10 minutes, and is not added if nobody presses.
+- When you add a machine, its terminal and the page show the same short code, such as `K7QM-2FXP`. It comes
+  from the machine's key: if the two differ, the page is about to add another machine.
+- When Lem cannot tell whether Lock is on before it adds a machine, it now says which of your machines did not
+  say, and when each was last seen. You can remove one you no longer have right there.
+
 ### Fixed
 
 - A browser whose connection a machine refuses, or that ends while it opens, gives its place on the relay
@@ -29,13 +39,6 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   browser, and no longer opens it on that machine's screen. Lem puts its own `xdg-open` in `~/.local/bin`,
   unless you have one there. It hands everything else to the system's: files, and whatever is opened outside
   Lem's terminals or while no page of yours can ask. `lem uninstall` takes it out.
-- A machine that runs the line from **Add machine** is no longer added at once. The dialog shows its name,
-  which you can change, and adds it when you press **Add**. The machine waits for as long as its line
-  lasts, 10 minutes, and is not added if nobody presses.
-- When you add a machine, its terminal and the page show the same short code, such as `K7QM-2FXP`. It comes
-  from the machine's key: if the two differ, the page is about to add another machine.
-- When Lem cannot tell whether Lock is on before it adds a machine, it now says which of your machines did not
-  say, and when each was last seen. You can remove one you no longer have right there.
 - A program that paints its own background reaches the edges of its terminal: no border in the theme's
   colour round it, on a phone or a computer, down to the end of a phone's screen. A shell looks as it did.
 - A terminal that reconnects keeps its last screen up until the new one is there, and says that it is
