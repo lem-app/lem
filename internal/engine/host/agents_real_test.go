@@ -729,9 +729,6 @@ func TestRealOpenCodeCardsSayWhatIsDone(t *testing.T) {
 	}
 }
 
-// What is chosen on the home screen holds for a first message from Lem as for one that is typed there:
-// each is sent once in either way. Planted: Plan, which may change no file without asking; a folder
-// where Build may change none; and a worktree.
 // Plan set by the page keeps a file from being written, and Build set after it does not. The terminal
 // shows both, and one chosen there reaches the page once OpenCode gives it to the session, at Enter.
 func TestRealOpenCodeModeIsSetAndFollowed(t *testing.T) {
@@ -770,6 +767,9 @@ func TestRealOpenCodeModeIsSetAndFollowed(t *testing.T) {
 	v.wait(line{"kind": "state", "mode": "Plan"})
 }
 
+// What is chosen on the home screen holds for a first message from Lem as for one that is typed there:
+// each is sent once in either way. Planted: Plan, which may change no file without asking; a folder
+// where Build may change none; and a worktree.
 func TestRealOpenCodeFirstMessageIsTheHomeScreens(t *testing.T) {
 	parallel(t)
 	h := newAgentHarness(t, nil)

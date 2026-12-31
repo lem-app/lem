@@ -58,6 +58,12 @@ const LATER = Symbol('later')
 // person's own may carry any rules: it is shown, and chosen in the terminal alone.
 const MODES = { Build: 'build', Plan: 'plan' }
 
+// modeName is an agent's id as the page shows it: quoted where it would read as one of the two.
+function modeName(id) {
+  const name = Object.keys(MODES).find(k => MODES[k] === id)
+  return name ?? (Object.hasOwn(MODES, id.replace(/[\s\p{Cc}\p{Cf}]/gu, '')) ? `“${id}”` : id)
+}
+
 // OpenCode's tools in the page's words: the name, and what the members each acts on are called there.
 const TOOLS = {
   shell: ['Bash', { command: 'command', description: 'description' }],
@@ -745,7 +751,7 @@ function adapter(context) {
       .map(p => ({ id: itemID(lemAction(p.payload.metadata) ?? p.id), text: (p.payload.text ?? '').slice(0, 1000) }))
     return {
       kind: 'state', status: waiting ? 'waiting' : status.busy ? 'busy' : 'idle', waiting_for: waiting, model: status.model,
-      mode: status.mode && named(status.mode[0].toUpperCase() + status.mode.slice(1)), context: usage(), queue: queue.length ? queue : undefined,
+      mode: status.mode && named(modeName(status.mode)), context: usage(), queue: queue.length ? queue : undefined,
     }
   }
 
