@@ -174,6 +174,26 @@ test('an unknown outcome is said and never sent again but by a press', async ({ 
   }
 });
 
+test('a message not answered as the user goes to another session is said to be unsure in its own, and never in the other', async ({ page }) => {
+  const b = await mountBox(page);
+  await b.field.fill('did this get there');
+  await b.field.press('Enter');
+  expect(await b.leave()).toBe('');
+  await b.answer({ ok: false, code: 'invalid' });
+  await expect(b.field).toHaveValue('');
+  await expect(page.locator('.lem-box-row')).toHaveCount(0);
+  for (let i = 0; i < 2; i++) {
+    await b.comeBack();
+    await expect(page.locator('.lem-box-row')).toContainText(['did this get thereMay not have been sent']);
+    await expect(b.field).toHaveValue('');
+    expect(await b.leave()).toBe('');
+  }
+  await b.comeBack();
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await expect(b.field).toHaveValue('did this get there');
+  expect(await b.acts()).toHaveLength(1);
+});
+
 test('a draft outlives a layout switch and a reconnect, and the field stays under the keys', async ({ page }) => {
   const b = await mountBox(page);
   await b.field.click();

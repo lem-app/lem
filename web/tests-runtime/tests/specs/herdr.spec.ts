@@ -5,7 +5,7 @@
 // mode, whose conversation a pane shows as the focus moves, and that no one but the machine is told.
 
 import type { Page } from '@playwright/test';
-import { agent, herdr, layoutButton, says, showBoth, state, user, view } from '../lib/agent.ts';
+import { agent, herdr, host, layoutButton, says, showBoth, state, user, view } from '../lib/agent.ts';
 import { expect, test } from '../lib/fixtures.ts';
 import { D, RES, cpSaw, cpWire, go, hostEveryPane, hostLog, hostSessions, menusSettled, needle, paneHead, resourceFrame, setHooks, signIn, tab, type HostSession } from '../lib/rt.ts';
 
@@ -140,6 +140,62 @@ test('what was not sent stays with its own session', async ({ page }) => {
   const t0 = Date.now();
   await field.press('Enter');
   await expect.poll(async () => (await agent.actions(t0)).map((a) => a['text'])).toEqual(['for the export alone']);
+});
+
+test('a message with no answer as its session is left may not have been sent, and says so there', async ({ page }) => {
+  await home(page);
+  const f = await opened(page, 'export');
+  await herdr.outcome(key.export, null);
+  const t0 = Date.now();
+  const field = f.locator('.lem-box-field');
+  await field.fill('did this get there');
+  await field.press('Enter');
+  await expect.poll(async () => (await agent.actions(t0)).length).toBe(1);
+  await rowOf(page, 'linter').click();
+  await shows(page, 'linter');
+  const said = f.locator('.lem-box-row');
+  await expect(said).toHaveCount(0);
+  await expect(field).toHaveValue('');
+  await rowOf(page, 'export').click();
+  await shows(page, 'export');
+  await expect(said).toContainText(['did this get thereMay not have been sent']);
+  await expect(field).toHaveValue('');
+  expect(await agent.actions(t0)).toHaveLength(1);
+});
+
+test('what is written and added before a session has begun is that one’s, also when another is opened first', async ({ page }) => {
+  for (const n of NAMES) await host('can', JSON.stringify(['send', 'queue', 'attach']), '', key[n]);
+  await home(page);
+  const f = await opened(page, 'export');
+  const field = f.locator('.lem-box-field');
+  const files = f.locator('.lem-box').getByRole('list', { name: 'Files' }).getByRole('listitem');
+  await herdr.hold(key.linter, true);
+  await rowOf(page, 'linter').click();
+  await expect.poll(async () => (await readings(0)).at(-1)).toBe(key.linter);
+  await field.fill('for the linter');
+  const chooser = page.waitForEvent('filechooser');
+  await f.getByRole('button', { name: 'Attach' }).click();
+  await (await chooser).setFiles([{ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('one') }]);
+  await expect(files).toHaveCount(1);
+  await rowOf(page, 'login').click();
+  await shows(page, 'login');
+  await expect(field).toHaveValue('');
+  await expect(files).toHaveCount(0);
+  await herdr.hold(key.linter, false);
+  await rowOf(page, 'linter').click();
+  await shows(page, 'linter');
+  await expect(field).toHaveValue('for the linter');
+  await expect(files).toContainText(['notes.txt']);
+});
+
+test('the terminal opened to answer one session stays when another has the focus in it', async ({ page }) => {
+  await home(page);
+  const f = await opened(page, 'export');
+  await herdr.focus(key.linter);
+  await herdr.say(key.export, state('waiting', { waiting_for: 'permission' }));
+  await f.getByRole('button', { name: 'Open terminal' }).click();
+  await expect(lit(page)).toContainText(title.linter);
+  await expect(f.locator('body')).toHaveAttribute('data-agent', 'terminal');
 });
 
 test('Focused pane: one row, whose conversation follows the focus, chosen while a session is open', async ({ page }) => {

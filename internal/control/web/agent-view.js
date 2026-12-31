@@ -324,7 +324,8 @@ export class AgentView {
         this.talk = null;
         this.keptAs = null;
         this.talkKey = null;
-        // The files not sent yet of the sessions the user went from, by key: this page's memory only.
+        // What waits for the user to be back in a session they went from, by key, in this page's memory
+        // only: its files, the messages it may have taken, and words written before its id was known.
         this.shelves = new Map();
         this.lentBy = null;
         this.every = false;
@@ -687,6 +688,7 @@ export class AgentView {
         if (shown && this.layout !== null && this.layout !== 'terminal') return;
         if (!shown) {
             this.leave();
+            this.talkKey = key;
             this.stream.show(key);
         }
         this.turned = true;
@@ -1094,14 +1096,23 @@ export class AgentView {
     }
 
     leave() {
-        const { talkKey } = this;
-        const { draft, files } = this.box.leave();
+        const { talkKey, keptAs } = this;
+        const { draft, files, unsure } = this.box.leave();
         this.save({ draft });
-        if (talkKey !== null) this.shelves.set(talkKey, files);
+        if (talkKey !== null) {
+            const was = this.shelf(talkKey);
+            this.shelves.set(talkKey, {
+                draft: [was.draft, keptAs === null ? draft : ''].filter((t) => t !== '').join('\n\n'),
+                files: [...was.files, ...files],
+                unsure: [...was.unsure, ...unsure],
+            });
+        }
         this.talk = this.talkKey = this.keptAs = null;
         this.kept = { draft: '', seen: '' };
         this.turnMark = new TurnMark();
     }
+
+    shelf(key) { return this.shelves.get(key) ?? { draft: '', files: [], unsure: [] }; }
 
     // The words that went with an answer which was not taken, to the conversation they were written in.
     giveBack(held) {
@@ -1121,10 +1132,11 @@ export class AgentView {
     // has its own box.
     turnTo(session) {
         const { key } = this.stream;
-        if (this.talkKey !== null && key !== null && key !== this.talkKey && session.id !== this.talk) this.leave();
+        if (this.talk !== null && this.talkKey !== null && key !== null && key !== this.talkKey && session.id !== this.talk) this.leave();
         this.talkKey = key;
-        this.box.enter(this.shelves.get(key) ?? []);
+        const shelf = this.shelf(key);
         this.shelves.delete(key);
+        this.box.enter(shelf);
         if (session.id === this.talk) return;
         const { draft } = this.kept;
         this.save({ draft: '' });
@@ -1133,6 +1145,7 @@ export class AgentView {
         this.kept = this.keptAs === null ? { draft: '', seen: '' } : readKept(this.keptAs);
         if (draft !== '') this.save({ draft });
         else if (this.kept.draft !== '') this.box.put(this.kept.draft);
+        if (shelf.draft !== '') this.box.put(shelf.draft);
     }
 
     save(next) {

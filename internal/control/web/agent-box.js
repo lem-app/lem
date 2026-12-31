@@ -1132,10 +1132,11 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, typed = (
             return raw;
         },
         put(raw) { setField(field.value === '' ? raw : `${raw}\n\n${field.value}`); },
-        // The user goes to another session: what was not sent stays with this one, the messages it may
-        // not have taken among it, and nothing of it can be sent there. enter() puts the files back.
+        // The user goes to another session: what was not sent stays with this one, and nothing of it
+        // can be sent there. enter() puts back the files, and the messages the session may have taken.
         leave() {
-            const back = [...outbox].filter((x) => x.again !== null);
+            const back = [...outbox].filter((x) => x.again !== null && !x.unsure);
+            const unsure = [...outbox].filter((x) => !back.includes(x) && !x.came && !waits(x));
             const files = [...back.flatMap((x) => x.files), ...takeFiles()];
             const draft = [...back.map((x) => x.text), field.value].filter((t) => t !== '').join('\n\n');
             for (const x of outbox) {
@@ -1145,10 +1146,15 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, typed = (
             for (const a of files) if (a.state === 'sending') a.stop?.abort();
             setField('');
             tell('');
-            return { draft, files };
+            return { draft, files, unsure };
         },
-        enter(files) {
+        enter({ files, unsure }) {
             putFiles(files);
+            for (const x of unsure) {
+                outbox.add(x);
+                rows.append(x.node);
+                choose(x, UNKNOWN);
+            }
             render();
         },
         // Its height for what it holds, now that it is on the page.

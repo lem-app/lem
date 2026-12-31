@@ -54,6 +54,8 @@ type agentStream struct {
 	st   *stream
 	// The terminal whose focused pane it follows; "" for one of a session by its key.
 	res string
+	// Not begun yet: it is told nothing.
+	held bool
 }
 
 type agentState struct {
@@ -65,6 +67,7 @@ type agentState struct {
 	items   map[string]*agentItem
 	last    map[string]map[string]any // state, commands
 	streams map[*agentStream]bool
+	hold    bool
 	// Bytes a DAT holds at most; what actions are answered with, nil for nothing.
 	chunk   int
 	outcome map[string]any
@@ -191,6 +194,9 @@ func agentLines(events ...map[string]any) []byte {
 
 // Under agentMu. Cut every a.chunk bytes, wherever that falls.
 func (a *agentState) tell(to *agentStream, b []byte) {
+	if to.held {
+		return
+	}
 	for len(b) > 0 {
 		n := min(len(b), a.chunk)
 		select {
@@ -255,7 +261,7 @@ func (s *session) openAgent(id uint32, st *stream) {
 	if !resumed {
 		seq = 0
 	}
-	a.streams[to] = true
+	a.streams[to], to.held = true, a.hold
 	a.tell(to, agentLines(append([]map[string]any{a.start(resumed)}, a.since(int(seq))...)...))
 }
 
@@ -348,6 +354,7 @@ func agentReset() {
 //	chunk     n: bytes a DAT holds at most from now on
 //	outcome   the body answers every action from now on; null answers none
 //	break     code: every open stream is reset with it; forget=1: in a new epoch, all still held
+//	hold      the body true: streams opened from now on begin at the body false
 //	end       every open stream ends, as with its terminal
 //	focus     the body, a session's key: the terminal's focused pane is that session's now; empty,
 //	          the terminal has no panes, and one session at a time
@@ -438,10 +445,20 @@ func agentAPI(w http.ResponseWriter, r *http.Request) {
 				now.tell(to, agentLines(append([]map[string]any{now.start(false)}, now.since(0)...)...))
 			}
 		}
+	case "hold":
+		if bad(json.Unmarshal(body, &a.hold)) {
+			return
+		}
+		for to := range a.streams {
+			if to.held && !a.hold {
+				to.held = false
+				a.tell(to, agentLines(append([]map[string]any{a.start(false)}, a.since(0)...)...))
+			}
+		}
 	case "end":
 		finish(func(to *agentStream) { to.s.send(to.id, flagFIN, nil) })
 	default:
-		http.Error(w, "do: on, off, guest, session, can, say, chunk, outcome, break, focus or end", http.StatusBadRequest)
+		http.Error(w, "do: on, off, guest, session, can, say, chunk, outcome, break, focus, hold or end", http.StatusBadRequest)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

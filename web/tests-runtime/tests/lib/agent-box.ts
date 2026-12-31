@@ -17,17 +17,22 @@ export interface Action {
   mode?: string;
   files?: string[];
 }
+interface Left {
+  draft: string;
+  files: unknown[];
+  unsure: unknown[];
+}
 interface Box {
   element: HTMLElement;
   update(next: object): void;
   focus(): void;
-  leave(): { draft: string; files: unknown[] };
-  enter(files: unknown[]): void;
+  leave(): Left;
+  enter(left: Left): void;
   destroy(): void;
 }
 interface BoxWindow {
   box: Box;
-  left: unknown[];
+  left: Left;
   acts: Action[];
   answers: ((o: unknown) => void)[];
   auto: unknown;
@@ -125,9 +130,8 @@ export async function mountBox(
     leave: () =>
       page.evaluate(() => {
         const w = window as unknown as BoxWindow;
-        const { draft, files } = w.box.leave();
-        w.left = files;
-        return draft;
+        w.left = w.box.leave();
+        return w.left.draft;
       }),
     comeBack: () =>
       page.evaluate(() => {

@@ -103,6 +103,10 @@ export const herdr = {
   /** Someone at the machine goes to that session's pane. */
   focus: (key: string) => host('focus', key),
   say: (key: string, ...events: Event[]) => host('say', events.map((e) => JSON.stringify(e)).join('\n'), '', key),
+  /** Whether readings of it opened from now on wait to begin. */
+  hold: (key: string, on: boolean) => host('hold', JSON.stringify(on), '', key),
+  /** What its actions are answered with; null: nothing. */
+  outcome: (key: string, o: object | null) => host('outcome', JSON.stringify(o), '', key),
   /** Its agent ends, and the machine forgets the key. */
   end: (key: string) => host('session', 'null', '', key),
 };
