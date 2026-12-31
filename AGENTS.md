@@ -54,7 +54,7 @@ files and services, which on your machine are the real ones. The head of each sc
 - Each agent has a worktree and a scratch folder of its own. `scripts/e2e-clean.sh --mine --yes`
   in the worktree before it goes.
 
-## The interface
+## Design system
 
-Lem's look and its shared components live in `web/design-system/`. Read its README before changing
-anything people see.
+`web/design-system/` holds the colours, fonts, logo, icons and shared React components. Its README
+says which parts of the product use them and how to change them.
