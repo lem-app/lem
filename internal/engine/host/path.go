@@ -4,7 +4,6 @@
 package host
 
 import (
-	"math"
 	"net"
 	"net/netip"
 	"sync"
@@ -29,15 +28,18 @@ type path struct {
 	mu     sync.RWMutex
 	pair   pathPair
 	relays map[netip.AddrPort]bool
-	// The pairs over a relay that the browser has checked, by both ends.
-	overRelay map[[2]netip.AddrPort]*ice.CandidatePair
+	// The pairs over a relay that the browser has checked since the last restart.
+	overRelay map[*ice.CandidatePair]bool
 	// When the pair was taken or, if later, last stopped answering.
 	since time.Duration
 	// The wait that the last loss of a direct path began, and when it is over.
 	wait, until time.Duration
+	// The browser's addresses that checks reached and data did not, until then. The restart that
+	// follows such a loss would take the path again.
+	deaf map[netip.Addr]bool
+	// How many checks and answers to one came from the pair in use.
+	heard atomic.Int64
 }
-
-var diagnose func(string, ...any)
 
 type pathPair struct {
 	local, remote netip.AddrPort
@@ -60,7 +62,7 @@ func (p *path) addRelay(a netip.AddrPort) {
 
 // follow takes the pair as the library has it now, not as an event told of it: a restart takes the
 // pair away, and an event from before it must not bring the old one back.
-func (p *path) follow(pc *webrtc.PeerConnection) {
+func (p *path) follow(pc *webrtc.PeerConnection) (changed bool) {
 	p.following.Lock()
 	defer p.following.Unlock()
 	pair, err := pc.SCTP().Transport().ICETransport().GetSelectedCandidatePair()
@@ -73,38 +75,35 @@ func (p *path) follow(pc *webrtc.PeerConnection) {
 			now.local = addrPort(pair.Local.Address, pair.Local.Port)
 		}
 	}
-	p.take(now)
+	return p.take(now)
 }
 
-func (p *path) take(pair pathPair) {
+func (p *path) take(pair pathPair) (changed bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if pair == p.pair {
-		return
+		return false
 	}
 	p.forgive()
 	p.pair, p.since = pair, p.now()
 	if !pair.remote.IsValid() {
 		clear(p.overRelay)
 	}
+	return true
 }
 
-// checked is told of each check that comes from the browser, on the library's own goroutine.
+// checked is told of each check that comes from the browser but the one that made the library know
+// the pair, on the library's own goroutine.
 func (p *path) checked(pair *ice.CandidatePair) {
-	local := addrPort(pair.Local.Address(), uint16(pair.Local.Port()))
-	remote := addrPort(pair.Remote.Address(), uint16(pair.Remote.Port()))
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if diagnose != nil {
-		diagnose("handler: %v -> %v, types %v/%v, a relay's %v", local, remote, pair.Local.Type(), pair.Remote.Type(), p.relays[remote])
-	}
-	if pair.Remote.Type() != ice.CandidateTypeRelay && !p.relays[remote] {
+	if !p.relays[addrPort(pair.Remote.Address(), uint16(pair.Remote.Port()))] {
 		return
 	}
 	if p.overRelay == nil {
-		p.overRelay = map[[2]netip.AddrPort]*ice.CandidatePair{}
+		p.overRelay = map[*ice.CandidatePair]bool{}
 	}
-	p.overRelay[[2]netip.AddrPort{local, remote}] = pair
+	p.overRelay[pair] = true
 }
 
 // The library weighs a pair by the types of its two ends and by its round trip, so that a relay
@@ -114,25 +113,38 @@ func (p *path) checked(pair *ice.CandidatePair) {
 func (p *path) relaysAreFar() {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	if diagnose != nil {
-		diagnose("far: %d pairs over a relay, the pair in use %+v", len(p.overRelay), p.pair)
-	}
-	for _, pair := range p.overRelay {
-		pair.UpdateRoundTripTime(math.MaxInt64)
+	for pair := range p.overRelay {
+		pair.UpdateRoundTripTime(farAway)
 	}
 }
 
 // disconnected notes a direct path that died. A restart alone says nothing of the path: signaling
 // that came back asks for one too.
+//
+// During the wait that a loss began, a direct path in use is the lost one still.
 func (p *path) disconnected() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if !p.direct() {
+	if !p.direct() || p.now() < p.until {
 		return
 	}
 	p.forgive()
 	p.since, p.wait = p.now(), min(max(2*p.wait, directWait), directWaitMost)
 	p.until = p.since + p.wait
+}
+
+// lostData notes a direct path that no longer carries data. Where checks went silent too, as for a
+// phone that slept, the restart may find the path well again.
+func (p *path) lostData(checksPass bool) {
+	p.mu.Lock()
+	if checksPass && p.direct() && len(p.relays) > 0 {
+		if p.deaf == nil || p.now() >= p.until {
+			p.deaf = map[netip.Addr]bool{}
+		}
+		p.deaf[p.pair.remote.Addr()] = true
+	}
+	p.mu.Unlock()
+	p.disconnected()
 }
 
 func (p *path) forgive() {
@@ -155,8 +167,11 @@ func (p *path) holdsBack(b []byte, from, to netip.AddrPort) bool {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	ofPair := to == p.pair.remote && (from == p.pair.local || !p.pair.local.IsValid())
-	if !p.pair.remote.IsValid() || ofPair {
+	if ofPair {
 		return false
+	}
+	if !p.pair.remote.IsValid() {
+		return p.now() < p.until && p.deaf[to.Addr()] && !p.relays[to] && isCheck(b)
 	}
 	direct := p.direct()
 	if isCheck(b) {
@@ -211,7 +226,13 @@ type pathConn struct {
 }
 
 func (c *pathConn) ReadFromAddrPort(b []byte) (int, netip.AddrPort, error) {
-	return c.ReadFromUDPAddrPort(b)
+	n, from, err := c.ReadFromUDPAddrPort(b)
+	if err == nil && stun.IsMessage(b[:n]) {
+		if pair, _ := c.net.path.relayed(); pair.remote == plain(from) {
+			c.net.path.heard.Add(1)
+		}
+	}
+	return n, from, err
 }
 
 func (c *pathConn) WriteToAddrPort(b []byte, to netip.AddrPort) (int, error) {
@@ -245,4 +266,50 @@ func (c *pathConn) WriteTo(b []byte, to net.Addr) (int, error) {
 		return 0, net.InvalidAddrError("not a UDP address")
 	}
 	return c.WriteToAddrPort(b, u.AddrPort())
+}
+
+func (hc *hostConn) followPath(pc *webrtc.PeerConnection) {
+	if !hc.path.follow(pc) {
+		return
+	}
+	if pair, relayed := hc.path.relayed(); pair.remote.IsValid() && !relayed && !hc.relay {
+		go hc.proveDirect(pair)
+	}
+}
+
+// proveDirect has the browser acknowledge something in each directProof for as long as the pair is
+// in use, and asks for a restart when it does not.
+func (hc *hostConn) proveDirect(pair pathPair) {
+	tick := time.NewTicker(directProof)
+	defer tick.Stop()
+	asked, acknowledged, heard := false, uint64(0), int64(0)
+	for {
+		hc.mu.Lock()
+		s := hc.sess
+		// A restart has a proof of its own.
+		ready := s != nil && !hc.restarting
+		hc.mu.Unlock()
+		if ready {
+			now, all := s.Acknowledged()
+			checks := hc.path.heard.Load()
+			if asked && !all && now == acknowledged {
+				hc.a.logf("connection %s: nothing acknowledged on the direct path for %s", hc.cid, directProof)
+				hc.path.lostData(checks > heard)
+				hc.onDisconnected()
+			}
+			if all {
+				s.Probe()
+			}
+			acknowledged, heard = now, checks
+		}
+		asked = ready
+		select {
+		case <-hc.done:
+			return
+		case <-tick.C:
+		}
+		if now, _ := hc.path.relayed(); now != pair {
+			return
+		}
+	}
 }

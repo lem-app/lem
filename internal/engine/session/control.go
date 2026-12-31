@@ -94,6 +94,8 @@ func (s *Session) handleConnect(path string, peerVersion int) {
 	s.ready = true
 	s.mu.Unlock()
 	s.sendReady()
+	// The browser takes nothing before it.
+	s.opened.Store(true)
 }
 
 func (s *Session) notifyHandlers(path string) bool {
@@ -158,7 +160,7 @@ func (s *Session) Goodbye(reason string) {
 }
 
 // Closing straight after a send discards what is queued, and the peer reconnects without the
-// reason. An empty buffer means only that pion handed the frame to SCTP: no delivery signal.
+// reason.
 func (s *Session) WaitDrained() {
 	deadline := time.Now().Add(goodbyeGrace)
 	for time.Now().Before(deadline) {

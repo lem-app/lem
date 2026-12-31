@@ -4,6 +4,7 @@
 package host
 
 import (
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/netip"
@@ -15,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pion/logging"
+	"github.com/pion/ice/v4"
 	"github.com/pion/stun/v3"
 	"github.com/pion/transport/v5"
 	"github.com/pion/transport/v5/stdnet"
@@ -39,6 +40,8 @@ type walledNet struct {
 	// machine's own address behind its NAT.
 	port     atomic.Int32
 	relayLag time.Duration
+	// Checks pass and nothing else does.
+	dropsIn, dropsOut atomic.Bool
 }
 
 type walledConn struct {
@@ -65,9 +68,6 @@ func (w *walledNet) ListenUDP(network string, a *net.UDPAddr) (transport.UDPConn
 
 func (w *walledNet) passes(at net.Addr) bool {
 	port := w.port.Load()
-	if d := diagnose; d != nil && port != 0 && at.(*net.UDPAddr).Port != int(port) {
-		d("the NAT turned %v away, its port is %d", at, port)
-	}
 	return port == 0 || at.(*net.UDPAddr).Port == int(port)
 }
 
@@ -100,6 +100,9 @@ func (c *walledConn) ReadFrom(b []byte) (int, net.Addr, error) {
 		if err == nil && c.wall.arrived != nil {
 			c.wall.arrived(b[:n])
 		}
+		if err == nil && c.wall.dropsIn.Load() && !stun.IsMessage(b[:n]) {
+			continue
+		}
 		if err != nil || c.wall.open.Load() {
 			return n, from, err
 		}
@@ -107,7 +110,8 @@ func (c *walledConn) ReadFrom(b []byte) (int, net.Addr, error) {
 }
 
 func (c *walledConn) WriteTo(b []byte, to net.Addr) (int, error) {
-	if !c.wall.open.Load() && !c.wall.outward.Load() || !c.wall.passes(to) {
+	if !c.wall.open.Load() && !c.wall.outward.Load() || !c.wall.passes(to) ||
+		c.wall.dropsOut.Load() && !stun.IsMessage(b) {
 		return len(b), nil
 	}
 	return c.UDPConn.WriteTo(b, to)
@@ -384,28 +388,6 @@ func asReflexive(c string) string {
 // The library's own weights leave such a connection on its relay. The second relay is one that no
 // round trip would part from. The third browser's NAT lets every port through, so that the machine
 // has more than one direct pair to stay on.
-type traced struct {
-	mu    sync.Mutex
-	from  time.Time
-	lines []string
-}
-
-func (w *traced) say(f string, a ...any) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.lines = append(w.lines, fmt.Sprintf("%6d ", time.Since(w.from).Milliseconds())+strings.TrimSpace(fmt.Sprintf(f, a...)))
-}
-
-func (w *traced) Write(b []byte) (int, error) { w.say("%s", b); return len(b), nil }
-
-func (w *traced) NewLogger(scope string) logging.LeveledLogger {
-	level := logging.LogLevelWarn
-	if scope == "ice" {
-		level = logging.LogLevelTrace
-	}
-	return logging.NewDefaultLeveledLoggerForScope(scope, level, w)
-}
-
 func TestARelayedConnectionMovesToADirectPathBetweenTwoNATs(t *testing.T) {
 	for _, lag := range []struct {
 		direct, relay time.Duration
@@ -416,28 +398,8 @@ func TestARelayedConnectionMovesToADirectPathBetweenTwoNATs(t *testing.T) {
 		{40 * time.Millisecond, 50 * time.Millisecond, "pair host/srflx"},
 	} {
 		t.Run(fmt.Sprintf("%s, %v away, the relay %v", lag.pair, lag.direct, lag.relay), func(t *testing.T) {
+			parallel(t)
 			var toRelay atomic.Int32
-			trace := &traced{from: time.Now()}
-			diagnose = trace.say
-			t.Cleanup(func() { diagnose = nil })
-			own, _ := listAddresses()
-			for _, i := range own {
-				as, _ := i.Addrs()
-				trace.say("interface %s %v", i.Name, as)
-			}
-			var h *harness
-			var b *browser
-			t.Cleanup(func() {
-				trace.mu.Lock()
-				defer trace.mu.Unlock()
-				lines := trace.lines
-				if len(lines) > 700 {
-					lines = append(slices.Clone(lines[:350]), lines[len(lines)-350:]...)
-				}
-				if t.Failed() {
-					t.Log("DIAG\n" + strings.Join(lines, "\n"))
-				}
-			})
 			wall := walled(t)
 			wall.lag, wall.relayLag = lag.direct, lag.relay
 			var dies atomic.Bool
@@ -447,15 +409,12 @@ func TestARelayedConnectionMovesToADirectPathBetweenTwoNATs(t *testing.T) {
 				}
 			}
 			ask := []wire.ICEServer{{URLs: []string{stunServer(t)}}}
-			h = newHarness(t, harnessOpts{cp: restartCP, fakeClock: true, hooks: hooks{iceLog: trace, onGathered: func(c *webrtc.ICECandidate) {
-				if c != nil {
-					trace.say("gathered %s", c)
-				}
+			h := newHarness(t, harnessOpts{cp: restartCP, fakeClock: true, hooks: hooks{onGathered: func(c *webrtc.ICECandidate) {
 				if c.Typ == webrtc.ICECandidateTypeSrflx && lag.pair == "pair srflx/srflx" {
 					wall.port.Store(int32(c.Port))
 				}
 			}}})
-			b = h.establish(browserOpts{res: trmA, net: wall, ice: ask, browserICE: countedRelayServer(t, "udp", &toRelay),
+			b := h.establish(browserOpts{res: trmA, net: wall, ice: ask, browserICE: countedRelayServer(t, "udp", &toRelay),
 				mangleAnswer: withoutCandidates, mangleCandidate: asReflexive})
 			if _, reset := b.open(1, terminalSYN(trmA)); reset != nil {
 				t.Fatalf("stream refused: %+v", reset)
@@ -473,19 +432,7 @@ func TestARelayedConnectionMovesToADirectPathBetweenTwoNATs(t *testing.T) {
 			// A direct path that dies as it is asked for is not taken.
 			dies.Store(true)
 			wall.open.Store(true)
-			asked := time.Now()
-			waitFor(t, func() bool {
-				echo()
-				if time.Since(asked) > 13*time.Second {
-					asked = time.Now().Add(time.Hour)
-					for _, v := range h.engine.conn(b.cid).pc.GetStats() {
-						if p, ok := v.(webrtc.ICECandidatePairStats); ok {
-							trace.say("stats %+v", p)
-						}
-					}
-				}
-				return !dies.Load()
-			}, "the direct path asked for")
+			waitFor(t, func() bool { echo(); return !dies.Load() }, "the direct path asked for")
 			through(5*time.Second, func() {
 				if p := h.pathOf(b); !relayed(p) || h.disconnected(b.cid) {
 					t.Fatalf("%s, disconnected %v, by a direct path that stopped answering", p, h.disconnected(b.cid))
@@ -525,6 +472,163 @@ func TestARelayedConnectionMovesToADirectPathBetweenTwoNATs(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The library alone sees a path that dies after 5 s, and one whose checks pass never.
+func TestALostDirectPathStopsTheOutputBriefly(t *testing.T) {
+	for _, nat := range []bool{false, true} {
+		for name, lose := range map[string]struct {
+			after time.Duration
+			how   func(w *walledNet, lost bool)
+		}{
+			"dies half a second after the move": {500 * time.Millisecond, func(w *walledNet, lost bool) { w.open.Store(!lost) }},
+			"dies five seconds after the move":  {5 * time.Second, func(w *walledNet, lost bool) { w.open.Store(!lost) }},
+			"loses what the machine sends":      {0, func(w *walledNet, lost bool) { w.dropsIn.Store(lost) }},
+			"loses what the browser sends":      {0, func(w *walledNet, lost bool) { w.dropsOut.Store(lost) }},
+		} {
+			pair := "pair host/host"
+			if nat {
+				pair = "pair srflx/srflx"
+			}
+			t.Run(pair+" "+name, func(t *testing.T) {
+				parallel(t)
+				var toRelay atomic.Int32
+				wall := walled(t)
+				ask := []wire.ICEServer{}
+				o := browserOpts{res: trmA, net: wall, browserICE: countedRelayServer(t, "udp", &toRelay), mangleAnswer: withoutCandidates}
+				hk := hooks{}
+				if nat {
+					ask = []wire.ICEServer{{URLs: []string{stunServer(t)}}}
+					o.ice, o.mangleCandidate = ask, asReflexive
+					hk.onGathered = func(c *webrtc.ICECandidate) {
+						if c.Typ == webrtc.ICECandidateTypeSrflx {
+							wall.port.Store(int32(c.Port))
+						}
+					}
+				}
+				h := newHarness(t, harnessOpts{cp: restartCP, fakeClock: true, hooks: hk})
+				b := h.establish(o)
+				if _, reset := b.open(1, terminalSYN(trmA)); reset != nil {
+					t.Fatalf("stream refused: %+v", reset)
+				}
+				lossesSeen := 0
+				var longest, noticed time.Duration
+				var died time.Time
+				// Types a letter at a time as a page does, for as long as until is false.
+				types := func(what string, until func() bool) {
+					t.Helper()
+					sent, began := time.Now(), time.Now()
+					b.send(1, swsp.FlagDAT, []byte("\x00k"))
+					for {
+						select {
+						case f := <-b.frames:
+							if n := pingOf(f); n != "" {
+								b.pong(n)
+							}
+							if f.StreamID == 1 {
+								longest = max(longest, time.Since(sent))
+								if until() {
+									return
+								}
+								sent = time.Now()
+								b.send(1, swsp.FlagDAT, []byte("\x00k"))
+							}
+						case <-time.After(20 * time.Millisecond):
+						}
+						if n := h.losses(b.cid); n > lossesSeen {
+							lossesSeen = n
+							if lose.after > 0 {
+								noticed = max(noticed, time.Since(died))
+							}
+							h.askRestart(b, ask)
+						}
+						if time.Since(began) > 2*waitLong {
+							t.Fatalf("%s: not after %v; on %s, the last letter %v ago", what, time.Since(began), h.pathOf(b), time.Since(sent))
+						}
+					}
+				}
+				wait := directWait
+				for lost := range 2 {
+					lose.how(wall, false)
+					wall.open.Store(true)
+					if lose.after == 0 {
+						lose.how(wall, true)
+					}
+					// It can be on the direct path and off it again between two letters.
+					moved := time.Time{}
+					types("the move to the direct path", func() bool {
+						if h.pathOf(b) == pair && moved.IsZero() {
+							moved = time.Now()
+						}
+						return !moved.IsZero() || h.losses(b.cid) > lost
+					})
+					types("the path's life", func() bool { return time.Since(moved) >= lose.after })
+					if lose.after > 0 {
+						died = time.Now()
+						lose.how(wall, true)
+					}
+					types("the relay again", func() bool { return h.established(b.cid) == lost+2 && relayed(h.pathOf(b)) })
+					h.clock.Advance(wait - time.Second)
+					still := time.Now()
+					types("the wait", func() bool { return time.Since(still) > 5*time.Second })
+					if n := h.losses(b.cid); n != lost+1 {
+						t.Fatalf("%d losses within the wait after loss %d", n, lost+1)
+					}
+					h.clock.Advance(time.Second)
+					wait *= 2
+				}
+				t.Logf("noticed after %v, longest without output %v", noticed, longest)
+				if noticed >= 5*time.Second {
+					t.Errorf("the loss was noticed only after %v", noticed)
+				}
+				// The data channel repeats what was lost after 1, 3 and 7 s.
+				if longest > 8*time.Second {
+					t.Errorf("the output stood still for %v", longest)
+				}
+			})
+		}
+	}
+}
+
+func TestABrowserThatSleptIsOnItsDirectPathAtOnce(t *testing.T) {
+	parallel(t)
+	var toRelay atomic.Int32
+	wall := walled(t)
+	h := newHarness(t, harnessOpts{cp: restartCP, fakeClock: true})
+	b := h.establish(browserOpts{res: trmA, net: wall, browserICE: countedRelayServer(t, "udp", &toRelay), mangleAnswer: withoutCandidates})
+	wall.open.Store(true)
+	waitFor(t, func() bool { return h.pathOf(b) == "pair host/host" }, "the direct path")
+	// A path that dies while an acknowledgment is awaited can be taken for one that drops data.
+	for controlType(b.next()) != "session.ping" {
+	}
+	waitFor(t, func() bool { _, all := h.engine.conn(b.cid).sess.Acknowledged(); return all }, "the acknowledgment")
+	wall.open.Store(false)
+	waitFor(t, func() bool { return h.disconnected(b.cid) }, "the loss")
+	wall.open.Store(true)
+	h.askRestart(b, nil)
+	b.pong(b.ping())
+	waitFor(t, func() bool { return h.established(b.cid) == 2 }, "established after the restart")
+	waitFor(t, func() bool { return h.pathOf(b) == "pair host/host" }, "the direct path with no wait")
+}
+
+func pingOf(f swsp.Frame) string {
+	var m struct{ Type, N string }
+	if f.StreamID != 0 || json.Unmarshal(f.Payload, &m) != nil || m.Type != "session.ping" {
+		return ""
+	}
+	return m.N
+}
+
+func (h *harness) losses(cid string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := 0
+	for _, v := range h.log {
+		if m, ok := v.(*wire.ConnectionDisconnected); ok && m.CID == cid {
+			n++
+		}
+	}
+	return n
 }
 
 // Such a browser's address is known only by its checks. The planted order of the second: the
@@ -813,6 +917,68 @@ func TestOnlyALostDirectPathIsWaitedFor(t *testing.T) {
 	p.relay()
 	if p.looks() {
 		t.Error("a direct path is looked for at once after one was lost")
+	}
+}
+
+func TestARestartAfterLostDataKeepsOffThePath(t *testing.T) {
+	check := stun.MustBuild(stun.TransactionID, stun.BindingRequest, stun.NewUsername("a:b")).Raw
+	elsewhere := netip.MustParseAddrPort("198.51.100.8:6000")
+	p := newPath()
+	p.direct()
+	p.lostData(true)
+	p.none()
+	if p.looks() {
+		t.Error("the restart takes the path that lost data")
+	}
+	if p.holdsBack(check, pathHome, elsewhere) {
+		t.Error("the restart keeps off a browser that is on another network")
+	}
+	if p.holdsBack(check, pathHome, pathRelay) {
+		t.Error("the restart keeps off the relay")
+	}
+	p.clock.Advance(directWait)
+	if !p.looks() {
+		t.Error("a restart after the wait keeps off the path")
+	}
+
+	p = newPath()
+	p.direct()
+	p.lostData(false)
+	p.none()
+	if !p.looks() {
+		t.Error("the restart keeps off a path that was silent for a while")
+	}
+
+	p = newPath()
+	p.path.relays = nil
+	p.direct()
+	p.lostData(true)
+	p.none()
+	if !p.looks() {
+		t.Error("with no relay the restart has no path at all")
+	}
+}
+
+func TestTheRelaysPairsAreFarAndForgottenAfterARestart(t *testing.T) {
+	remote, err := ice.NewCandidateRelay(&ice.CandidateRelayConfig{Network: "udp4", Address: pathRelay.Addr().String(), Port: int(pathRelay.Port()), Component: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := newPath()
+	p.relay()
+	p.checked(&ice.CandidatePair{Remote: remote})
+	if len(p.overRelay) != 1 {
+		t.Fatalf("%d pairs over the relay, want 1", len(p.overRelay))
+	}
+	p.relaysAreFar()
+	for pair := range p.overRelay {
+		if ns := pair.CurrentRoundTripTime() * float64(time.Second); ns >= 1<<63 {
+			t.Errorf("a round trip of %g ns is no duration once the library has turned it back", ns)
+		}
+	}
+	p.none()
+	if len(p.overRelay) != 0 {
+		t.Error("a pair of before the restart is kept for as long as the connection lives")
 	}
 }
 

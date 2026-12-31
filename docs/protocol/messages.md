@@ -681,7 +681,8 @@ These travel inside the DTLS data channel between the host and the resource fram
 |---|---|---|---|
 | `session.hello` | host→frame | the first stream-0 frame of a connection (an SWSP control frame, SYN\|FIN), sent only after the host's post-DTLS certificate check passes | `type` `"session.hello"`; `cid` `id16` |
 | `session.ping` | host→frame | in an ICE restart, once the host took the restart's answer: an SWSP control frame, SYN\|FIN | `type` `"session.ping"`; `n` 16 random bytes, base64url |
-| `session.pong` | frame→host | the answer to `session.ping`; the host takes one whose `n` is the restart's | `type` `"session.pong"`; `n` as received |
+| `session.ping` | host→frame | on a direct path, at most once in 2 s. The host looks for its acknowledgment by the data channel; the frame does not answer | `type` `"session.ping"`, no `n` |
+| `session.pong` | frame→host | the answer to a `session.ping` with an `n`; the host takes one whose `n` is the restart's | `type` `"session.pong"`; `n` as received |
 
 The browser sends nothing before `session.hello` with its own `cid`, and closes the connection if
 the first frame is anything else. A peer that speaks first gets one stream-0 frame,

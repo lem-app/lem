@@ -64,6 +64,9 @@ func (b *browser) ping() string {
 			N    string `json:"n"`
 		}
 		if err := json.Unmarshal(f.Payload, &m); err != nil || len(m.N) != 22 {
+			if string(f.Payload) == `{"type":"session.ping"}` {
+				continue
+			}
 			b.h.t.Fatalf("session.ping %s", f.Payload)
 		}
 		return m.N

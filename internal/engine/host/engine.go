@@ -14,7 +14,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/pion/logging"
 	"github.com/pion/transport/v5"
 	"github.com/pion/webrtc/v4"
 
@@ -63,7 +62,6 @@ type hooks struct {
 	listAddresses               func() ([]*transport.Interface, error)
 	onNewPeerConnection         func()
 	onGathered                  func(*webrtc.ICECandidate)
-	iceLog                      logging.LoggerFactory
 	onSend                      func(b []byte, to netip.AddrPort)
 	maxOperations               int
 	maxConns                    int

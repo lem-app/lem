@@ -66,9 +66,16 @@ const (
 	directWait     = 30 * time.Second
 	directWaitMost = 5 * time.Minute
 	directHolds    = 5 * time.Minute
+	// How long output on a direct path may go unacknowledged before the path counts as lost. The
+	// library sees a loss only after 5 s without a check, and none where checks pass and data does
+	// not. The browser's or the engine's first repeat of a lost packet comes after 1 s.
+	directProof = 2 * time.Second
 	// Two checks of one pair closer than this are of one look. The library looks every 200 ms at
 	// the most.
 	sameLook = 100 * time.Millisecond
+	// A round trip no path has. The library turns it into a float and back, which the longest
+	// duration there is does not survive: on amd64 it comes back negative.
+	farAway = time.Hour
 	// How long after the browser's last candidate the host looks for its address learnt from a check.
 	nameFor = 3 * time.Second
 	// How often, once the browser's last candidate is in, the host looks again for its address
@@ -378,7 +385,6 @@ func (hc *hostConn) newPeerConnection(cert webrtc.Certificate, servers []wire.IC
 	if err := hc.takeAddresses(); err != nil {
 		return nil, err
 	}
-	se.LoggerFactory = hc.a.cfg.hooks.iceLog
 	listed := listedNet{Net: &stdnet.Net{}, ifs: &hc.ifs}
 	if hc.relay {
 		se.SetNet(listed)
@@ -449,7 +455,7 @@ func (hc *hostConn) newPeerConnection(cert webrtc.Certificate, servers []wire.IC
 	})
 	pc.OnICECandidate(func(c *webrtc.ICECandidate) { hc.onLocalCandidate(pc, c) })
 	pc.SCTP().Transport().ICETransport().OnSelectedCandidatePairChange(func(*webrtc.ICECandidatePair) {
-		hc.path.follow(pc)
+		hc.followPath(pc)
 	})
 	return pc, nil
 }
