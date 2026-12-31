@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { OPEN_ASKS, OpenRate, openPage, pastedReturn } from './open-ask';
+import { hostEnds, OPEN_ASKS, OpenRate, openPage, pastedReturn } from './open-ask';
 
 const { cases, returns, backs } = JSON.parse(
   readFileSync(resolve(process.cwd(), '../../protocol/vectors/wire/open-ask.json'), 'utf8'),
@@ -60,6 +60,33 @@ describe('A sign-in that returns to the machine', () => {
       if (!/^[!-~]*$/.test(c.url) || c.url.includes('#') || c.id === 'a-step-up') continue;
       expect(pastedReturn(back, c.url), c.id).toBe(c.ok ? c.url : null);
     }
+  });
+
+  it('is at a host that is ASCII, by the shared cases, so that none looks like another or turns the text round', () => {
+    const hosts = cases.flatMap((c) => openPage(c.url)?.host ?? []);
+    expect(hosts.length).toBeGreaterThan(15);
+    for (const h of hosts) expect(h).toMatch(/^[a-z0-9._:[\]-]+$/);
+  });
+
+  it.each(['http://localhost:8080', 'https://localhost:8080', 'https://127.0.0.1', 'https://a.localhost'])(
+    'is not at the machine itself, as %s',
+    (at) => {
+      expect(openPage(`${at}/authorize?redirect_uri=${back}`)).toBeNull();
+    },
+  );
+
+  it.each([
+    ['id.example', '', 'id.example'],
+    ['id.example:8443', '', 'id.example:8443'],
+    ['[2001:db8::1]:8443', '', '[2001:db8::1]:8443'],
+    // One of the longest suffixes there are, *.airflow.cn-north-1.on.amazonwebservices.com.cn.
+    [
+      'bank.example.mine.a.airflow.cn-north-1.on.amazonwebservices.com.cn',
+      'bank.example.',
+      'mine.a.airflow.cn-north-1.on.amazonwebservices.com.cn',
+    ],
+  ])('%s may be cut in its start alone', (host, start, end) => {
+    expect(hostEnds(host)).toEqual([start, end]);
   });
 
   it('ended on port 80, which a browser leaves out', () => {

@@ -113,6 +113,23 @@ test('a sign-in that returns to the machine: the address it ended on goes to the
   expect(logged.join('\n'), 'the code was logged').not.toContain(code);
 });
 
+test('the site of a sign-in is cut in its middle, and never in the part that says whose it is', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await shell(page);
+  await noTabs(page);
+  const end = `${'e'.repeat(60)}.a.airflow.cn-north-1.on.amazonwebservices.com.cn`;
+  await askOpen(T, `https://bank.example.${'login.'.repeat(15)}${end}/?redirect_uri=http://localhost:54545/callback`);
+  await ready(page);
+  await openButton(page).click();
+  const parts = page.getByTestId('open-return-site').locator('span');
+  const cut = (n: number) => parts.nth(n).evaluate((e) => e.scrollWidth > e.clientWidth && getComputedStyle(e).textOverflow === 'ellipsis');
+  await expect(parts.nth(2)).toHaveText(end);
+  expect(await cut(1), 'the start is whole').toBe(true);
+  expect((await parts.nth(1).boundingBox())!.width).toBeGreaterThan(10);
+  expect(await parts.nth(2).evaluate((e) => [e.scrollWidth > e.clientWidth, e.scrollHeight > e.clientHeight, getComputedStyle(e).textOverflow])).toEqual([false, false, 'clip']);
+  await questionWhole(page, returning(page));
+});
+
 test('nothing a program prints asks', async ({ page }) => {
   const f = await shell(page);
   const opened = await noTabs(page);
