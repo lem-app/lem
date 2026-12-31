@@ -285,6 +285,12 @@ serve_requests() {
             res=ok
           else res="failed"; fi
           say "$out" ;;
+        "relay-cancel "*)
+          # What a test left on the relay and nothing gives back any more (e2e/tests/lib/leave.ts).
+          say "asked: $action"
+          # shellcheck disable=SC2086 # the sessions' ids
+          if [[ "$action" =~ ^relay-cancel(\ [0-9]{18})+$ ]] &&
+            timeout 60 "${COMPOSE[@]}" exec -T coturn bash /usr/local/bin/relay-cancel.sh ${action#relay-cancel } >/dev/null 2>&1; then res=ok; else res="failed"; fi ;;
         "relayed c")
           # The suites see only the logs volume.
           if "${COMPOSE[@]}" exec -T nat sh /usr/local/bin/nat.sh relayed 2>/dev/null |

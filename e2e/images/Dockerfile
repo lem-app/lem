@@ -162,7 +162,7 @@ RUN rm -f /etc/nginx/conf.d/default.conf
 
 FROM ${COTURN_IMAGE} AS coturn
 COPY deploy/coturn/turnserver.conf /etc/coturn/turnserver.conf.template
-COPY e2e/config/coturn.sh /usr/local/bin/coturn.sh
+COPY e2e/config/coturn.sh e2e/config/relay-cancel.sh /usr/local/bin/
 ENTRYPOINT ["sh", "/usr/local/bin/coturn.sh"]
 
 # @playwright/test in e2e/tests/package.json must match this version.

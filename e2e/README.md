@@ -24,6 +24,14 @@ Under CI the Playwright suites retry a failed test once; one that passes only on
 the run, except in the merge queue, on a push to main and in main's nightly run, which report it
 ([`tests/lib/retry-reporter.ts`](tests/lib/retry-reporter.ts)).
 
+### Relay allocations
+
+A test ends once the relay holds none of its allocations ([`tests/lib/leave.ts`](tests/lib/leave.ts)): its
+pages close while their browser still runs, and one still held 30 s later fails the test that left
+it. A cut of machine c's network explains what c held as it began or took while it lasted, and
+nothing else: that is waited for 5 s. Either way what is left is cancelled at coturn
+([`config/relay-cancel.sh`](config/relay-cancel.sh)), so the next test never counts it.
+
 ### Adding the machines
 
 Any browser that signs in reaches the machines: no browser is seeded or added. The enroll phase

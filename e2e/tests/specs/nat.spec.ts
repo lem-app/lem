@@ -15,7 +15,6 @@ import {
   createTerminal,
   machineId,
   machines,
-  relayHandle,
   relayIdle,
   relayOnly,
   resourceFrame,
@@ -23,7 +22,6 @@ import {
   showPane,
   tab,
   typeIn,
-  udpOpenAfter,
 } from '../lib/lem.ts';
 import type { Page } from '@playwright/test';
 
@@ -59,28 +57,23 @@ for (const udp of ['open', 'blocked'] as const) {
     test.setTimeout(300_000);
     await signIn(page);
     await relayIdle(page);
-    const handle = await relayHandle(page);
     const m = await onlineC(page);
     if (udp === 'blocked') await ask('udp-block c');
-    try {
-      // Timed from when the tab is in the workspace; a separate open would cost the lane a second
-      // permit and TURN credential.
-      const making = createTerminal(page, m);
-      making.catch(() => {});
-      await expect(page).toHaveURL(new RegExp(`^${D}/workspaces?(?:/|$)`), { timeout: 45_000 });
-      const start = Date.now();
-      const t = await making;
-      const ms = Date.now() - start;
-      const path = await tab(page, t).getAttribute('data-path');
-      console.log(`MEASURE nat: ${browserName}, machine c's UDP ${udp}: the auto tab opened over ${path} after ${ms} ms`);
-      const within = udp === 'open' ? RELAYED_OPEN_MS : AUTO_OPEN_MS;
-      expect(ms, `the auto tab opened within ${within} ms`).toBeLessThanOrEqual(within);
-      expect(path, 'no direct path exists to machine c').toBe('relay');
-      await showPane(page, t);
-      await typeIn(page, await resourceFrame(page, t), 'echo behind-nat-ok\r', 'behind-nat-ok');
-    } finally {
-      if (udp === 'blocked') await udpOpenAfter(page, handle);
-    }
+    // Timed from when the tab is in the workspace; a separate open would cost the lane a second
+    // permit and TURN credential.
+    const making = createTerminal(page, m);
+    making.catch(() => {});
+    await expect(page).toHaveURL(new RegExp(`^${D}/workspaces?(?:/|$)`), { timeout: 45_000 });
+    const start = Date.now();
+    const t = await making;
+    const ms = Date.now() - start;
+    const path = await tab(page, t).getAttribute('data-path');
+    console.log(`MEASURE nat: ${browserName}, machine c's UDP ${udp}: the auto tab opened over ${path} after ${ms} ms`);
+    const within = udp === 'open' ? RELAYED_OPEN_MS : AUTO_OPEN_MS;
+    expect(ms, `the auto tab opened within ${within} ms`).toBeLessThanOrEqual(within);
+    expect(path, 'no direct path exists to machine c').toBe('relay');
+    await showPane(page, t);
+    await typeIn(page, await resourceFrame(page, t), 'echo behind-nat-ok\r', 'behind-nat-ok');
   });
 }
 
@@ -89,19 +82,14 @@ test('a VM behind NAT with its UDP blocked: a relay-only terminal opens', async 
   test.setTimeout(300_000);
   await signIn(page);
   await relayIdle(page);
-  const handle = await relayHandle(page);
   const m = await onlineC(page);
   await ask('udp-block c');
-  try {
-    const t = await createTerminal(page, m, undefined, { wait: false });
-    const start = Date.now();
-    await relayOnly(page, t);
-    await expect(tab(page, t)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
-    await expect(tab(page, t)).toHaveAttribute('data-path', 'relay');
-    console.log(`MEASURE nat: ${browserName}, machine c's UDP blocked: relay only opened ${Date.now() - start} ms after the click`);
-    await showPane(page, t);
-    await typeIn(page, await resourceFrame(page, t), 'echo relay-only-ok\r', 'relay-only-ok');
-  } finally {
-    await udpOpenAfter(page, handle);
-  }
+  const t = await createTerminal(page, m, undefined, { wait: false });
+  const start = Date.now();
+  await relayOnly(page, t);
+  await expect(tab(page, t)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
+  await expect(tab(page, t)).toHaveAttribute('data-path', 'relay');
+  console.log(`MEASURE nat: ${browserName}, machine c's UDP blocked: relay only opened ${Date.now() - start} ms after the click`);
+  await showPane(page, t);
+  await typeIn(page, await resourceFrame(page, t), 'echo relay-only-ok\r', 'relay-only-ok');
 });
