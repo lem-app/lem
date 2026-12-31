@@ -45,7 +45,7 @@ func serve(t *testing.T, mod func(*Config)) *rig {
 	r := &rig{sock: filepath.Join(root, "run", "open.sock")}
 	cfg := Config{Socket: r.sock,
 		Terminal: func(context.Context, int) (string, error) { return "trm", nil },
-		Ask:      func(context.Context, string, string) bool { return true },
+		Ask:      func(context.Context, string, string, Back) bool { return true },
 		Logf: func(f string, a ...any) {
 			r.mu.Lock()
 			defer r.mu.Unlock()
@@ -55,9 +55,9 @@ func serve(t *testing.T, mod func(*Config)) *rig {
 		mod(&cfg)
 	}
 	ask := cfg.Ask
-	cfg.Ask = func(ctx context.Context, term, address string) bool {
+	cfg.Ask = func(ctx context.Context, term, address string, back Back) bool {
 		r.asked.Add(1)
-		return ask(ctx, term, address)
+		return ask(ctx, term, address, back)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	served := make(chan error, 1)
@@ -101,13 +101,13 @@ func TestAPageShowsItOrThereIsNoOpener(t *testing.T) {
 	t.Parallel()
 	var term, address string
 	r := serve(t, func(c *Config) {
-		c.Ask = func(_ context.Context, on, a string) bool { term, address = on, a; return true }
+		c.Ask = func(_ context.Context, on, a string, _ Back) bool { term, address = on, a; return true }
 	})
 	const with = "https://a.example/?a=1&b=<2>\"#é"
 	if !Ask(context.Background(), r.sock, with) || term != "trm" || address != with {
 		t.Fatalf("asked in %q about %q", term, address)
 	}
-	r = serve(t, func(c *Config) { c.Ask = func(context.Context, string, string) bool { return false } })
+	r = serve(t, func(c *Config) { c.Ask = func(context.Context, string, string, Back) bool { return false } })
 	if Ask(context.Background(), r.sock, page) || r.asked.Load() != 1 {
 		t.Fatal("a page that shows nothing passes for one that does")
 	}
@@ -122,7 +122,7 @@ func TestNoAnswerIsNoOpener(t *testing.T) {
 	t.Parallel()
 	gaveUp := make(chan struct{})
 	r := serve(t, func(c *Config) {
-		c.Ask = func(ctx context.Context, _, _ string) bool { <-ctx.Done(); close(gaveUp); return false }
+		c.Ask = func(ctx context.Context, _, _ string, _ Back) bool { <-ctx.Done(); close(gaveUp); return false }
 	})
 	began := time.Now()
 	if Ask(context.Background(), r.sock, page) {
@@ -188,8 +188,8 @@ func TestOnlyAWebAddressIsAskedAbout(t *testing.T) {
 	}
 }
 
-// A sign-in that ends on the machine itself is not asked about: on the person's device it would
-// end on nothing.
+// A sign-in that ends on the machine itself, where the program that asks takes nothing, is not asked
+// about: on the person's device it would end on nothing.
 func TestASignInThatReturnsHereIsRefused(t *testing.T) {
 	t.Parallel()
 	r := serve(t, nil)
@@ -226,7 +226,7 @@ func TestTheTerminalIsLookedForAbove(t *testing.T) {
 	var got string
 	r := serve(t, func(c *Config) {
 		c.Terminal = func(_ context.Context, pid int) (string, error) { return in[pid], nil }
-		c.Ask = func(_ context.Context, term, _ string) bool { got = term; return true }
+		c.Ask = func(_ context.Context, term, _ string, _ Back) bool { got = term; return true }
 	})
 	if !Ask(context.Background(), r.sock, page) || got != "near" {
 		t.Fatalf("in terminal %q", got)
@@ -351,7 +351,7 @@ func TestAsksAtOnceAreBounded(t *testing.T) {
 	hold := make(chan struct{})
 	var now, most atomic.Int32
 	r := serve(t, func(c *Config) {
-		c.Ask = func(context.Context, string, string) bool {
+		c.Ask = func(context.Context, string, string, Back) bool {
 			n := now.Add(1)
 			defer now.Add(-1)
 			for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {

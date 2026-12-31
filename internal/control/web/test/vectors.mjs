@@ -91,6 +91,7 @@ export async function computeOutputs({ identity: f, permits: p }) {
     }
     for (const c of f.sdp_fingerprint) put('sdp', c.id, await attempt(() => hex(lp.parseSdpFingerprint(c.sdp))));
     for (const c of f.human_fingerprint) put('human', c.id, await attempt(() => lp.humanFingerprint(unhex(c.pub_hex))));
+    for (const c of f.human_fingerprint) put('short_code', c.id, await attempt(() => lp.shortCode(unhex(c.pub_hex))));
     for (const c of f.permit_hash) put('permit_hash', c.id, await attempt(async () => hex(await lp.permitHash(c.permit))));
     for (const c of f.x5t_s256) put('x5t', c.id, await attempt(() => lp.x5tS256(unhex(c.fingerprint_hex))));
     for (const c of f.offer) {
@@ -126,6 +127,7 @@ export function expectedOutputs({ identity: f, permits: p }) {
     for (const c of f.ed25519.verify) put('verify', c.id, c.ok, '');
     for (const c of f.sdp_fingerprint) put('sdp', c.id, c.ok, c.fingerprint_hex);
     for (const c of f.human_fingerprint) put('human', c.id, true, c.fingerprint);
+    for (const c of f.human_fingerprint) put('short_code', c.id, true, c.short_code);
     for (const c of f.permit_hash) put('permit_hash', c.id, true, c.hash_hex);
     for (const c of f.x5t_s256) put('x5t', c.id, true, c['x5t#S256']);
     for (const c of f.offer) put('offer', c.id, c.ok, c.fingerprint_hex);

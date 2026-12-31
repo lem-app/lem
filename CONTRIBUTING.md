@@ -70,6 +70,10 @@ fix: a `gh pr revert`, labelled `fixes-main`. A release takes only a commit on w
 Push your branch to your fork and open a pull request against `main`, titled `area: what changed`
 (for example `terminal: paste on Ctrl+V`). CI must pass, and a maintainer reviews it.
 
+A draft runs only the quick part of that, the table's `draft` line; the rest runs once it is
+marked ready, and `gate` is not there before. To run the browser engines on a draft:
+`gh workflow run runtime-e2e.yml --ref <branch>`.
+
 Keep a pull request to one change, and update the docs it affects in it.
 
 ## Code of conduct

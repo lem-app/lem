@@ -347,4 +347,113 @@ describe('A program in a terminal asks to open a web page', () => {
     expect(ask('https://evil.test/')).toBe(false);
     expect(screen.getByTestId('link-address').textContent).toBe('localhost:8080/mine');
   });
+
+  describe('for a sign-in that returns to the machine', () => {
+    const BACK = 'http://localhost:54545/callback';
+    const SIGN_IN = `https://id.example/authorize?redirect_uri=${encodeURIComponent(BACK)}`;
+    const form = () => screen.queryByTestId('open-return');
+    const field = () => screen.getByLabelText<HTMLInputElement>('Paste the address the sign-in ended on');
+    const paste = (value: string) => fireEvent.change(field(), { target: { value } });
+    const finish = () => screen.getByRole('button', { name: 'Finish' });
+    const submit = () => {
+      const f = form();
+      if (f !== null) fireEvent.submit(f);
+    };
+    const signIn = async () => {
+      const s = await setup();
+      s.ask(SIGN_IN);
+      await armed();
+      click(openButton());
+      const given = () =>
+        vi
+          .mocked(FrameHost.prototype.post)
+          .mock.calls.flatMap(([m]) => (m.t === 'open_return' ? [[Number(m.id), m.url]] : []));
+      const returned = (ok: boolean, n = 1) => act(() => s.shell.host?.onOpenReturned?.(ID(n), ok));
+      return { ...s, given, returned };
+    };
+
+    it('opens the sign-in, then takes the address it ended on, and goes once the program has it', async () => {
+      const { closed, given, returned } = await signIn();
+      expect(opened.mock.calls).toEqual([[SIGN_IN, '_blank', 'noopener,noreferrer']]);
+      expect(question()).toBeNull();
+      expect(closed(), 'over before the program had it').toEqual([]);
+      expect(form()?.textContent).toContain('From shell on alpha');
+      paste(` ${BACK}?code=a `);
+      submit();
+      submit();
+      expect(given(), 'not once').toEqual([[1, `${BACK}?code=a`]]);
+      expect(finish().getAttribute('aria-disabled')).toBe('true');
+      returned(true);
+      expect(form()).toBeNull();
+      expect(closed()).toEqual([1]);
+    });
+
+    it('sends no other address, and says where this sign-in ends', async () => {
+      const { given } = await signIn();
+      expect(screen.queryByRole('alert')).toBeNull();
+      submit();
+      for (const other of [
+        'http://localhost:9999/callback?code=a',
+        'http://localhost:54545/admin',
+        'a code',
+      ]) {
+        paste(other);
+        expect(finish().getAttribute('aria-disabled')).toBe('true');
+        submit();
+        expect(screen.getByRole('alert').textContent).toBe(`This sign-in ends on ${BACK}`);
+      }
+      expect(given()).toEqual([]);
+    });
+
+    it('says that the program did not take it; Cancel ends it', async () => {
+      const { closed, given, returned } = await signIn();
+      paste(`${BACK}?code=a`);
+      submit();
+      returned(false);
+      expect(screen.getByRole('alert').textContent).toBe(
+        'The program did not take it. Start the sign-in again.',
+      );
+      expect(closed()).toEqual([]);
+      submit();
+      expect(given()).toHaveLength(2);
+      cancel();
+      expect(form()).toBeNull();
+      expect(closed()).toEqual([1]);
+      returned(true);
+      expect(closed()).toEqual([1]);
+    });
+
+    it('takes no word of another ask for its own', async () => {
+      const { closed, returned } = await signIn();
+      paste(`${BACK}?code=a`);
+      submit();
+      returned(false, 2);
+      expect(screen.queryByRole('alert')).toBeNull();
+      returned(true, 2);
+      expect(form()).not.toBeNull();
+      expect(closed()).toEqual([]);
+    });
+
+    it('waits for a connection on its way back, and lasts ten minutes from the question', async () => {
+      const { shell, given } = await signIn();
+      paste(`${BACK}?code=a`);
+      act(() => fake(shell).set({ status: 'connecting' }));
+      submit();
+      expect(given()).toEqual([]);
+      act(() => fake(shell).set({ status: 'open' }));
+      expect(field().value).toBe(`${BACK}?code=a`);
+      await later(OPEN_ASKS.lastsMs);
+      expect(form()).toBeNull();
+    });
+
+    it('is kept by no browser', async () => {
+      await signIn();
+      expect(field().autocomplete).toBe('off');
+      paste(`${BACK}?code=SECRET`);
+      submit();
+      expect(JSON.stringify([{ ...localStorage }, { ...sessionStorage }, location.href])).not.toContain(
+        'SECRET',
+      );
+    });
+  });
 });
