@@ -59,8 +59,9 @@ type Config struct {
 	// holder's: "" for none.
 	Terminal func(ctx context.Context, pid int) (string, error)
 	// Ask has a page ask its person about address, which a program in terminal wants opened, and
-	// says whether it does.
-	Ask  func(ctx context.Context, terminal, address string) bool
+	// says whether it does. back is where a sign-in that ends on the machine returns to, nil for
+	// any other address.
+	Ask  func(ctx context.Context, terminal, address string, back Back) bool
 	Logf func(format string, args ...any)
 
 	// For tests: the only user whose connections are taken, the engine's own if nil, and what the
@@ -136,12 +137,12 @@ func (cfg Config) serve(ctx context.Context, c *net.UnixConn, want int, at uint6
 		return
 	}
 	state := no
-	if address, ok := parse(in.Bytes()); ok {
-		term, err := cfg.terminalOf(ctx, c, pid, at)
+	if address, to, ok := parse(in.Bytes()); ok {
+		term, back, err := cfg.terminalOf(ctx, c, pid, at, to)
 		switch {
 		case errors.Is(err, peer.ErrTooNew):
 			state = again
-		case err == nil && term != "" && cfg.Ask(ctx, term, address):
+		case err == nil && term != "" && cfg.Ask(ctx, term, address, back):
 			state = shown
 		}
 	}
@@ -149,52 +150,66 @@ func (cfg Config) serve(ctx context.Context, c *net.UnixConn, want int, at uint6
 	_ = json.NewEncoder(c).Encode(reply{state})
 }
 
-func parse(line []byte) (address string, ok bool) {
+// parse gives, of a sign-in that ends on the machine, where it returns to.
+func parse(line []byte) (address string, to *wire.OpenReturn, ok bool) {
 	m, err := protocol.ParseStrictObject(line)
 	if err != nil || len(m) != 2 || string(m["v"]) != "1" || json.Unmarshal(m["url"], &address) != nil {
-		return "", false
+		return "", nil, false
 	}
-	return address, wire.OpenAddress(address) && !returnsHere(address)
+	if r, is := wire.OpenReturnOf(address); is {
+		return address, &r, true
+	}
+	return address, nil, wire.OpenAddress(address) && !returnsHere(address)
 }
 
 // terminalOf is the terminal that process pid, at the other end of c, runs in, or else the nearest
-// process above it that runs in one; "" for none.
-func (cfg Config) terminalOf(ctx context.Context, c *net.UnixConn, pid int, at uint64) (string, error) {
+// process above it that runs in one; "" for none. With to, also the first process from it up, no
+// further than that terminal goes, that listens there: without one there is no terminal either.
+func (cfg Config) terminalOf(ctx context.Context, c *net.UnixConn, pid int, at uint64, to *wire.OpenReturn) (term string, back Back, err error) {
 	line, release, err := cfg.kernel.Line(c, pid, at)
 	defer release()
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	for range maxAbove {
-		term, err := cfg.Terminal(ctx, line.Top().PID)
+		on, err := cfg.Terminal(ctx, line.Top().PID)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
-		if term != "" {
-			if !line.Same() {
-				return "", peer.ErrGone
+		if term != "" && on != term {
+			break
+		}
+		term = on
+		if to != nil && back == nil {
+			if r := returnTo(cfg.kernel, line.Top(), *to); r != nil {
+				back = r
 			}
-			return term, nil
+		}
+		if term != "" && (to == nil || back != nil) {
+			if !line.Same() {
+				return "", nil, peer.ErrGone
+			}
+			return term, back, nil
 		}
 		if !line.Up() {
 			break
 		}
 	}
-	return "", nil
+	return "", nil, nil
 }
 
-var loopback = regexp.MustCompile(`(?i)https?://(localhost|[^/?#&@\s]+\.localhost|127(\.\d{1,3}){3}|\[::1\]|0\.0\.0\.0)\.?([:/?#&]|$)`)
+var onLoopback = regexp.MustCompile(`(?i)https?://(localhost|[^/?#&@\s]+\.localhost|127(\.\d{1,3}){3}|\[::1\]|0\.0\.0\.0)\.?([:/?#&]|$)`)
 
 // returnsHere says whether a sign-in at address would end on an address of the machine's own,
-// which on the person's device is nothing: refused, its program goes on in the way it has for a
-// machine without a browser. It is a help and guards nothing: an address made to pass is no worse
+// which on the person's device is nothing. One that is not a wire.OpenReturn is refused: its program
+// goes on in the way it has for a machine without a browser. It is a help and guards nothing: an address made to pass is no worse
 // than any other.
 func returnsHere(address string) bool {
 	parts := strings.FieldsFunc(address, func(r rune) bool { return r == '?' || r == '&' || r == '#' })
 	for _, p := range parts[1:] {
 		// A sign-in may carry the address of the next within its own.
 		for range 4 {
-			if loopback.MatchString(p) {
+			if onLoopback.MatchString(p) {
 				return true
 			}
 			d, err := url.QueryUnescape(p)

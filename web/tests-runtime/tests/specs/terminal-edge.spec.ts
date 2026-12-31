@@ -315,7 +315,7 @@ test('the page is told nothing of the colours at the edges', { tag: '@security' 
   // docs/protocol/messages.md, what a terminal's frame may say to the page.
   const known = [
     'ready', 'fp', 'answer', 'ice', 'state', 'pong', 'timings', 'content', 'kept', 'screen_keep', 'view_size', 'stream_end', 'copy_ask', 'copy_supported',
-    'open_ask', 'open_gone', 'link', 'keys', 'focus_out', 'title', 'bell', 'status', 'agent', 'agent_setup', 'agent_started',
+    'open_ask', 'open_gone', 'open_returned', 'link', 'keys', 'focus_out', 'title', 'bell', 'status', 'agent', 'agent_setup', 'agent_started',
   ];
   expect(all.filter((m) => !known.includes(String(m.t)))).toEqual([]);
   expect(all.filter((m) => /1b5e3a|7a2c91|27, ?94, ?58|122, ?44, ?145|27;94;58|122;44;145|1793594|8006801/i.test(JSON.stringify(m)))).toEqual([]);

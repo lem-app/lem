@@ -225,8 +225,31 @@ function returnsToLoopback(u) {
 
 const OPEN_URL = FRAME_CONTRACT.types.open_url;
 
+// Where a sign-in sends the browser once it is done, as wire.OpenReturnOf reads it: null for one that
+// names no port of the machine's own, or not in this one plain way.
+const RETURN = /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):([1-9]\d{0,4})(?:\/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*\/?$/;
+function openReturn(u) {
+    if (u.protocol !== 'https:') return null;
+    const given = u.search.slice(1).split('&').filter((p) => p.startsWith('redirect_uri='));
+    if (given.length !== 1) return null;
+    let to;
+    try { to = decodeURIComponent(given[0].slice('redirect_uri='.length)); } catch { return null; }
+    const m = RETURN.exec(to);
+    if (m === null || Number(m[1]) > 65535) return null;
+    return new URL(to).href;
+}
+
+// The address a sign-in that returns to the machine ended on, from what the user pasted: null for one
+// that is not back with nothing but a query added.
+export function returnedAddress(back, text) {
+    if (typeof text !== 'string' || text.length > OPEN_URL.max_len) return null;
+    const query = text.startsWith(back) ? text.slice(back.length) : null;
+    return query !== null && /^(?:\?[!-"$-~]*)?$/.test(query) ? text : null;
+}
+
 // An address a program on the machine asks to have opened, as it is shown and opened: null for one
-// nobody is asked about. local: it is the machine's own, over http.
+// nobody is asked about. local: it is the machine's own, over http. back: where on the machine a
+// sign-in there returns to.
 export function openAddress(text) {
     if (typeof text !== 'string' || new TextEncoder().encode(text).byteLength > OPEN_URL.max_len) return null;
     const host = /^https?:\/\/([^/?#@]+?)(?::\d*)?(?:[/?#]|$)/i.exec(text)?.[1];
@@ -238,8 +261,10 @@ export function openAddress(text) {
     if (host.toLowerCase() !== u.hostname) return null;
     if (u.href.length > OPEN_URL.max_len || !re(OPEN_URL.pattern).test(u.href)) return null;
     const local = u.protocol === 'http:' && LOOPBACK.test(u.hostname);
-    if ((!local && loopback(u.hostname)) || returnsToLoopback(u)) return null;
-    return { href: u.href, local };
+    if (!local && loopback(u.hostname)) return null;
+    const back = openReturn(u);
+    if (back !== null) return { href: u.href, local, back };
+    return returnsToLoopback(u) ? null : { href: u.href, local };
 }
 
 // A page of the app at origin, path and query then fragment, exactly as given: null for one the

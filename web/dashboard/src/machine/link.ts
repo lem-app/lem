@@ -391,28 +391,19 @@ export class EnrolFlow {
     if (this.stopped) return;
     const token = linkToken(rid, secret);
     this.set({ s: 'waiting', command: enrolCommand(installCommand, token), token });
-    // The person ran the line: the machine that answers it is added without another question.
-    this.wait(k, rid, ridText, () => {
-      void this.enrol();
-    });
+    this.wait(k, rid, ridText);
   }
 
-  // A link the machine showed: its secret, under the shown keys. Nothing is added until add().
+  // A link the machine showed: its secret, under the shown keys.
   async open(rid: Uint8Array, secret: Uint8Array): Promise<void> {
     if (this.started) return;
     this.started = true;
     const k = await linkKeys(rid, secret, true);
-    this.wait(k, rid, encodeBase64Url(rid), (hostname, fingerprint) =>
-      this.set({ s: 'confirm', hostname, fingerprint }),
-    );
+    this.wait(k, rid, encodeBase64Url(rid));
   }
 
-  private wait(
-    k: LinkKeys,
-    rid: Uint8Array,
-    ridText: string,
-    then: (hostname: string, fingerprint: string) => void,
-  ): void {
+  // Until the machine says who it is. Nothing is added until add().
+  private wait(k: LinkKeys, rid: Uint8Array, ridText: string): void {
     this.deadline = setTimeout(() => this.end({ s: 'expired' }), LINK_MS);
     const poll = async (): Promise<void> => {
       this.timer = null;
@@ -443,7 +434,7 @@ export class EnrolFlow {
       const fingerprint = await humanFingerprint(ok.machine.pub);
       if (this.stopped) return;
       this.pending = { k, rid, ridText, hello: ok, fingerprint, alias: aliasOf(ok.hostname) };
-      then(ok.hostname, fingerprint);
+      this.set({ s: 'confirm', hostname: ok.hostname, fingerprint });
     };
     void poll();
   }

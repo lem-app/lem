@@ -419,6 +419,24 @@ export const FRAME_CONTRACT = Object.freeze({
           },
           "when": "a terminal's: the engine withdrew an open_ask the frame had posted, as the program that asked no longer waits. D takes the question down unless another ask is on it, and answers nothing"
         },
+        "open_return": {
+          "dir": "D→frame",
+          "fields": {
+            "id": "open_id",
+            "url": "open_url"
+          },
+          "when": "a terminal's: the address a sign-in ended on, which the user pasted into D's own question about that open_ask and sent by their press. D sends it only where the ask's address names one redirect_uri at localhost, 127.0.0.1 or [::1] with a port, and url is that one with nothing but a query added. The frame holds it to the same, and passes it on to the engine only for an ask it posted and D has not ended; anything else is dropped. It holds a secret: neither keeps, logs or sends it anywhere else"
+        },
+        "open_returned": {
+          "dir": "frame→D",
+          "fields": {
+            "id": "open_id",
+            "ok": {
+              "type": "boolean"
+            }
+          },
+          "when": "a terminal's: what became of an open_return, by the ask's id. ok: the program on the machine took it; otherwise it did not, or no longer waits. D takes it only for a sign-in it sent one for, and shows fixed words. It carries nothing the program said, and grants nothing"
+        },
         "overhang": {
           "dir": "D→frame",
           "fields": {
