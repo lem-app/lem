@@ -15,7 +15,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 - A program in a terminal whose sign-in ends on `localhost`, as a coding agent's own login can, has you asked
   in your browser too. When the sign-in is done, your browser cannot open the page it is sent to: copy that
   page's address, paste it into the question in Lem and press Finish. The machine hands it to the program
-  that asked, once, within 10 minutes. Nobody else is told it, Lem's servers included.
+  that asked, once, within 10 minutes. Nobody else is told it, Lem's servers included. The question names
+  the site the sign-in is at.
 
 ### Changed
 
@@ -37,6 +38,9 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   Lem's terminals or while no page of yours can ask. `lem uninstall` takes it out.
   Deleted, it is there again when the engine next starts. One of your own in its place keeps it away, such as
   a link to the system's: `ln -sf /usr/bin/xdg-open ~/.local/bin/xdg-open`.
+- Where Lock is offered, adding a machine in a browser that does not know your lock now asks first while any of
+  your machines is offline: **Check again** once it is on, or **Add without Lock**. A machine you added a moment
+  ago is given time to connect before Lem asks.
 
 ### Fixed
 
