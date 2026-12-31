@@ -27,5 +27,7 @@ test('a machine that refuses again and again, each time as the relay grants: eve
     await reconnect(page, RES.termA);
     await refused(i);
   }
-  await expect.poll(() => relay('returned'), { timeout: 5_000, message: 'the allocations given back' }).toEqual(await relay('granted'));
+  // Among them: the machine's own of the test before may come back in this one.
+  await expect.poll(() => relay('returned'), { timeout: 5_000, message: 'the allocations given back' })
+    .toEqual(expect.arrayContaining(await relay('granted')));
 });
