@@ -245,7 +245,7 @@ test('the test app: an SSE stream runs past 60 s', async ({ page }) => {
 
 /** Must match RelayRate in internal/engine/session/flow.go. */
 const RELAY_RATE = 500_000;
-type Watched = Window & { connection?: RTCPeerConnection; disconnects?: number };
+type Watched = Window & { connection?: RTCPeerConnection; ice?: string[] };
 
 async function watchConnections(page: Page): Promise<void> {
   await page.addInitScript(() => {
@@ -256,17 +256,18 @@ async function watchConnections(page: Page): Promise<void> {
       constructor(c?: RTCConfiguration) {
         super(c);
         w.connection = this;
-        w.disconnects = 0;
+        const ice: string[] = (w.ice = []);
+        const made = performance.now();
         this.addEventListener('iceconnectionstatechange', () => {
-          if (this.iceConnectionState === 'disconnected') w.disconnects!++;
+          ice.push(`${this.iceConnectionState} at ${((performance.now() - made) / 1000).toFixed(2)} s`);
         });
       }
     };
   });
 }
 
-/** Of the page's latest connections: the bytes sent, and how often ICE lost one. */
-async function watched(page: Page): Promise<{ sent: number; disconnects: number }> {
+/** Of the page's latest connections: the bytes sent, and the ICE states of each that was lost. */
+async function watched(page: Page): Promise<{ sent: number; lost: string[] }> {
   const all = await Promise.all(
     page.frames().map((f) =>
       f.evaluate(async () => {
@@ -275,11 +276,14 @@ async function watched(page: Page): Promise<{ sent: number; disconnects: number 
         (await w.connection?.getStats())?.forEach((r) => {
           if (r.type === 'candidate-pair') sent += r.bytesSent ?? 0;
         });
-        return { sent, disconnects: w.disconnects ?? 0 };
+        return { sent, ice: w.ice ?? [] };
       }),
     ),
   );
-  return { sent: all.reduce((n, w) => n + w.sent, 0), disconnects: all.reduce((n, w) => n + w.disconnects, 0) };
+  return {
+    sent: all.reduce((n, w) => n + w.sent, 0),
+    lost: all.filter((w) => w.ice.some((s) => s.startsWith('disconnected'))).map((w) => w.ice.join(', ')),
+  };
 }
 
 for (const transport of ['direct', 'relay'] as const) {
@@ -334,9 +338,8 @@ for (const transport of ['direct', 'relay'] as const) {
     expect(down.bytes).toBe(size);
     expect(down.firstBad, 'a downloaded byte differs from what the app sent').toBe(-1);
     if (transport === 'relay') {
-      const { disconnects } = await watched(page);
-      console.log(`relay: ${disconnects} disconnects`);
-      expect(disconnects, 'the connection lasts through both').toBe(0);
+      const { lost } = await watched(page);
+      expect(lost, 'the connection lasts through both').toEqual([]);
       expect(rate, 'the watch saw the upload').toBeGreaterThan(100_000);
       // Packet headers and acks add 5 to 10 % to what is paced.
       expect(rate, 'the upload is paced').toBeLessThan(RELAY_RATE * 1.15);
