@@ -97,14 +97,12 @@ func (h *Hub) leaveMachine(w http.ResponseWriter, r *http.Request) {
 		httpx.Problem(w, "access_denied")
 		return
 	}
-	changed, err := h.db.RevokeMachine(ctx, m.ID, h.now(), audit.Event{Type: audit.MachineRevoked,
+	_, err = h.db.RevokeMachine(ctx, m.ID, h.now(), audit.Event{Type: audit.MachineRevoked,
 		TenantID: m.TenantID, ClientIP: ip, Reason: store.RemovedByMachine})
 	if err != nil {
 		httpx.Internal(w, r, err)
 		return
 	}
-	if changed {
-		h.MachineChanged(ctx, m.ID)
-	}
+	h.MachineChanged(ctx, m.ID)
 	w.WriteHeader(http.StatusNoContent)
 }

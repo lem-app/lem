@@ -284,6 +284,19 @@ func TestRemovingAgainAddsNoWaitForASessionThatDoesNotRead(t *testing.T) {
 	eventually(t, "the removals after the first to leave nothing waiting", func() bool { return runtime.NumGoroutine() <= before })
 }
 
+func TestAMachineThatLeavesOnceRemovedIsCut(t *testing.T) {
+	parallel(t)
+	w := setup(t, noLeaseRounds)
+	body := leaveBody(t, w.m.A.Priv, w.m.ID, 1, leaveChallenge(t, w.m.A, w.m.ID))
+	if _, err := w.h.Core.DB.RevokeMachine(t.Context(), w.m.ID, w.h.Clock.Now(), audit.Event{Type: audit.MachineRevoked}); err != nil {
+		t.Fatal(err)
+	}
+	if r := w.m.A.Post(leavePath(w.m.ID), body); r.Status != http.StatusNoContent {
+		t.Fatalf("leave: %d %s", r.Status, r.Body)
+	}
+	toldRemoved(t, w, w.ctl)
+}
+
 // The page may go away between the commit and what follows from it.
 func gone(t *testing.T) context.Context {
 	ctx, cancel := context.WithCancel(t.Context())
