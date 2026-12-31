@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"net/http"
 	"strconv"
-	"sync"
 	"testing"
 	"time"
 
@@ -146,21 +145,13 @@ func TestMachineRevokeNeverSeen(t *testing.T) {
 // The machine comes online while its removal waits for the write lock, and its hello is not recorded.
 func TestMachineRevokeAsItComesOnline(t *testing.T) {
 	parallel(t)
-	w := enrolled(t)
+	w := enrolled(t, slowSignIn)
 	db := w.h.Core.DB.SQL()
 	if _, err := db.Exec(`CREATE TRIGGER hello_not_recorded BEFORE UPDATE OF engine_version ON machines
 		BEGIN SELECT RAISE(ABORT, 'held'); END`); err != nil {
 		t.Fatal(err)
 	}
-	reached, attach := make(chan struct{}), make(chan struct{})
-	free := sync.OnceFunc(func() { close(attach) })
-	defer free()
-	w.h.Core.Hub.BeforeAttach(func() {
-		close(reached)
-		<-attach
-	})
-	w.m.Greet(t, w.h)
-	<-reached
+	s := signedInButHello(t, w)
 	lock, err := db.Begin()
 	if err != nil {
 		t.Fatal(err)
@@ -177,7 +168,7 @@ func TestMachineRevokeAsItComesOnline(t *testing.T) {
 		waiting++
 		return waiting == 5
 	})
-	free()
+	s.Send(w.m.Hello())
 	eventually(t, "the machine to be online", func() bool { return w.h.Core.Hub.Online(w.m.ID) })
 	if err := lock.Rollback(); err != nil {
 		t.Fatal(err)

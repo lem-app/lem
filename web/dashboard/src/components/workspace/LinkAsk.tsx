@@ -33,7 +33,7 @@ import {
   LinkRate,
 } from '@/runtime/local-link';
 import { WorkspaceFull, type Tab } from '@/runtime/workspace';
-import { OpenQuestion, useOpenAsk } from './OpenAsk';
+import { OpenQuestion, SignInReturn, useOpenAsk } from './OpenAsk';
 
 interface Ask {
   port: number;
@@ -166,14 +166,26 @@ export function LinkAsk({ tab }: { tab: Tab }) {
 
   if (away && tab.idle === null) return <AwayNote label={tab.label} onDismiss={() => setAway(false)} />;
   if (opens.page !== null && opens.page.app === undefined) {
-    const { href } = opens.page;
+    const { href, back } = opens.page;
+    if (opens.signIn !== null)
+      return (
+        <SignInReturn
+          signIn={opens.signIn}
+          connected={opens.connected}
+          label={tab.label}
+          machine={tab.machineAlias}
+          onGive={opens.giveBack}
+          onCancel={() => done(true)}
+        />
+      );
     return (
       <OpenQuestion
         page={opens.page}
         label={tab.label}
         machine={tab.machineAlias}
         onOpen={() => {
-          done();
+          if (back === undefined) done();
+          else opens.went(back);
           window.open(href, '_blank', 'noopener,noreferrer');
         }}
         onCancel={() => done(true)}

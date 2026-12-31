@@ -121,7 +121,7 @@ describe('removing the machine', () => {
     expect(location.search).toBe('');
     expect(revokeMachine).not.toHaveBeenCalled();
     fireEvent.click(within(ask).getByRole('button', { name: 'Remove' }));
-    await waitFor(() => expect(revokeMachine).toHaveBeenCalledWith('m_1'));
+    await waitFor(() => expect(revokeMachine).toHaveBeenCalledWith('m_1', undefined));
   });
 
   it('what this browser knows of it for Lock goes with it, and only once it is removed', async () => {

@@ -39,14 +39,17 @@ export async function lockOf(m: MachineName): Promise<'on' | 'off' | 'joining' |
   throw new Error(`lem lock status on ${m} says: ${text}`);
 }
 
-/** Machine m's line, made in the Add machine dialog and run there. */
+const ADDING = /^(Add machine|Add this machine\?|Lock could not be checked)$/;
+
+/** Machine m's line, made in the Add machine dialog, run there, and Add pressed. */
 export async function runLine(page: Page, m: MachineName): Promise<Locator> {
   await page.goto(`${D}/machines`);
   await page.getByRole('button', { name: 'Add machine' }).first().click();
-  const dialog = page.getByRole('dialog', { name: /^(Add machine|Lock could not be checked)$/ });
+  const dialog = page.getByRole('dialog', { name: ADDING });
   const line = dialog.locator('code', { hasText: 'lem1_' });
   await expect(line).toBeVisible();
   await handLine(m, /lem1_[A-Za-z0-9_-]{43}/.exec((await line.textContent()) ?? '')?.[0] ?? '');
+  await pressAdd(dialog);
   return dialog;
 }
 
@@ -63,11 +66,16 @@ export async function addMachines(page: Page, which: readonly MachineName[]): Pr
   await allOnline(page, undefined, which.map((m) => MACHINES[m]));
 }
 
+/** The machine that ran the dialog's line has answered: it is added at the press. */
+export async function pressAdd(dialog: Locator): Promise<void> {
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click({ timeout: 60_000 });
+}
+
 /** who: to confirm with, where the sign-in is no longer recent. */
 export async function addMachine(page: Page, m: MachineName, who?: Person): Promise<void> {
   await page.goto(`${D}/machines`);
   await page.getByRole('button', { name: 'Add machine' }).first().click();
-  const dialog = page.getByRole('dialog', { name: 'Add machine' });
+  const dialog = page.getByRole('dialog', { name: ADDING });
   const line = dialog.locator('code', { hasText: 'lem1_' });
   const confirm = dialog.getByRole('button', { name: "Confirm it's you" });
   await expect(line.or(confirm)).toBeVisible();
@@ -77,5 +85,6 @@ export async function addMachine(page: Page, m: MachineName, who?: Person): Prom
   }
   await expect(line).toBeVisible();
   await handLine(m, /lem1_[A-Za-z0-9_-]{43}/.exec((await line.textContent()) ?? '')?.[0] ?? '');
+  await pressAdd(dialog);
   await expect(dialog.getByText('Added to your machines')).toBeVisible({ timeout: 60_000 });
 }

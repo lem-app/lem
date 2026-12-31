@@ -20,10 +20,12 @@ import { leavePage, problemCode } from '@/lib/sharing';
 import { countMachines, unseen, UNSEEN_DAYS } from '@/lib/unseen';
 import { since } from '@/lib/utils';
 import { useHoldDialog, type DialogProps } from './controller';
-import { SEEN_SINCE, useRemoveMachine, whyNotRemoved } from './remove';
+import { useRemoveMachine, whyNotRemoved } from './remove';
 
 // Back from a step-up the dialog asked for: the Machines page opens it again, with nothing ticked.
 export const REVIEW_MACHINES_RESUME = 'review=machines';
+
+const SEEN_SINCE = 'It has been online since, so it was not removed.';
 
 export function ReviewMachinesDialog({ close }: DialogProps<'review-machines'>) {
   const inv = useInventory();
@@ -61,13 +63,13 @@ export function ReviewMachinesDialog({ close }: DialogProps<'review-machines'>) 
           continue;
         }
         try {
-          await removeMachine(m);
+          await removeMachine(m.machine_id, m.last_seen ?? 0);
         } catch (e) {
           if (problemCode(e) === 'reauth_required') {
             leavePage.to(stepUpUrl(`/machines?${REVIEW_MACHINES_RESUME}`));
             return;
           }
-          kept[m.machine_id] = whyNotRemoved(e);
+          kept[m.machine_id] = problemCode(e) === 'conflict' ? SEEN_SINCE : whyNotRemoved(e);
         }
       }
     } catch (e) {

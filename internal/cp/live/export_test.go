@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -68,6 +69,8 @@ func (h *Hub) LeaseChecked(f func()) { h.leaseChecked.Store(&f) }
 func (h *Hub) ExtendLeases() { h.extendLeases(context.Background(), "") }
 
 func (h *Hub) SweepShares() { h.sweepShares(context.Background()) }
+
+func (h *Hub) SharesEnded(ctx context.Context, ss []store.Share) { h.sharesEnded(ctx, ss) }
 
 func (h *Hub) TabSpent() int {
 	h.tabs.mu.Lock()
@@ -327,6 +330,22 @@ func (h *Hub) StallWritesUntilClosed() {
 			p.wmu.Unlock()
 		}()
 	}
+}
+
+// Every socket there is now has a message half written, for as long as a peer that does not read can hold it.
+func (h *Hub) HoldWrites() (release func()) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var held []*peer
+	for p := range h.live {
+		p.wmu.Lock()
+		held = append(held, p)
+	}
+	return sync.OnceFunc(func() {
+		for _, p := range held {
+			p.wmu.Unlock()
+		}
+	})
 }
 
 func (h *Hub) SlowUpgrades(d time.Duration) {

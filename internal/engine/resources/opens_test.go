@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lem-app/lem/internal/engine/resources/provider"
@@ -37,12 +38,13 @@ type opening struct {
 	ids   []string
 	// The ids taken back.
 	withdrawn []string
+	took      chan bool // what became of each return
 }
 
 // attachOnly is a page that does not take what is to be opened, as one from before it could.
 func attachOnly(e *env, id string) *opening {
 	e.t.Helper()
-	o := &opening{e: e, l: e.lease(trm(id), protocol.ActTerminalAttach)}
+	o := &opening{e: e, l: e.lease(trm(id), protocol.ActTerminalAttach), took: make(chan bool, 1)}
 	var err error
 	if o.ts, err = e.m.openTerminal(context.Background(), o.l, trm(id), provider.AttachControl, 80, 24); err != nil {
 		e.t.Fatal(err)
@@ -64,9 +66,16 @@ func openingIn(e *env, id string, states ...string) *opening {
 			if err != nil {
 				return
 			}
-			var a struct{ ID, URL string }
+			var a struct {
+				ID, URL  string
+				Returned *bool
+			}
 			if json.Unmarshal(line, &a) != nil {
 				e.t.Errorf("not an ask: %q", line)
+			}
+			if a.Returned != nil {
+				o.took <- *a.Returned
+				continue
 			}
 			if a.URL == "" {
 				o.mu.Lock()
@@ -120,7 +129,7 @@ func newOpensEnv(t *testing.T) (*env, *atomic.Int64) {
 func (e *env) ask(id, address string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), wire.OpenWaitSecs*time.Second)
 	defer cancel()
-	return e.m.askOpen(ctx, id, address)
+	return e.m.askOpen(ctx, id, address, nil)
 }
 
 // over waits until terminal id has no question open: what a page says after "shown" comes once the
@@ -404,7 +413,8 @@ func TestOpenAnswerIsHeldToItsForm(t *testing.T) {
 	id := e.createTerminal("one")
 	p := openingIn(e, id)
 	for _, line := range []string{``, `x`, `{}`, `{"id":"a"}`, `{"state":"shown"}`, `{"id":1,"state":"shown"}`, `{"id":"a","state":"opened"}`,
-		`{"id":"a","state":"shown","url":"https://a.example/"}`, `{"id":"a","state":null}`} {
+		`{"id":"a","state":"shown","url":"https://a.example/"}`, `{"id":"a","state":null}`, `{"return":"http://localhost:1/"}`,
+		`{"id":"a","return":7}`, `{"id":"a","state":"closed","return":"http://localhost:1/"}`} {
 		if err := p.p.Answer([]byte(line)); err != ErrOpenAnswer {
 			t.Errorf("%s: %v", line, err)
 		}
@@ -439,7 +449,7 @@ func TestOpenIsForWhoeverStillWaits(t *testing.T) {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), d)
 			defer cancel()
-			got <- e.m.askOpen(ctx, id, pageA)
+			got <- e.m.askOpen(ctx, id, pageA, nil)
 		}()
 		if !eventually(10*time.Second, func() bool { return e.waiting(id) == was+1 }) {
 			t.Fatal("never asked")
@@ -521,7 +531,7 @@ func TestOpenEndsWithItsPage(t *testing.T) {
 	p := openingIn(e, id)
 	p.types()
 	got := make(chan bool, 1)
-	go func() { got <- e.m.askOpen(context.Background(), id, pageA) }()
+	go func() { got <- e.m.askOpen(context.Background(), id, pageA, nil) }()
 	if !eventually(10*time.Second, func() bool { asked, _ := p.got(); return len(asked) == 1 }) {
 		t.Fatal("never asked")
 	}
@@ -534,6 +544,261 @@ func TestOpenEndsWithItsPage(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the program waits for a page that is gone")
 	}
+}
+
+const (
+	pageIn   = "https://id.example/authorize?redirect_uri=http://localhost:1234/cb"
+	returned = "http://localhost:1234/cb?code=a"
+)
+
+// program is one that waits for its sign-in to return.
+type program struct {
+	given  atomic.Int32
+	left   atomic.Int64 // how long it was given
+	refuse bool
+}
+
+func (p *program) Takes(address string) bool { return address == returned }
+
+func (p *program) Give(ctx context.Context, _ string) bool {
+	p.given.Add(1)
+	end, _ := ctx.Deadline()
+	p.left.Store(int64(time.Until(end)))
+	return !p.refuse
+}
+
+func (e *env) signIn(id string, back *program) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), wire.OpenWaitSecs*time.Second)
+	defer cancel()
+	return e.m.askOpen(ctx, id, pageIn, back)
+}
+
+// gives has the page say that the sign-in of ask id ended on address, and is what it hears.
+func (o *opening) gives(id, address string) bool {
+	o.e.t.Helper()
+	if err := o.p.Answer([]byte(fmt.Sprintf(`{"id":%q,"return":%q}`, id, address))); err != nil {
+		o.e.t.Fatal(err)
+	}
+	select {
+	case took := <-o.took:
+		return took
+	case <-time.After(10 * time.Second):
+		o.e.t.Fatal("the page never hears")
+		return false
+	}
+}
+
+// lastID is the page's newest ask.
+func (o *opening) lastID() string {
+	o.e.t.Helper()
+	_, ids := o.got()
+	if len(ids) == 0 {
+		o.e.t.Fatal("never asked")
+	}
+	return ids[len(ids)-1]
+}
+
+func TestOpenReturnIsGivenOnce(t *testing.T) {
+	parallel(t)
+	e, after := newOpensEnv(t)
+	id := e.createTerminal("one")
+	p := openingIn(e, id, "shown")
+	p.types()
+	var prog program
+	if !e.signIn(id, &prog) {
+		t.Fatal("not asked")
+	}
+	ask := p.lastID()
+	for name, took := range map[string]bool{
+		"another address": p.gives(ask, "http://localhost:1234/admin"),
+		"another ask":     p.gives("0", returned),
+	} {
+		if took || prog.given.Load() != 0 {
+			t.Errorf("%s: %v, given %d times", name, took, prog.given.Load())
+		}
+	}
+	after.Add(int64(openKept - time.Minute))
+	if !p.gives(ask, returned) || prog.given.Load() != 1 {
+		t.Fatalf("given %d times", prog.given.Load())
+	}
+	if left := time.Duration(prog.left.Load()); left > time.Minute || left < 30*time.Second {
+		t.Errorf("it has %v for its answer, and the ask a minute", left)
+	}
+	if p.gives(ask, returned) || prog.given.Load() != 1 {
+		t.Fatalf("given %d times", prog.given.Load())
+	}
+	// The question is the page's to end.
+	if e.ask(id, pageA) {
+		t.Fatal("another is asked over it")
+	}
+	p.says(ask, "closed")
+	if !e.ask(id, pageA) {
+		t.Fatal("it holds up the next once it is over")
+	}
+	if p.gives(p.lastID(), returned) {
+		t.Fatal("a page that is no sign-in was returned from")
+	}
+}
+
+func TestOpenReturnRefusedByTheProgram(t *testing.T) {
+	parallel(t)
+	e, _ := newOpensEnv(t)
+	id := e.createTerminal("one")
+	p := openingIn(e, id, "shown")
+	p.types()
+	prog := program{refuse: true}
+	if !e.signIn(id, &prog) || p.gives(p.lastID(), returned) || prog.given.Load() != 1 {
+		t.Fatalf("given %d times", prog.given.Load())
+	}
+}
+
+// Planted: an address for a sign-in that is over in each way it can be, and for one whose question
+// nobody was shown.
+func TestOpenReturnIsTakenOnlyWhileAsked(t *testing.T) {
+	parallel(t)
+	for name, c := range map[string]struct {
+		states []string
+		then   func(p *opening, ask string, after *atomic.Int64)
+	}{
+		"ten minutes on": {[]string{"shown"}, func(_ *opening, _ string, after *atomic.Int64) { after.Add(int64(openKept)) }},
+		"closed":         {[]string{"shown"}, func(p *opening, ask string, _ *atomic.Int64) { p.says(ask, "closed") }},
+		"the permit has ended": {[]string{"shown"}, func(p *opening, _ string, _ *atomic.Int64) {
+			p.l.mu.Lock()
+			p.l.live = false
+			p.l.mu.Unlock()
+		}},
+		"refused": {[]string{"refused"}, func(*opening, string, *atomic.Int64) {}},
+	} {
+		e, after := newOpensEnv(t)
+		id := e.createTerminal("one")
+		p := openingIn(e, id, c.states...)
+		p.types()
+		var prog program
+		e.signIn(id, &prog)
+		c.then(p, p.lastID(), after)
+		if p.gives(p.lastID(), returned) || prog.given.Load() != 0 {
+			t.Errorf("%s: given %d times", name, prog.given.Load())
+		}
+	}
+	e, _ := newOpensEnv(t)
+	id := e.createTerminal("one")
+	p := openingIn(e, id)
+	p.types()
+	var prog program
+	asked := make(chan bool, 1)
+	go func() { asked <- e.signIn(id, &prog) }()
+	if !eventually(10*time.Second, func() bool { all, _ := p.got(); return len(all) == 1 }) {
+		t.Fatal("never asked")
+	}
+	if p.gives(p.lastID(), returned) || prog.given.Load() != 0 {
+		t.Error("given before the question was up")
+	}
+	if <-asked {
+		t.Error("shown by nobody")
+	}
+}
+
+// The person signs in elsewhere, and the page's connection does not outlive that: the page has a new
+// stream, and what it says there of the sign-in counts. Planted: another page of the owner's, while
+// the first has its stream.
+func TestOpenSignInOutlivesItsStream(t *testing.T) {
+	parallel(t)
+	e, _ := newOpensEnv(t)
+	id := e.createTerminal("one")
+	p, other := openingIn(e, id, "shown"), openingIn(e, id, "shown")
+	p.types()
+	var prog program
+	if !e.signIn(id, &prog) {
+		t.Fatal("not asked")
+	}
+	ask := p.lastID()
+	other.says(ask, "closed")
+	if other.gives(ask, returned) || prog.given.Load() != 0 {
+		t.Fatal("given by a page that was not asked")
+	}
+	p.p.Close()
+	left := func() bool {
+		e.m.opens.mu.Lock()
+		defer e.m.opens.mu.Unlock()
+		return len(e.m.opens.pages[id]) == 1
+	}
+	if !eventually(10*time.Second, left) {
+		t.Fatal("the page never leaves")
+	}
+	if !other.gives(ask, returned) || prog.given.Load() != 1 {
+		t.Fatalf("given %d times", prog.given.Load())
+	}
+	// It is that page's now, and holds up another ask as long as that one is there.
+	other.types()
+	if e.ask(id, pageA) {
+		t.Fatal("another is asked over it")
+	}
+	other.says(ask, "closed")
+	if !e.ask(id, pageA) {
+		t.Fatal("it holds up the next once it is over")
+	}
+}
+
+// A page that is gone for good leaves a sign-in nobody will end: the next ask takes its place.
+func TestOpenSignInLeftBehindMakesRoom(t *testing.T) {
+	parallel(t)
+	e, _ := newOpensEnv(t)
+	id := e.createTerminal("one")
+	p := openingIn(e, id, "shown")
+	p.types()
+	var prog program
+	if !e.signIn(id, &prog) {
+		t.Fatal("not asked")
+	}
+	was := p.lastID()
+	p.p.Close()
+	next := openingIn(e, id, "shown")
+	next.types()
+	if !e.ask(id, pageA) {
+		t.Fatal("held up by a page that is gone")
+	}
+	if next.gives(was, returned) || prog.given.Load() != 0 {
+		t.Fatal("given for an ask that made room")
+	}
+}
+
+// Planted: a sign-in shown and then left by a page that is gone for good. It is let go at its ten
+// minutes, and one that took a closed one's place has ten of its own.
+func TestOpenIsForgottenAtItsTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakeLease{}
+		p := &OpenPage{out: make(chan []byte, 1), done: make(chan struct{})}
+		o := opens{pages: map[string]map[lease]*OpenPage{"one": {l: p}}, asks: map[string]*openAsk{}, spent: map[string]openBudget{}}
+		ask := func() {
+			if a, _ := o.ask("one", pageIn, &program{}, l, time.Now()); a == nil {
+				t.Fatal("not asked")
+			}
+			<-p.out
+		}
+		later := func(d time.Duration) {
+			time.Sleep(d) // wait-ok: the bubble's own clock, which takes no time
+			synctest.Wait()
+		}
+		is := func(want int, when string) {
+			t.Helper()
+			o.mu.Lock()
+			defer o.mu.Unlock()
+			if len(o.asks) != want {
+				t.Fatalf("%s: %d asks", when, len(o.asks))
+			}
+		}
+		ask()
+		later(time.Minute)
+		delete(o.asks, "one")
+		ask()
+		close(p.done)
+		later(openKept - time.Minute)
+		is(1, "ten minutes after the first")
+		later(time.Minute - time.Second)
+		is(1, "a second before its end")
+		later(time.Second)
+		is(0, "at its end")
+	})
 }
 
 // Planted: a program outside every terminal that asks. Until a page takes asks, the holder hears of

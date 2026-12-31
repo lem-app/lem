@@ -647,6 +647,9 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	if sock := os.Getenv(signInEnv); sock != "" {
+		os.Exit(signIn(sock, os.Args[1]))
+	}
 	log.SetOutput(io.MultiWriter(os.Stderr, &programLog))
 	code := m.Run()
 	if testCA.dir != "" {
