@@ -18,7 +18,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   each file that a patch adds, changes, moves or deletes. Update the machine with `lem update`, then
   restart OpenCode.
 - Removing a machine ends its sessions and its open connections at once, and "unless seen since" counts
-  only a machine that is online.
+  only a machine that is online. A browser page that has stopped reading could delay this by up to about
+  10 seconds, and no longer can.
 - A machine an admin removes with `lem-admin revoke-machine` has its sessions ended too, within about 2
   minutes, and is no longer listed as online.
 

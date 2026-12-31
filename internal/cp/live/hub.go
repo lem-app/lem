@@ -726,37 +726,31 @@ func (h *Hub) MachineChanged(ctx context.Context, machineID string) {
 	for _, c := range h.conns {
 		if c.machineID == machineID {
 			cs = append(cs, c)
+			delete(h.conns, c.cid)
 		}
 	}
 	h.mu.Unlock()
+	// Before anyone is told. None is online once this returns.
+	for _, a := range sessions {
+		switch {
+		case err != nil:
+			a.p.hangUp(wire.CloseReauth, "machine not read")
+		case m.Status != "active":
+			a.p.hangUp(wire.CloseRevoked, "machine revoked")
+		case m.KeyVersion != a.keyVersion:
+			a.p.hangUp(wire.CloseReauth, "machine key replaced")
+		default:
+			a.setEpoch(m.PolicyEpoch)
+			a.p.send(&wire.PolicyRevoke{Envelope: env(), Epoch: m.PolicyEpoch, PermitIDs: []string{}})
+		}
+	}
 	for _, c := range cs {
-		h.forget(c.cid)
 		if tell := c.holder.to(); tell != nil {
 			tell(&wire.ConnectionClosed{Envelope: env(), CID: c.cid, Reason: "revoked"})
 		}
 	}
 	if err == nil && m.Status != "active" {
 		h.endTabs(h.db.EndTabsOfMachine(ctx, machineID, h.now()))
-	}
-	// None is online once this returns. Saying so waits for a machine that does not read: none waits for
-	// another's, nor the caller for any.
-	end := func(p *peer, code int, reason string) {
-		if p.end(code, reason) {
-			go p.sayClosed()
-		}
-	}
-	for _, a := range sessions {
-		switch {
-		case err != nil:
-			end(a.p, wire.CloseReauth, "machine not read")
-		case m.Status != "active":
-			end(a.p, wire.CloseRevoked, "machine revoked")
-		case m.KeyVersion != a.keyVersion:
-			end(a.p, wire.CloseReauth, "machine key replaced")
-		default:
-			a.setEpoch(m.PolicyEpoch)
-			a.p.send(&wire.PolicyRevoke{Envelope: env(), Epoch: m.PolicyEpoch, PermitIDs: []string{}})
-		}
 	}
 }
 

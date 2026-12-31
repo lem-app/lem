@@ -360,6 +360,76 @@ func TestARemovalLooksAtNoSessionThatEnded(t *testing.T) {
 	}
 }
 
+// A page with a connection to the machine and a guest's tab, neither of which reads.
+func TestAPageThatDoesNotReadHoldsUpNoRemoval(t *testing.T) {
+	parallel(t)
+	for name, remove := range map[string]func(*sworld){
+		"the owner's": func(w *sworld) {
+			if r := w.alice.Do(http.MethodPost, revokePath(w.m.ID), nil); r.Status != http.StatusNoContent {
+				w.t.Errorf("revoke: %d %s", r.Status, r.Body)
+			}
+		},
+		"an admin's": func(w *sworld) {
+			w.h.MustAdmin("revoke-machine", w.m.ID)
+			w.h.Core.Hub.ExtendLeases()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := tabWorld(t, noLeaseRounds)
+			s := w.share(trm3, "terminal.viewer")
+			land(t, w.h, mint(t, w.bob, w.bobID, w.m.ID, trm3, s.ID, "")).socket()
+			eventually(t, "the guest's tab to have its socket", func() bool { return w.h.Core.Hub.TabSockets() == 1 })
+			w.own(w.alice.Signal(), "auto")
+			w.ctl.Drain()
+			w.h.Core.Hub.HoldFullPages(t)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				remove(w)
+			}()
+			if code := w.ctl.CloseCode(wait); code != wire.CloseRevoked {
+				t.Errorf("the machine's session closed with %d, want 4010", code)
+			}
+			select {
+			case <-done:
+			case <-time.After(wait):
+				t.Error("the removal waits for a page that does not read")
+			}
+		})
+	}
+}
+
+func TestARemovalEndsTheMachinesSessionBeforeItTellsAnyone(t *testing.T) {
+	parallel(t)
+	w := tabWorld(t, noLeaseRounds)
+	w.own(w.alice.Signal(), "auto")
+	told, open := w.h.Core.Hub.OpenWhenTold(t, w.m.ID)
+	db := w.h.Core.DB
+	if _, err := db.RevokeMachine(t.Context(), w.m.ID, w.h.Clock.Now(), audit.Event{Type: audit.MachineRevoked}); err != nil {
+		t.Fatal(err)
+	}
+	// The end of its tabs waits for this write, and what comes before that does not.
+	tx, err := db.SQL().Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w.h.Core.Hub.MachineChanged(t.Context(), w.m.ID)
+	}()
+	if code := w.ctl.CloseCode(wait); code != wire.CloseRevoked {
+		t.Errorf("the machine's session closed with %d before its tabs were ended, want 4010", code)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Error(err)
+	}
+	<-done
+	if told.Load() == 0 || open.Load() != 0 {
+		t.Errorf("a page was told %d times, %d of them before the machine's session had ended", told.Load(), open.Load())
+	}
+}
+
 // The page may go away between the commit and what follows from it.
 func gone(t *testing.T) context.Context {
 	ctx, cancel := context.WithCancel(t.Context())

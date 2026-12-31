@@ -154,7 +154,7 @@ func (p *peer) next() []byte {
 func (p *peer) send(msg any) bool {
 	ok, slow := p.enqueue(msg)
 	if slow {
-		p.close(wire.CloseReauth, "too slow")
+		p.hangUp(wire.CloseReauth, "too slow")
 	}
 	return ok
 }
@@ -189,6 +189,13 @@ func (p *peer) enqueue(msg any) (ok, slow bool) {
 func (p *peer) close(code int, reason string) {
 	p.end(code, reason)
 	p.sayClosed()
+}
+
+// hangUp is close for a caller that waits for nobody's socket.
+func (p *peer) hangUp(code int, reason string) {
+	if p.end(code, reason) {
+		go p.sayClosed()
+	}
 }
 
 // end never writes to the socket. Whoever ended the peer, and is told so, has sayClosed run.
