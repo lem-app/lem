@@ -197,12 +197,12 @@ func (m *Manager) terminalFolder(ctx context.Context, l lease, ref protocol.Ref,
 	if !m.agentView() || !m.hasSession(l, ref.ID, key) {
 		return "", "", resource.NotFound()
 	}
-	in, pid, ok := m.agents.Where(key)
+	in, proc, ok := m.agents.Where(key)
 	if !ok {
 		return "", "", resource.NotFound()
 	}
 	if in != ref.ID {
-		if folder, ok = agentsFolder(pid); !ok || !typeable(folder) {
+		if folder, ok = agentsFolder(proc); !ok || !typeable(folder) {
 			return "", "", resource.Errorf(resource.ErrUnsupported, "the session's folder cannot be read", "")
 		}
 	}

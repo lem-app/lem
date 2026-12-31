@@ -13,6 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/lem-app/lem/internal/engine/resources/internal/peer"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
@@ -302,10 +303,10 @@ func typed(s string) string {
 // link is the way down to one plugin. All but out under the hub's lock.
 type link struct {
 	// The agent's own process, and its session's key.
-	pid  int
-	key  string
-	out  chan []byte
-	seen map[string]struct{}
+	agent peer.Process
+	key   string
+	out   chan []byte
+	seen  map[string]struct{}
 	// In order, to forget the oldest.
 	ids []string
 }

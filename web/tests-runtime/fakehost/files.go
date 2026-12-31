@@ -98,7 +98,7 @@ func (s *session) fileData(id uint32, st *stream, flags uint16, payload []byte) 
 	name := strings.ReplaceAll(str(st.syn, "name"), "/", "_")
 	into := str(st.syn, "into")
 	logbook.add("file", map[string]any{"machine": s.c.m.id, "terminal": s.claims.Res, "into": into, "name": name,
-		"size": size, "got": st.body.Len()})
+		"session": st.syn["session"], "size": size, "got": st.body.Len()})
 	if int(size) != st.body.Len() {
 		s.sendControl(map[string]any{"type": "stream_reset", "stream_id": id, "code": "invalid_argument", "message": "invalid argument"})
 		return

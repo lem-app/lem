@@ -3652,13 +3652,16 @@ function terminal(frame, trip, early) {
     let agentRelayed = 0;
     const agentFiles = {
         can: () => filesOn(),
-        send: (file, into, session, progress, signal) => {
+        // Where a file dropped on the session of that key goes, null where the engine does not check it.
+        folder: async (session) => (filesOn() && stream.folderChecked === true ? files.folder(stream.swsp, session) : null),
+        // to is what folder() gave, or { session } where the person was not told.
+        send: (file, into, to, progress, signal) => {
             const go = filesQueue.then(async () => {
                 if (!filesOn()) throw new FileError('disconnected');
                 if (signal?.aborted) throw new FileError('cancelled');
                 if (file.size > FILES.max) throw new FileError('too_large');
-                let folder = null;
-                if (into === 'here' && stream.folderChecked === true) ({ folder, session } = await files.folder(stream.swsp, session));
+                let { folder = null, session } = to;
+                if (into === 'here' && folder === null && stream.folderChecked === true) ({ folder, session } = await files.folder(stream.swsp, session));
                 if (frame.pc !== null && (await selectedPath(frame.pc)) === 'relay') {
                     agentRelayed += file.size;
                     if (agentRelayed > FILES.relayAsk) {

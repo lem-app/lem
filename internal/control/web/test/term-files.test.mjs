@@ -230,12 +230,13 @@ test('only an engine that says it checks the folder shown is sent one', async ()
     ch.onSend = (id, flags) => {
         if (flags & FLAG_SYN) queueMicrotask(() => fs.onReset(id, 'cancelled'));
     };
-    // An engine from before: today's SYN, without the member it would refuse.
+    // An engine from before: today's SYN, without the members it would refuse.
     await assert.rejects(fs.send(ch, new File([blob(1)], 'a'), 'here', null));
-    assert.deepEqual(JSON.parse(ch.sent[0].payload), { type: 'file', resource: 'trm_x', into: 'here', name: 'a', size: 1 });
+    await assert.rejects(fs.send(ch, new File([blob(1)], 'a'), 'here', null, () => {}, null, 'fedcba9876543210'));
+    for (const { payload } of ch.sent) assert.deepEqual(JSON.parse(payload), { type: 'file', resource: 'trm_x', into: 'here', name: 'a', size: 1 });
     // An engine that checks it: the folder shown.
     await assert.rejects(fs.send(ch, new File([blob(1)], 'a'), 'here', '/home/u/dev'));
-    assert.equal(JSON.parse(ch.sent[1].payload).folder, '/home/u/dev');
+    assert.equal(JSON.parse(ch.sent.at(-1).payload).folder, '/home/u/dev');
 });
 
 test('files off behind an older terminal service point at lem status, not at an engine update', () => {

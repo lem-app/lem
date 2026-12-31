@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/lem-app/lem/internal/engine/resources/agent"
+	"github.com/lem-app/lem/internal/engine/resources/internal/peer"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/protocol"
 )
@@ -50,8 +51,8 @@ func (m *Manager) attachments(l lease, ref protocol.Ref, key string) agent.Attac
 			return "failed"
 		}
 		folders := []string{folder}
-		if in, pid, ok := m.readsIn(ref.ID, key); ok && in != ref.ID {
-			if folder, ok := agentsFolder(pid); ok {
+		if in, proc, ok := m.readsIn(ref.ID, key); ok && in != ref.ID {
+			if folder, ok := agentsFolder(proc); ok {
 				folders = append(folders, folder)
 			}
 		}
@@ -66,16 +67,16 @@ func (m *Manager) attachments(l lease, ref protocol.Ref, key string) agent.Attac
 
 // readsIn is where the session runs that a page of terminal id reads, by key or, for "", as the
 // terminal shows it, and its agent's process.
-func (m *Manager) readsIn(id, key string) (in string, pid int, ok bool) {
+func (m *Manager) readsIn(id, key string) (in string, proc peer.Process, ok bool) {
 	if key != "" {
 		return m.agents.Where(key)
 	}
 	for _, s := range m.agents.Live() {
 		if s.Terminal == id {
-			return s.In, s.PID, true
+			return s.In, s.Process, true
 		}
 	}
-	return "", 0, false
+	return "", peer.Process{}, false
 }
 
 // attachable says whether path is a picture Lem pasted or a file under folder, there now as a
