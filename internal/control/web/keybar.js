@@ -164,7 +164,7 @@ function hideIcon(doc) {
     return svg;
 }
 
-export function mountKeyBar({ term, el, enabled = () => true, onFind = () => {}, find = true, held = () => false }) {
+export function mountKeyBar({ term, el, enabled = () => true, onFind = () => {}, find = true, held = () => false, onMod = () => {} }) {
     const doc = el.ownerDocument;
     const win = doc.defaultView;
     const ta = term.textarea;
@@ -328,6 +328,8 @@ export function mountKeyBar({ term, el, enabled = () => true, onFind = () => {},
             return;
         }
         if (k.kind === 'mod') {
+            // It is for what is typed next, not for words still being composed.
+            onMod();
             mods[k.id] = modTap(mods[k.id], performance.now());
             paint();
         } else {

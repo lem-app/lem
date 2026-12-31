@@ -3201,7 +3201,7 @@ function terminal(frame, trip, early) {
     // meant for the field never reaches the shell.
     const keybar = mountKeyBar({
         term, el, enabled: keyBarAllowed, onFind: () => findOpen(), find: searcher !== null,
-        held: () => document.activeElement === findInput,
+        held: () => document.activeElement === findInput, onMod: () => compositions?.settle(),
     });
 
     // Whether what is typed now is sent: not without a stream, nor where a key would only bring the
@@ -3231,24 +3231,23 @@ function terminal(frame, trip, early) {
         },
     });
     let phrase = false;
-    if (dictation === null) {
-        mountCompositions({
-            term, el, takes: keyBarAllowed, ready: typingGoes,
-            offline: () => stream === null || !stream.opened || kept,
-            type: (send) => {
-                phrase = true;
-                try {
-                    send();
-                } finally {
-                    phrase = false;
-                }
-            },
-            lost: () => say('The last words were not typed: the connection was lost.'),
-        });
-    }
+    const compositions = dictation !== null ? null : mountCompositions({
+        term, el, ready: typingGoes,
+        type: ({ text, paste }) => {
+            phrase = true;
+            try {
+                if (paste) term.paste(text);
+                else term.input(text);
+            } finally {
+                phrase = false;
+            }
+        },
+        lost: () => say('The last words were not typed.'),
+    });
     // A session that ended takes no more: the next one here is another shell.
-    const dictationOver = () => {
+    const wordsOver = () => {
         if (dictation?.drop()) say('The session ended before the dictated words were typed.');
+        if (compositions?.drop()) say('The session ended before the last words were typed.');
     };
 
     const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
@@ -6304,7 +6303,7 @@ function terminal(frame, trip, early) {
             stream = null;
             lastScreen.ended();
             ended('\r\n[session ended]\r\n');
-            dictationOver();
+            wordsOver();
         }
     };
     // A later connection may be offered the other mode, so each undoes the other.
@@ -6691,7 +6690,7 @@ function terminal(frame, trip, early) {
                 stream = null;
                 lastScreen.ended();
                 ended('\r\n[session ended]\r\n');
-                dictationOver();
+                wordsOver();
             }
         },
         onSessionEnd() {
