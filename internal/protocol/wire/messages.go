@@ -1919,6 +1919,31 @@ type TerminalsRestart struct {
 	Args     EmptyArgs `json:"args"`
 }
 
+// The arguments are an app's, but for the name, which is typed in a command.
+type ServiceCreate struct {
+	Key      string        `json:"key"`
+	NotAfter uint64        `json:"not_after"`
+	Kind     string        `json:"kind"`
+	Target   Ref           `json:"target"`
+	Args     AppCreateArgs `json:"args"`
+}
+
+type ServiceDelete struct {
+	Key      string    `json:"key"`
+	NotAfter uint64    `json:"not_after"`
+	Kind     string    `json:"kind"`
+	Target   Ref       `json:"target"`
+	Args     EmptyArgs `json:"args"`
+}
+
+type ServiceRename struct {
+	Key      string     `json:"key"`
+	NotAfter uint64     `json:"not_after"`
+	Kind     string     `json:"kind"`
+	Target   Ref        `json:"target"`
+	Args     RenameArgs `json:"args"`
+}
+
 type LinkGrant struct {
 	Key      string        `json:"key"`
 	NotAfter uint64        `json:"not_after"`

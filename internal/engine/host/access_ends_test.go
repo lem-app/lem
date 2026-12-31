@@ -95,6 +95,13 @@ func (r *accessRig) revokesAccess() {
 	}
 }
 
+func (r *accessRig) deletesTheService() {
+	r.t.Helper()
+	if a := r.deliver(r.makes("key-delete", protocol.ActServiceDelete, `{}`)); a.State != "succeeded" {
+		r.t.Fatalf("service.delete: %+v %+v", a, a.Error)
+	}
+}
+
 func (r *accessRig) open() (names []string) {
 	for name, b := range r.conns {
 		if r.engine.conn(b.cid) != nil {
@@ -202,6 +209,7 @@ func TestWhatEndsAccessAtTheMachineEndsThatAndNoOther(t *testing.T) {
 			}
 		}, []string{oneMachine}},
 		{"the owner takes a machine's access away", (*accessRig).revokesAccess, []string{oneMachine}},
+		{"the service the machines use is deleted", (*accessRig).deletesTheService, []string{oneMachine, otherMachine}},
 		{"the control plane does", func(r *accessRig) {
 			r.revokes(wire.PolicyRevoke{MachineGrants: []string{linkID}})
 		}, []string{oneMachine}},
@@ -292,6 +300,7 @@ func TestWhatEndsAccessUnderLockEndsThatAndNoOther(t *testing.T) {
 		{"a passkey is added", func(r *accessRig) { r.change(r.passkey, locktest.Add(locktest.NewPasskey())) }, nil},
 		{"Lock is turned off", func(r *accessRig) { r.change(r.passkey, locktest.TurnOff) }, nil},
 		{"the owner takes a machine's proved access away", (*accessRig).revokesAccess, []string{oneMachine}},
+		{"the service the machines use is deleted", (*accessRig).deletesTheService, []string{oneMachine, otherMachine}},
 		{"the control plane does", func(r *accessRig) {
 			r.revokes(wire.PolicyRevoke{MachineGrants: []string{linkID}})
 		}, []string{oneMachine}},

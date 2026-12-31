@@ -313,12 +313,10 @@ func TestAServiceTakesItsAccessWithIt(t *testing.T) {
 	e.m.OnSharesChanged(func() { told.Add(1) })
 	held := wire.LinkGrantArgs{Rev: e.m.AccessRev(), GrantID: mgrA, Grantee: wire.MachineGrantee{Kind: "machine", LinkedMachine: laptop},
 		NotAfter: e.now().Add(time.Hour).UnixMilli(), Display: "laptop"}
-	if err := e.m.update(func(st *state.State) error {
-		i := st.Find(svcOne)
-		st.Resources = append(st.Resources[:i], st.Resources[i+1:]...)
-		return nil
-	}); err != nil {
-		t.Fatal(err)
+	seq := e.m.cfg.Store.Snapshot().InventorySeq
+	succeeded(t, "service.delete", e.access(resource.OpServiceDelete, svc(svcOne), wire.EmptyArgs{}))
+	if got := e.m.cfg.Store.Snapshot().InventorySeq; got != seq+1 {
+		t.Errorf("the service and its access went in %d writes", got-seq)
 	}
 	for id, there := range map[string]bool{mgrA: false, mgrB: false, mgrC: true} {
 		if _, ok := e.m.MachineGrant(id, "m_laptop"); ok != there {

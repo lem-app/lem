@@ -560,13 +560,13 @@ func (v *PermitVerifier) checkTarget(doc OperationRequest) *RejectError {
 	var kind Kind
 	switch doc.Kind {
 	case ActTerminalCreate, ActAppCreate, ActAppDiscover, ActMachineUpdate, ActLockStart, ActTerminalsRestart,
-		ActLinkSet, ActLinkRemove:
+		ActServiceCreate, ActLinkSet, ActLinkRemove:
 		kind = KindMachine
 	case ActTerminalStop, ActTerminalRename:
 		kind = KindTerminal
 	case ActAppDelete, ActAppRename:
 		kind = KindApp
-	case ActLinkGrant, ActLinkRenew, ActLinkRevoke:
+	case ActServiceDelete, ActServiceRename, ActLinkGrant, ActLinkRenew, ActLinkRevoke:
 		kind = KindService
 	default:
 		return reject(ReasonOperation, "kind: not an operation a browser sends")

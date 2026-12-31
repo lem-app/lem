@@ -267,6 +267,9 @@ func (r *fakeResources) Changed() <-chan struct{} {
 }
 
 func (r *fakeResources) Exists(ref protocol.Ref) bool {
+	if ref.Kind == protocol.KindService && r.access.Load() != nil {
+		return r.access.Load().ResourceExists(ref)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.exists[ref]
@@ -326,7 +329,7 @@ func (r *fakeResources) OpenAppStream(_ context.Context, l *protocol.ConnectionL
 }
 
 func (r *fakeResources) ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, version int) wire.OperationReply {
-	if resource.OpKind(op.Document().Kind).Links() && r.access.Load() != nil {
+	if kind := resource.OpKind(op.Document().Kind); (kind.Links() || kind.Services()) && r.access.Load() != nil {
 		out := r.access.Load().ApplyOperation(ctx, op, version).Reply()
 		r.mu.Lock()
 		f := r.afterAccess

@@ -118,6 +118,9 @@ func (a *Engine) onOperation(m *wire.OperationRequestMsg, version int) {
 	if machines {
 		a.accessProven(op, sl.Binding.Epoch, &r)
 	}
+	if kind == protocol.ActServiceDelete && r.State == string(resource.OpSucceeded) {
+		a.accessWithdrawn()
+	}
 	if grant {
 		a.send(&wire.OperationResult{Envelope: env(), RequestID: m.ID, Key: r.Key, OpID: r.OpID, State: r.State,
 			Target: r.Target, Error: r.Error})

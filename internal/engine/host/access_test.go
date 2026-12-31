@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -54,10 +55,7 @@ func (h *harness) keepAccess(store *state.Store, opened state.Opened) {
 		h.t.Fatal(err)
 	}
 	h.t.Cleanup(m.Close)
-	h.res.mu.Lock()
-	defer h.res.mu.Unlock()
 	h.res.access.Store(m)
-	h.res.exists[protocol.Ref{Kind: protocol.KindService, ID: svcA}] = true
 }
 
 func (r *fakeResources) Link(id string) (state.Link, bool) {
@@ -136,12 +134,17 @@ type made struct {
 
 func (r *lockRig) makes(key string, kind protocol.Action, args string) made {
 	r.t.Helper()
-	target := fmt.Sprintf(`{"kind":"service","id":%q}`, svcA)
+	target := protocol.Ref{Kind: protocol.KindService, ID: svcA}
 	if kind == protocol.ActLinkSet || kind == protocol.ActLinkRemove {
-		target = fmt.Sprintf(`{"kind":"machine","id":%q}`, testMachine)
+		target = protocol.Ref{Kind: protocol.KindMachine, ID: testMachine}
 	}
+	return r.makesAt(key, kind, target, args)
+}
+
+func (r *lockRig) makesAt(key string, kind protocol.Action, target protocol.Ref, args string) made {
+	r.t.Helper()
 	end := uint64(r.now().Add(browserWaits + 7*time.Minute).UnixMilli())
-	doc := fmt.Sprintf(`{"key":%q,"not_after":%d,"kind":%q,"target":%s,"args":%s}`, key, end, kind, target, args)
+	doc := fmt.Sprintf(`{"key":%q,"not_after":%d,"kind":%q,"target":{"kind":%q,"id":%q},"args":%s}`, key, end, kind, target.Kind, target.ID, args)
 	m := made{lockOp: lockOp{key: key, doc: doc, end: end, request: r.seal(doc)}, kind: kind}
 	if r.lock != nil {
 		m.shown = r.opProof(r.browser, m.lockOp)
@@ -749,7 +752,8 @@ func TestBelowItsVersionNothingOfTheMachinesAccessGoesOutOrComesIn(t *testing.T)
 	s := r.nextSession()
 	r.barrier()
 	for _, m := range []made{r.grant(otherLinkID, r.hour()), r.renew(linkID, r.hour().Add(time.Hour), false), r.takeAway(protocol.ActLinkRevoke, linkID),
-		r.set(aLinkID, "redis", 0, r.hour()), r.takeAway(protocol.ActLinkRemove, aLinkID)} {
+		r.set(aLinkID, "redis", 0, r.hour()), r.takeAway(protocol.ActLinkRemove, aLinkID),
+		r.serviceCreate("redis"), r.serviceRename(svcA, "redis"), r.serviceDelete(svcA)} {
 		if a := r.deliver(m); a.State != "failed" || a.Error == nil || a.Error.Code != "not_found" || a.Rev != "" {
 			t.Errorf("%s: %+v %+v", m.kind, a, a.Error)
 		}
@@ -784,6 +788,9 @@ func TestBelowItsVersionNothingOfTheMachinesAccessGoesOutOrComesIn(t *testing.T)
 	if after := r.lists(); after != held {
 		t.Errorf("the lists went from %s to %s", held, after)
 	}
+	if got := r.services(); !maps.Equal(got, map[string]string{svcA: "postgres"}) {
+		t.Errorf("the services are now %v", got)
+	}
 }
 
 // The control plane puts a machine's proof on a browser's answer.
@@ -802,8 +809,17 @@ func TestABrowsersAnswerWithAMachinesProofIsRefused(t *testing.T) {
 func TestOnlyTheAccessOperationsAnswerWithARev(t *testing.T) {
 	parallel(t)
 	r := newLinkRig(t, false, harnessOpts{real: true})
-	for kind, args := range map[protocol.Action]string{protocol.ActTerminalCreate: `{"label":"work","cols":80,"rows":24}`, protocol.ActAppDiscover: `{}`} {
-		if a := r.harness.operate(kind, protocol.Ref{Kind: protocol.KindMachine, ID: testMachine}, args, nil); a.State != "succeeded" || a.Rev != "" {
+	here, service := protocol.Ref{Kind: protocol.KindMachine, ID: testMachine}, protocol.Ref{Kind: protocol.KindService, ID: svcA}
+	for kind, op := range map[protocol.Action]struct {
+		target protocol.Ref
+		args   string
+	}{
+		protocol.ActTerminalCreate: {here, `{"label":"work","cols":80,"rows":24}`},
+		protocol.ActAppDiscover:    {here, `{}`},
+		protocol.ActServiceCreate:  {here, `{"label":"redis","port":6379}`},
+		protocol.ActServiceDelete:  {service, `{}`},
+	} {
+		if a := r.harness.operate(kind, op.target, op.args, nil); a.State != "succeeded" || a.Rev != "" {
 			t.Errorf("%s: %+v %+v", kind, a, a.Error)
 		}
 	}

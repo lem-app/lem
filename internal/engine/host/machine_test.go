@@ -79,15 +79,19 @@ func (d device) grant(id string, until time.Time) protocol.MachineGrant {
 }
 
 // A whole and valid request, whose answer goes over the control channel and so has no proof.
-func (d device) unproven(link string) browserOpts {
-	return browserOpts{res: svcA, permitMut: func(c *protocol.ConnectionClaims) {
+func (d device) unproven(link string) browserOpts { return d.unprovenAt(svcA, link) }
+
+func (d device) unprovenAt(service, link string) browserOpts {
+	return browserOpts{res: service, permitMut: func(c *protocol.ConnectionClaims) {
 		c.Version, c.SessionID, c.Action = protocol.PermitVersionMachine, "", protocol.ActServiceConnect
 		c.Grant, c.RequesterMachine, c.RequesterKeyVersion = link, d.id, d.version
 	}}
 }
 
-func (d device) asks(link string) browserOpts {
-	o := d.unproven(link)
+func (d device) asks(link string) browserOpts { return d.asksAt(svcA, link) }
+
+func (d device) asksAt(service, link string) browserOpts {
+	o := d.unprovenAt(service, link)
 	o.peer = func(b *browser, offer string) *protocol.PeerSignature {
 		fp, err := protocol.ParseSDPFingerprint(offer)
 		if err != nil {
@@ -96,7 +100,7 @@ func (d device) asks(link string) browserOpts {
 		}
 		msg, err := protocol.PeerProof{CPOrigin: b.h.cp.origin, CID: b.cid, MachineID: testMachine, KeyVersion: 1,
 			RequesterMachine: d.id, RequesterKeyVersion: d.version, RequesterKeyAlg: protocol.KeyAlgEd25519, RequesterKeyID: d.key,
-			PermitHash: sha256.Sum256([]byte(b.permit)), Grant: link, Resource: svcA, Action: protocol.ActServiceConnect,
+			PermitHash: sha256.Sum256([]byte(b.permit)), Grant: link, Resource: service, Action: protocol.ActServiceConnect,
 			HostFingerprint: fp, RequesterFingerprint: b.fp}.Encode()
 		if err != nil {
 			d.t.Error(err)

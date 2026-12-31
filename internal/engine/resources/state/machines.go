@@ -17,7 +17,6 @@ const (
 	MaxLinks         = 256
 )
 
-// A bare record: a named loopback port. Nothing makes one yet.
 type ServiceRecord struct {
 	Spec resource.AppSpec     `json:"spec"`
 	Pin  resource.ListenerPin `json:"listener_uid"`

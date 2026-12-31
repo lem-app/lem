@@ -144,12 +144,8 @@ func TestAMachineOfTheNetworkReachesNoMoreThanWasOpened(t *testing.T) {
 		r.does(r.make(protocol.ActLinkGrant, other.grantArgs(r.res.AccessRev(), otherLinkID, r.hour())))
 		r.admitsNot("with another machine's", d.asks(otherLinkID))
 		r.does(r.toAll(linkID))
-		r.res.mu.Lock()
-		r.res.exists[protocol.Ref{Kind: protocol.KindService, ID: svcFar}] = true
-		r.res.mu.Unlock()
-		o := d.asks(linkID)
-		o.res = svcFar
-		r.admitsNot("another service than the one opened", o)
+		redis := r.succeeds(r.serviceCreate("redis")).Target.ID
+		r.admitsNot("another service than the one opened", d.asksAt(redis, linkID))
 	})
 }
 

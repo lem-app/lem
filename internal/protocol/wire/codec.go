@@ -223,6 +223,7 @@ func init() {
 		{"terminal.rename", TerminalRename{}}, {"app.rename", AppRename{}},
 		{"share.grant", ShareGrant{}}, {"machine.update", MachineUpdate{}}, {"lock.start", LockStart{}},
 		{"terminals.restart", TerminalsRestart{}},
+		{"service.create", ServiceCreate{}}, {"service.delete", ServiceDelete{}}, {"service.rename", ServiceRename{}},
 		{"link.grant", LinkGrant{}}, {"link.renew", LinkRenew{}}, {"link.revoke", LinkRevoke{}},
 		{"link.set", LinkSet{}}, {"link.remove", LinkRemove{}},
 	} {
@@ -464,6 +465,9 @@ func (*AppDiscover) UnmarshalJSON([]byte) error                { return ErrUseDe
 func (*MachineUpdate) UnmarshalJSON([]byte) error              { return ErrUseDecode }
 func (*LockStart) UnmarshalJSON([]byte) error                  { return ErrUseDecode }
 func (*TerminalsRestart) UnmarshalJSON([]byte) error           { return ErrUseDecode }
+func (*ServiceCreate) UnmarshalJSON([]byte) error              { return ErrUseDecode }
+func (*ServiceDelete) UnmarshalJSON([]byte) error              { return ErrUseDecode }
+func (*ServiceRename) UnmarshalJSON([]byte) error              { return ErrUseDecode }
 func (*LinkGrant) UnmarshalJSON([]byte) error                  { return ErrUseDecode }
 func (*LinkRenew) UnmarshalJSON([]byte) error                  { return ErrUseDecode }
 func (*LinkRevoke) UnmarshalJSON([]byte) error                 { return ErrUseDecode }
@@ -578,6 +582,9 @@ func (d *AppDiscover) setEnvelope(string)      { d.Kind = "app.discover" }
 func (d *MachineUpdate) setEnvelope(string)    { d.Kind = "machine.update" }
 func (d *LockStart) setEnvelope(string)        { d.Kind = "lock.start" }
 func (d *TerminalsRestart) setEnvelope(string) { d.Kind = "terminals.restart" }
+func (d *ServiceCreate) setEnvelope(string)    { d.Kind = "service.create" }
+func (d *ServiceDelete) setEnvelope(string)    { d.Kind = "service.delete" }
+func (d *ServiceRename) setEnvelope(string)    { d.Kind = "service.rename" }
 func (d *LinkGrant) setEnvelope(string)        { d.Kind = "link.grant" }
 func (d *LinkRenew) setEnvelope(string)        { d.Kind = "link.renew" }
 func (d *LinkRevoke) setEnvelope(string)       { d.Kind = "link.revoke" }

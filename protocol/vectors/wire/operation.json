@@ -487,6 +487,162 @@
       "note": "a member duplicated under ASCII case folding"
     },
     {
+      "id": "service.create-ok",
+      "name": "service.create",
+      "json": "{\"key\":\"opkey-25\",\"not_after\":1795800070000,\"kind\":\"service.create\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"label\":\"postgres\",\"port\":5432}}",
+      "ok": true
+    },
+    {
+      "id": "service.create-unknown-member",
+      "name": "service.create",
+      "json": "{\"key\":\"opkey-25\",\"not_after\":1795800070000,\"kind\":\"service.create\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"label\":\"postgres\",\"port\":5432},\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "service.create-missing-key",
+      "name": "service.create",
+      "json": "{\"not_after\":1795800070000,\"kind\":\"service.create\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"label\":\"postgres\",\"port\":5432}}",
+      "ok": false
+    },
+    {
+      "id": "service.create-missing-not_after",
+      "name": "service.create",
+      "json": "{\"key\":\"opkey-25\",\"kind\":\"service.create\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"label\":\"postgres\",\"port\":5432}}",
+      "ok": false
+    },
+    {
+      "id": "service.create-missing-kind",
+      "name": "service.create",
+      "json": "{\"key\":\"opkey-25\",\"not_after\":1795800070000,\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"label\":\"postgres\",\"port\":5432}}",
+      "ok": false
+    },
+    {
+      "id": "service.create-missing-target",
+      "name": "service.create",
+      "json": "{\"key\":\"opkey-25\",\"not_after\":1795800070000,\"kind\":\"service.create\",\"args\":{\"label\":\"postgres\",\"port\":5432}}",
+      "ok": false
+    },
+    {
+      "id": "service.create-missing-args",
+      "name": "service.create",
+      "json": "{\"key\":\"opkey-25\",\"not_after\":1795800070000,\"kind\":\"service.create\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"}}",
+      "ok": false
+    },
+    {
+      "id": "service.create-case-folded-duplicate",
+      "name": "service.create",
+      "json": "{\"key\":\"opkey-25\",\"not_after\":1795800070000,\"kind\":\"service.create\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"label\":\"postgres\",\"port\":5432},\"Args\":{\"label\":\"postgres\",\"port\":5432}}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "service.create-another-user",
+      "name": "service.create",
+      "json": "{\"key\":\"opkey-26\",\"not_after\":1795800070000,\"kind\":\"service.create\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"label\":\"ssh\",\"port\":22,\"addr\":\"127.0.0.1\",\"listener_uid\":0}}",
+      "ok": true
+    },
+    {
+      "id": "service.delete-ok",
+      "name": "service.delete",
+      "json": "{\"key\":\"opkey-27\",\"not_after\":1795800070000,\"kind\":\"service.delete\",\"target\":{\"kind\":\"service\",\"id\":\"svc_01JDX5Q0Z8K3M4N5P6R7S8T9SV\"},\"args\":{}}",
+      "ok": true
+    },
+    {
+      "id": "service.delete-unknown-member",
+      "name": "service.delete",
+      "json": "{\"key\":\"opkey-27\",\"not_after\":1795800070000,\"kind\":\"service.delete\",\"target\":{\"kind\":\"service\",\"id\":\"svc_01JDX5Q0Z8K3M4N5P6R7S8T9SV\"},\"args\":{},\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "service.delete-missing-key",
+      "name": "service.delete",
+      "json": "{\"not_after\":1795800070000,\"kind\":\"service.delete\",\"target\":{\"kind\":\"service\",\"id\":\"svc_01JDX5Q0Z8K3M4N5P6R7S8T9SV\"},\"args\":{}}",
+      "ok": false
+    },
+    {
+      "id": "service.delete-missing-not_after",
+      "name": "service.delete",
+      "json": "{\"key\":\"opkey-27\",\"kind\":\"service.delete\",\"target\":{\"kind\":\"service\",\"id\":\"svc_01JDX5Q0Z8K3M4N5P6R7S8T9SV\"},\"args\":{}}",
+      "ok": false
+    },
+    {
+      "id": "service.delete-missing-kind",
+      "name": "service.delete",
+      "json": "{\"key\":\"opkey-27\",\"not_after\":1795800070000,\"target\":{\"kind\":\"service\",\"id\":\"svc_01JDX5Q0Z8K3M4N5P6R7S8T9SV\"},\"args\":{}}",
+      "ok": false
+    },
+    {
+      "id": "service.delete-missing-target",
+      "name": "service.delete",
+      "json": "{\"key\":\"opkey-27\",\"not_after\":1795800070000,\"kind\":\"service.delete\",\"args\":{}}",
+      "ok": false
+    },
+    {
+      "id": "service.delete-missing-args",
+      "name": "service.delete",
+      "json": "{\"key\":\"opkey-27\",\"not_after\":1795800070000,\"kind\":\"service.delete\",\"target\":{\"kind\":\"service\",\"id\":\"svc_01JDX5Q0Z8K3M4N5P6R7S8T9SV\"}}",
+      "ok": false
+    },
+    {
+      "id": "service.delete-case-folded-duplicate",
+      "name": "service.delete",
+      "json": "{\"key\":\"opkey-27\",\"not_after\":1795800070000,\"kind\":\"service.delete\",\"target\":{\"kind\":\"service\",\"id\":\"svc_01JDX5Q0Z8K3M4N5P6R7S8T9SV\"},\"args\":{},\"Args\":{}}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "service.rename-ok",
+      "name": "service.rename",
+      "json": "{\"key\":\"opkey-28\",\"not_after\":1795800070000,\"kind\":\"service.rename\",\"target\":{\"kind\":\"service\",\"id\":\"svc_01JDX5Q0Z8K3M4N5P6R7S8T9SV\"},\"args\":{\"label\":\"pg-16\"}}",
+      "ok": true
+    },
+    {
+      "id": "service.rename-unknown-member",
+      "name": "service.rename",
+      "json": "{\"key\":\"opkey-28\",\"not_after\":1795800070000,\"kind\":\"service.rename\",\"target\":{\"kind\":\"service\",\"id\":\"svc_01JDX5Q0Z8K3M4N5P6R7S8T9SV\"},\"args\":{\"label\":\"pg-16\"},\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "service.rename-missing-key",
+      "name": "service.rename",
+      "json": "{\"not_after\":1795800070000,\"kind\":\"service.rename\",\"target\":{\"kind\":\"service\",\"id\":\"svc_01JDX5Q0Z8K3M4N5P6R7S8T9SV\"},\"args\":{\"label\":\"pg-16\"}}",
+      "ok": false
+    },
+    {
+      "id": "service.rename-missing-not_after",
+      "name": "service.rename",
+      "json": "{\"key\":\"opkey-28\",\"kind\":\"service.rename\",\"target\":{\"kind\":\"service\",\"id\":\"svc_01JDX5Q0Z8K3M4N5P6R7S8T9SV\"},\"args\":{\"label\":\"pg-16\"}}",
+      "ok": false
+    },
+    {
+      "id": "service.rename-missing-kind",
+      "name": "service.rename",
+      "json": "{\"key\":\"opkey-28\",\"not_after\":1795800070000,\"target\":{\"kind\":\"service\",\"id\":\"svc_01JDX5Q0Z8K3M4N5P6R7S8T9SV\"},\"args\":{\"label\":\"pg-16\"}}",
+      "ok": false
+    },
+    {
+      "id": "service.rename-missing-target",
+      "name": "service.rename",
+      "json": "{\"key\":\"opkey-28\",\"not_after\":1795800070000,\"kind\":\"service.rename\",\"args\":{\"label\":\"pg-16\"}}",
+      "ok": false
+    },
+    {
+      "id": "service.rename-missing-args",
+      "name": "service.rename",
+      "json": "{\"key\":\"opkey-28\",\"not_after\":1795800070000,\"kind\":\"service.rename\",\"target\":{\"kind\":\"service\",\"id\":\"svc_01JDX5Q0Z8K3M4N5P6R7S8T9SV\"}}",
+      "ok": false
+    },
+    {
+      "id": "service.rename-case-folded-duplicate",
+      "name": "service.rename",
+      "json": "{\"key\":\"opkey-28\",\"not_after\":1795800070000,\"kind\":\"service.rename\",\"target\":{\"kind\":\"service\",\"id\":\"svc_01JDX5Q0Z8K3M4N5P6R7S8T9SV\"},\"args\":{\"label\":\"pg-16\"},\"Args\":{\"label\":\"pg-16\"}}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
       "id": "link.grant-ok",
       "name": "link.grant",
       "json": "{\"key\":\"opkey-18\",\"not_after\":1795800070000,\"kind\":\"link.grant\",\"target\":{\"kind\":\"service\",\"id\":\"svc_01JDX5Q0Z8K3M4N5P6R7S8T9SV\"},\"args\":{\"rev\":\"XqZkgZyaE7iD3_4dClQSpQ\",\"grant_id\":\"mgr_01JDX5Q0Z8K3M4N5P6R7S8T9MG\",\"grantee\":{\"kind\":\"machine\",\"machine\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MB\",\"key_version\":1,\"alg\":\"Ed25519\",\"key_id\":\"VWzQic4ZTS428IFX5akuAtU3MiBx0vECZz0QGWirfV4\"},\"not_after\":1803576010000,\"display\":\"laptop\"}}",
@@ -915,6 +1071,42 @@
       "json": "{\"key\":\"k\",\"kind\":\"machine.update\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"version\":\"0.2.2\"}}",
       "ok": false,
       "note": "the target is the machine"
+    },
+    {
+      "id": "service-create-at-v16",
+      "name": "service.create",
+      "json": "{\"key\":\"k\",\"not_after\":1,\"kind\":\"service.create\",\"target\":{\"kind\":\"machine\",\"id\":\"m\"},\"args\":{\"label\":\"db\",\"port\":5432}}",
+      "ok": false,
+      "note": "services are version 17",
+      "version": 16
+    },
+    {
+      "id": "service-create-name",
+      "name": "service.create",
+      "json": "{\"key\":\"k\",\"not_after\":1,\"kind\":\"service.create\",\"target\":{\"kind\":\"machine\",\"id\":\"m\"},\"args\":{\"label\":\"My DB\",\"port\":5432}}",
+      "ok": false,
+      "note": "the name is typed in a command"
+    },
+    {
+      "id": "service-create-address",
+      "name": "service.create",
+      "json": "{\"key\":\"k\",\"not_after\":1,\"kind\":\"service.create\",\"target\":{\"kind\":\"machine\",\"id\":\"m\"},\"args\":{\"label\":\"db\",\"port\":5432,\"addr\":\"192.168.1.2\"}}",
+      "ok": false,
+      "note": "a loopback literal and no other address"
+    },
+    {
+      "id": "service-rename-name",
+      "name": "service.rename",
+      "json": "{\"key\":\"k\",\"not_after\":1,\"kind\":\"service.rename\",\"target\":{\"kind\":\"service\",\"id\":\"svc_01JDX5Q0Z8K3M4N5P6R7S8T9SV\"},\"args\":{\"label\":\"-db\"}}",
+      "ok": false,
+      "note": "the name is typed in a command"
+    },
+    {
+      "id": "service-delete-app",
+      "name": "service.delete",
+      "json": "{\"key\":\"k\",\"not_after\":1,\"kind\":\"service.delete\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{}}",
+      "ok": false,
+      "note": "an app is not a service"
     },
     {
       "id": "link-revoke-at-v16",

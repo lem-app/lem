@@ -586,6 +586,8 @@ Lock on, by the machine's own clock too. An operation that gives or renews acces
 revision its maker saw, and the machine compares it in the write to its list. So what the control plane
 held back until after that does nothing.
 
+Deleting a service takes every machine's access to it away in the same write.
+
 The record is written before its entry in `lock.json`, and is taken away before it. An entry with no
 record lets nobody in; the next write of the file drops it. Until then no grant is given under its ID, and
 no record of another machine's service is made under it before the entry has ended.
