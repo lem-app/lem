@@ -4,10 +4,10 @@
 // A herdr in one terminal, with a session in each of its panes: which of them the list has in each
 // mode, whose conversation a pane shows as the focus moves, and that no one but the machine is told.
 
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { agent, herdr, host, layoutButton, says, showBoth, state, user, view } from '../lib/agent.ts';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, activateFrame, cpSaw, cpWire, go, hostEveryPane, hostLog, hostSessions, menusSettled, needle, paneHead, resourceFrame, setHooks, signIn, tab, type HostSession } from '../lib/rt.ts';
+import { D, RES, cpSaw, cpWire, go, hostEveryPane, hostLog, hostSessions, menusSettled, needle, paneHead, resourceFrame, setHooks, signIn, tab, type HostSession } from '../lib/rt.ts';
 
 const NAMES = ['login', 'export', 'linter'] as const;
 type Name = (typeof NAMES)[number];
@@ -54,9 +54,12 @@ async function shows(page: Page, n: Name, layout: 'agent' | 'terminal' | 'both' 
 async function opened(page: Page, n: Name) {
   await onHome(page).filter({ hasText: title[n] }).click();
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
-  const f = await shows(page, n);
-  await activateFrame(page, f);
-  return f;
+  return shows(page, n);
+}
+
+async function write(field: Locator, text: string) {
+  await field.click();
+  await field.fill(text);
 }
 
 const lit = (page: Page) => inSidebar(page).locator('[aria-current]');
@@ -131,11 +134,11 @@ test('what was not sent stays with its own session', async ({ page }) => {
   await home(page);
   const f = await opened(page, 'export');
   const field = f.locator('.lem-box-field');
-  await field.fill('for the export alone');
+  await write(field, 'for the export alone');
   await rowOf(page, 'linter').click();
   await shows(page, 'linter');
   await expect(field).toHaveValue('');
-  await field.fill('for the linter');
+  await write(field, 'for the linter');
   await rowOf(page, 'export').click();
   await shows(page, 'export');
   await expect(field).toHaveValue('for the export alone');
@@ -150,7 +153,7 @@ test('a message with no answer as its session is left may not have been sent, an
   await herdr.outcome(key.export, null);
   const t0 = Date.now();
   const field = f.locator('.lem-box-field');
-  await field.fill('did this get there');
+  await write(field, 'did this get there');
   await field.press('Enter');
   await expect.poll(async () => (await agent.actions(t0)).length).toBe(1);
   await rowOf(page, 'linter').click();
@@ -174,7 +177,7 @@ test('what is written and added before a session has begun is that one’s, also
   await herdr.hold(key.linter, true);
   await rowOf(page, 'linter').click();
   await expect.poll(async () => (await readings(0)).at(-1)).toBe(key.linter);
-  await field.fill('for the linter');
+  await write(field, 'for the linter');
   const chooser = page.waitForEvent('filechooser');
   await f.getByRole('button', { name: 'Attach' }).click();
   await (await chooser).setFiles([{ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('one') }]);
