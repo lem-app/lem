@@ -14,7 +14,7 @@ rn_git() { PATH=/usr/bin:/bin git -C "$RN" -c user.name=t -c user.email=t@exampl
 rn_exits() { # STATUS, then the script's arguments
   local want="$1" rc=0
   shift
-  (cd "$RN" && PATH=/usr/bin:/bin GITHUB_ACTIONS='' bash scripts/check-released-notes.sh "$@") >/tmp/rn.out 2>&1 || rc=$?
+  (cd "$RN" && PATH="${RN_PATH:-/usr/bin:/bin}" GITHUB_ACTIONS='' GITHUB_EVENT_NAME="${RN_EVENT:-}" bash scripts/check-released-notes.sh "$@") >/tmp/rn.out 2>&1 || rc=$?
   [ "$rc" = "$want" ]
 }
 rn_commit() { # NAME, then what the changelog has: opened (the change's line), cut (the release)
@@ -63,6 +63,30 @@ rn_git switch -q --detach -f released && rm "$RN/CHANGELOG.md"
 check "released notes: the changelog taken out is refused" rn_exits 1 released
 rn_git switch -q --detach -f released && echo '[0.3.3]: https://example.invalid/v0.3.3' >>"$RN/CHANGELOG.md"
 check "released notes: a release's link added passes" rn_exits 0 released
+rn_edited "a space put at the end of a line" 's/stays closed\.$/& /'
+rn_spacing() {
+  grep -qxF '  under 0.3.2, gone, only its spacing differs: "- A window that is colsed stays closed."' /tmp/rn.out &&
+    grep -qx '  under 0\.3\.2, added at line [0-9]*, only its spacing differs: "- A window that is colsed stays closed\. "' /tmp/rn.out
+}
+check "released notes: it says that only the spacing differs, and shows it" rn_spacing
+
+rn_git switch -q --detach -f released && rn_git merge -q --no-ff -m opener opener
+mkdir -p "$RN/broken"
+for tool in sed cut awk diff; do
+  rm -f "$RN"/broken/*
+  printf '#!/bin/sh\nexit 2\n' >"$RN/broken/$tool" && chmod +x "$RN/broken/$tool"
+  check "released notes: with $tool failing, no pass" eval '! RN_PATH="$RN/broken:/usr/bin:/bin" rn_exits 0 released'
+done
+rn_base="$(PATH=/usr/bin:/bin git -C "$RN" rev-parse released)"
+check "released notes: in the queue, the entry before is the base" eval 'RN_EVENT=merge_group rn_exits 1 "$rn_base"'
+rn_git update-ref refs/remotes/origin/main before
+check "released notes: in the queue, no base is no pass, though there is a main to merge with" eval 'rn_exits 0 && RN_EVENT=merge_group rn_exits 2'
+check "released notes: in the queue, a base that is no full commit is no pass" eval 'RN_EVENT=merge_group rn_exits 2 before'
+rn_git update-ref -d refs/remotes/origin/main
+rn_git switch -q --detach -f released && sed -i '/^## \[[0-9]/d' "$RN/CHANGELOG.md" && rn_git commit -qam undated && rn_git tag undated
+check "released notes: a base with no dated release is no pass: its headings are not read as they are written" rn_exits 2 undated
+rn_git rm -q CHANGELOG.md && rn_git commit -qm none && rn_git tag none
+check "released notes: a base with no changelog is no pass" rn_exits 2 none
 check "released notes: no such revision is no pass" rn_exits 2 nosuch
 check "released notes: no origin/main to merge with is no pass" rn_exits 2
 
