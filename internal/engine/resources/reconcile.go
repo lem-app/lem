@@ -170,7 +170,7 @@ func (m *Manager) reconcileOps(ctx context.Context) (appsOK, termsOK bool) {
 			}
 			switch {
 			case op.State == resource.OpQueued:
-			case op.Kind == resource.OpAppCreate:
+			case op.Kind == resource.OpAppCreate || op.Kind == resource.OpServiceCreate:
 				ok = ri >= 0
 			case op.Kind == resource.OpAppDelete:
 				ok = ri < 0

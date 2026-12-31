@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/devstate"
 	"github.com/lem-app/lem/internal/engine/tlstrust"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/lock"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -80,6 +82,9 @@ type ctrl struct {
 	// One at a time, so that no older place follows a newer one.
 	placeMu sync.Mutex
 	placed  wire.LockPlace
+
+	dialMu sync.Mutex
+	dialed bool // the asking for other machines over this session is over
 }
 
 func (a *Engine) offered() []int {
@@ -300,6 +305,8 @@ func (c *ctrl) serve() error {
 	// that no longer admits it.
 	reg := a.verifier.SetSession(c.session)
 	a.verifier.PolicyChanged()
+	a.accessMoved() // by the time the control plane says it is
+	defer c.dials(false)
 	if c.version() < wire.VersionAgentView {
 		a.agentView.Store(false) // this control plane will never say
 	}
@@ -365,9 +372,10 @@ func (c *ctrl) dispatch(v any) error {
 	case *wire.LockRequestMsg:
 		select {
 		case a.opSlots <- struct{}{}:
+			version := c.version()
 			go func() {
 				defer func() { <-a.opSlots }()
-				a.onLockRequest(m)
+				a.onLockRequest(m, version)
 			}()
 		default:
 			// Unanswered: the browser asks again.
@@ -378,9 +386,19 @@ func (c *ctrl) dispatch(v any) error {
 			part.Envelope = env()
 			a.sendOn(c, part)
 		}
+		if r := a.gate.RosterAfter(m); r != nil {
+			r.Envelope = env()
+			a.sendOn(c, r)
+		}
 	case *wire.LockChanges:
 		// Here and not beside the reader: a removal is then in force for every connection arranged after it.
 		a.lockTaken("lock.changes "+m.ID, a.gate.TakeCopy(m))
+	case *wire.LockRoster:
+		refused := a.gate.TakeRoster(m.Roster)
+		a.lockMoved()
+		a.rosterTaken("lock.roster "+m.ID, refused)
+	case *wire.NetworkRoster:
+		return c.takeNetwork(m)
 	case *wire.OperationRequestMsg:
 		select {
 		case a.opSlots <- struct{}{}:
@@ -394,7 +412,9 @@ func (c *ctrl) dispatch(v any) error {
 			a.refuseClear(m, "")
 		}
 	default:
-		return violation("unexpected %T", v)
+		if !a.dialer.Handle(v) {
+			return violation("unexpected %T", v)
+		}
 	}
 	return nil
 }
@@ -490,29 +510,58 @@ func (c *ctrl) keepalive() {
 				return
 			}
 			// lem lock off is another process, and tells this one nothing.
-			c.sendPlace()
+			if c.sendPlace() {
+				c.a.networkMoved()
+			}
 		}
 	}
 }
 
 // sendPlace says how far this machine has got with its lock, if that is not what it said last.
-func (c *ctrl) sendPlace() {
+func (c *ctrl) sendPlace() (moved bool) {
 	if c.version() < wire.VersionLockCopy {
-		return
+		return false
 	}
 	c.placeMu.Lock()
 	defer c.placeMu.Unlock()
 	at := c.a.gate.Place()
-	if at == c.placed {
-		return
+	if c.version() < wire.VersionMachines {
+		at.Roster = nil
+	}
+	if reflect.DeepEqual(at, c.placed) {
+		return false
 	}
 	m := at
 	m.Envelope = env()
 	if err := c.send(&m); err != nil {
 		c.a.logf("control: lock.place: %v", err)
-		return
+		return true
 	}
 	c.placed = at
+	return true
+}
+
+// takeNetwork takes the list of the account's machines. One that came while it counts for nothing is
+// sent again once this machine says that its Lock is off, so what it said last is forgotten.
+func (c *ctrl) takeNetwork(m *wire.NetworkRoster) error {
+	ms := make([]lock.RosterMachine, 0, len(m.Machines))
+	for _, p := range m.Machines {
+		id, err := protocol.DecodeBase64URL(p.KeyID)
+		if err != nil {
+			return violation("network.roster: a key ID")
+		}
+		ms = append(ms, lock.RosterMachine{ID: p.Machine, KeyVersion: p.KeyVersion, KeyAlg: p.Alg, KeyID: protocol.KeyID(id)})
+	}
+	taken := c.a.gate.TakeNetwork(ms)
+	if taken {
+		c.a.networkMoved()
+	} else {
+		c.placeMu.Lock()
+		c.placed = wire.LockPlace{}
+		c.placeMu.Unlock()
+	}
+	c.a.logf("network.roster %s: list %d of %d machines taken: %t", m.ID, m.Seq, len(ms), taken)
+	return nil
 }
 
 // No delay here: Changed is already debounced, and a second delay pushed presence past its 2 s bound.
@@ -527,6 +576,18 @@ func (c *ctrl) inventory() {
 		}
 		c.sendSnapshot()
 	}
+}
+
+// dials has the machine ask for others over this session, from the first list of what it holds itself, which the
+// control plane has to have before, until the session ends.
+func (c *ctrl) dials(on bool) {
+	c.dialMu.Lock()
+	defer c.dialMu.Unlock()
+	if c.dialed || c.version() < wire.VersionMachines {
+		return
+	}
+	c.dialed = !on
+	c.a.dialer.Online(on)
 }
 
 func (c *ctrl) sendSnapshot() {
@@ -585,6 +646,7 @@ func (c *ctrl) snapshot() {
 		return
 	}
 	c.named = named
+	c.dials(true)
 	// Not "control:": the probe reads that prefix as the control session ending.
 	c.a.logf("inventory: snapshot seq %d sent (%d resources)", inv.Seq, len(items))
 }

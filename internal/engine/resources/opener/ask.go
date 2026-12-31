@@ -47,7 +47,7 @@ func once(ctx context.Context, sock, address string) (state string) {
 	}
 	defer c.Close()
 	// The address may hold a secret: another user's program is not told it.
-	if !peer.Ours("open socket", c.(*net.UnixConn), sock, os.Geteuid(), peer.Of) {
+	if !peer.Ours("open socket", c.(*net.UnixConn), sock, os.Geteuid(), peer.User) {
 		return no
 	}
 	end, _ := ctx.Deadline()

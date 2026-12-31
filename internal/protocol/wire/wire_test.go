@@ -295,7 +295,7 @@ func TestCatalogueIsCurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(got, Catalogue()) {
-		t.Fatal("docs/protocol/messages.md differs from the schema; run go run ./internal/protocol/wire/gen -root .")
+		t.Fatal("docs/protocol/messages.md differs from the schema; run scripts/generate.sh")
 	}
 }
 

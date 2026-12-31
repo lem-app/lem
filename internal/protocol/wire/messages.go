@@ -197,7 +197,7 @@ type InventorySnapshot struct {
 	Links         []LinkItem         `json:"links,omitempty"`
 }
 
-// A machine as another's record holds it: by the ID of its key.
+// A machine by the ID of its key.
 type PinnedMachine struct {
 	Machine    string `json:"machine"`
 	KeyVersion uint32 `json:"key_version"`
@@ -205,11 +205,24 @@ type PinnedMachine struct {
 	KeyID      string `json:"key_id"`
 }
 
-const GranteeMachine = "machine"
+// LinkedMachine is one at either end of a link: a PinnedMachine, or with its ID alone the machine under the key that
+// the network's list has for it.
+type LinkedMachine struct {
+	Machine    string `json:"machine,omitempty"`
+	KeyVersion uint32 `json:"key_version,omitempty"`
+	Alg        string `json:"alg,omitempty"`
+	KeyID      string `json:"key_id,omitempty"`
+}
 
+const (
+	GranteeMachine = "machine"
+	GranteeNetwork = "network"
+)
+
+// With GranteeNetwork the kind is all there is.
 type MachineGrantee struct {
 	Kind string `json:"kind"`
-	PinnedMachine
+	LinkedMachine
 }
 
 type MachineGrantItem struct {
@@ -222,7 +235,7 @@ type MachineGrantItem struct {
 // Name is protocol.LinkName's text, sealed.
 type LinkItem struct {
 	ID       string        `json:"id"`
-	Host     PinnedMachine `json:"host"`
+	Host     LinkedMachine `json:"host"`
 	Resource string        `json:"resource"`
 	Listen   *Listen       `json:"listen,omitempty"`
 	NotAfter int64         `json:"not_after"`
@@ -533,6 +546,8 @@ type LockRequestMsg struct {
 	Names   bool   `json:"names,omitempty"`
 	// From v17: for the lists of other machines' access here and of this one's to others.
 	Machines bool `json:"machines,omitempty"`
+	// From v17: which roster the browser holds, for the machine's.
+	Roster *RosterPlace `json:"roster,omitempty"`
 }
 
 type LockResult struct {
@@ -561,17 +576,30 @@ const (
 
 type LockPlace struct {
 	Envelope
-	State  string `json:"state"`
-	LockID string `json:"lock_id,omitempty"`
-	Head   string `json:"head,omitempty"`
-	Seq    int    `json:"seq,omitempty"`
+	State  string       `json:"state"`
+	LockID string       `json:"lock_id,omitempty"`
+	Head   string       `json:"head,omitempty"`
+	Seq    int          `json:"seq,omitempty"`
+	Roster *RosterPlace `json:"roster,omitempty"`
 }
 
 type LockAsk struct {
 	Envelope
-	LockID string `json:"lock_id"`
-	Seq    int    `json:"seq,omitempty"`
-	Head   string `json:"head,omitempty"`
+	LockID string       `json:"lock_id"`
+	Seq    int          `json:"seq,omitempty"`
+	Head   string       `json:"head,omitempty"`
+	Roster *RosterPlace `json:"roster,omitempty"`
+}
+
+type LockRoster struct {
+	Envelope
+	Roster string `json:"roster"`
+}
+
+type NetworkRoster struct {
+	Envelope
+	Seq      uint64          `json:"seq"`
+	Machines []PinnedMachine `json:"machines"`
 }
 
 // The control plane reads it, so it is not a LockTake, which may have the key to the names.
@@ -610,6 +638,14 @@ type LockTake struct {
 	Genesis  string   `json:"genesis,omitempty"`
 	Changes  []string `json:"changes"`
 	NamesKey string   `json:"names_key,omitempty"`
+	Roster   string   `json:"roster,omitempty"`
+}
+
+// How far one end has got with the list of the machines in the owner's network: none is sequence 0 and
+// no head.
+type RosterPlace struct {
+	Seq  uint32 `json:"seq"`
+	Head string `json:"head,omitempty"`
 }
 
 // The plaintext of a lock.result.
@@ -635,6 +671,12 @@ type LockReport struct {
 	MachineGrantsCut bool               `json:"machine_grants_cut,omitempty"`
 	Links            []LockMachineLink  `json:"links,omitzero"`
 	LinksCut         bool               `json:"links_cut,omitempty"`
+	// Why the roster handed over was not taken.
+	RosterRefused string `json:"roster_refused,omitempty"`
+	// Only for a browser that says which roster it holds, and the roster itself where that is another.
+	RosterSeq  *uint32 `json:"roster_seq,omitempty"`
+	RosterHead string  `json:"roster_head,omitempty"`
+	Roster     string  `json:"roster,omitempty"`
 }
 
 type LockMachineGrant struct {
@@ -1011,6 +1053,7 @@ type TabCopy struct {
 type RelayUsageResponse struct {
 	Own      *RelayPoolUsage `json:"own,omitempty"`
 	Shared   *RelayPoolUsage `json:"shared,omitempty"`
+	Machines *RelayPoolUsage `json:"machines,omitempty"`
 	ResetsAt int64           `json:"resets_at"`
 }
 
@@ -1047,6 +1090,9 @@ type LockCreateRequest struct {
 	Key       string `json:"key"`
 	Request   string `json:"request"`
 	Names     bool   `json:"names,omitempty"`
+	Machines  bool   `json:"machines,omitempty"`
+	// Which roster the browser holds.
+	Roster *RosterPlace `json:"roster,omitempty"`
 }
 
 type LockCreateResponse struct {
@@ -1067,6 +1113,7 @@ type MachineSummary struct {
 	LastSeen      *int64 `json:"last_seen,omitempty"`
 	EngineVersion string `json:"engine_version,omitempty"`
 	RemovedBy     string `json:"removed_by,omitempty"`
+	Held          bool   `json:"held,omitempty"`
 }
 
 type MeUser struct {
@@ -1313,15 +1360,26 @@ type MachineListResponse struct {
 }
 
 type ResourceListResponse struct {
-	MachineID     string          `json:"machine_id"`
-	StateID       string          `json:"state_id"`
-	Seq           uint64          `json:"seq"`
-	Resources     []InventoryItem `json:"resources"`
-	Unknown       []Ref           `json:"unknown"`
-	TerminalsLack []string        `json:"terminals_lack,omitempty"`
+	MachineID     string               `json:"machine_id"`
+	StateID       string               `json:"state_id"`
+	Seq           uint64               `json:"seq"`
+	Resources     []InventoryItem      `json:"resources"`
+	Unknown       []Ref                `json:"unknown"`
+	TerminalsLack []string             `json:"terminals_lack,omitempty"`
+	MachineGrants []ListedMachineGrant `json:"machine_grants,omitempty"`
+	Links         []LinkItem           `json:"links,omitempty"`
+}
+
+type ListedMachineGrant struct {
+	MachineGrantItem
+	Ending bool `json:"ending,omitempty"`
 }
 
 type MachineRevokeRequest struct{}
+
+type MachineGrantRevokeRequest struct{}
+
+type MachineCopySeenRequest struct{}
 
 type MachineLeaveChallengeRequest struct{}
 
@@ -1862,6 +1920,31 @@ type TerminalsRestart struct {
 	Args     EmptyArgs `json:"args"`
 }
 
+// The arguments are an app's, but for the name, which is typed in a command.
+type ServiceCreate struct {
+	Key      string        `json:"key"`
+	NotAfter uint64        `json:"not_after"`
+	Kind     string        `json:"kind"`
+	Target   Ref           `json:"target"`
+	Args     AppCreateArgs `json:"args"`
+}
+
+type ServiceDelete struct {
+	Key      string    `json:"key"`
+	NotAfter uint64    `json:"not_after"`
+	Kind     string    `json:"kind"`
+	Target   Ref       `json:"target"`
+	Args     EmptyArgs `json:"args"`
+}
+
+type ServiceRename struct {
+	Key      string     `json:"key"`
+	NotAfter uint64     `json:"not_after"`
+	Kind     string     `json:"kind"`
+	Target   Ref        `json:"target"`
+	Args     RenameArgs `json:"args"`
+}
+
 type LinkGrant struct {
 	Key      string        `json:"key"`
 	NotAfter uint64        `json:"not_after"`
@@ -1916,7 +1999,7 @@ type LinkSet struct {
 type LinkSetArgs struct {
 	Rev         string        `json:"rev"`
 	LinkID      string        `json:"link_id"`
-	Host        PinnedMachine `json:"host"`
+	Host        LinkedMachine `json:"host"`
 	Resource    string        `json:"resource"`
 	Name        string        `json:"name"`
 	MachineName string        `json:"machine_name"`

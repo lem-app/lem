@@ -35,6 +35,7 @@ type lockRig struct {
 	browser        *locktest.Browser
 	// Whether the browser asks for the names of the lock's passkeys, and for the machines' access.
 	names, machines bool
+	roster          *wire.RosterPlace
 }
 
 func newLockRig(t *testing.T, o harnessOpts) *lockRig {
@@ -208,7 +209,7 @@ func (r *lockRig) ask(from uint32, take *wire.LockTake) wire.LockReport {
 
 func (r *lockRig) askRaw(raw []byte, mut func(*protocol.OperationClaims)) *wire.LockResult {
 	r.t.Helper()
-	m := &wire.LockRequestMsg{Envelope: env(), Request: protocol.EncodeBase64URL(raw), Permit: r.cp.opPermit(r.t, nil, "l", mut), Names: r.names, Machines: r.machines}
+	m := &wire.LockRequestMsg{Envelope: env(), Request: protocol.EncodeBase64URL(raw), Permit: r.cp.opPermit(r.t, nil, "l", mut), Names: r.names, Machines: r.machines, Roster: r.roster}
 	r.session().send(m)
 	return r.expect(func(v any) bool {
 		a, ok := v.(*wire.LockResult)
