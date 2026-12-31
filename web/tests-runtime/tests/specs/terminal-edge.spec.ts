@@ -242,6 +242,14 @@ test.describe("the colour under Safari's toolbar", () => {
     await expect.poll(() => taken(page), { message: 'a page of the dashboard' }).toBe('the page');
   });
 
+  test('is the terminal\'s for a guest too, whose ring reaches the end of the page', async ({ page }) => {
+    await signIn(page);
+    await setTheme(page, 'Tokyo Night');
+    await openAsViewer(page);
+    await expect(page.getByTestId('share-ring')).toBeVisible();
+    await expect.poll(() => taken(page)).toBe(INK);
+  });
+
   test('takes nothing from the terminal: not a row, a pixel or a press', async ({ page }) => {
     await signIn(page);
     await setTheme(page, 'Tokyo Night');

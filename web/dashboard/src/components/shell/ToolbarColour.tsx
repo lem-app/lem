@@ -13,7 +13,7 @@ export function ToolbarColour({ colour }: { colour: string | undefined }) {
     <div
       aria-hidden="true"
       data-testid="toolbar-colour"
-      className="pointer-events-none fixed right-[env(safe-area-inset-right)] bottom-0 left-[env(safe-area-inset-left)] z-10 h-4 bg-clip-content pt-4"
+      className="pointer-events-none fixed right-[env(safe-area-inset-right)] bottom-0 left-[env(safe-area-inset-left)] z-20 h-4 bg-clip-content pt-4"
       style={{ backgroundColor: colour }}
     />
   );
