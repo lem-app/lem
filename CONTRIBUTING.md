@@ -72,6 +72,19 @@ Push your branch to your fork and open a pull request against `main`, titled `ar
 
 Keep a pull request to one change, and update the docs it affects in it.
 
+A change that whoever uses Lem will notice says so in `changelog.d/<branch>.md` (`/` as `-`), as it
+will read in the changelog, links included:
+
+```markdown
+### Fixed
+
+- What changed. A second line
+  is indented by two spaces.
+```
+
+The sections are Added, Changed, Deprecated, Removed, Fixed and Security.
+`scripts/changelog.sh` prints what the next release has so far; `CHANGELOG.md` is written at a release.
+
 ## Code of conduct
 
 Everyone taking part in Lem follows the [Code of Conduct](./CODE_OF_CONDUCT.md) (Contributor

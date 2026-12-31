@@ -63,8 +63,9 @@ files() {
 }
 # A tracked link to a folder is no document.
 no_folders() { while IFS= read -r p; do [ -d "$p" ] || echo "$p"; done; }
-# Records of the past name what was there then.
-docs() { files | grep -E '\.md$' | grep -vxE 'CHANGELOG\.md|THIRD_PARTY_NOTICES\.md' | no_folders | sort; }
+# Records of the past name what was there then, and changelog.d/'s links are
+# CHANGELOG.md's.
+docs() { files | grep -E '\.md$' | grep -vxE 'CHANGELOG\.md|changelog\.d/.*|THIRD_PARTY_NOTICES\.md' | no_folders | sort; }
 # There, or ignored: the path, or a directory above it (a pattern ending in
 # / matches only what git can tell is a directory).
 exists() {

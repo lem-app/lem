@@ -144,6 +144,8 @@ jobs:
         env:
           QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
         run: ./scripts/check-released-notes.sh ${QUEUE_BASE:+"$QUEUE_BASE"}
+      - name: A change's entry is in a file of its own (scripts/changelog.sh)
+        run: ./scripts/changelog.sh
       - name: No local notes and no addresses in commits (scripts/check-pr-diff.sh)
         run: ./scripts/check-pr-diff.sh
       - name: No merged work undone unsaid (scripts/check-undone-work.sh)
