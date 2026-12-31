@@ -229,7 +229,7 @@ func TestAServerReplacedKeepsItsPanes(t *testing.T) {
 	e.agentLive(keyIn(oneHerdr, "w1:p1"), "s1")
 	e.agentLive(keyIn(oneHerdr, "w1:p2"), "s2")
 	p.has(t, "before", "s1 in "+id)
-	a, err := e.m.openAgent(e.lease(trm(id), protocol.ActTerminalAttach), trm(id), "", 0)
+	a, err := e.m.openAgent(e.lease(trm(id), protocol.ActTerminalAttach), trm(id), "", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,6 +338,18 @@ func (p *fronts) FolderInFront(_ context.Context, id string) (string, string, in
 	return "/", "/", pid, nil
 }
 
+// inFolder has every terminal work in one folder, and says nothing of what is in front.
+type inFolder struct {
+	provider.TerminalProvider
+	folder string
+}
+
+func (p *inFolder) TakesFolders(context.Context) bool { return true }
+
+func (p *inFolder) Folder(context.Context, string) (string, string, error) {
+	return p.folder, "/", nil
+}
+
 // paned is an env whose terminals named have a client of herdr h in front, and a list being read.
 func paned(t *testing.T, h *fakeHerdr, names ...string) (e *env, ids []string, p *SessionsPage) {
 	t.Helper()
@@ -439,7 +451,7 @@ func TestAPanesSessionIsListedWithNoPageOnIt(t *testing.T) {
 		t.Fatalf("the first list: %q, %v", rowsOf(l), err)
 	}
 	p.stays(t, "with no page on it", row)
-	a, err := e.m.openAgent(e.lease(trm(id), protocol.ActTerminalAttach), trm(id), "", 0)
+	a, err := e.m.openAgent(e.lease(trm(id), protocol.ActTerminalAttach), trm(id), "", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -582,7 +594,7 @@ func TestAServersFocusMovesItsOwnTerminalsAlone(t *testing.T) {
 		ids[2]: e.lease(trm(ids[2]), protocol.ActTerminalAttach),
 		shell:  e.lease(trm(shell), protocol.ActTerminalAttach),
 	} {
-		a, err := e.m.openAgent(l, trm(id), "", 0)
+		a, err := e.m.openAgent(l, trm(id), "", "", 0)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -173,15 +173,21 @@ type Session struct {
 	Cwd     string `json:"cwd"`
 }
 
+// pageSession is a session as a page is told of it. Its key (Live.Key) goes to the owner's page alone.
+type pageSession struct {
+	Session
+	Key string `json:"key,omitempty"`
+}
+
 // start opens a stream, and comes again whenever the session changes. Session is null when no
 // agent runs. Can names the actions the session takes.
 type start struct {
-	Kind    string   `json:"kind"`
-	Epoch   string   `json:"epoch"`
-	Resumed bool     `json:"resumed"`
-	Cut     bool     `json:"cut"`
-	Can     []string `json:"can"`
-	Session *Session `json:"session"`
+	Kind    string       `json:"kind"`
+	Epoch   string       `json:"epoch"`
+	Resumed bool         `json:"resumed"`
+	Cut     bool         `json:"cut"`
+	Can     []string     `json:"can"`
+	Session *pageSession `json:"session"`
 }
 
 // ClaudeCode is the Agent of a session of Claude Code's.

@@ -325,7 +325,7 @@ func TestFollowedSessionOffersWhatTheTerminalWould(t *testing.T) {
 		return ""
 	}
 	open := func(owner bool) *page {
-		p := &page{t, r.hub.SubscribeAttach(termA, "", 0, check, owner)}
+		p := &page{t, r.hub.SubscribeAttach(termA, "", "", 0, check, owner)}
 		t.Cleanup(p.sub.Close)
 		return p
 	}

@@ -225,24 +225,47 @@ func (h *Hub) shownIn(t *terminal) *session {
 	return t.shown()
 }
 
-// affected is what each terminal whose pages could read a session of key shows now: key's own,
-// and every terminal that follows key.
-func (h *Hub) affected(key string) map[*terminal]*session {
-	was := map[*terminal]*session{}
-	for id, t := range h.terms {
-		if id == key || t.follow == key {
-			was[t] = h.shownIn(t)
+// keyed is the live session of key, wherever it runs; nil for none.
+func (h *Hub) keyed(key string) *session {
+	for _, t := range h.terms {
+		for i := len(t.sessions) - 1; i >= 0; i-- {
+			if s := t.sessions[i]; s.live && s.key == key {
+				return s
+			}
 		}
 	}
-	return was
+	return nil
 }
 
-// reshow sends the pages of each terminal of was its session from the start, where that is
-// another session now.
-func (h *Hub) reshow(was map[*terminal]*session) {
-	for t, s := range was {
-		if now := h.shownIn(t); now != s {
-			t.restart(now)
+// Where is the terminal or pane that the session of key runs in, and its agent's process.
+func (h *Hub) Where(key string) (in string, pid int, ok bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := h.keyed(key)
+	if s == nil {
+		return "", 0, false
+	}
+	return s.term, s.pid, true
+}
+
+// shownTo is the session page sub reads: the one it named, else what its terminal shows.
+func (h *Hub) shownTo(sub *Sub) *session {
+	if sub.key != "" {
+		return h.keyed(sub.key)
+	}
+	return h.shownIn(h.terms[sub.term])
+}
+
+// reshow sends each page that reads another session now that one from its start.
+func (h *Hub) reshow() {
+	for _, t := range h.terms {
+		for sub := range t.subs {
+			if s := h.shownTo(sub); s != sub.shows {
+				// The page takes what it asked for and had no answer to as not known.
+				clear(sub.waits)
+				sub.shows = s
+				sub.put(sub.snapshot(s, "", 0), false)
+			}
 		}
 	}
 }
@@ -258,14 +281,14 @@ func (h *Hub) Follow(key string, terms ...string) {
 		if t.follow != key {
 			was := h.shownIn(t)
 			t.follow = key
-			if now := h.shownIn(t); now != was {
+			if h.shownIn(t) != was {
 				h.changed()
 				t.moved = clock()
-				t.restart(now)
 			}
 		}
 		h.tidy(term)
 	}
+	h.reshow()
 }
 
 // begin adds a session to a terminal: its history follows, then goLive.
@@ -295,7 +318,6 @@ func (s *session) end() {
 	if t == nil {
 		return
 	}
-	was := h.affected(s.term)
 	s.waiting = false
 	s.unwait()
 	for i, o := range t.sessions {
@@ -304,7 +326,7 @@ func (s *session) end() {
 			break
 		}
 	}
-	h.reshow(was)
+	h.reshow()
 	h.tidy(s.term)
 	if s.live {
 		h.changed()
@@ -325,23 +347,13 @@ func (s *session) goLive() error {
 	if s.live {
 		return errOrder
 	}
-	was := s.h.affected(s.term)
 	if t := s.h.terms[s.term]; t != nil {
 		s.followsOn(t.sessions)
 	}
 	s.live = true
-	s.h.reshow(was)
+	s.h.reshow()
 	s.h.changed()
 	return nil
-}
-
-// restart sends every page of the terminal session s from its start; nil for none.
-func (t *terminal) restart(s *session) {
-	for sub := range t.subs {
-		// The page takes what it asked for and had no answer to as not known.
-		clear(sub.waits)
-		sub.put(sub.snapshot(s, "", 0), false)
-	}
 }
 
 // snapshot is what a page is sent first: everything, or what changed since it was sent seq of
@@ -353,7 +365,10 @@ func (sub *Sub) snapshot(s *session, epoch string, seq uint64) []any {
 	if s == nil {
 		return []any{st, Event{Kind: "ready"}}
 	}
-	st.Epoch, st.Cut, st.Session = s.epoch, s.cut, &s.who
+	st.Epoch, st.Cut, st.Session = s.epoch, s.cut, &pageSession{Session: s.who}
+	if sub.owner {
+		st.Session.Key = s.key
+	}
 	// Only a page that may send files is told that the session takes them, and only the owner's
 	// that it takes decisions, a model and commands.
 	for _, do := range s.can {
@@ -527,36 +542,40 @@ func (s *session) weigh(it *item) {
 	}
 }
 
-// pass sends lines to the terminal's pages when this is the session they read.
+// pass sends lines to the pages that read this session.
 func (s *session) pass(lines ...any) {
 	if !s.live {
 		return
 	}
 	encoded := false
-	for id, t := range s.h.terms {
-		if id != s.term && t.follow != s.term || len(t.subs) == 0 || s.h.shownIn(t) != s {
-			continue
-		}
-		if !encoded {
-			for i, l := range lines {
-				lines[i] = encode(l)
-			}
-			encoded = true
-		}
+	for _, t := range s.h.terms {
 		for sub := range t.subs {
+			if sub.shows != s {
+				continue
+			}
+			if !encoded {
+				for i, l := range lines {
+					lines[i] = encode(l)
+				}
+				encoded = true
+			}
 			sub.put(lines, true)
 		}
 	}
 }
 
-// Sub is one page's reading of a terminal's agent.
+// Sub is one page's reading of a terminal's agent, or of the one session it named by its key: that
+// one is read for as long as it lasts, whatever the terminal shows.
 type Sub struct {
 	h    *Hub
 	term string
+	key  string
 	wake chan struct{}
 	done chan struct{}
 
-	// Under the hub's lock. Each is a line, or what makes one.
+	// Under the hub's lock. The session the page was last sent, nil for none.
+	shows *session
+	// Each is a line, or what makes one.
 	lines []any
 	// How many lines at the front are a session's start, and the bytes of the rest.
 	first, behind int
@@ -579,20 +598,21 @@ type Attach func(paths []string) (code string)
 // Subscribe opens a page's reading of terminal term, from what it was last sent: epoch "" for
 // everything. Its actions name no files. owner is whether the page is the terminal owner's.
 func (h *Hub) Subscribe(term, epoch string, seq uint64, owner bool) *Sub {
-	return h.SubscribeAttach(term, epoch, seq, nil, owner)
+	return h.SubscribeAttach(term, "", epoch, seq, nil, owner)
 }
 
 // SubscribeAttach is Subscribe for a page whose actions may name files, each checked by attach.
 // owner is whether the page is the terminal owner's: only that page is told the session takes
-// files, and only it may decide.
-func (h *Hub) SubscribeAttach(term, epoch string, seq uint64, attach Attach, owner bool) *Sub {
+// files, and only it may decide. key is the session the page named, "" for what the terminal shows.
+func (h *Hub) SubscribeAttach(term, key, epoch string, seq uint64, attach Attach, owner bool) *Sub {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	t := h.terminal(term)
-	sub := &Sub{h: h, term: term, wake: make(chan struct{}, 1), done: make(chan struct{}), waits: map[string]*link{},
+	sub := &Sub{h: h, term: term, key: key, wake: make(chan struct{}, 1), done: make(chan struct{}), waits: map[string]*link{},
 		attach: attach, offer: owner && attach != nil, owner: owner}
 	t.subs[sub] = struct{}{}
-	sub.put(sub.snapshot(h.shownIn(t), epoch, seq), false)
+	sub.shows = h.shownTo(sub)
+	sub.put(sub.snapshot(sub.shows, epoch, seq), false)
 	return sub
 }
 
@@ -663,7 +683,7 @@ func (sub *Sub) fail(err error) {
 	if sub.err == nil {
 		sub.err = err
 	}
-	sub.lines = nil
+	sub.lines, sub.shows = nil, nil
 	if t := sub.h.terms[sub.term]; t != nil {
 		if _, there := t.subs[sub]; there {
 			delete(t.subs, sub)

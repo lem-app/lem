@@ -6,6 +6,9 @@ package resources
 import (
 	"context"
 	"log"
+	"slices"
+	"strings"
+	"time"
 
 	"github.com/lem-app/lem/internal/engine/resources/agent"
 	"github.com/lem-app/lem/internal/engine/resources/provider"
@@ -127,22 +130,27 @@ func (m *Manager) agentsLeftLocked(id, person string) (left []*agent.Sub) {
 
 // OpenAgent opens the reading of terminal ref's agent for a permit to type in it, from what the
 // page was last sent. Anyone else is refused as if the terminal did not exist, and so is
-// everyone while the switch of the machine's owner is off.
-func (m *Manager) OpenAgent(l *protocol.ConnectionLease, ref protocol.Ref, epoch string, seq uint64) (*AgentPage, error) {
-	return m.openAgent(l, ref, epoch, seq)
+// everyone while the switch of the machine's owner is off. key, of the owner's page alone, is the
+// one session to read, whatever the terminal shows: the terminal's own, or that of a pane its
+// multiplexer has. Any other is refused as if there were none.
+func (m *Manager) OpenAgent(l *protocol.ConnectionLease, ref protocol.Ref, key, epoch string, seq uint64) (*AgentPage, error) {
+	return m.openAgent(l, ref, key, epoch, seq)
 }
 
-func (m *Manager) openAgent(l lease, ref protocol.Ref, epoch string, seq uint64) (*AgentPage, error) {
+func (m *Manager) openAgent(l lease, ref protocol.Ref, key, epoch string, seq uint64) (*AgentPage, error) {
 	if !m.agentView() {
 		return nil, resource.NotFound()
 	}
-	g, err := m.admitAgent(l, ref)
+	g, err := m.admitReading(l, ref, key)
 	m.logAdmission(g, protocol.ActTerminalAttach, ref, err)
 	if err != nil {
 		return nil, err
 	}
+	if key != "" && !m.hasSession(l, ref.ID, key) {
+		return nil, resource.NotFound()
+	}
 	// Only the owner is told the session takes files or decisions; each action is asked anew.
-	sub := m.agents.SubscribeAttach(ref.ID, epoch, seq, m.attachments(l, ref), m.ownsTerminal(g))
+	sub := m.agents.SubscribeAttach(ref.ID, key, epoch, seq, m.attachments(l, ref, key), m.ownsTerminal(g))
 	leave := func() {}
 	if g.Principal != m.cfg.Owner {
 		if err := m.joinAgent(ref.ID, g.Principal.Subject, sub); err != nil {
@@ -157,7 +165,10 @@ func (m *Manager) openAgent(l lease, ref protocol.Ref, epoch string, seq uint64)
 		leave()
 		return nil, resource.NotFound()
 	}
-	_, unfollow := m.followFocus(ref.ID)
+	unfollow := func() {}
+	if key == "" {
+		_, unfollow = m.followFocus(ref.ID)
+	}
 	go func() {
 		select {
 		case <-l.Done():
@@ -168,7 +179,37 @@ func (m *Manager) openAgent(l lease, ref protocol.Ref, epoch string, seq uint64)
 		leave()
 		unregister()
 	}()
-	return &AgentPage{Sub: sub, m: m, l: l, ref: ref}, nil
+	return &AgentPage{Sub: sub, m: m, l: l, ref: ref, key: key}, nil
+}
+
+// admitReading is admitAgent for a reading of the session of key, which only the owner may name.
+func (m *Manager) admitReading(l lease, ref protocol.Ref, key string) (protocol.Grant, error) {
+	g, err := m.admitAgent(l, ref)
+	if err == nil && key != "" && !m.ownsTerminal(g) {
+		err = resource.NotFound()
+	}
+	return g, err
+}
+
+// hasSession says whether the session of key is terminal id's own, or in a pane of the multiplexer in
+// front of it. A terminal nobody followed before is waited for, for a while.
+func (m *Manager) hasSession(l lease, id, key string) bool {
+	in, pid, ok := m.agents.Where(key)
+	if !ok || in == id {
+		return ok
+	}
+	if !strings.HasPrefix(in, panePrefix) {
+		return false
+	}
+	found, unfollow := m.followFocus(id)
+	defer unfollow()
+	select {
+	case <-found:
+	case <-l.Done():
+	case <-time.After(followWait):
+	}
+	srv, ok := m.serverOf(in, pid)
+	return ok && slices.Contains(m.showing(srv), id)
 }
 
 // AgentPage is one page's reading of a terminal's agent, and its way to act in it.
@@ -177,6 +218,7 @@ type AgentPage struct {
 	m   *Manager
 	l   lease
 	ref protocol.Ref
+	key string
 }
 
 // Do passes one action on. Who may is asked for each: a permit or a switch that has gone stops
@@ -186,7 +228,7 @@ func (p *AgentPage) Do(line []byte) error {
 	if !p.m.agentView() {
 		return resource.NotFound()
 	}
-	g, err := p.m.admitAgent(p.l, p.ref)
+	g, err := p.m.admitReading(p.l, p.ref, p.key)
 	if err != nil {
 		p.m.logAdmission(g, protocol.ActTerminalAttach, p.ref, err)
 		return err

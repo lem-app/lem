@@ -793,7 +793,7 @@ never where it points. A name that is not UTF-8 or has a control or format chara
 and counted in unnamed. At most 2000 names and 512 KiB in all: past either, more is true. The engine sends
 a DAT only while the connection holds under 128 KiB not yet sent, as for a read.
 
-SYN `{"type":"agent","resource":<trm_ id>,"v":1[,"from":{"epoch","seq"}]}`, no other member, reads the
+SYN `{"type":"agent","resource":<trm_ id>,"v":1[,"session"][,"from":{"epoch","seq"}]}`, no other member, reads the
 coding agent that runs in the terminal, for a permit to type in it, the owner's or a guest's, and
 only where the terminal's SYN reply said `"agent":true`, which it says whether or not one runs. A
 guest's opens only while they are attached to type and ends with the last such attachment; a fifth
@@ -802,7 +802,7 @@ JSON objects of at most 1024 KiB each on a line of its own, and a DAT may end an
 
 | `kind` | Members | |
 |---|---|---|
-| start | epoch (16 hexadecimal digits), resumed, cut, can, session | first, and again whenever the session changes: unless resumed, all that came before is void. session is `{agent,version,id,cwd}`, or null while no agent runs; can names the actions it takes; cut says older items are missing |
+| start | epoch (16 hexadecimal digits), resumed, cut, can, session | first, and again whenever the session changes: unless resumed, all that came before is void. session is `{agent,version,id,cwd,key?}`, or null while no agent runs, key for the terminal's owner alone (below); can names the actions it takes; cut says older items are missing |
 | ready | | all there was has been sent |
 | message | seq, id, at, role, text, done, source?, agent?, cut? | a whole message: role `user`, `assistant`, `thinking`, or `summary`, the agent's own of what it no longer holds; not done, deltas follow; source, of a user's, `terminal`, `lem` or `other`; agent, the id of the tool whose subagent it is of, or of that subagent where the tool is not known |
 | delta | seq, id, text | more of message id |
@@ -825,6 +825,15 @@ at most 256 bytes and a command's description 1 KiB, and a list is refused whole
 the engine keeps 8192 KiB and 4000 items, in memory only. A page with more than 4096 KiB waiting for it is reset
 `unavailable`. Everything in an event is the agent's own text, to be drawn as text. An engine whose
 owner's account has no agent view resets `not_found`, an open stream too.
+
+key is the session's in the list of sessions (below, `session`). Without `session` a reading is of what
+the terminal shows: with a multiplexer Lem follows (herdr) in front, the session of its focused pane,
+and a new start comes as the focus moves. `session` names one by its key, for the terminal's owner
+alone: that one is read whatever pane has the focus, through /clear and /resume and a link that broke,
+and once it has ended the start has a null session. It must be this terminal's own, or one that a list
+of every pane has under this terminal. Any other key, a guest's use of one included, resets
+`not_found`, and one that is no key `invalid_argument`, as `session` itself does at an engine of before
+it. An epoch is the session's, so `from` counts in either reading of it.
 
 The page's DATs are one run of bytes the same way, each line an action of at most 256 KiB with
 exactly these members. id is the page's own, 1 to 64 of `A-Z a-z 0-9 _ - . :`, with at least 64 random
@@ -859,11 +868,12 @@ for its lock, docs/protocol/lock.md) sealed to the browser (RFC 8291), under a t
 files, only where can names `attach`, are 1 to 16 absolute paths of at most 4 KiB each, files the page
 put on the machine first over the file stream; with files, text may be empty. Only the owner's
 permit may name any, and each must be a regular file in the paste folder under a name Lem gave it,
-or under the folder the terminal works in, reached through no link: else the outcome is
+or under the folder the terminal works in, or, in a reading by `session`, the one that session's
+agent works in, reached through no link: else the outcome is
 `invalid`, `unsupported` for anyone but the owner or a terminal that is gone, `failed` when the
 terminal service does not say in time where the terminal works or that folder's name cannot be
 typed, and nothing is sent. The check keeps guests from handing the agent files and keeps the
-paths to what Lem wrote or the terminal's folder holds; it keeps nothing from the owner, whose
+paths to what Lem wrote or those folders hold; it keeps nothing from the owner, whose
 agent may read their files anyway. can names `attach` to the owner's page alone. The agent is
 given the paths after the message's text, each one word as a shell reads it, as a terminal types a
 file dropped on it; a path that would begin the message is quoted, as a message that begins with `/`

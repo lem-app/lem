@@ -20,7 +20,7 @@ func (r *rig) attachPage(attach Attach, offer bool) (*page, string) {
 
 func (r *rig) attachStart(attach Attach, offer bool) (*page, map[string]any) {
 	r.t.Helper()
-	p := &page{r.t, r.hub.SubscribeAttach(termA, "", 0, attach, offer)}
+	p := &page{r.t, r.hub.SubscribeAttach(termA, "", "", 0, attach, offer)}
 	r.t.Cleanup(p.sub.Close)
 	return p, p.until("ready")[0]
 }

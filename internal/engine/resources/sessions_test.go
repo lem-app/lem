@@ -106,7 +106,7 @@ func TestTheListsPermitDoesNothingElse(t *testing.T) {
 		_, file := e.m.openFile(context.Background(), l, trm(id), IntoPaste, "", "a.txt", 1)
 		_, read := e.m.openRead(context.Background(), l, trm(id), "a.txt", false)
 		_, list := e.m.listFolder(context.Background(), l, trm(id), "/")
-		_, conversation := e.m.openAgent(l, trm(id), "", 0)
+		_, conversation := e.m.openAgent(l, trm(id), "", "", 0)
 		for name, err := range map[string]error{
 			"a terminal": openTerm(e, l, trm(id)), "an app": openApp(e, l, protocol.Ref{Kind: protocol.KindApp, ID: app}),
 			"its folder": folder, "a file into it": file, "a file of it": read, "a folder of it": list, "its agent": conversation,

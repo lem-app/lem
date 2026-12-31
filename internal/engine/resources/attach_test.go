@@ -42,7 +42,7 @@ func TestAttachedFilesTheOwnerSent(t *testing.T) {
 	if err := os.WriteFile(inside, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	check := e.m.attachments(e.lease(trm(id), protocol.ActTerminalAttach), trm(id))
+	check := e.m.attachments(e.lease(trm(id), protocol.ActTerminalAttach), trm(id), "")
 	if code := check([]string{pasted, dropped, inside}); code != "" {
 		t.Fatalf("the owner's files: %q", code)
 	}
@@ -65,13 +65,13 @@ func TestAttachedFilesRefusedToAGuest(t *testing.T) {
 		"a guest who types":    e.guestLease(guest, shrB, trm(id), protocol.ActTerminalAttach),
 		"the owner by a share": e.guestLease(owner, shrB, trm(id), protocol.ActTerminalAttach),
 	} {
-		if code := e.m.attachments(l, trm(id))([]string{pasted}); code != "unsupported" {
+		if code := e.m.attachments(l, trm(id), "")([]string{pasted}); code != "unsupported" {
 			t.Errorf("%s: %q", name, code)
 		}
 	}
 	// Asked for each action: a permit that is a guest's by now names none.
 	l := e.lease(trm(id), protocol.ActTerminalAttach)
-	check := e.m.attachments(l, trm(id))
+	check := e.m.attachments(l, trm(id), "")
 	if code := check([]string{pasted}); code != "" {
 		t.Fatalf("before: %q", code)
 	}
@@ -119,7 +119,7 @@ func TestAttachedFilesOnlyFromThePasteFolderAndTheTerminals(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := t.TempDir()
-	check := e.m.attachments(e.lease(trm(id), protocol.ActTerminalAttach), trm(id))
+	check := e.m.attachments(e.lease(trm(id), protocol.ActTerminalAttach), trm(id), "")
 	for name, p := range map[string]string{
 		"a file of the home folder":            secret,
 		"a file elsewhere":                     write(filepath.Join(other, "x")),
@@ -195,7 +195,7 @@ func TestAttachedFilesAGuestSendsReachNoPlugin(t *testing.T) {
 			if p != nil {
 				p.Close()
 			}
-			if p, err = e.m.openAgent(l, trm(id), "", 0); err != nil {
+			if p, err = e.m.openAgent(l, trm(id), "", "", 0); err != nil {
 				t.Fatal(err)
 			}
 			b, _ := p.Next()
@@ -274,7 +274,7 @@ func TestAttachedFilesNoFifoNoLinkedPasteFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	folder, _ := e.shown(id, IntoHere)
-	check := e.m.attachments(e.lease(trm(id), protocol.ActTerminalAttach), trm(id))
+	check := e.m.attachments(e.lease(trm(id), protocol.ActTerminalAttach), trm(id), "")
 	fifo := filepath.Join(folder, "pipe")
 	if err := unix.Mkfifo(fifo, 0o600); err != nil {
 		t.Fatal(err)

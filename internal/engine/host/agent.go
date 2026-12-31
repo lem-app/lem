@@ -22,10 +22,11 @@ import (
 // A stream of type "agent" reads the coding agent that runs in a terminal, for a typing
 // permit only, the owner's or a guest's (router.go):
 //
-//	{"type":"agent","resource":"trm_…","v":1[,"from":{"epoch":"0123456789abcdef","seq":812}]}
+//	{"type":"agent","resource":"trm_…","v":1[,"session":"fedcba9876543210"][,"from":{"epoch":"0123456789abcdef","seq":812}]}
 //
 // The engine answers {"v":1}, then its DATs are one run of bytes: JSON objects, each on a line
-// of its own. "from" is what the page was last sent. The page sends its actions in the same form.
+// of its own. "session" is the key of the one session to read, for the owner's page alone; "from" is
+// what the page was last sent. The page sends its actions in the same form.
 type agentHandler struct {
 	hc  *hostConn
 	ref protocol.Ref
@@ -42,40 +43,44 @@ var _ streamtype.ResetHandler = (*agentHandler)(nil)
 func (h *agentHandler) Type() string           { return string(StreamAgent) }
 func (h *agentHandler) OnConnect(string) error { return nil }
 
+// The form of an epoch, and of a session's key.
 var agentEpoch = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
-func parseAgentSYN(payload []byte) (epoch string, seq uint64, ok bool) {
+func parseAgentSYN(payload []byte) (key, epoch string, seq uint64, ok bool) {
 	m, err := protocol.ParseStrictObject(payload)
 	if err != nil || string(m["v"]) != "1" {
-		return "", 0, false
+		return "", "", 0, false
 	}
 	for k := range m {
 		switch k {
-		case "type", "resource", "v", "from":
+		case "type", "resource", "v", "session", "from":
 		default:
-			return "", 0, false
+			return "", "", 0, false
 		}
+	}
+	if raw, there := m["session"]; there && (json.Unmarshal(raw, &key) != nil || !agentEpoch.MatchString(key)) {
+		return "", "", 0, false
 	}
 	raw, there := m["from"]
 	if !there {
-		return "", 0, true
+		return key, "", 0, true
 	}
 	f, err := protocol.ParseStrictObject(raw)
 	if err != nil || len(f) != 2 || json.Unmarshal(f["epoch"], &epoch) != nil || !agentEpoch.MatchString(epoch) ||
 		string(f["seq"]) == "null" || json.Unmarshal(f["seq"], &seq) != nil {
-		return "", 0, false
+		return "", "", 0, false
 	}
-	return epoch, seq, true
+	return key, epoch, seq, true
 }
 
 var errAgentInput = &session.Refusal{Code: "invalid_argument", Message: stepSixMessages["invalid_argument"]}
 
 func (h *agentHandler) OnSYN(s streamtype.Stream, payload []byte, _ bool) error {
-	epoch, seq, ok := parseAgentSYN(payload)
+	key, epoch, seq, ok := parseAgentSYN(payload)
 	if !ok {
 		return errAgentInput
 	}
-	r, err := h.hc.a.cfg.Resources.OpenAgent(h.hc.lease, h.ref, epoch, seq)
+	r, err := h.hc.a.cfg.Resources.OpenAgent(h.hc.lease, h.ref, key, epoch, seq)
 	if err != nil {
 		return refusalFor(err)
 	}

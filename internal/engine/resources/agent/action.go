@@ -357,7 +357,7 @@ func (sub *Sub) DoAs(line []byte, owner bool) error {
 		return sub.err
 	}
 	t := h.terms[sub.term]
-	s := h.shownIn(t)
+	s := sub.shows
 	if s != nil {
 		if _, seen := s.link.seen[a.ID]; seen {
 			return ErrAction
@@ -370,7 +370,7 @@ func (sub *Sub) DoAs(line []byte, owner bool) error {
 		code = "unsupported"
 	case s == nil || s.epoch != a.epoch:
 		code = "gone"
-	case a.Do == "decide" && clock().Sub(t.moved) < settle:
+	case a.Do == "decide" && sub.key == "" && clock().Sub(t.moved) < settle:
 		code = "gone"
 	case !oneOf(a.Do, s.can...), len(a.Files) > 0 && !oneOf("attach", s.can...):
 		code = "unsupported"
@@ -463,7 +463,7 @@ func (sub *Sub) answer(o outcome) {
 func (h *Hub) outcome(term string, l *link, o outcome) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	// The page that asked may be one of a terminal that follows term: the link names the action.
+	// The page that asked may be another terminal's than term: the link names the action.
 	for _, t := range h.terms {
 		for sub := range t.subs {
 			if sub.waits[o.Re] == l {
