@@ -1383,6 +1383,57 @@
       "ok": true
     },
     {
+      "id": "open_return-ok",
+      "name": "open_return",
+      "json": "{\"v\":1,\"t\":\"open_return\",\"id\":\"0123456789abcdef0123456789abcdef\",\"url\":\"http://localhost:54545/callback?code=a&state=b\"}",
+      "ok": true
+    },
+    {
+      "id": "open_return-unknown-member",
+      "name": "open_return",
+      "json": "{\"v\":1,\"t\":\"open_return\",\"id\":\"0123456789abcdef0123456789abcdef\",\"url\":\"http://localhost:54545/callback?code=a&state=b\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "open_return-missing-v",
+      "name": "open_return",
+      "json": "{\"t\":\"open_return\",\"id\":\"0123456789abcdef0123456789abcdef\",\"url\":\"http://localhost:54545/callback?code=a&state=b\"}",
+      "ok": false
+    },
+    {
+      "id": "open_return-missing-t",
+      "name": "open_return",
+      "json": "{\"v\":1,\"id\":\"0123456789abcdef0123456789abcdef\",\"url\":\"http://localhost:54545/callback?code=a&state=b\"}",
+      "ok": false
+    },
+    {
+      "id": "open_return-missing-id",
+      "name": "open_return",
+      "json": "{\"v\":1,\"t\":\"open_return\",\"url\":\"http://localhost:54545/callback?code=a&state=b\"}",
+      "ok": false
+    },
+    {
+      "id": "open_return-missing-url",
+      "name": "open_return",
+      "json": "{\"v\":1,\"t\":\"open_return\",\"id\":\"0123456789abcdef0123456789abcdef\"}",
+      "ok": false
+    },
+    {
+      "id": "open_return-case-folded-duplicate",
+      "name": "open_return",
+      "json": "{\"v\":1,\"t\":\"open_return\",\"id\":\"0123456789abcdef0123456789abcdef\",\"url\":\"http://localhost:54545/callback?code=a&state=b\",\"Url\":\"http://localhost:54545/callback?code=a&state=b\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "open_return-other-version",
+      "name": "open_return",
+      "json": "{\"v\":2,\"t\":\"open_return\",\"id\":\"0123456789abcdef0123456789abcdef\",\"url\":\"http://localhost:54545/callback?code=a&state=b\"}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
       "id": "go-path",
       "name": "go",
       "json": "{\"v\":1,\"t\":\"go\",\"path\":\"/admin?tab=2\"}",
@@ -1834,6 +1885,63 @@
       "json": "{\"v\":2,\"t\":\"open_gone\",\"id\":\"0123456789abcdef0123456789abcdef\"}",
       "ok": false,
       "note": "one version per channel"
+    },
+    {
+      "id": "open_returned-took",
+      "name": "open_returned",
+      "json": "{\"v\":1,\"t\":\"open_returned\",\"id\":\"0123456789abcdef0123456789abcdef\",\"ok\":true}",
+      "ok": true
+    },
+    {
+      "id": "open_returned-unknown-member",
+      "name": "open_returned",
+      "json": "{\"v\":1,\"t\":\"open_returned\",\"id\":\"0123456789abcdef0123456789abcdef\",\"ok\":true,\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "open_returned-missing-v",
+      "name": "open_returned",
+      "json": "{\"t\":\"open_returned\",\"id\":\"0123456789abcdef0123456789abcdef\",\"ok\":true}",
+      "ok": false
+    },
+    {
+      "id": "open_returned-missing-t",
+      "name": "open_returned",
+      "json": "{\"v\":1,\"id\":\"0123456789abcdef0123456789abcdef\",\"ok\":true}",
+      "ok": false
+    },
+    {
+      "id": "open_returned-missing-id",
+      "name": "open_returned",
+      "json": "{\"v\":1,\"t\":\"open_returned\",\"ok\":true}",
+      "ok": false
+    },
+    {
+      "id": "open_returned-missing-ok",
+      "name": "open_returned",
+      "json": "{\"v\":1,\"t\":\"open_returned\",\"id\":\"0123456789abcdef0123456789abcdef\"}",
+      "ok": false
+    },
+    {
+      "id": "open_returned-case-folded-duplicate",
+      "name": "open_returned",
+      "json": "{\"v\":1,\"t\":\"open_returned\",\"id\":\"0123456789abcdef0123456789abcdef\",\"ok\":true,\"Ok\":true}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "open_returned-other-version",
+      "name": "open_returned",
+      "json": "{\"v\":2,\"t\":\"open_returned\",\"id\":\"0123456789abcdef0123456789abcdef\",\"ok\":true}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "open_returned-did-not",
+      "name": "open_returned",
+      "json": "{\"v\":1,\"t\":\"open_returned\",\"id\":\"0123456789abcdef0123456789abcdef\",\"ok\":false}",
+      "ok": true
     },
     {
       "id": "view_size-ok",
@@ -3530,6 +3638,27 @@
       "json": "{\"v\":1,\"t\":\"open_ask\",\"id\":\"0123456789abcdef0123456789abcdef\",\"url\":\"https://a.example/\",\"title\":\"GitHub\"}",
       "ok": false,
       "note": "nothing of the program's but the address"
+    },
+    {
+      "id": "open-return-no-id",
+      "name": "open_return",
+      "json": "{\"v\":1,\"t\":\"open_return\",\"url\":\"http://localhost:54545/callback?code=a\"}",
+      "ok": false,
+      "note": "an ask has its id"
+    },
+    {
+      "id": "open-return-space",
+      "name": "open_return",
+      "json": "{\"v\":1,\"t\":\"open_return\",\"id\":\"0123456789abcdef0123456789abcdef\",\"url\":\"http://localhost:54545/callback?code=a b\"}",
+      "ok": false,
+      "note": "no space"
+    },
+    {
+      "id": "open-returned-more",
+      "name": "open_returned",
+      "json": "{\"v\":1,\"t\":\"open_returned\",\"id\":\"0123456789abcdef0123456789abcdef\",\"ok\":true,\"body\":\"signed in\"}",
+      "ok": false,
+      "note": "nothing the program said"
     },
     {
       "id": "open-gone-no-id",

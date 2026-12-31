@@ -1005,9 +1005,9 @@ func (h *Hub) createGuestConnection(w http.ResponseWriter, r *http.Request, p au
 		httpx.Problem(w, "unauthenticated")
 		return
 	}
-	// Read again now that the connection is recorded: a revocation after the decision above
-	// found no connection to close.
-	if !h.guestStillAllowed(ctx, c, p.Session, h.now(), h.engine(c.machineID)) || !h.tabStillAllowed(ctx, tab.tabID(), tab.key()) {
+	// Read again now that the connection is recorded: a revocation or a removal after the decision
+	// above found no connection to close.
+	if !c.holder.allowed(ctx, h, c, h.engine(c.machineID)) {
 		h.forget(issued.CID)
 		h.revokePermits(req.MachineID, []string{issued.PermitID})
 		httpx.NotFound(w)

@@ -415,6 +415,27 @@ test('open_answer: a terminal takes it after init, from its origin only; an app 
     }
 });
 
+test('open_return: a terminal takes it after init, from its origin only; an app never, nor from a tab\'s shell', async () => {
+    const id = '0123456789abcdef0123456789abcdef';
+    const url = 'http://localhost:54545/callback?code=a';
+    for (const [kind, tab, origin, want] of [['terminal', false, CP, [[id, url]]], ['app', false, CP, []], ['terminal', true, tabOf('terminal'), []], ['terminal', true, CP, [[id, url]]]]) {
+        const got = [];
+        const name = kind === 'app' ? 'base-app' : 'terminal';
+        const s = setup({ kind, host: byId(name).host, ...(tab ? { config: TAB_CONFIG } : {}), hooks: { onOpenReturn: (...a) => got.push(a) } });
+        s.send({ v: 1, t: 'open_return', id, url }, { origin });
+        await settle();
+        s.send(initFor(name, kind), { origin });
+        await settle();
+        s.send({ v: 1, t: 'open_return', id, url }, { origin: 'https://evil.test' });
+        s.send({ v: 1, t: 'open_return', id, url: 'javascript:alert(1)' }, { origin });
+        await settle();
+        assert.deepEqual(got, []);
+        s.send({ v: 1, t: 'open_return', id, url }, { origin });
+        await settle();
+        assert.deepEqual(got, want, `${kind} ${origin}`);
+    }
+});
+
 // Planted: a tab's shell that asks. It shows one resource, and the list names every terminal of the
 // machine.
 test('sessions_ask: a terminal shown in a tab of its own does not take it from the tab\'s shell', async () => {

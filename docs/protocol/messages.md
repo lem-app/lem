@@ -20,9 +20,9 @@ terminal bytes, HTTP content or secrets other than the CP's own (TURN credential
 | [control](#control) | 41 | 256 KiB | `v: 1` in every message |
 | [signaling](#signaling) | 18 | 96 KiB | `v: 1` in every message |
 | [http](#http) | 71 | 256 KiB | `/v1/` in the path |
-| [frame](#frame) | 54 | 80 KiB | `v: 1` in every message |
+| [frame](#frame) | 56 | 80 KiB | `v: 1` in every message |
 | [operation](#operation) | 16 | 8188 B | the carrying channel's |
-| **total** | **200** | | |
+| **total** | **202** | | |
 
 ## control
 
@@ -213,6 +213,7 @@ Envelope: `t` (the message name), `v` `1`, beside the message's own members.
 | `agent_push` | D→frame | a terminal's: this browser's push subscription, for the machine to tell this browser by a push notification, with Lem closed, that an agent's session waits or has finished, or that the machine's lock changed. D sends it only into a terminal frame of the user's own machine that the user opened as its owner: never a guest's, never an app's (an app frame makes nothing of it). Sent after each init while the user has push notifications on, and when they turn them on. The frame keeps it and gives it to the machine as the agent stream's push action each time that stream opens, inside the terminal's connection: the control plane never has it. endpoint is the push service's address for this browser (web.push.apple.com and no other host, no query, fragment or user, at most 512 bytes), p256dh the browser's public key, auth its 16-byte secret, each as the browser gave them; key is the private key D made in this browser for this subscription and subscribed with (RFC 8292), with which the machine signs what it sends: it is of use for this one subscription and nothing else. It grants nothing: the engine takes the action from the terminal's owner alone | `endpoint` `push_endpoint`; `p256dh` `p256_pub`; `auth` `push_auth`; `key` `b64_32` | — |
 | `agent_unpush` | D→frame | a terminal's: the user turned push notifications off, or signs out: the frame forgets the subscription it was given and tells the machine to forget it (the agent stream's unpush action), now if that stream is open, else never: the browser has ended the subscription itself, and the push service tells the machine so. Sent only where agent_push is. It grants nothing | `endpoint` `push_endpoint` | — |
 | `open_answer` | D→frame | a terminal's: what became of an open_ask, by its id. shown: the question is in D's own chrome; refused: it will not be; closed: it is gone, opened or not, which D does not say. The frame passes it on to the engine only for an ask it posted and D has not ended, on the stream that brought it; anything else is dropped | `id` `open_id`; `state` `"shown"` \| `"refused"` \| `"closed"` | — |
+| `open_return` | D→frame | a terminal's: the address a sign-in ended on, which the user pasted into D's own question about that open_ask and sent by their press. D sends it only where the ask's address names one redirect_uri at localhost, 127.0.0.1 or [::1] with a port, and url is that one with nothing but a query added. The frame holds it to the same, and passes it on to the engine only for an ask it posted and D has not ended; anything else is dropped. It holds a secret: neither keeps, logs or sends it anywhere else | `id` `open_id`; `url` `open_url` | — |
 | `go` | D→frame | an app's, open in a pane of D: the user clicked Open on D's question about a link to this app's port pressed in a terminal, and the content frame goes to path and hash. D sends it only after that click, never on its own and never from a tab's shell. The frame takes it only from the origin it accepted init from, after init, through the same check as init's path (app_path and app_hash again; the browser's URL parser must give back exactly them at the frame's own origin), and only while the label worker controls the frame, so the navigation is the worker's and never reaches the control plane; anything else is dropped. Nothing of it is sent anywhere else | `path` `app_path`; `hash?` `app_hash` | — |
 | `screen_keep` | frame→D | a terminal's: the screen its connection shows now, sealed with the key D gave in screen, for D to keep in this browser in place of the one before; without sealed, D keeps none (the session ended, or the screen is too large). Only the cells in sight and the cursor's place are in it. D takes it only from a frame it gave a key, asks again whether the browser may keep it as it writes, and never opens it, logs it or sends it anywhere | `at` `unix_ms`; `sealed?` `sealed_screen` | — |
 | `ready` | frame→D | the frame loaded; on a build mismatch D reloads it once | `build` `build` | — |
@@ -222,6 +223,7 @@ Envelope: `t` (the message name), `v` `1`, beside the message's own members.
 | `copy_ask` | frame→D | a terminal's: a program tried to copy (OSC 52) right after the user's input there, and the machine is not allowed. It carries no text and grants nothing: D only shows its question in its own chrome | none | — |
 | `open_ask` | frame→D | a terminal's: a program on the machine asks to open a web page, by the engine's open stream, never by anything it prints. Posted by the owner's typing frame in D alone, never in a view or a resource's own tab. It opens nothing and grants nothing: D holds the address to the same rules again, answers open_answer, and only the user's press on D's own question, which shows the whole address, opens it. url is the address as the frame's URL parser wrote it. D takes it only from a frame of the user's own terminal, one question a terminal at a time and a bounded number of them, and keeps it in the page's memory only | `id` `open_id`; `url` `open_url` | — |
 | `open_gone` | frame→D | a terminal's: the engine withdrew an open_ask the frame had posted, as the program that asked no longer waits. D takes the question down unless another ask is on it, and answers nothing | `id` `open_id` | — |
+| `open_returned` | frame→D | a terminal's: what became of an open_return, by the ask's id. ok: the program on the machine took it; otherwise it did not, or no longer waits. D takes it only for a sign-in it sent one for, and shows fixed words. It carries nothing the program said, and grants nothing | `id` `open_id`; `ok` boolean | — |
 | `view_size` | frame→D | a terminal's view stream (offer mode view): the size the frame draws the owner's window at, sent on the view SYN reply and on each terminal tag 7. Display only: D may say the view is sized to the owner's window. Numbers only, each 2..1000; the frame sends none for a size outside them | `cid` `id16`; `cols` integer 2..1000; `rows` integer 2..1000 | — |
 | `stream_end` | frame→D | a terminal's view stream ended: refused, the engine reset it before its SYN reply (an engine from before sharing, a version-1 session, a permit that does not view); ended, the engine ended it after (a FIN or a reset: the view guard, the owner, the terminal gone). Sent once per stream. Display only, and carries none of the engine's words: what the engine printed is in the terminal | `cid` `id16`; `reason` `"refused"` \| `"ended"` | — |
 | `keys` | frame→D | a terminal's: its window took the keys (has true) or lost them (has false). On true D answers with focus only if this is the frame it gave the keys to, still shown and still holding them (a return to the browser window); a terminal sends nothing to its shell until a give or a press in it. On false D reads where the keys went at once. It grants nothing | `has` boolean | — |
@@ -616,7 +618,8 @@ shows them; the person carries them to the other. `rid` names the meeting point 
   E[32] ‖ str16 "" ‖ u32 0, a machine not enrolled yet; sealed = `{hostname}`; mac =
   HMAC-SHA-256(k_mac, `lem-link-v1 responder` ‖ rid ‖ str16 "machine" ‖ keys ‖ SHA-256(sealed)).
   The CP learns E, the platform and nothing of the name.
-- The browser checks mac, then `link.claim.request` has the CP file the enrollment under its
+- The browser checks mac and shows the hostname as a name the person can change. Nothing more happens
+  until they press Add. `link.claim.request` then has the CP file the enrollment under its
   account and fix the machine id. **Browser → machine** (`link.reply.request`, read with
   `enrollment.reply.request`): sealed = `{name, enrol}`, enrol = `{machine_id, key_version, owner,
   tenant}`; mac = HMAC-SHA-256(k_mac, `lem-link-v1 initiator` ‖ rid ‖ keys ‖ SHA-256(sealed)).
@@ -1036,14 +1039,29 @@ anywhere in one.
 | Direction | Line | |
 |---|---|---|
 | engine→frame | `{"id","url"}` | an ask: `id` is 32 hexadecimal digits, `url` the address as the program gave it; with `url` empty, ask `id` is withdrawn, and its question goes |
-| frame→engine | `{"id","state"}` | `shown`, the question is there; `refused`, it will not be; `closed`, it is gone, whatever came of it. At most 256 bytes; a line that is none of these resets `invalid_argument`, and one about an ask that is over is ignored |
+| engine→frame | `{"id","returned"}` | what became of the page's `return`: `true`, the program took it |
+| frame→engine | `{"id","state"}` | `shown`, the question is there; `refused`, it will not be; `closed`, it is gone, whatever came of it |
+| frame→engine | `{"id","return"}` | the address the sign-in of ask `id` ended on |
 
+- A line of the frame's is at most 8448 bytes, its end included. One that is neither of these resets
+  `invalid_argument`, and one about an ask that is over is ignored.
 - The address is http or https with no user name or password and no control character, and with a host
   as a browser writes it itself but for capitals: a name in ASCII with no dot at its end, an IPv4
   address in four decimal parts or an IPv6 address in its short form. So of the machine's own the page
   is left `localhost`, names under it, `127.0.0.0/8`, `0.0.0.0` and `[::1]` to tell from others. At most
   8 KiB; frame and dashboard check it again. Vectors: `protocol/vectors/wire/open-ask.json`. One that
-  carries a loopback address to return to in its query or fragment is not asked about.
+  carries a loopback address to return to in its query or fragment is not asked about, but for a
+  sign-in as below.
+- A sign-in that returns to the machine: an https address with one `redirect_uri` that is http, at
+  `localhost`, `127.0.0.1` or `[::1]` with a port, and has no query. It is asked about only while that
+  port is the helper's own process's or one's above it in the terminal, by the kernel's word. The
+  person's browser ends on an address that is nothing on their device; they paste it into the
+  question, and the page sends it as `return`. It is taken when it is the `redirect_uri`, as a browser
+  writes it, so without port 80, with nothing but a query added. The engine then makes one GET of it,
+  on the machine, to the same process at the same port, follows nothing, and says only whether the
+  answer's status was below 400. Once an ask, and within the ask's ten minutes. Such an ask outlives
+  its stream: on a new one of that terminal the page may still send its `return`, or `closed`, until
+  those are over or another ask takes its place.
 - The terminal is the one the helper, or else the nearest process above it, runs in, by the kernel's
   word and the terminal service's. Nothing a program prints makes an ask.
 - One page is asked: the one, of the owner's attached to type, that was typed in last. When that page
@@ -1055,7 +1073,7 @@ anywhere in one.
 - A terminal has one ask open at a time, until `closed`, the stream's end or ten minutes: the same
   address again in that page counts as shown, and any other ask is refused. A terminal's asks are at
   most three at once and then one every 20 seconds, the machine's ten in ten minutes.
-- The address may hold a secret: it is in this stream alone, in no log or file of the engine's and
+- Either address may hold a secret: it is in this stream alone, in no log or file of the engine's and
   nothing the control plane is sent.
 
 ### Terminal stream: a snapshot stream

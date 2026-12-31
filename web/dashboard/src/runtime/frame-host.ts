@@ -240,6 +240,8 @@ export class FrameHost implements FrameHostLike {
   // A web page a program in the user's own terminal wants opened; whether the question is up.
   onOpen: ((m: { id: string; url: string }) => boolean) | null = null;
   onOpenGone: ((id: string) => void) | null = null;
+  // Whether the program took the address its sign-in ended on.
+  onOpenReturned: ((id: string, ok: boolean) => void) | null = null;
   // Where an app's content frame is: set by a tab's shell alone, which keeps it in its own address.
   // The frame sends it to a tab's shell only, and app script can forge it.
   onAt: ((page: AppPage) => void) | null = null;
@@ -336,6 +338,11 @@ export class FrameHost implements FrameHostLike {
       }
       if (t === 'open_gone') {
         if (this.own && this.inited) this.onOpenGone?.((e.data as { id: string }).id);
+        return;
+      }
+      if (t === 'open_returned') {
+        const { id, ok } = e.data as { id: string; ok: boolean };
+        if (this.own && this.inited) this.onOpenReturned?.(id, ok);
         return;
       }
       // From app frames only, and taken only where onAt is set: a tab's shell.
@@ -440,6 +447,10 @@ export class FrameHost implements FrameHostLike {
 
   openAnswer(id: string, state: OpenState): void {
     if (this.own && this.inited) this.post({ v: 1, t: 'open_answer', id, state });
+  }
+
+  openReturn(id: string, url: string): void {
+    if (this.own && this.inited) this.post({ v: 1, t: 'open_return', id, url });
   }
 
   // Starts a coding agent in this terminal, just made for it, once its frame has its init. Never a

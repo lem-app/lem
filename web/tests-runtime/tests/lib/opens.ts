@@ -33,15 +33,16 @@ export async function askOpen(r: Res, url: string): Promise<string> {
 }
 
 /** Everything the page said on the stream since it was offered, in order. */
-export async function said(): Promise<{ id: string; state: string }[]> {
+export async function said(): Promise<{ id: string; state?: string; return?: string }[]> {
   const lines = (await hostLog('open')).filter((l) => l.at >= from).map((l) => String(l.said)).join('').split('\n');
-  return lines.filter((l) => l !== '').map((l) => JSON.parse(l) as { id: string; state: string });
+  return lines.filter((l) => l !== '').map((l) => JSON.parse(l) as { id: string; state?: string; return?: string });
 }
 
 /** What it said of one ask. */
-export const answers = async (id: string) => (await said()).filter((a) => a.id === id).map((a) => a.state);
+export const answers = async (id: string) => (await said()).filter((a) => a.id === id).map((a) => a.state ?? `return ${a.return}`);
 
 export const question = (page: Page) => page.getByTestId('open-ask');
+export const returning = (page: Page) => page.getByTestId('open-return');
 export const openButton = (page: Page) => page.locator('[data-arm="open-page"]');
 
 /** Has window.open in the dashboard say what it was asked for, and open nothing. */
@@ -58,11 +59,11 @@ export async function noTabs(page: Page): Promise<() => Promise<string[][]>> {
 }
 
 /** Nothing of the question is cut at the side or runs off the screen. */
-export async function questionWhole(page: Page): Promise<void> {
-  const m = await question(page).evaluate((q) =>
-    [...q.querySelectorAll('p, code, button')].map((el) => {
+export async function questionWhole(page: Page, asked = question(page)): Promise<void> {
+  const m = await asked.evaluate((q) =>
+    [...q.querySelectorAll('p, code, label, input, button')].map((el) => {
       const r = el.getBoundingClientRect();
-      return { el: el.textContent?.slice(0, 40), cut: el.scrollWidth > el.clientWidth + 1 && el.tagName !== 'BUTTON', off: r.left < 0 || r.right > document.documentElement.clientWidth || r.bottom > innerHeight };
+      return { el: el.textContent?.slice(0, 40), cut: el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1 && !/^(BUTTON|INPUT)$/.test(el.tagName), off: r.left < 0 || r.right > document.documentElement.clientWidth || r.bottom > innerHeight };
     }),
   );
   expect(m.filter((x) => x.cut || x.off)).toEqual([]);

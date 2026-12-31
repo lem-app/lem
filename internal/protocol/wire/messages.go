@@ -1493,6 +1493,19 @@ type FrameOpenAnswer struct {
 	State string `json:"state"`
 }
 
+// FrameOpenReturn is the address a sign-in ended on, for the program that asked for it.
+type FrameOpenReturn struct {
+	FrameEnvelope
+	ID  string `json:"id"`
+	URL string `json:"url"`
+}
+
+type FrameOpenReturned struct {
+	FrameEnvelope
+	ID string `json:"id"`
+	OK bool   `json:"ok"`
+}
+
 type FramePing struct{ FrameEnvelope }
 
 type FramePong struct{ FrameEnvelope }

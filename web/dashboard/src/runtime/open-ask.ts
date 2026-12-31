@@ -6,7 +6,7 @@
 // frame did, and to a rate, and it always asks. In this page's memory only: an address may hold a
 // secret.
 
-import { appHashError, appPathError, openAddress } from '@lem/runtime/lem-wire.js';
+import { appHashError, appPathError, openAddress, returnedAddress } from '@lem/runtime/lem-wire.js';
 import type { AppPage } from '@/api/types';
 
 export const OPEN_ASKS = Object.freeze({
@@ -28,13 +28,15 @@ export interface OpenPage {
   host: string;
   // The machine's own: an app of it, never this device.
   app?: { port: number; page: AppPage };
+  // Where on the machine a sign-in there returns to, which on this device is nothing.
+  back?: string;
 }
 
 export function openPage(url: string): OpenPage | null {
   const a = openAddress(url);
   if (a === null) return null;
   const u = new URL(a.href);
-  if (!a.local) return { href: a.href, host: u.host };
+  if (!a.local) return { href: a.href, host: u.host, ...(a.back === undefined ? {} : { back: a.back }) };
   const port = u.port === '' ? 80 : Number(u.port);
   const path = u.pathname + u.search;
   if (port < 1 || appPathError(path) !== null || (u.hash !== '' && appHashError(u.hash) !== null))
@@ -44,6 +46,19 @@ export function openPage(url: string): OpenPage | null {
     host: u.host,
     app: { port, page: u.hash === '' ? { path } : { path, hash: u.hash } },
   };
+}
+
+// The address the sign-in ended on, from what the user copied: some browsers leave out the scheme,
+// and what follows a # is not for the program. null for one that is not back's.
+export function pastedReturn(back: string, text: string): string | null {
+  const given = text.trim();
+  try {
+    const u = new URL(/^https?:\/\//i.test(given) ? given : `http://${given}`);
+    u.hash = '';
+    return returnedAddress(back, u.href);
+  } catch {
+    return null;
+  }
 }
 
 export class OpenRate {

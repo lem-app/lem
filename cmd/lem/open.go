@@ -21,10 +21,6 @@ const exitNoOpener = 127
 
 const browserEnv = "BROWSER"
 
-// In the environment of what standInXDGOpen gave way to. Lem in there under the same name, of
-// another version perhaps, gives way to nothing: the two would for ever, each to the other.
-const gaveWayEnv = "LEM_XDG_OPEN_GAVE_WAY"
-
 var execve = syscall.Exec
 
 // runAs is lem under another of its names; false for its own. A link made by install.PlaceOpener.
@@ -47,21 +43,20 @@ func openPage(args []string) int {
 	return 0
 }
 
-// standInXDGOpen gives way to an xdg-open of the machine's own, which may have come since.
+// standInXDGOpen is in front of the machine's own xdg-open, which gets all that the owner is not
+// asked about: a file, an option, and whatever is opened outside Lem's terminals.
 func standInXDGOpen(args []string) int {
-	if _, did := os.LookupEnv(gaveWayEnv); did {
-		return openPage(args)
+	if openPage(args) == 0 {
+		return 0
 	}
 	self, err := executable()
 	if err != nil {
 		return exitNoOpener
 	}
-	if real := install.FindXDGOpen(self, filepath.SplitList(environment()["PATH"])); real != "" {
-		if err := execve(real, append([]string{install.XDGOpen}, args...), append(os.Environ(), gaveWayEnv+"=1")); err != nil {
-			return exitNoOpener
-		}
+	if next := install.NextXDGOpen(self, filepath.SplitList(environment()["PATH"])); next != "" {
+		_ = execve(next, append([]string{install.XDGOpen}, args...), os.Environ())
 	}
-	return openPage(args)
+	return exitNoOpener
 }
 
 // giveShellsABrowser has the programs in this holder's terminals open pages by Lem's opener, for
@@ -80,8 +75,7 @@ func giveShellsABrowser() {
 func placeOpener(logger *log.Logger) {
 	self, err := executable()
 	if err == nil {
-		env := environment()
-		err = install.PlaceOpener(layoutFrom(env), self, env["PATH"])
+		err = install.PlaceOpener(layoutFrom(environment()), self)
 	}
 	if err != nil {
 		say(logger, "open: a program's wish to open a page may not reach your browser: %v", err)

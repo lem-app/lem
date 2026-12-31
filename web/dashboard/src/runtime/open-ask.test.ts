@@ -4,11 +4,15 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { OPEN_ASKS, OpenRate, openPage } from './open-ask';
+import { OPEN_ASKS, OpenRate, openPage, pastedReturn } from './open-ask';
 
-const { cases } = JSON.parse(
+const { cases, returns, backs } = JSON.parse(
   readFileSync(resolve(process.cwd(), '../../protocol/vectors/wire/open-ask.json'), 'utf8'),
-) as { cases: { id: string; url: string; ok: boolean; host: string }[] };
+) as {
+  cases: { id: string; url: string; ok: boolean; host: string }[];
+  returns: { id: string; url: string; at: string }[];
+  backs: { id: string; url: string; ok: boolean }[];
+};
 
 describe('openPage: the dashboard holds the address by itself', () => {
   it('decides the shared cases as the engine and the frame do', () => {
@@ -38,6 +42,48 @@ describe('openPage: the dashboard holds the address by itself', () => {
     // No app is reached on port 0, nor at a page its address cannot say.
     expect(openPage('http://localhost:0/')).toBeNull();
     expect(openPage('http://localhost:3000//evil.test/')).toBeNull();
+  });
+});
+
+describe('A sign-in that returns to the machine', () => {
+  const back = 'http://localhost:54545/callback';
+
+  it('returns where the engine and the frame say it does, or is not asked about', () => {
+    expect(returns.length).toBeGreaterThan(20);
+    for (const c of returns) expect(openPage(c.url)?.back ?? '', c.id).toBe(c.at);
+  });
+
+  it('ended on what the shared cases say, as a browser hands it over', () => {
+    expect(returns[0]?.at).toBe(back);
+    for (const c of backs) {
+      // A browser copies none with a new line or a space at its end, or with letters of another script.
+      if (!/^[!-~]*$/.test(c.url) || c.url.includes('#') || c.id === 'a-step-up') continue;
+      expect(pastedReturn(back, c.url), c.id).toBe(c.ok ? c.url : null);
+    }
+  });
+
+  it('ended on port 80, which a browser leaves out', () => {
+    const at = openPage('https://id.example/authorize?redirect_uri=http://localhost:80/callback')?.back ?? '';
+    for (const pasted of [
+      'http://localhost/callback?code=a',
+      'localhost/callback?code=a',
+      'http://localhost:80/callback?code=a',
+    ])
+      expect(pastedReturn(at, pasted), pasted).toBe('http://localhost/callback?code=a');
+    expect(pastedReturn(at, 'http://localhost:8080/callback?code=a')).toBeNull();
+  });
+
+  it.each([
+    [' http://localhost:54545/callback?code=a\n', `${back}?code=a`],
+    ['localhost:54545/callback?code=a&state=b', `${back}?code=a&state=b`],
+    ['http://localhost:54545/callback?code=a#_=_', `${back}?code=a`],
+    ['http://localhost:54545/callback?name=\u00e9', `${back}?name=%C3%A9`],
+    ['http://localhost:54545/callback/../admin?code=a', null],
+    ['localhost:1/callback?code=a', null],
+    ['a code', null],
+    ['', null],
+  ])('takes %j as it was copied', (text, want) => {
+    expect(pastedReturn(back, text)).toBe(want);
   });
 });
 

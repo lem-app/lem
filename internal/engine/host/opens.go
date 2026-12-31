@@ -18,7 +18,8 @@ import (
 //	{"type":"open","resource":"trm_…","v":1}
 //
 // The engine answers {"v":1}, then each way the DATs are one run of bytes: JSON objects, each on a
-// line of its own. The engine's are {"id","url"}, the page's {"id","state"}.
+// line of its own. The engine's are {"id","url"} and {"id","returned"}, the page's {"id","state"}
+// and {"id","return"}.
 type openHandler struct {
 	hc  *hostConn
 	ref protocol.Ref
@@ -73,7 +74,7 @@ func (h *openHandler) OnDAT(_ streamtype.Stream, p []byte) error {
 	}
 	for {
 		piece, rest, ended := bytes.Cut(p, []byte("\n"))
-		if h.line = append(h.line, piece...); len(h.line) >= wire.MaxOpenAnswer {
+		if h.line = append(h.line, piece...); len(h.line) >= wire.MaxOpenLine {
 			return errAgentInput
 		}
 		if !ended {

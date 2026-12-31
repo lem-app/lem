@@ -1078,8 +1078,18 @@
       }
     },
     {
+      "id": "add-line-asks-nobody",
+      "file": "machine/link.ts",
+      "find": "      this.set({ s: 'confirm', hostname: ok.hostname, fingerprint });\n",
+      "put": "      this.set({ s: 'confirm', hostname: ok.hostname, fingerprint });\n      void this.add();\n",
+      "test": {
+        "file": "components/dialogs/AddMachineDialog.test.tsx",
+        "name": "AddMachineDialog > the machine that ran the line is named here, and nothing is claimed until Add is pressed"
+      }
+    },
+    {
       "id": "add-takes-a-stray-press",
-      "file": "components/AddPage.tsx",
+      "file": "components/AddForm.tsx",
       "find": "onClick={guard('add', onAdd)}",
       "put": "onClick={onAdd}",
       "test": {
@@ -1149,7 +1159,7 @@
     },
     {
       "id": "add-name-sent-though-refused",
-      "file": "components/AddPage.tsx",
+      "file": "components/AddForm.tsx",
       "find": "disabled={!canAdd}",
       "put": "disabled={!ready}",
       "test": {
@@ -1230,7 +1240,7 @@
     {
       "id": "add-by-a-name-not-shown",
       "file": "components/AddPage.tsx",
-      "find": "    setTyped(name);\n",
+      "find": "    setName(name);\n",
       "put": "",
       "test": {
         "file": "App.add.test.tsx",
@@ -1239,7 +1249,7 @@
     },
     {
       "id": "add-armed-before-the-card",
-      "file": "components/AddPage.tsx",
+      "file": "components/AddForm.tsx",
       "find": "useArming(String(ready), false,",
       "put": "useArming('', false,",
       "test": {
