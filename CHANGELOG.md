@@ -10,6 +10,13 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ## [Unreleased]
 
+### Fixed
+
+- A browser whose connection a machine refuses, or that ends while it opens, gives its place on the relay
+  back. It could keep one of a person's 16 for up to 10 minutes.
+
+## [0.3.3] - 2026-12-30
+
 ### Added
 
 - After a refresh, a terminal shows its last screen at once, until the live one is there. In a browser you
@@ -18,6 +25,10 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ### Changed
 
+- On a Linux desktop too, a program in a terminal that opens a web page with `xdg-open` has you asked in your
+  browser, and no longer opens it on that machine's screen. Lem puts its own `xdg-open` in `~/.local/bin`,
+  unless you have one there. It hands everything else to the system's: files, and whatever is opened outside
+  Lem's terminals or while no page of yours can ask. `lem uninstall` takes it out.
 - A machine that runs the line from **Add machine** is no longer added at once. The dialog shows its name,
   which you can change, and adds it when you press **Add**. The machine waits for as long as its line
   lasts, 10 minutes, and is not added if nobody presses.
@@ -37,11 +48,6 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   again after 30 seconds, and after twice as long each time another is lost, up to 5 minutes. One that has
   held for 5 minutes starts this over. A machine that has moved to another network offers its new addresses
   when a connection is restored.
-
-### Fixed
-
-- A browser whose connection a machine refuses, or that ends while it opens, gives its place on the relay
-  back. It could keep one of a person's 16 for up to 10 minutes.
 
 ### Security
 
