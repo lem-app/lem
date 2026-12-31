@@ -12,9 +12,10 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ### Added
 
-- After a refresh, a terminal shows its last screen at once, until the live one is there. In a browser you
-  trust, the last screens of your own terminals are kept for an hour, encrypted, and go when you sign out.
-  You can turn this off under Settings, Security. Self-hosters: needs the control plane of this release.
+- A program in a terminal whose sign-in ends on `localhost`, as a coding agent's own login can, has you asked
+  in your browser too. When the sign-in is done, your browser cannot open the page it is sent to: copy that
+  page's address, paste it into the question in Lem and press Finish. The machine hands it to the program
+  that asked, once, within 10 minutes. Nobody else is told it, Lem's servers included.
 
 ### Changed
 
@@ -23,6 +24,33 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   lasts, 10 minutes, and is not added if nobody presses.
 - When you add a machine, its terminal and the page show the same short code, such as `K7QM-2FXP`. It comes
   from the machine's key: if the two differ, the page is about to add another machine.
+
+### Fixed
+
+- A browser whose connection a machine refuses, or that ends while it opens, gives its place on the relay
+  back. It could keep one of a person's 16 for up to 10 minutes.
+- The Agent view's Changes list has the files that OpenCode changes with its patch tool, as GPT models do:
+  each file that a patch adds, changes, moves or deletes. Update the machine with `lem update`, then
+  restart OpenCode.
+- Removing a machine ends its sessions and its open connections at once, and "unless seen since" counts
+  only a machine that is online.
+- The Agent view and the list of sessions keep an agent in a herdr pane when the pane is moved to another
+  workspace, and find it again after herdr updated in place. Until now it went missing.
+
+## [0.3.3] - 2026-12-30
+
+### Added
+
+- After a refresh, a terminal shows its last screen at once, until the live one is there. In a browser you
+  trust, the last screens of your own terminals are kept for an hour, encrypted, and go when you sign out.
+  You can turn this off under Settings, Security. Self-hosters: needs the control plane of this release.
+
+### Changed
+
+- On a Linux desktop too, a program in a terminal that opens a web page with `xdg-open` has you asked in your
+  browser, and no longer opens it on that machine's screen. Lem puts its own `xdg-open` in `~/.local/bin`,
+  unless you have one there. It hands everything else to the system's: files, and whatever is opened outside
+  Lem's terminals or while no page of yours can ask. `lem uninstall` takes it out.
 - A program that paints its own background reaches the edges of its terminal: no border in the theme's
   colour round it, on a phone or a computer, down to the end of a phone's screen. A shell looks as it did.
 - A terminal that reconnects keeps its last screen up until the new one is there, and says that it is
@@ -35,11 +63,6 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   again after 30 seconds, and after twice as long each time another is lost, up to 5 minutes. One that has
   held for 5 minutes starts this over. A machine that has moved to another network offers its new addresses
   when a connection is restored.
-
-### Fixed
-
-- A browser whose connection a machine refuses, or that ends while it opens, gives its place on the relay
-  back. It could keep one of a person's 16 for up to 10 minutes.
 
 ### Security
 

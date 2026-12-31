@@ -551,7 +551,7 @@ check "fresh: install.json records the directories install.sh made" bash -c \
   "grep -q '\"$H/.local/lib\"' $LIB/install.json && grep -q '\"$LIB\"' $LIB/install.json"
 check "fresh: without a coding agent nothing of a plugin is added or said" bash -c "! grep -q plugin $OUT && test ! -e $LIB/agent"
 for _ in $(seq 1 50); do [ -L "$H/.local/bin/xdg-open" ] && break; sleep 0.2; done
-check "fresh: with no xdg-open on the machine, the engine's stands in" bash -c \
+check "fresh: the engine's xdg-open is in ~/.local/bin" bash -c \
   "test \"\$(readlink $H/.local/bin/xdg-open)\" = $LIB/lem-open && test \"\$(readlink $LIB/lem-open)\" = 0.1.0/lem"
 check "fresh: ... and outside a terminal of Lem's says, with nothing else, that there is no opener" bash -c \
   "said=\"\$(su -l $U -c '~/.local/bin/xdg-open https://a.example/' </dev/null 2>&1)\"; test \$? = 127 -a -z \"\$said\""
@@ -559,6 +559,10 @@ su -l "$U" -c "mkdir ~/a ~/b && cp $LIB/0.1.0/lem ~/a/xdg-open && cp $LIB/0.1.0/
 check "fresh: ... and two of them in the PATH do not run each other for ever" bash -c \
   "for p in a:\\~/b b:\\~/a; do su -l $U -c \"PATH=~/\$p:\\\$PATH timeout 20 xdg-open https://a.example/\" </dev/null; test \$? = 127 || exit 1; done"
 su -l "$U" -c 'rm -r ~/a ~/b' </dev/null
+su -l "$U" -c 'mkdir ~/a && printf "#!/bin/sh\necho \"its own: \$*\"\nexit 3\n" >~/a/xdg-open && chmod +x ~/a/xdg-open' </dev/null
+check "fresh: ... and in front of the machine's own, which gets what no page is asked about, as it was given" bash -c \
+  "for x in https://a.example/ /etc/hostname; do said=\"\$(su -l $U -c \"PATH=~/.local/bin:~/a:\\\$PATH xdg-open \$x\" </dev/null 2>&1)\"; test \$? = 3 -a \"\$said\" = \"its own: \$x\" || exit 1; done"
+su -l "$U" -c 'rm -r ~/a' </dev/null
 check "fresh: nothing outside HOME changed" test "$(outside)" = "$base_outside"
 outside_diff
 

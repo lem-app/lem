@@ -209,7 +209,8 @@ func (h *Hub) sharesEnded(ctx context.Context, ss []store.Share) {
 	for id := range ended {
 		ids = append(ids, id)
 	}
-	h.endTabs(h.db.EndTabsOfShares(ctx, ids, h.now()))
+	// The shares have ended, though the request that ended them may be gone.
+	h.endTabs(h.db.EndTabsOfShares(context.WithoutCancel(ctx), ids, h.now()))
 }
 
 func (h *Hub) guestStillAllowed(ctx context.Context, c *conn, sess store.Session, now time.Time, a *engineSession) bool {

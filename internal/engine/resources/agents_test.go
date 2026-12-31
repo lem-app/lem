@@ -38,11 +38,11 @@ func TestAgentIsOpenedForThoseWhoType(t *testing.T) {
 		"the owner's view permit": e.lease(trm(id), protocol.ActTerminalView),
 		"another terminal's":      e.lease(trm(resource.NewID(resource.PrefixTerminal, time.Now())), protocol.ActTerminalAttach),
 	} {
-		if sub, err := e.m.openAgent(l, trm(id), "", 0); sub != nil || resource.CodeOf(err) != resource.ErrNotFound {
+		if sub, err := e.m.openAgent(l, trm(id), "", "", 0); sub != nil || resource.CodeOf(err) != resource.ErrNotFound {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if sub, err := e.m.openAgent(e.guestLease(guest, shrB, trm(id), protocol.ActTerminalAttach), trm(id), "", 0); sub != nil || resource.CodeOf(err) != resource.ErrNotFound {
+	if sub, err := e.m.openAgent(e.guestLease(guest, shrB, trm(id), protocol.ActTerminalAttach), trm(id), "", "", 0); sub != nil || resource.CodeOf(err) != resource.ErrNotFound {
 		t.Errorf("a guest not attached: %v", err)
 	}
 	guestTypes(e, shrB, id)
@@ -50,7 +50,7 @@ func TestAgentIsOpenedForThoseWhoType(t *testing.T) {
 		"the owner":            e.lease(trm(id), protocol.ActTerminalAttach),
 		"a guest who may type": e.guestLease(guest, shrB, trm(id), protocol.ActTerminalAttach),
 	} {
-		sub, err := e.m.openAgent(l, trm(id), "", 0)
+		sub, err := e.m.openAgent(l, trm(id), "", "", 0)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -88,16 +88,16 @@ func TestAgentGuestReadsOnlyWhileAttached(t *testing.T) {
 	l := e.guestLease(guest, shrA, trm(id), protocol.ActTerminalAttach)
 	var pages []*AgentPage
 	for range MaxGuestAgents {
-		p, err := e.m.openAgent(l, trm(id), "", 0)
+		p, err := e.m.openAgent(l, trm(id), "", "", 0)
 		if err != nil {
 			t.Fatal(err)
 		}
 		pages = append(pages, p)
 	}
-	if _, err := e.m.openAgent(l, trm(id), "", 0); resource.CodeOf(err) != resource.ErrUnavailable {
+	if _, err := e.m.openAgent(l, trm(id), "", "", 0); resource.CodeOf(err) != resource.ErrUnavailable {
 		t.Fatalf("one more: %v", err)
 	}
-	own, err := e.m.openAgent(e.lease(trm(id), protocol.ActTerminalAttach), trm(id), "", 0)
+	own, err := e.m.openAgent(e.lease(trm(id), protocol.ActTerminalAttach), trm(id), "", "", 0)
 	if err != nil {
 		t.Fatalf("the owner's: %v", err)
 	}
@@ -136,7 +136,7 @@ func TestAgentGuestReadsOnlyWhileAttached(t *testing.T) {
 	// None of those that ended is counted still.
 	guestTypes(e, shrA, id)
 	for end := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
-		if _, err = e.m.openAgent(l, trm(id), "", 0); err == nil {
+		if _, err = e.m.openAgent(l, trm(id), "", "", 0); err == nil {
 			return
 		}
 		if time.Now().After(end) {
@@ -156,7 +156,7 @@ func TestAgentGuestActionNeedsTheShare(t *testing.T) {
 		t.Fatal(o.Error)
 	}
 	guestTypes(e, shrA, id)
-	p, err := e.m.openAgent(e.guestLease(guest, shrA, trm(id), protocol.ActTerminalAttach), trm(id), "", 0)
+	p, err := e.m.openAgent(e.guestLease(guest, shrA, trm(id), protocol.ActTerminalAttach), trm(id), "", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestAgentActionIsAskedForEachTime(t *testing.T) {
 		"switched off": func(*fakeLease) func() { on = false; return func() { on = true } },
 	} {
 		l := e.lease(trm(id), protocol.ActTerminalAttach)
-		p, err := e.m.openAgent(l, trm(id), "", 0)
+		p, err := e.m.openAgent(l, trm(id), "", "", 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -233,7 +233,7 @@ func TestAgentOnlyTheOwnerDecides(t *testing.T) {
 		// No agent runs: nothing for the owner to answer.
 		"the owner": {e.lease(trm(id), protocol.ActTerminalAttach), "gone"},
 	} {
-		p, err := e.m.openAgent(c.l, trm(id), "", 0)
+		p, err := e.m.openAgent(c.l, trm(id), "", "", 0)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}

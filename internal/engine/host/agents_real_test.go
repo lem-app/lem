@@ -424,6 +424,27 @@ func (v *view) allow(card line) {
 	v.done("decide", line{"approval": card["id"], "allow": true})
 }
 
+// edits is each file's change that came of a card's call, as the page lists them.
+func (v *view) edits(card line) string {
+	var out []string
+	file := map[any]any{}
+	for _, l := range v.lines[slices.IndexFunc(v.lines, has(card)):] {
+		if input, ok := l["input"].(map[string]any); ok && l["kind"] == "tool" && l["name"] == "Edit" {
+			file[l["id"]] = input["file_path"]
+		}
+		if path := file[l["id"]]; path != nil && l["kind"] == "result" && l["state"] == "done" {
+			var lines []string
+			for _, h := range l["patch"].([]any) {
+				for _, x := range h.(map[string]any)["lines"].([]any) {
+					lines = append(lines, strings.TrimSpace(x.(string)))
+				}
+			}
+			out = append(out, fmt.Sprint(path, " ", lines))
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
 // titles is the list of sessions as another page has it.
 func (h *harness) titled(terminal, title string) {
 	h.t.Helper()
@@ -566,6 +587,9 @@ func TestRealOpenCodeTurns(t *testing.T) {
 	v.idle()
 	if oc.file("a.txt") != "alpha\nBETA\nGAMMA\n" || oc.file("b.txt") != "    new\n" {
 		t.Fatalf("patched: %q, %q", oc.file("a.txt"), oc.file("b.txt"))
+	}
+	if got := v.edits(card); got != "a.txt [alpha BETA -gamma +GAMMA], b.txt [+new]" {
+		t.Fatalf("the patch's edits: %s", got)
 	}
 	v.done("set", line{"model": "script/two"})
 	v.wait(line{"kind": "state", "model": "script/two"})
@@ -715,6 +739,26 @@ func TestRealOpenCodeCardsSayWhatIsDone(t *testing.T) {
 	if oc.file("secret.txt") != "keep\n" {
 		t.Fatal("deleted, though refused")
 	}
+	if got := v.edits(card); got != "" {
+		t.Fatalf("a refused patch's edits: %s", got)
+	}
+	v.done("send", line{"text": "HIDDEN secret.txt"})
+	card = v.wait(line{"kind": "approval", "state": "open", "name": "Patch"})
+	v.allow(card)
+	v.idle()
+	if got := v.edits(card); got != "secret.txt [-keep], a.txt [alpha beta -gamma +GAMMA]" {
+		t.Fatalf("the edits of a patch that deletes a file: %s", got)
+	}
+	// Neither file has any more what it would change.
+	failing := len(v.lines)
+	v.done("send", line{"text": "HIDDEN secret.txt"})
+	v.wait(line{"kind": "result", "state": "failed"})
+	v.idle()
+	for _, l := range v.lines[failing:] {
+		if l["kind"] == "result" && l["state"] == "done" {
+			t.Fatalf("a patch that failed: %v", l)
+		}
+	}
 
 	v.done("send", line{"text": "MOVE middle.txt"})
 	card = v.wait(line{"kind": "approval", "state": "open", "name": "Patch"})
@@ -726,6 +770,9 @@ func TestRealOpenCodeCardsSayWhatIsDone(t *testing.T) {
 	v.idle()
 	if oc.file("middle.txt") != "" || oc.file("moved.txt") != "    one\n    BETA\n    THREE\n" {
 		t.Fatalf("moved: %q, %q", oc.file("middle.txt"), oc.file("moved.txt"))
+	}
+	if got := v.edits(card); got != "moved.txt [one BETA -three +THREE]" {
+		t.Fatalf("the edits of a patch that moves a file: %s", got)
 	}
 }
 

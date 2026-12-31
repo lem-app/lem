@@ -891,9 +891,9 @@ func TestNothingIsTakenWhileOff(t *testing.T) {
 	defer a.Close()
 	defer b.Close()
 	h := NewHub(func() bool { return false })
-	s := &server{cfg: Config{Hub: h}}
+	s := &server{keys: map[peer.Process]string{}, cfg: Config{Hub: h}}
 	go func() { _, _ = io.WriteString(b, begin+"\n"); _ = b.Close() }()
-	if err := s.read(a, bufio.NewScanner(a), termA, 1, func() bool { return true }); err != ErrOff {
+	if err := s.read(a, bufio.NewScanner(a), termA, peer.Process{PID: 1}, func() bool { return true }); err != ErrOff {
 		t.Fatalf("read while off: %v", err)
 	}
 }

@@ -89,7 +89,7 @@ func TestLiveSaysWhatASessionDoes(t *testing.T) {
 // pane has it under its own key. Nothing is kept of the terminal once it follows none.
 func TestLiveHasAPanesSessionByItsTerminal(t *testing.T) {
 	w := newAttn(t)
-	const pane = "herdr:1.2/p"
+	const pane = "herdr:1.2"
 	w.goLive(w.named(pane, "p"))
 	changed, stop := w.h.Watch()
 	defer stop()
@@ -104,6 +104,17 @@ func TestLiveHasAPanesSessionByItsTerminal(t *testing.T) {
 	if !reflect.DeepEqual(got, map[string]string{pane: "p in " + pane, termA: "p in " + pane}) {
 		t.Fatal(got)
 	}
+	// Each by itself: the pane's where it runs, and the terminal's own beside it.
+	w.goLive(w.named(termA, "own"))
+	got = map[string]string{}
+	for _, l := range w.h.Apart() {
+		got[l.Terminal] = l.ID + " in " + l.In
+	}
+	if !reflect.DeepEqual(got, map[string]string{pane: "p in " + pane, termA: "own in " + termA}) {
+		t.Fatal(got)
+	}
+	w.h.terms[termA].sessions[0].end()
+	woken(changed)
 	w.h.Follow("", termA)
 	if !woken(changed) || len(w.h.terms) != 1 {
 		t.Fatalf("%d kept, or not told that it is gone", len(w.h.terms))

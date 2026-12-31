@@ -16,17 +16,10 @@ import (
 func xdgOpen(m *installtest.Machine) string { return filepath.Join(m.L.BinDir(), "xdg-open") }
 
 // place is what the engine of version v does as it starts, by way of "current".
-func place(t *testing.T, m *installtest.Machine, v string, path ...string) {
+func place(t *testing.T, m *installtest.Machine, v string) {
 	t.Helper()
-	if err := install.PlaceOpener(m.L, lib(m, v+"/lem"), filepath.Join(path...)); err != nil {
+	if err := install.PlaceOpener(m.L, lib(m, v+"/lem")); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func skipWithXDGOpen(t *testing.T) {
-	t.Helper()
-	if p := install.FindXDGOpen("", []string{"/usr/local/bin", "/usr/bin", "/bin"}); p != "" {
-		t.Skip("this machine has " + p)
 	}
 }
 
@@ -39,7 +32,6 @@ func program(t *testing.T, path string) {
 }
 
 func TestPlaceOpenerNamesTheEngineThatRuns(t *testing.T) {
-	skipWithXDGOpen(t)
 	m := installed(t, "0.1.0")
 	place(t, m, "current")
 	if got := link(t, m.L.Opener()); got != "0.1.0/lem" {
@@ -59,7 +51,7 @@ func TestPlaceOpenerNamesTheEngineThatRuns(t *testing.T) {
 	// Built in a checkout, or a copy of it elsewhere.
 	other := filepath.Join(t.TempDir(), "0.2.0", "lem")
 	program(t, other)
-	if err := install.PlaceOpener(m.L, other, ""); err != nil || link(t, m.L.Opener()) != "0.2.0/lem" {
+	if err := install.PlaceOpener(m.L, other); err != nil || link(t, m.L.Opener()) != "0.2.0/lem" {
 		t.Fatalf("an engine that is not installed: %v, %q", err, link(t, m.L.Opener()))
 	}
 	if err := m.Installer().Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil {
@@ -106,7 +98,6 @@ func TestMacPlaceOpener(t *testing.T) {
 
 // Planted: the user's own file and link of each name. Neither is replaced, and neither is removed.
 func TestPlaceOpenerNeverTouchesWhatIsNotLems(t *testing.T) {
-	skipWithXDGOpen(t)
 	for name, c := range map[string]struct{ make func(*testing.T, string) }{
 		"a program":     {program},
 		"a plain file":  {func(t *testing.T, p string) { plant(t, p, "mine") }},
@@ -127,7 +118,7 @@ func TestPlaceOpenerNeverTouchesWhatIsNotLems(t *testing.T) {
 			m = installed(t, "0.1.0")
 			c.make(t, m.L.Opener())
 			before, _ = os.Lstat(m.L.Opener())
-			if err := install.PlaceOpener(m.L, lib(m, "0.1.0/lem"), ""); err == nil {
+			if err := install.PlaceOpener(m.L, lib(m, "0.1.0/lem")); err == nil {
 				t.Error("nothing said of a lem-open Lem did not make")
 			}
 			if err := m.Installer().Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil {
@@ -147,28 +138,87 @@ func symlink(t *testing.T, target, p string) {
 	}
 }
 
-// A machine that has an xdg-open keeps it, and one that comes to have it loses Lem's.
-func TestPlaceOpenerGivesWayToTheSystem(t *testing.T) {
-	skipWithXDGOpen(t)
+// Planted: the user makes their own xdg-open in the moment the engine places Lem's. Whichever comes
+// first stays, and theirs is never lost.
+func TestPlaceOpenerRacesTheUser(t *testing.T) {
 	m := installed(t, "0.1.0")
-	dir := t.TempDir()
-	real := filepath.Join(dir, "xdg-open")
-	program(t, real)
-	place(t, m, "0.1.0", dir)
-	if got := link(t, xdgOpen(m)); got != "" {
-		t.Fatalf("placed beside the machine's: %s", got)
+	place(t, m, "0.1.0")
+	for i := range 200 {
+		if err := os.Remove(xdgOpen(m)); err != nil {
+			t.Fatal(err)
+		}
+		made := make(chan bool)
+		go func() { made <- os.Symlink("/mine", xdgOpen(m)) == nil }()
+		place(t, m, "0.1.0")
+		want := m.L.Opener()
+		if <-made {
+			want = "/mine"
+		}
+		if got := link(t, xdgOpen(m)); got != want {
+			t.Fatalf("round %d: %q, not %q", i, got, want)
+		}
 	}
-	if err := os.Remove(real); err != nil {
+}
+
+// Planted: ~/.local/bin is a link to a folder of someone else's. Nothing is put there.
+func TestPlaceOpenerFollowsNoLinkedFolder(t *testing.T) {
+	m := installed(t, "0.1.0")
+	other := t.TempDir()
+	if err := os.RemoveAll(m.L.BinDir()); err != nil {
 		t.Fatal(err)
 	}
-	place(t, m, "0.1.0", dir)
-	if got := link(t, xdgOpen(m)); got != m.L.Opener() {
-		t.Fatalf("not placed: %q", got)
+	symlink(t, other, m.L.BinDir())
+	if err := install.PlaceOpener(m.L, lib(m, "0.1.0/lem")); err == nil {
+		t.Error("nothing said of it")
 	}
-	// Where the engine's PATH does not lead and the user's may.
-	program(t, filepath.Join(m.Home, "bin", "xdg-open"))
-	place(t, m, "0.1.0", dir)
-	if got := link(t, xdgOpen(m)); got != "" {
-		t.Fatalf("kept in front of the machine's: %s", got)
+	if all, err := os.ReadDir(other); err != nil || len(all) != 0 {
+		t.Fatalf("%v, %v", all, err)
+	}
+}
+
+func TestNextXDGOpen(t *testing.T) {
+	root := t.TempDir()
+	at := func(d string) string { return filepath.Join(root, d, "xdg-open") }
+	for _, d := range []string{"a", "b", "c"} {
+		program(t, at(d))
+	}
+	plant(t, at("plain"), "not to be run")
+	if err := os.MkdirAll(at("folder"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{"to-a", "to-nothing"} {
+		if err := os.Mkdir(filepath.Join(root, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	symlink(t, at("a"), at("to-a"))
+	symlink(t, "/nowhere", at("to-nothing"))
+	t.Chdir(root)
+	for name, c := range map[string]struct {
+		self string
+		path []string
+		want string
+	}{
+		"the next":                      {"a", []string{"a", "b", "c"}, "b"},
+		"never one before it":           {"b", []string{"a", "b", "c"}, "c"},
+		"not in the PATH":               {"a", []string{"b", "c"}, "b"},
+		"by a link":                     {"a", []string{"to-a", "b"}, "b"},
+		"itself again":                  {"a", []string{"a", "to-a", "a"}, ""},
+		"one before it, again after it": {"b", []string{"a", "b", "a", "b"}, ""},
+		"what does not run":             {"a", []string{"a", "plain", "folder", "to-nothing", "none", "c"}, "c"},
+		"alone":                         {"a", []string{"a"}, ""},
+		"none":                          {"a", nil, ""},
+	} {
+		dirs := []string{"b", "", "."} // of the folder the program is in, whoever's that is
+		for _, d := range c.path {
+			dirs = append(dirs, filepath.Join(root, d))
+		}
+		want := c.want
+		if want != "" {
+			want = at(want)
+		}
+		if got := install.NextXDGOpen(at(c.self), dirs); got != want {
+			t.Errorf("%s: %q, not %q", name, got, want)
+		}
 	}
 }
