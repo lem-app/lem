@@ -10,14 +10,32 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ## [Unreleased]
 
+### Added
+
+- After a refresh, a terminal shows its last screen at once, until the live one is there. In a browser you
+  trust, the last screens of your own terminals are kept for an hour, encrypted, and go when you sign out.
+  You can turn this off under Settings, Security. Self-hosters: needs the control plane of this release.
+
 ### Changed
 
+- A program that paints its own background reaches the edges of its terminal: no border in the theme's
+  colour round it, on a phone or a computer, down to the end of a phone's screen. A shell looks as it did.
 - A terminal that reconnects keeps its last screen up until the new one is there, and says that it is
   connecting for as long. What is typed meanwhile is not sent.
+- Several terminals that lose their path at once come back over the relay more often in Chrome: where UDP
+  works, each asks the relay for one address and not three.
 - A terminal or app that opens over the relay moves to a direct path as soon as one works, without a
   break, and the machine then sends nothing through the relay. It used to stay relayed. One whose direct
-  path dies comes back over whichever path works first; if that is the relay, it stays there.
+  path dies comes back over whichever path works first. If that is the relay, it tries for a direct path
+  again after 30 seconds, and after twice as long each time another is lost, up to 5 minutes. One that has
+  held for 5 minutes starts this over. A machine that has moved to another network offers its new addresses
+  when a connection is restored.
 - A machine your browser cannot reach directly opens about 2.5 s sooner.
+
+### Fixed
+
+- A browser whose connection a machine refuses, or that ends while it opens, gives its place on the relay
+  back. It could keep one of a person's 16 for up to 10 minutes.
 
 ### Security
 
@@ -31,6 +49,14 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   database moves forward (migration 23) and is written anew once, which needs free disk
   ([upgrading](./docs/operations/upgrade.md)); the control plane cannot be rolled back by swapping the image.
   Back up with `lem-backup` first; a rollback is a restore.
+- A machine that was off when a passkey was removed from your Lock now hears of it as it connects, with no
+  browser open. For that the control plane keeps a copy of the lock's signed changes, once your machines run
+  this engine. The machine checks each change as it does one from a browser, so the control plane can hold one
+  back but cannot make one up. [SECURITY.md](./SECURITY.md#the-control-plane) says what the control plane can
+  read in the copy. Self-hosters: the database moves forward again (migration 24).
+- A security issue in sharing with Lock on is fixed: update Lem Engine on your machines. With Lock on, an
+  invitation whose **Give access** is not finished within about two minutes is now refused for a day:
+  invite the person again.
 
 ## [0.3.2] - 2026-12-28
 

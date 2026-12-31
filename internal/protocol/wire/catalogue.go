@@ -160,7 +160,7 @@ func Catalogue() []byte {
 	w("  not list closes %d too.\n", CloseVersion)
 	w("- A change is a new version, never a tolerated unknown member or a new `hello.capabilities` value.\n")
 	w("  What is marked \"from vN\" is refused, like an unknown member, in a message of an earlier version.\n")
-	w("- Versions are cumulative, and the CP offers 1 to %d and %d to %d: %d and %d are retired, offered by\n", VersionAgentView, VersionSealed, MaxVersion, VersionAgentView+1, VersionSealed-1)
+	w("- Versions are cumulative, and the CP offers 1 to %d and %d to %d: %d and %d are retired, offered by\n", VersionAgentView, VersionSealed, NewestOffered, VersionAgentView+1, VersionSealed-1)
 	w("  nobody. Below %d the CP sends no sealed operation and no `secret.request`: only `machine.update`,\n", VersionSealed)
 	w("  in the clear, so an engine that cannot read a sealed one can still be updated from the dashboard;\n")
 	w("  any other operation asked of it is 409 `engine_outdated`.\n")
@@ -180,6 +180,9 @@ func Catalogue() []byte {
 		}
 		if !ok || len(marked) == 0 {
 			panic(fmt.Sprintf("wire: version %d has no name or nothing marked from it", v))
+		}
+		if v > NewestOffered {
+			name += "; neither end offers it yet"
 		}
 		w("| %d | %s | %s |\n", v, name, strings.Join(marked, ", "))
 	}
@@ -315,7 +318,11 @@ func Catalogue() []byte {
 	w("A machine with Lock on admits a browser by a pass and a proof, `lock_shown`, and the CP's word\n")
 	w("admits nobody. What is in it, and what the machine checks, is docs/protocol/lock.md. The CP\n")
 	w("relays it, keeps none of it and learns no more from it than that it is there; a `lock_code` tells\n")
-	w("it, as it tells the browser, why a machine refused.\n\n")
+	w("it, as it tells the browser, why a machine refused. What the CP does keep of a lock comes from the\n")
+	w("owner's machines alone, from v%d: docs/protocol/lock.md, \"The control plane's copy\".\n\n", VersionLockCopy)
+	w("- **Limits of the copy**: 4 MiB of one lock, and 30 `lock.changes` a minute from a machine, 60 from an\n")
+	w("  account's machines together, checked one after another. What is past them, or has waited 3 s for\n")
+	w("  the others, is dropped, and the session stays.\n")
 	w("- A machine with Lock off reads no `lock` and behaves as if it were not there.\n")
 	w("- An older browser sends no `lock` and is told no code: it gets the plain refusal at once.\n")
 
@@ -1101,11 +1108,14 @@ var versionNames = map[int]string{
 	VersionLockNames:    "the names of a lock's passkeys: a browser asks for the key that opens them, as the machine sealed it",
 	VersionTerminals:    "restarting terminals left running from an older release, and what they lack",
 	VersionSessionsList: "a permit for the machine's list of agent sessions and nothing else",
+	VersionLockCopy:     "the control plane's copy of a lock's signed Changes",
+	VersionMachines:     "one machine reaching a service of another",
 }
 
 // What a version brings that no message shows: a permit the engine admits from then on.
 var versionPermits = map[int]string{
 	VersionSessionsList: "a connection permit with act `" + string(protocol.ActSessionsList) + "`",
+	VersionMachines:     "a connection permit with act `" + string(protocol.ActServiceConnect) + "`",
 }
 
 // Everything the schema marks "since", by version, so the table cannot omit or invent one.

@@ -3,12 +3,12 @@
 
 import { ArrowsClockwiseIcon, PlusIcon } from '@phosphor-icons/react';
 import { useEffect } from 'react';
-import { Eyebrow, PageHeader } from '@/components/brand';
+import { Eyebrow, PageHeader } from '@lem/design-system/react/brand';
+import { Button } from '@lem/design-system/react/button';
+import { Alert, Card, Skeleton } from '@lem/design-system/react/card';
 import { Collapsible } from '@/components/Collapsible';
 import { MachineRows } from '@/components/MachineRows';
 import { Empty } from '@/components/pages/Section';
-import { Button } from '@/components/ui/button';
-import { Alert, Card, Skeleton } from '@/components/ui/card';
 import { useInventory } from '@/lib/inventory';
 import { useDialogs } from '@/components/dialogs/controller';
 import { REVIEW_MACHINES_RESUME } from '@/components/dialogs/ReviewMachinesDialog';

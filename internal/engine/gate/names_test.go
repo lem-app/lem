@@ -21,7 +21,7 @@ var namesKey = [32]byte{7, 7, 7}
 
 func (r *rig) namesReport() (rep wire.LockReport) {
 	r.t.Helper()
-	b, err := r.g.Report(0, "", nil, true)
+	b, err := r.g.Report(0, "", nil, true, nil)
 	if err != nil || json.Unmarshal(b, &rep) != nil {
 		r.t.Fatalf("report: %s %v", b, err)
 	}
@@ -100,7 +100,7 @@ func TestALockGetsNames(t *testing.T) {
 	r.mustEnter(r.browser)
 
 	// To a dashboard from before names the report is what it was.
-	b, err := r.g.Report(0, "", nil, false)
+	b, err := r.g.Report(0, "", nil, false, nil)
 	if err != nil || bytes.Contains(b, []byte("reads")) || bytes.Contains(b, []byte("names_key")) {
 		t.Errorf("asked without names: %s %v", b, err)
 	}

@@ -2,8 +2,8 @@
 // Copyright (c) 2025 Lem
 
 import { ArrowRightIcon, InfoIcon, WarningCircleIcon, WarningIcon, type Icon } from '@phosphor-icons/react';
-import { Alert } from '@/components/ui/card';
-import { cn } from '@/lib/utils';
+import { Alert } from '@lem/design-system/react/card';
+import { cn } from '@lem/design-system/react/cn';
 import type { Attention, AttentionLevel } from '../api/types';
 import { Link } from './bits';
 

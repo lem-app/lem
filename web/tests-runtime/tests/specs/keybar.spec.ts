@@ -69,7 +69,8 @@ async function keyboardUp(page: Page, s: Size): Promise<void> {
     // yet the final ones until the focused frame reaches the box's foot.
     await expect
       .poll(() => page.evaluate(() => {
-        const f = document.activeElement?.getBoundingClientRect();
+        // The pane: a phone's frame reaches below it.
+        const f = document.activeElement?.parentElement?.getBoundingClientRect();
         const p = document.querySelector('[data-testid="panes"]')?.getBoundingClientRect();
         return f !== undefined && p !== undefined && Math.abs(p.bottom - f.bottom) <= 2;
       }))
@@ -173,7 +174,7 @@ test.describe('key bar, touch', () => {
         row: r(document.querySelector('.lem-keys')),
         screen: r(document.querySelector('.lem-rows, .xterm:not(:has(.lem-rows)) .xterm-screen')),
         term: r(document.getElementById('terminal')),
-        vvBottom: vv ? vv.offsetTop + vv.height : innerHeight,
+        vvBottom: Math.min(document.body.clientHeight, vv ? vv.offsetTop + vv.height : innerHeight),
         width: innerWidth,
         keys: [...document.querySelectorAll('.lem-keybar .lem-key')].map((k) => ({ label: k.getAttribute('aria-label'), ...r(k) })),
       };

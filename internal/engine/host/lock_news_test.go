@@ -201,7 +201,9 @@ func TestAPushForTheLockTellsTheControlPlaneNothing(t *testing.T) {
 			}
 		}
 		r.mu.Unlock()
-		want := append([]string{"*wire.OperationResult"}, slices.Repeat([]string{"*wire.LockResult"}, 7)...)
+		place, answer := "*wire.LockPlace", "*wire.LockResult"
+		want := slices.Concat([]string{place, place, "*wire.OperationResult", place, answer, answer, answer, answer},
+			slices.Repeat([]string{place, answer}, 3))
 		if !slices.Equal(answers, want) || inventories > 1+4 {
 			t.Errorf("a phone to tell %t: the control plane gets %v and %d inventories, want %v", told, answers, inventories, want)
 		}

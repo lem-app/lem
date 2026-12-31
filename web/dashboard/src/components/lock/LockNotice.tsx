@@ -2,9 +2,9 @@
 // Copyright (c) 2025 Lem
 
 import { ShieldWarningIcon } from '@phosphor-icons/react';
+import { Button } from '@lem/design-system/react/button';
+import { Alert } from '@lem/design-system/react/card';
 import { useLem, useLock } from '@/app-context';
-import { Button } from '@/components/ui/button';
-import { Alert } from '@/components/ui/card';
 import { navigate } from '@/lib/router';
 import { settingsPath } from '@/lib/settings-pages';
 import type { News } from '@/lock/keeper';

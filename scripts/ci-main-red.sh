@@ -27,6 +27,8 @@
 # GitHub's limit of 65,536 characters.
 
 set -euo pipefail
+# shellcheck source=lib/gh-retry.sh
+. "$(dirname "$0")/lib/gh-retry.sh"
 
 GH="${GH:-gh}"
 REPO="${REPO:-${GITHUB_REPOSITORY:-}}"
@@ -143,7 +145,7 @@ else
     failed="$(printf '%s\n%s\n' "$full_red" "$failed" | grep .)"
     red_sha="$(cut -f8 <<<"$full_red")"
     last="$(awk -F'\t' '$4 == "success" {print $8; exit}' <<<"$fulls")"
-    names="$(api --paginate "repos/$REPO/actions/runs/$(cut -f2 <<<"$full_red")/jobs?filter=latest&per_page=100" --jq \
+    names="$(run_jobs "$REPO" "$(cut -f2 <<<"$full_red")" latest --jq \
       '.jobs[] | select((.conclusion == "failure" or .conclusion == "timed_out") and .name != "full verdict") | .name')"
     {
       echo
@@ -199,7 +201,7 @@ while IFS=$'\t' read -r path id _ concl _ name url sha; do
       continue
     fi
     cat "$part" >>"$body"
-  done < <(api --paginate "repos/$REPO/actions/runs/$id/jobs?filter=latest&per_page=100" --jq \
+  done < <(run_jobs "$REPO" "$id" latest --jq \
     '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | [(.id | tostring), .name, .conclusion] | @tsv')
 done <<<"$failed"
 [ "$left" = 0 ] || printf '\n+%s more failed jobs: see the runs above.\n' "$left" >>"$body"

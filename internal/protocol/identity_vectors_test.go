@@ -348,6 +348,14 @@ func encodeMessage(c messageCase) ([]byte, error) {
 			CPOrigin: S("cp_origin"), CID: S("cid"), MachineID: S("machine_id"), KeyVersion: U("key_version"),
 			PermitHash: F("permit_hash"), HostFingerprint: Fingerprint(F("host_fingerprint")),
 		}
+	case "M_peer":
+		msg = PeerProof{
+			CPOrigin: S("cp_origin"), CID: S("cid"), MachineID: S("machine_id"), KeyVersion: U("key_version"),
+			RequesterMachine: S("requester_machine"), RequesterKeyVersion: U("requester_key_version"),
+			RequesterKeyAlg: S("requester_key_alg"), RequesterKeyID: F("requester_key_id"),
+			PermitHash: F("permit_hash"), Grant: S("grant"), Resource: S("resource"), Action: Action(S("action")),
+			HostFingerprint: Fingerprint(F("host_fingerprint")), RequesterFingerprint: Fingerprint(F("requester_fingerprint")),
+		}
 	default:
 		return nil, fmt.Errorf("unknown layout %q", c.Layout)
 	}

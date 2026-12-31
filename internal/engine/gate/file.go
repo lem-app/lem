@@ -56,8 +56,9 @@ type content struct {
 	// Set until the chain reaches the state this machine was added with. Until then nobody comes in:
 	// a chain cut short before it could still trust a passkey that was removed.
 	Joining *joining `json:"joining,omitempty"`
-	// The shares good under the lock ID and epoch in force, each until it ends, in milliseconds. A
-	// share that is not here admits nobody, whoever added it and whether Lock is on now or not.
+	// The shares good under the lock ID and epoch in force, each until it ends, in milliseconds, and
+	// those that ended, for a day. A share that is not here admits nobody, whoever added it and whether
+	// Lock is on now or not.
 	Shares map[string]int64 `json:"shares,omitempty"`
 	// The secret's epoch when every share was last ended: a guest let in before it is out.
 	SharesFrom uint32 `json:"shares_from,omitempty"`
@@ -84,6 +85,17 @@ type joining struct {
 // Whether passes are asked for.
 func (c content) on(b built) bool {
 	return c.Joining != nil || c.Chain != nil && b.state.Locked()
+}
+
+// The lock this machine is on, was on or waits for.
+func (c content) lockID() string {
+	switch {
+	case c.Joining != nil:
+		return c.Joining.LockID
+	case c.Chain != nil:
+		return c.Chain.LockID
+	}
+	return ""
 }
 
 // The chain is kept once Lock is off, for the owner's other machines that have yet to hear of it.

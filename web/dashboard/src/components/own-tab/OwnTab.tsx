@@ -3,9 +3,9 @@
 
 import { ArrowSquareOutIcon, XIcon } from '@phosphor-icons/react';
 import { useEffect, useReducer, useState, useSyncExternalStore } from 'react';
+import { Button } from '@lem/design-system/react/button';
 import type { ResourceRef } from '@/api/types';
 import { useLem } from '@/app-context';
-import { Button } from '@/components/ui/button';
 import { dismissHint, hintDismissed, isWebKit, openOwnTab, tabLabelFor } from '@/lib/own-tab';
 import { pageStorage } from '@/runtime/persist';
 

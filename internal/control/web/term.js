@@ -20,6 +20,8 @@ import { appHashError, appPathError, LOOPBACK, sanitizeText } from './lem-wire.j
 import { childOf, folderNote, homeShort, otherKind, parentOf, seenEntries, sortedEntries } from './folder.js';
 import { nameFrom, quotePath } from './paths.js';
 import { agentNames } from './agent-names.js';
+import { edgesOf, xtermEdges } from './edges.js';
+import { LastScreen, screenOf, screenText } from './saved-screen.js';
 import { READ, byteSize, createFileView, downloadName, sizeText, viewParts } from './viewer.js';
 
 const TAG_STDIN = 0;
@@ -2354,6 +2356,8 @@ export class EarlyHooks {
         this.hooks = {
             onInit: hold('onInit'),
             onLook: hold('onLook'),
+            // Not the terminal's to wait for: its grid is measured in what is left.
+            onOverhang: (px) => document.documentElement.style.setProperty('--lem-overhang', `${px}px`),
             onCopy: hold('onCopy'),
             onFocus: (...args) => {
                 if (this.real !== null) return this.real.onFocus?.(...args);
@@ -2381,6 +2385,8 @@ export class EarlyHooks {
             onSessionsAsk: hold('onSessionsAsk'),
             onOpenAnswer: (...args) => this.real?.onOpenAnswer?.(...args),
             onAgentPush: hold('onAgentPush'),
+            onScreen: hold('onScreen'),
+            onScreenOff: hold('onScreenOff'),
             onAgentStart: hold('onAgentStart'),
             // Not held, and it ends a held subscription: there is no machine to tell yet.
             onAgentUnpush: (...args) => {
@@ -2444,6 +2450,9 @@ function main() {
     Promise.all([runScripts(VENDOR.map((v) => new URL(v, import.meta.url).href)), parsed]).then(build, broken);
 }
 
+// What the fit addon keeps for a scrollbar, in pixels.
+const ADDON_SCROLLBAR = 14;
+
 // xterm.js and its addons, beside this file; term.html preloads them. Run here, after the frame
 // has said it is ready, never as the document's own scripts (term.html says why).
 export const VENDOR = Object.freeze([
@@ -2478,7 +2487,8 @@ function terminal(frame, trip, early) {
         chosen = storedFont(localStorage.getItem(FONT_KEY));
     } catch (e) {
     }
-    const coarse = () => matchMedia('(pointer: coarse)').matches;
+    const pointer = matchMedia('(pointer: coarse)');
+    const coarse = () => pointer.matches;
     const term = new Terminal({
         // Steady unless the program asks for a blinking one: the DOM renderer blinks by an
         // animation that never ends, and while one runs the browser makes a frame every 16.7 ms
@@ -2504,9 +2514,24 @@ function terminal(frame, trip, early) {
         allowProposedApi: true,
     });
     const fit = new FitAddon.FitAddon();
+    // As xterm.js 6.1's scrollbar.showScrollbar: false, which 6.0.0 has not: a touch screen draws no
+    // scrollbar (term.css), and the columns take the width the addon keeps for one. The rows' cell
+    // is not xterm.js's, and the addon knows only that.
+    const proposed = fit.proposeDimensions.bind(fit);
+    fit.proposeDimensions = () => {
+        const p = proposed();
+        if (p === undefined || !(coarse() || rowsView?.on)) return p;
+        const laid = term._core._renderService.dimensions.css.cell;
+        const cell = rowsView?.on ? rowsView.cellIn(laid) : laid;
+        const width = el.clientWidth - (coarse() ? 0 : ADDON_SCROLLBAR);
+        return { cols: Math.max(2, Math.floor(width / cell.width)), rows: Math.max(1, Math.floor(el.clientHeight / cell.height)) };
+    };
     term.loadAddon(fit);
     const el = document.getElementById('terminal');
     term.open(el);
+    const edges = document.createElement('div');
+    edges.className = 'lem-edges';
+    el.append(edges);
     // The row stream drawn in place of xterm.js's screen (term-rows.js): the dashboard's setting
     // "New terminal renderer", which init carries as rows: true, or a developers' switch in this
     // origin's storage. Off by default; loaded only when on, so with it off the frame loads what
@@ -3144,6 +3169,20 @@ function terminal(frame, trip, early) {
         rowsView?.setFont(term.options.fontFamily, term.options.fontSize);
         ownSize = { cols: term.cols, rows: term.rows };
     };
+    pointer.addEventListener('change', () => {
+        autoWidth = -1;
+        refit();
+    });
+    let edgesDrawn = 'none';
+    const drawEdges = () => {
+        const grid = rowsView?.on ? rowsView.edges() : xtermEdges(term);
+        const { pad, theme } = look;
+        const background = edgesOf({ ...grid, pad, page: parseInt(theme.background.slice(1), 16) });
+        if (background === edgesDrawn) return;
+        edgesDrawn = background;
+        edges.style.background = background;
+    };
+    term.onRender(drawEdges);
     refit();
     term.write('Connecting…\r\n');
 
@@ -3311,10 +3350,15 @@ function terminal(frame, trip, early) {
     });
 
     let stream = null;
-    // The grid shows the screen of a connection that is gone, until the next one's comes.
+    // The grid shows the screen of a connection that is gone, or of the page before this one, until the
+    // next one's comes.
     let kept = false;
+    let keptTimer = 0;
+    let keptTill = 0;
     const keep = (on) => {
         if (on === kept) return;
+        clearTimeout(keptTimer);
+        keptTimer = 0;
         kept = on;
         el.classList.toggle('lem-kept', on);
         frame.post({ v: 1, t: 'kept', on });
@@ -3339,6 +3383,28 @@ function terminal(frame, trip, early) {
         keep(false);
         agentStart?.step();
     };
+    // The rows draw no screen of xterm.js's, and leave none in it to keep.
+    const lastScreen = new LastScreen({
+        take: () => (stream === null || !stream.drawn || stream.loading || kept || viewMode || rowsOn ? null : screenOf(term)),
+        show: (screen, ms) => {
+            if (lastSession !== null || rowsOn) return;
+            resetGrid();
+            term.write(screenText(screen, term));
+            keep(true);
+            keptTill = Date.now() + ms;
+            keptTimer = setTimeout(dropKept, ms);
+        },
+        hide: () => {
+            if (keptTimer !== 0) dropKept();
+        },
+        post: (m) => frame.post(m),
+    });
+    term.onWriteParsed(() => lastScreen.output());
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') void lastScreen.save();
+        // A timer stands still while a computer sleeps.
+        else if (keptTimer !== 0 && Date.now() >= keptTill) dropKept();
+    });
     const snapshot = () => stream !== null && stream.snapshot;
     const rowsMake = () => (rowsView ??= new rowsMod.RowsView({
         term, el, send: (tag, bytes) => send(tag, bytes),
@@ -3364,6 +3430,7 @@ function terminal(frame, trip, early) {
             shown: () => {
                 if (stream?.frames) screenCame(stream);
             },
+            painted: drawEdges,
             findShow: (r) => findShow(r),
             // The rows took a new size or cell: an open history view lies over them again.
             layout: () => {
@@ -5073,7 +5140,7 @@ function terminal(frame, trip, early) {
         const ch = drawnRow();
         const above = y - ch / 2 - bh - 8;
         bar.style.left = `${Math.max(4, Math.min(innerWidth - bw - 4, x - bw / 2))}px`;
-        bar.style.top = `${Math.max(4, above >= 4 ? above : Math.min(y + ch / 2 + 8, innerHeight - bh - 4))}px`;
+        bar.style.top = `${Math.max(4, above >= 4 ? above : Math.min(y + ch / 2 + 8, document.body.clientHeight - bh - 4))}px`;
     };
     const openMenu = (x, y) => {
         if (viewMode) {
@@ -5122,7 +5189,7 @@ function terminal(frame, trip, early) {
         const below = r.top + (e[1] - top + 1) * ch + 32;
         const mid = r.left + (s[1] === e[1] ? (s[0] + e[0] + 1) / 2 : term.cols / 2) * cw;
         bar.style.left = `${Math.max(4, Math.min(innerWidth - bw - 4, mid - bw / 2))}px`;
-        bar.style.top = `${Math.max(4, above >= 4 ? above : Math.min(below, innerHeight - bh - 4))}px`;
+        bar.style.top = `${Math.max(4, above >= 4 ? above : Math.min(below, document.body.clientHeight - bh - 4))}px`;
     };
     term.onSelectionChange(() => {
         if (sel !== null && !term.hasSelection()) hideSel();
@@ -6218,6 +6285,7 @@ function terminal(frame, trip, early) {
             snapshotEnd(false);
             dropKept();
             stream = null;
+            lastScreen.ended();
             ended('\r\n[session ended]\r\n');
             dictationOver();
         }
@@ -6281,12 +6349,14 @@ function terminal(frame, trip, early) {
         term.options.fontWeight = l.fontWeight;
         term.options.lineHeight = l.lineHeight;
         el.style.inset = `${l.pad}px`;
+        edges.style.inset = `${-l.pad}px ${-l.pad}px calc(${-l.pad}px - var(--lem-overhang, 0px))`;
         clearTimeout(lookWait);
         lookWait = 0;
         const lay = () => {
             lookWait = 0;
             autoWidth = -1;
             refit();
+            drawEdges();
         };
         if (settle) lookWait = setTimeout(lay, LOOK_SETTLE_MS);
         else lay();
@@ -6384,6 +6454,12 @@ function terminal(frame, trip, early) {
         onAgentUnpush(endpoint) {
             if (agentPush?.endpoint === endpoint) agentPush = null;
             agentView?.unpush(endpoint);
+        },
+        onScreen(msg) {
+            void parseWatch.checked.then(() => lastScreen.given(msg));
+        },
+        onScreenOff() {
+            void parseWatch.checked.then(() => lastScreen.off());
         },
         onSessionsAsk(on) {
             askSessions(on);
@@ -6596,6 +6672,7 @@ function terminal(frame, trip, early) {
                 snapshotEnd(false);
                 dropKept();
                 stream = null;
+                lastScreen.ended();
                 ended('\r\n[session ended]\r\n');
                 dictationOver();
             }

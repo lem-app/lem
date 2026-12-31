@@ -8,6 +8,7 @@ package signing
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
@@ -200,6 +201,16 @@ func (s *FileSigner) issuer(iss string) (string, error) {
 		return "", fmt.Errorf("signing: iss %q is not this control plane's origin", iss)
 	}
 	return s.origin, nil
+}
+
+// ScreenHalf is one session's half of the key its browser keeps the last screens of terminals under.
+// Derived, so there is nothing to store and nothing to delete.
+func (s *FileSigner) ScreenHalf(sid string) ([]byte, error) {
+	half, err := hkdf.Key(sha256.New, s.priv.Seed(), nil, "lem-screen-half-v1\x00"+sid, sha256.Size)
+	if err != nil {
+		return nil, fmt.Errorf("signing: %w", err)
+	}
+	return half, nil
 }
 
 // Unexported: handlers reach the key only through the Issue functions.

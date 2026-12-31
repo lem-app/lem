@@ -3,56 +3,13 @@
  * Copyright (c) 2025 Lem
  */
 
+/* The tab shell takes this file alone: its CSP has no font-src, so it draws in the system face. */
+
 @import 'tailwindcss';
+@import '@lem/design-system/theme.css';
 
 /* Tests are not part of any build, so a class named only in one must not reach the shipped CSS. */
 @source not './**/*.test.ts';
 @source not './**/*.test.tsx';
 @source not './test-*.ts';
 @source not './test-*.tsx';
-
-/* The tab shell takes this file alone: its CSP has no font-src, so it draws in the system face. */
-
-/* The orange accent is never small text on cream: too little contrast. */
-@theme {
-  --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-
-  --color-background: #fcfbf7;
-  --color-foreground: #0c0c0c;
-  --color-surface: #ffffff;
-  --color-subtle: #f6f4ee;
-  --color-muted: #eae8e2;
-  --color-muted-foreground: #606060;
-  --color-secondary-foreground: #474543;
-  --color-border: #e4dfd4;
-  --color-input: #cac4b7;
-  --color-primary: #0c0c0c;
-  --color-primary-hover: #2a2826;
-  --color-primary-foreground: #fcfbf7;
-  --color-brand: #ff4900;
-  --color-highlight: #fab82b;
-  --color-ring: #ff4900;
-}
-
-@layer base {
-  *,
-  ::before,
-  ::after {
-    border-color: var(--color-border);
-  }
-
-  html,
-  body {
-    background: var(--color-background);
-    color: var(--color-foreground);
-    font-family: var(--font-sans);
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
-    overscroll-behavior: none;
-  }
-
-  ::selection {
-    background: color-mix(in srgb, var(--color-highlight) 45%, transparent);
-  }
-}

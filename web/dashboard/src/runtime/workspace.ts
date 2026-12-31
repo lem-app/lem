@@ -87,6 +87,7 @@ import { StartQueue } from './pacing';
 import { OpenRate } from './open-ask';
 import { ProgramCopy } from './program-copy';
 import { newRendererOn } from './renderer-pref';
+import type { SavedScreens } from './saved-screens';
 import { MAX_TABS, newTabId, sanitize, type WorkspaceDoc } from './workspace-doc';
 import { V2 } from './workspace-format';
 import type { SyncedDoc } from './workspace-sync';
@@ -314,7 +315,6 @@ export const REFUSED: Record<Refusal, string> = {
   panes: `The workspaces hold at most ${MAX_TABS} panes. Close one to open another.`,
   leaves: 'A workspace holds at most 8 panes.',
   empty: 'This workspace already has an empty pane.',
-  duplicate: 'Only your own apps can be in two panes.',
   name: 'That name cannot be used. Use at most 32 bytes, with no control characters.',
   weights: 'Those sizes cannot be used.',
   missing: 'That is no longer there.',
@@ -377,6 +377,7 @@ export class Workspaces {
   readonly secrets = new MachineSecrets();
   readonly actions = new Actions();
   readonly lock: Lock | undefined;
+  private readonly screens: SavedScreens | undefined;
 
   // The control plane every sealed operation is bound to.
   get cpOrigin(): string {
@@ -418,9 +419,10 @@ export class Workspaces {
     signaling: Signaling,
     userId: string,
     store: Storage | null = pageStorage(),
-    opts: { panes?: boolean; afterCrash?: boolean; lock?: Lock } = {},
+    opts: { panes?: boolean; afterCrash?: boolean; lock?: Lock; screens?: SavedScreens } = {},
   ) {
     this.lock = opts.lock;
+    this.screens = opts.screens;
     this.afterCrash = opts.afterCrash ?? stoppedUnexpectedly();
     this.cfg = cfg;
     this.api = api;
@@ -1324,6 +1326,9 @@ export class Workspaces {
         // A guest's terminal never gets program copies.
         ...(guest === undefined ? { copy: this.copy } : { guest: { shareId: guest.shareId } }),
         rows: () => newRendererOn(this.cfg.staging),
+        ...(kind === 'terminal' && guest === undefined && this.screens !== undefined
+          ? { screen: this.screens.of(machineId, resource.ref.id) }
+          : {}),
         ...(page === undefined || resource.ref.kind !== 'app' || guest !== undefined
           ? {}
           : { path: page.path, ...(page.hash === undefined ? {} : { hash: page.hash }) }),
@@ -1529,6 +1534,7 @@ export class Workspaces {
   // and closing here would be written back over that device's tab.
   reconcile(inv: InventoryState): void {
     this.lastInv = inv;
+    this.screens?.listed(inv);
     if (inv.machines.state !== 'ok' || this.signal.aborted) return;
     const machines = inv.machines.value;
     const gone: string[] = [];

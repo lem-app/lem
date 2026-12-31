@@ -405,7 +405,8 @@ export function mountKeyBar({ term, el, enabled = () => true, onFind = () => {},
                 update();
             }, KEYBAR.leave);
         }
-        const below = vv ? Math.max(0, Math.round(win.innerHeight - (vv.offsetTop + vv.height))) : 0;
+        const pane = doc.body.clientHeight;
+        const below = vv ? Math.max(0, Math.round(pane - (vv.offsetTop + vv.height))) : 0;
         const want = enabled() && coarse.matches && (kb.up || leaving !== 0);
         const h0 = held();
         bar.classList.toggle('lem-held', h0);
@@ -416,7 +417,7 @@ export function mountKeyBar({ term, el, enabled = () => true, onFind = () => {},
             bar.style.bottom = `${below}px`;
         }
         const h = want ? bar.offsetHeight : 0;
-        const show = want && win.innerHeight - below - h >= KEYBAR.minTerminal;
+        const show = want && pane - below - h >= KEYBAR.minTerminal;
         bar.hidden = !show;
         if (show) {
             el.style.bottom = `${below + h}px`;

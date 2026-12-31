@@ -58,7 +58,7 @@ updates:
   # pnpm lockfiles are handled by the `npm` ecosystem.
   - package-ecosystem: npm
     directories:
-      - /web/dashboard
+      - /web
       - /web/tests-runtime/tests
       - /e2e/tests
     schedule:
@@ -95,6 +95,10 @@ updates:
           - "prettier"
           - "tailwindcss"
           - "@tailwindcss/*"
+      catalog:
+        patterns:
+          - "storybook"
+          - "@storybook/*"
       js-minor-patch:
         update-types:
           - minor

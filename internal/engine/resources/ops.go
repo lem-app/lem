@@ -25,11 +25,13 @@ type Outcome struct {
 	Target    *resource.Ref
 	Error     *resource.Error
 	Discovery *wire.AppDiscovery
+	// Which state of the machines' access the write left, for the five operations on it.
+	Rev string
 }
 
 // What the browser that asked reads once the reply is opened.
 func (o Outcome) Reply() wire.OperationReply {
-	r := wire.OperationReply{Key: o.Key, OpID: o.OpID, State: string(o.State), Error: o.Error.Wire(), Discovery: o.Discovery}
+	r := wire.OperationReply{Key: o.Key, OpID: o.OpID, State: string(o.State), Error: o.Error.Wire(), Discovery: o.Discovery, Rev: o.Rev}
 	if o.Target != nil {
 		r.Target = &wire.Ref{Kind: string(o.Target.Kind), ID: o.Target.ID}
 	}
@@ -52,6 +54,11 @@ type args struct {
 	rn *wire.RenameArgs
 	sg *wire.ShareGrantArgs
 	mu *wire.MachineUpdateArgs
+	lg *wire.LinkGrantArgs
+	ln *wire.LinkRenewArgs
+	lv *wire.LinkRevokeArgs
+	ls *wire.LinkSetArgs
+	lm *wire.LinkRemoveArgs
 }
 
 // Idempotency comes before step 5, so a resend of a stop or delete that succeeded returns that
@@ -74,8 +81,15 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 	kind := resource.OpKind(req.Kind)
 	fail := func(e *resource.Error) Outcome { return Outcome{Key: req.Key, State: resource.OpFailed, Error: e} }
 
+	if kind.Links() && version < wire.VersionMachines {
+		return fail(resource.NotFound())
+	}
 	var targetKind resource.Kind
 	switch kind {
+	case resource.OpLinkGrant, resource.OpLinkRenew, resource.OpLinkRevoke:
+		targetKind = resource.KindService
+	case resource.OpLinkSet, resource.OpLinkRemove:
+		targetKind = resource.KindMachine
 	case resource.OpTerminalCreate, resource.OpAppCreate, resource.OpAppDiscover, resource.OpMachineUpdate, resource.OpTerminalsRestart:
 		targetKind = resource.KindMachine
 	case resource.OpTerminalStop, resource.OpTerminalRename:
@@ -119,9 +133,12 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 		return outcomeOf(o)
 	}
 	var err error
-	if kind.Renames() {
+	switch {
+	case kind.Renames():
 		err = m.admitNamed(req.Target, targetKind)
-	} else {
+	case kind == resource.OpLinkRevoke:
+		// Taking away is never refused, though the service has gone.
+	default:
 		_, err = m.admitResource(req.Target, targetKind)
 	}
 	if err != nil && kind == resource.OpAppDelete && m.quarantined(req.Target) {
@@ -132,8 +149,8 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 		m.opMu.Unlock()
 		return fail(resource.AsError(err))
 	}
-	// App operations need no terminal service.
-	if ready := m.appsReady && (m.termsReady || targetKind == resource.KindApp || kind == resource.OpAppCreate); !ready {
+	// App operations need no terminal service, and those on the machines' access nothing but the list.
+	if ready := kind.Links() || m.appsReady && (m.termsReady || targetKind == resource.KindApp || kind == resource.OpAppCreate); !ready {
 		m.opMu.Unlock()
 		return fail(resource.Errorf(resource.ErrUnavailable, "engine is reconciling", ""))
 	}
@@ -173,6 +190,9 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 	}
 	if kind.Renames() {
 		return m.rename(op, a.rn.Label, req.Args, refuse)
+	}
+	if kind.Links() {
+		return m.changeAccess(op, a, req.Args, refuse)
 	}
 	if kind == resource.OpShareGrant {
 		return m.shareGrant(op, g, a.sg, req.Args, refuse)
@@ -403,6 +423,16 @@ func decodeArgs(kind resource.OpKind, req protocol.OperationRequest, version int
 		return args{}, nil
 	case *wire.MachineUpdate:
 		return args{mu: &d.Args}, nil
+	case *wire.LinkGrant:
+		return args{lg: &d.Args}, nil
+	case *wire.LinkRenew:
+		return args{ln: &d.Args}, nil
+	case *wire.LinkRevoke:
+		return args{lv: &d.Args}, nil
+	case *wire.LinkSet:
+		return args{ls: &d.Args}, nil
+	case *wire.LinkRemove:
+		return args{lm: &d.Args}, nil
 	}
 	return args{}, nil
 }

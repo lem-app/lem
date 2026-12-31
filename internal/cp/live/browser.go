@@ -33,11 +33,12 @@ type browserSession struct {
 	restarts    chan string
 }
 
-func (b *browserSession) tabOf() (id, jkt string) {
-	if b.tab == nil {
-		return "", ""
+func (b *browserSession) identity() identity {
+	who := identity{userID: b.p0.User.ID, sid: b.p0.Session.SID}
+	if b.tab != nil {
+		who.tabID, who.jkt = b.tab.id, b.tab.jkt
 	}
-	return b.tab.id, b.tab.jkt
+	return who
 }
 
 // The upgrader checks Origin again rather than trusting every Origin.
@@ -143,9 +144,9 @@ func (h *Hub) browserGone(b *browserSession) {
 	h.mu.Lock()
 	delete(h.browsers, b)
 	for cid, c := range h.conns {
-		if c.browser == b {
+		if c.holder.openedBy(b) {
 			if c.established {
-				c.orphan = true
+				c.holder.orphan()
 			} else {
 				delete(h.conns, cid)
 				revoke[c.machineID] = append(revoke[c.machineID], c.jti)
@@ -162,7 +163,7 @@ func (h *Hub) mine(b *browserSession, cid string) *conn {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	c := h.conns[cid]
-	if c == nil || c.holder() != b {
+	if c == nil || !c.holder.openedBy(b) || c.holder.orphaned() {
 		return nil
 	}
 	return c
@@ -173,7 +174,7 @@ func (h *Hub) browserMessage(ctx context.Context, b *browserSession, v any) bool
 	case *wire.Heartbeat:
 	case *wire.ConnectionOpen:
 		h.open(b, m.CID)
-	case *wire.ConnectionAnswer:
+	case *wire.BrowserConnectionAnswer:
 		if c := h.mine(b, m.CID); c != nil && h.take(&c.answers, MaxSDPPerCID) {
 			if a := h.engine(c.machineID); a != nil {
 				if m.Lock != "" {
@@ -192,8 +193,7 @@ func (h *Hub) browserMessage(ctx context.Context, b *browserSession, v any) bool
 		}
 	case *wire.ConnectionClientError:
 		if c := h.mine(b, m.CID); c != nil {
-			h.audit(ctx, audit.Event{Type: audit.ConnectionClientErr, MachineID: c.machineID, ActorID: c.userID,
-				SessionSID: c.sid, Reason: m.Code})
+			h.audit(ctx, c.holder.actor(audit.Event{Type: audit.ConnectionClientErr, MachineID: c.machineID, Reason: m.Code}))
 		}
 	case *wire.BrowserConnectionRestart:
 		h.queueRestart(ctx, b, m.CID)
@@ -206,17 +206,14 @@ func (h *Hub) browserMessage(ctx context.Context, b *browserSession, v any) bool
 func (h *Hub) open(b *browserSession, cid string) {
 	h.mu.Lock()
 	c := h.conns[cid]
-	// A tab's connection opens only on a socket of its tab session under the key that made it.
-	tabID, jkt := b.tabOf()
-	ok := c != nil && c.browser == nil && c.sid == b.p0.Session.SID && c.userID == b.p0.User.ID &&
-		c.tabID == tabID && c.jkt == jkt
+	ok := c != nil && !c.holder.opened() && c.holder.is(b.identity())
 	limited := ok && (h.guestOpenRefused(c) || !h.guestRoutable(c))
 	if limited {
 		ok = false
 		delete(h.conns, cid)
 	}
 	if ok {
-		c.browser = b
+		c.holder.open(b)
 		c.extended = time.Now()
 	}
 	h.mu.Unlock()

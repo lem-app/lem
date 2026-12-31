@@ -37,6 +37,14 @@ func (m *Manager) OnSharesChanged(f func()) {
 	m.shMu.Unlock()
 }
 
+// RefuseShares has gone asked of each share a share.grant names, in the write to the list, so that no
+// revocation comes between the two.
+func (m *Manager) RefuseShares(gone func(id string, listed bool) bool) {
+	m.shMu.Lock()
+	m.shareGone = gone
+	m.shMu.Unlock()
+}
+
 func (m *Manager) sharesDidChange() {
 	m.endRevokedGuests()
 	m.shMu.Lock()
@@ -143,8 +151,11 @@ func (m *Manager) shareGrant(op resource.Operation, g protocol.Grant, a *wire.Sh
 	done := op
 	done.State, done.FinishedAt = resource.OpSucceeded, &op.CreatedAt
 	renewed, repinned := false, false
+	m.shMu.Lock()
+	gone := m.shareGone
+	m.shMu.Unlock()
 	err := m.update(func(st *state.State) error {
-		if st.Tombstoned(a.GrantID) {
+		if st.Tombstoned(a.GrantID) || gone != nil && gone(a.GrantID, st.FindShare(a.GrantID) >= 0) {
 			conflict = true
 			return resource.Errorf(resource.ErrInvalidArgument, "share revoked", a.GrantID)
 		}

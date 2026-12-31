@@ -103,7 +103,7 @@ func TestSessionsListPermitIsUsedOnceAndEnds(t *testing.T) {
 	refused("an expired one", fresh(g.now.Add(-ConnPermitLifetime-ClockTolerance), ConnPermitLifetime), ReasonTime)
 	refused("one that lasts too long", fresh(g.now, MaxConnPermitLifetime+time.Second), ReasonTime)
 
-	if err := l.AcceptAnswer(answerSDP([32]byte{1})); err == nil {
+	if err := l.AcceptAnswer(answerSDP([32]byte{1}), nil); err == nil {
 		t.Error("another browser's certificate was taken")
 	}
 

@@ -7,8 +7,8 @@
 
 import { XIcon } from '@phosphor-icons/react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Button } from '@lem/design-system/react/button';
 import { useLem } from '@/app-context';
-import { Button } from '@/components/ui/button';
 import { useArming, useOnScreen, useSeenToEnd } from '@/lib/arming';
 import { OPEN_ASKS, openPage, type OpenPage } from '@/runtime/open-ask';
 import { signalsOf } from '@/runtime/terminal-signals';

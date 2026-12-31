@@ -3,8 +3,8 @@
 
 import { ArrowClockwiseIcon, CheckIcon, CopyIcon } from '@phosphor-icons/react';
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
-import { Dot } from '@/components/brand';
-import { Button } from '@/components/ui/button';
+import { Dot } from '@lem/design-system/react/brand';
+import { Button } from '@lem/design-system/react/button';
 import {
   Badge,
   Card,
@@ -13,8 +13,8 @@ import {
   CardHeader,
   CardTitle,
   Input,
-} from '@/components/ui/card';
-import { cn } from '@/lib/utils';
+} from '@lem/design-system/react/card';
+import { cn } from '@lem/design-system/react/cn';
 import { machinePath, navigate, userPath } from '../router';
 import { relative, shortId, utc, utcClock } from '../lib/format';
 

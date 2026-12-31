@@ -20,17 +20,25 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react';
+import { Dot, LemLogo } from '@lem/design-system/react/brand';
+import { Button } from '@lem/design-system/react/button';
+import { cn } from '@lem/design-system/react/cn';
+import { Popover } from '@lem/design-system/react/popover';
+import { Switch } from '@lem/design-system/react/switch';
+import { Tooltip } from '@lem/design-system/react/tooltip';
+import { useNarrow } from '@lem/design-system/react/viewport';
 import type { PresenceEntry, ShareRole, TabMeResponse, TabShare } from '@/api/types';
-import { Dot, LemLogo } from '@/components/brand';
 import { ConnectionDetails } from '@/components/dialogs/ConnectionDetails';
 import { AppearancePanel } from '@/components/TerminalAppearance';
 import { ROLE_ICON, Text } from '@/components/sharing/bits';
 import { GuestMarker, personName, roleWord } from '@/components/sharing/Presence';
-import { Button } from '@/components/ui/button';
-import { Popover } from '@/components/ui/popover';
-import { Switch } from '@/components/ui/switch';
-import { Tooltip } from '@/components/ui/tooltip';
-import { shownState, showLayout, useAgentBar, useRoomForBoth } from '@/components/workspace/agent-bar';
+import {
+  shownState,
+  showLayout,
+  useAgentBar,
+  useBackdropOf,
+  useRoomForBoth,
+} from '@/components/workspace/agent-bar';
 import { AgentState, ViewSwitch } from '@/components/workspace/AgentControls';
 import { CopyQuestion, type CopyWords } from '@/components/workspace/CopyAsk';
 import {
@@ -42,12 +50,13 @@ import {
   statusLabel,
   tone,
 } from '@/components/workspace/conn';
+import { BelowPage } from '@/components/shell/BelowPage';
+import { ToolbarColour } from '@/components/shell/ToolbarColour';
 import { StillLoading } from '@/components/workspace/StillLoading';
 import { useArming, useSeenToEnd } from '@/lib/arming';
 import { PresenceContext, usePresenceOf } from '@/lib/presence-store';
 import { plain, toastName } from '@/lib/sharing';
-import { cn } from '@/lib/utils';
-import { useKeyboardLayout, useNarrow } from '@/lib/viewport';
+import { useKeyboardLayout, useOverhang } from '@/lib/viewport';
 import { STOP_TEXT } from '@/lock/stop';
 import { guestText, type ConnSnapshot, type ResourceConnection } from '@/runtime/connection';
 import { keysBack } from '@/runtime/focus-guard';
@@ -538,6 +547,8 @@ function Live({
 }) {
   const area = useRef<HTMLDivElement>(null);
   const { kb } = useKeyboardLayout();
+  const over = useOverhang();
+  const backdrop = useBackdropOf(shell.host, me.kind);
   useEffect(() => {
     // Once per connection: a second start would post init (an app's path with it) and connect
     // again.
@@ -548,11 +559,15 @@ function Live({
   return (
     <PresenceContext.Provider value={shell.presence}>
       <div
-        className={cn(
-          'fixed inset-x-0 top-0 flex h-dvh flex-col',
-          kb === null && 'pb-[env(safe-area-inset-bottom)]',
-        )}
-        style={kb !== null ? { top: kb.top, height: kb.height } : undefined}
+        className="fixed inset-x-0 top-0 flex flex-col"
+        style={
+          kb !== null
+            ? { top: kb.top, height: kb.height + over, paddingBottom: over }
+            : {
+                height: `calc(100dvh + ${over}px)`,
+                paddingBottom: `calc(${over}px + env(safe-area-inset-bottom))`,
+              }
+        }
         data-testid="tab-shell"
       >
         <Bar shell={shell} me={me} conn={conn} workspace={workspace} />
@@ -573,6 +588,8 @@ function Live({
           )}
         </div>
       </div>
+      <ToolbarColour colour={backdrop} />
+      <BelowPage />
     </PresenceContext.Provider>
   );
 }

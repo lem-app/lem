@@ -21,14 +21,17 @@ CMD ["fakehost"]
 
 FROM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS dash-deps
 RUN npm install -g --silent pnpm@10.34.9
-WORKDIR /src/web/dashboard
-COPY web/dashboard/package.json web/dashboard/pnpm-lock.yaml ./
-RUN pnpm install --frozen-lockfile --silent
+WORKDIR /src/web
+COPY web/package.json web/pnpm-workspace.yaml web/pnpm-lock.yaml ./
+COPY web/dashboard/package.json ./dashboard/
+COPY web/design-system/package.json ./design-system/
+RUN pnpm install --frozen-lockfile --silent --filter lem-dashboard...
 
 FROM dash-deps AS dash-build
 WORKDIR /src
 COPY internal/control/web ./internal/control/web
 COPY internal/protocol/wire/schema.json ./internal/protocol/wire/schema.json
+COPY web/design-system ./web/design-system
 COPY web/dashboard ./web/dashboard
 WORKDIR /src/web/dashboard
 RUN pnpm exec vite build
@@ -36,6 +39,7 @@ RUN pnpm exec vite build
 # The dashboard's store of Lock alone, and what writes a pass, for lock-store.spec.ts.
 FROM dash-deps AS lock-store
 COPY internal/control/web/lem-protocol.js /src/internal/control/web/
+WORKDIR /src/web/dashboard
 COPY web/dashboard/src/lock ./src/lock
 RUN echo "export * from './store'; export { signedStatement } from './passkey'; export { encodePass } from './statements';" > src/lock/for-spec.ts
 RUN node --input-type=module -e "import { build } from 'vite'; await build({ configFile: false, logLevel: 'warn', \

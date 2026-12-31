@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { useRef, useSyncExternalStore, type MouseEvent } from 'react';
-import type { Tone } from '@/components/brand';
+import type { Tone } from '@lem/design-system/react/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { grantMark } from '@/runtime/focus-guard';
 import type { ShareItem } from '@/api/types';
@@ -171,7 +171,8 @@ export const WAIT_TEXT = {
 
 export const waitTime = (seconds: number): string => `About ${seconds} s`;
 
-export const inQueue = (s: TabSnapshot): boolean => connecting(s) && s.wait !== undefined;
+// Not over a screen that is not live: Connecting is the one word that says it is not.
+export const inQueue = (s: TabSnapshot): boolean => connecting(s) && s.wait !== undefined && s.kept !== true;
 
 export function pathWord(s: TabSnapshot): string | null {
   if (s.path === null) return null;

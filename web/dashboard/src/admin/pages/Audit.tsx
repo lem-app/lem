@@ -5,8 +5,8 @@
 // with its own reads. Filters live in the URL: never an email.
 
 import { useState } from 'react';
-import { Button } from '@/components/ui/button';
-import { Card, Input, Label, Select } from '@/components/ui/card';
+import { Button } from '@lem/design-system/react/button';
+import { Card, Input, Label, Select } from '@lem/design-system/react/card';
 import { EventsTable } from '../components/Events';
 import { FilterInput, PageTop } from '../components/bits';
 import { Empty, ErrorAlert, SkeletonRows } from '../components/states';

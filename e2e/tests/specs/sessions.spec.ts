@@ -21,14 +21,12 @@ import {
   onSuffix,
   open,
   permitRequests,
-  relayHandle,
   resourceFrame,
   restartEngineB,
   signIn,
   signOut,
   startAgent,
   typeIn,
-  udpOpenAfter,
   uniq,
   type ListAsk,
   type MachineName,
@@ -93,21 +91,16 @@ test('a machine reached only by the relay lists its sessions over it, on one mor
   const { title } = await agentOn(browser, 'c');
   await signIn(page);
   const c = await machineId(page, 'c');
-  const handle = await relayHandle(page);
   await ask('udp-block c');
-  try {
-    await page.goto('about:blank');
-    const lists = listRequests(page);
-    await page.goto(D);
-    await expect(onHome(page, title)).toBeVisible({ timeout: LIST_MS });
-    // Past the limit of the minute it waits, and then begins again with a direct one.
-    const direct = of(lists, c).filter((l) => l.transport === 'auto' && l.status === 201).map((l) => l.cid);
-    const relayed = of(lists, c).filter((l) => l.transport === 'relay');
-    expect(relayed.at(-1)?.status).toBe(201);
-    expect(relayed.map((l) => l.replaces), 'each relayed one in place of a direct one, once').toEqual(direct);
-  } finally {
-    await udpOpenAfter(page, handle);
-  }
+  await page.goto('about:blank');
+  const lists = listRequests(page);
+  await page.goto(D);
+  await expect(onHome(page, title)).toBeVisible({ timeout: LIST_MS });
+  // Past the limit of the minute it waits, and then begins again with a direct one.
+  const direct = of(lists, c).filter((l) => l.transport === 'auto' && l.status === 201).map((l) => l.cid);
+  const relayed = of(lists, c).filter((l) => l.transport === 'relay');
+  expect(relayed.at(-1)?.status).toBe(201);
+  expect(relayed.map((l) => l.replaces), 'each relayed one in place of a direct one, once').toEqual(direct);
 });
 
 test('an engine from before the list is asked nothing, and one the control plane calls too old once', async ({ page }) => {

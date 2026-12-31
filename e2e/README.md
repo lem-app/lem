@@ -24,6 +24,14 @@ Under CI the Playwright suites retry a failed test once; one that passes only on
 the run, except in the merge queue, on a push to main and in main's nightly run, which report it
 ([`tests/lib/retry-reporter.ts`](tests/lib/retry-reporter.ts)).
 
+### Relay allocations
+
+A test ends once the relay holds none of its allocations ([`tests/lib/leave.ts`](tests/lib/leave.ts)): its
+pages close while their browser still runs, and one still held 30 s later fails the test that left
+it. A cut of machine c's network explains what c held as it began or took while it lasted, and
+nothing else: that is waited for 5 s. Either way what is left is cancelled at coturn
+([`config/relay-cancel.sh`](config/relay-cancel.sh)), so the next test never counts it.
+
 ### Adding the machines
 
 Any browser that signs in reaches the machines: no browser is seeded or added. The enroll phase
@@ -45,7 +53,8 @@ touch, a synced copy on a second device, a lost one, a phone beside the computer
 
 A lock from before passkeys had names is made by [`oldlock/`](oldlock/main.go), as no page makes one any
 more, and put on each machine as its engine would keep it. `lem-proto12` is this checkout's engine without
-the control version that names came with; as with `lem-proto3` below, only the negotiated version is old.
+the control version that names came with, and `lem-proto15` the one without the control plane's copy of a
+lock; as with `lem-proto3` below, only the negotiated version is old.
 
 Each journey (`lock-journeys`) has an account of its own, with the three machines added to it anew, so
 none fails for what the one before it asked of the control plane; the log says how much one person's

@@ -14,8 +14,8 @@ import {
   type Icon,
 } from '@phosphor-icons/react';
 import { useSyncExternalStore } from 'react';
+import { coarseNow } from '@lem/design-system/react/viewport';
 import type { AgentBar, AgentLayout } from '@/api/types';
-import { coarseNow } from '@/lib/viewport';
 import type { KeyLike } from '@/runtime/pane-mode';
 import type { ProgramState } from '@/runtime/terminal-signals';
 import { backdropOf, currentLook, onLookChange } from '@/runtime/term-look';
@@ -109,7 +109,14 @@ export function useAgentBar(host: AgentHost | null): AgentBar | null {
 
 /** The colour behind a terminal's frame, before it is there too; undefined for an app's. */
 export function useBackdrop(tab: Tab | null): string | undefined {
-  const layout = useAgentBar(tab?.host ?? null)?.layout;
+  return useBackdropOf(tab?.host ?? null, tab?.ref.kind);
+}
+
+export function useBackdropOf(
+  host: AgentHost | null,
+  kind: Tab['ref']['kind'] | undefined,
+): string | undefined {
+  const layout = useAgentBar(host)?.layout;
   const colour = useSyncExternalStore(onLookChange, () => backdropOf(currentLook(), layout));
-  return tab?.ref.kind === 'terminal' ? colour : undefined;
+  return kind === 'terminal' ? colour : undefined;
 }

@@ -31,19 +31,28 @@ RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
 # fails.
 RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
     f=internal/engine/host/control.go \
- && [ "$(grep -c '^var supportedProto = \[\]int{wire.Version, wire.VersionSealed, wire.VersionLock, wire.VersionNames, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList}$' "$f")" = 1 ] \
- && sed 's/^\(var supportedProto = \[\]int{wire.Version\), wire.VersionSealed, wire.VersionLock, wire.VersionNames, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList}$/\1, wire.VersionSharing, wire.VersionDiscovery}/' "$f" >/tmp/control-proto3.go \
+ && [ "$(grep -c '^var supportedProto = \[\]int{wire.Version, wire.VersionSealed, wire.VersionLock, wire.VersionNames, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList, wire.VersionLockCopy}$' "$f")" = 1 ] \
+ && sed 's/^\(var supportedProto = \[\]int{wire.Version\), wire.VersionSealed, wire.VersionLock, wire.VersionNames, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList, wire.VersionLockCopy}$/\1, wire.VersionSharing, wire.VersionDiscovery}/' "$f" >/tmp/control-proto3.go \
  && [ "$(diff "$f" /tmp/control-proto3.go | grep -c '^[<>]')" = 2 ] \
  && printf '{"Replace":{"%s":"/tmp/control-proto3.go"}}' "$PWD/$f" >/tmp/proto3.json \
  && go build -trimpath -overlay /tmp/proto3.json -o /out/lem-proto3 ./cmd/lem
 # Likewise one from before a lock's passkeys had names, for the lock lane.
 RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
     f=internal/engine/host/control.go \
- && [ "$(grep -c '^var supportedProto = .*, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList}$' "$f")" = 1 ] \
- && sed '/^var supportedProto = /s/, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList}$/}/' "$f" >/tmp/control-proto12.go \
+ && [ "$(grep -c '^var supportedProto = .*, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList, wire.VersionLockCopy}$' "$f")" = 1 ] \
+ && sed '/^var supportedProto = /s/, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList, wire.VersionLockCopy}$/}/' "$f" >/tmp/control-proto12.go \
  && [ "$(diff "$f" /tmp/control-proto12.go | grep -c '^[<>]')" = 2 ] \
  && printf '{"Replace":{"%s":"/tmp/control-proto12.go"}}' "$PWD/$f" >/tmp/proto12.json \
  && go build -trimpath -overlay /tmp/proto12.json -o /out/lem-proto12 ./cmd/lem
+# And one from before the control plane kept a copy of a lock, so that two machines can still take
+# different Changes.
+RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
+    f=internal/engine/host/control.go \
+ && [ "$(grep -c '^var supportedProto = .*, wire.VersionLockCopy}$' "$f")" = 1 ] \
+ && sed '/^var supportedProto = /s/, wire.VersionLockCopy}$/}/' "$f" >/tmp/control-proto15.go \
+ && [ "$(diff "$f" /tmp/control-proto15.go | grep -c '^[<>]')" = 2 ] \
+ && printf '{"Replace":{"%s":"/tmp/control-proto15.go"}}' "$PWD/$f" >/tmp/proto15.json \
+ && go build -trimpath -overlay /tmp/proto15.json -o /out/lem-proto15 ./cmd/lem
 COPY e2e/testapp /testapp
 RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
     cd /testapp && go build -trimpath -o /out/testapp .
@@ -70,15 +79,18 @@ RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
 
 FROM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS dash-deps
 RUN npm install -g --silent pnpm@10.34.9
-WORKDIR /src/web/dashboard
-COPY web/dashboard/package.json web/dashboard/pnpm-lock.yaml ./
-RUN pnpm install --frozen-lockfile --silent
+WORKDIR /src/web
+COPY web/package.json web/pnpm-workspace.yaml web/pnpm-lock.yaml ./
+COPY web/dashboard/package.json ./dashboard/
+COPY web/design-system/package.json ./design-system/
+RUN pnpm install --frozen-lockfile --silent --filter lem-dashboard...
 
 FROM dash-deps AS dashboard
 WORKDIR /src
 COPY internal/control/web ./internal/control/web
 COPY internal/protocol/wire/schema.json ./internal/protocol/wire/schema.json
 COPY protocol ./protocol
+COPY web/design-system ./web/design-system
 COPY web/dashboard ./web/dashboard
 WORKDIR /src/web/dashboard
 RUN pnpm exec vite build && pnpm exec vite build --config vite.admin.config.ts
@@ -116,6 +128,7 @@ RUN apt-get update -qq \
 COPY --from=go-build /out/lem /usr/local/bin/lem
 COPY --from=go-build /out/lem-proto3 /usr/local/bin/lem-proto3
 COPY --from=go-build /out/lem-proto12 /usr/local/bin/lem-proto12
+COPY --from=go-build /out/lem-proto15 /usr/local/bin/lem-proto15
 COPY --from=go-build /out/lem-oldlock /usr/local/bin/lem-oldlock
 COPY --from=lem-v023 /out/lem-v0.2.3 /usr/local/bin/lem-v0.2.3
 COPY --from=go-build /out/lem-e2e-userd /usr/local/bin/lem-e2e-userd
@@ -149,7 +162,7 @@ RUN rm -f /etc/nginx/conf.d/default.conf
 
 FROM ${COTURN_IMAGE} AS coturn
 COPY deploy/coturn/turnserver.conf /etc/coturn/turnserver.conf.template
-COPY e2e/config/coturn.sh /usr/local/bin/coturn.sh
+COPY e2e/config/coturn.sh e2e/config/relay-cancel.sh /usr/local/bin/
 ENTRYPOINT ["sh", "/usr/local/bin/coturn.sh"]
 
 # @playwright/test in e2e/tests/package.json must match this version.

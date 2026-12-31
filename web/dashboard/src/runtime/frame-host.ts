@@ -33,6 +33,7 @@ import {
   type SignalMessage,
 } from './terminal-signals';
 import { backdropOf, currentLook, onLookChange } from './term-look';
+import { onOverhangChange, overhangNow } from '@/lib/viewport';
 
 // machine: Lem's page of a connection to a machine with no terminal open, never shown.
 export type FrameKind = 'terminal' | 'app' | 'machine';
@@ -127,6 +128,7 @@ const F_TO_D = new Set([
   'stream_end',
   'content',
   'pong',
+  'screen_keep',
 ]);
 
 // Null past the frame's edge, or for an event that moves nothing.
@@ -178,6 +180,10 @@ onLookChange(() => {
     h.tint();
     if (again && h.isInited) h.post({ v: 1, t: 'look', look });
   }
+});
+
+onOverhangChange(() => {
+  for (const h of terminals) h.overhang();
 });
 
 // This browser's push subscription and the key made for it: what a machine needs to send its
@@ -385,6 +391,8 @@ export class FrameHost implements FrameHostLike {
         if (m !== null) this.machineGate[k].offer(m);
         return;
       }
+      // From the frame that was given a key, and not once it is stopped.
+      if (t === 'screen_keep' && !(this.own && this.inited)) return;
       if (!F_TO_D.has(t) || (this.kind === 'machine' && !CONNECTS.has(t))) return;
       this.onMessage?.(e.data as FrameIn);
     };
@@ -493,6 +501,14 @@ export class FrameHost implements FrameHostLike {
     if (this.kind === 'terminal') el.style.backgroundColor = backdropOf(currentLook(), this.agentBar?.layout);
   }
 
+  // The frame keeps its grid above it, and paints it.
+  overhang(el = this.el): void {
+    if (this.kind !== 'terminal') return;
+    const px = overhangNow();
+    el.style.height = px === 0 ? '' : `calc(100% + ${px}px)`;
+    if (this.inited) this.post({ v: 1, t: 'overhang', px });
+  }
+
   private make(title: string): HTMLIFrameElement {
     const el = document.createElement('iframe');
     el.setAttribute('sandbox', SANDBOX[this.kind]);
@@ -506,6 +522,7 @@ export class FrameHost implements FrameHostLike {
     // A property, not style text. Until the frame draws, its element's colour is what shows: the
     // look's, so a terminal opens in it.
     this.tint(el);
+    this.overhang(el);
     if (this.kind === 'machine') {
       el.hidden = true;
       el.inert = true;
@@ -532,6 +549,7 @@ export class FrameHost implements FrameHostLike {
     if (this.offered && this.starting !== null) this.starting.again = true;
     this.offered = false;
     this.inited = true;
+    if (overhangNow() > 0) this.overhang();
     if (pushNow !== null) this.push(pushNow);
     for (const kind of this.asked.keys()) this.post(MACHINE_ASK[kind](true));
     this.tellStart();

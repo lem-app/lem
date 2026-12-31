@@ -4,8 +4,8 @@
 // The control plane sends "" instead of a command when an argument holds a character a
 // shell could read as code: the reason shows then, never something to paste.
 
-import { CommandBox } from '@/components/brand';
-import { cn } from '@/lib/utils';
+import { CommandBox } from '@lem/design-system/react/brand';
+import { cn } from '@lem/design-system/react/cn';
 import { CopyButton } from './bits';
 
 export const NO_COMMAND =

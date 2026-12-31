@@ -111,9 +111,9 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request, p auth.Principal, 
 		(*f)()
 	}
 	h.mu.Lock()
-	h.conns[issued.CID] = &conn{cid: issued.CID, jti: issued.PermitID, machineID: req.MachineID, userID: p.User.ID,
-		sid: p.Session.SID, permit: issued.Permit, transport: req.Transport, ice: ice, created: now,
-		resource: req.Resource, tabID: tab.tabID(), jkt: tab.key()}
+	h.conns[issued.CID] = &conn{cid: issued.CID, jti: issued.PermitID, machineID: req.MachineID,
+		permit: issued.Permit, transport: req.Transport, ice: ice, created: now, resource: req.Resource,
+		holder: &person{identity: tab.identity(p)}}
 	h.mu.Unlock()
 	if !h.sessionLive(ctx, p) {
 		h.forget(issued.CID)
@@ -146,10 +146,8 @@ func (h *Hub) replace(p auth.Principal, req *wire.ConnectionCreateRequest, resou
 	}
 	h.mu.Lock()
 	c := h.conns[req.Replaces]
-	ok := c != nil && (!c.established || c.orphan || time.Now().Before(c.replaceUntil)) &&
-		c.userID == p.User.ID && c.sid == p.Session.SID &&
-		c.tabID == tab.tabID() && c.jkt == tab.key() &&
-		c.machineID == req.MachineID && c.resource == resource && c.shareID == req.ShareID
+	ok := c != nil && (!c.established || c.holder.orphaned() || time.Now().Before(c.replaceUntil)) &&
+		c.holder.is(tab.identity(p)) && c.machineID == req.MachineID && c.resource == resource && c.shareID == req.ShareID
 	if ok {
 		delete(h.conns, req.Replaces)
 	}

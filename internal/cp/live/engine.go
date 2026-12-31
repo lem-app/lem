@@ -30,7 +30,7 @@ import (
 // only those is refused, and one that offers 7 too connects at 7 and is asked only to update.
 var SupportedProto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart,
 	wire.VersionUpdate, wire.VersionAgentView, wire.VersionSealed, wire.VersionLock,
-	wire.VersionNames, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList}
+	wire.VersionNames, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList, wire.VersionLockCopy}
 
 func negotiate(supported, offered []int) (int, bool) {
 	best := 0
@@ -45,6 +45,7 @@ func negotiate(supported, offered []int) (int, bool) {
 type engineSession struct {
 	p          *peer
 	machineID  string
+	ownerID    string
 	tenantID   string
 	keyVersion uint32
 	msgs       *ratelimit.Window
@@ -56,6 +57,10 @@ type engineSession struct {
 	proto int
 	// Set before attach, never changed. A degraded engine's inventory says nothing of what was deleted.
 	degraded bool
+	// Set before attach, never changed.
+	engineVersion string
+	online        sync.Once
+	place         lockPlace
 
 	mu       sync.Mutex
 	isRouted bool
@@ -265,7 +270,7 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSess
 		h.audit(ctx, audit.Event{Type: audit.MachineCloneAlert, MachineID: m.ID, TenantID: m.TenantID,
 			ClientIP: ip, Reason: "continuity"})
 	}
-	a := &engineSession{p: p, machineID: m.ID, tenantID: m.TenantID, keyVersion: m.KeyVersion, epochV: m.PolicyEpoch,
+	a := &engineSession{p: p, machineID: m.ID, ownerID: m.OwnerUserID, tenantID: m.TenantID, keyVersion: m.KeyVersion, epochV: m.PolicyEpoch,
 		msgs: ratelimit.New(MessagesPerMinute, time.Minute)}
 	var anchors []wire.Anchor
 	for kid, pub := range h.signer.Anchors() {
@@ -317,22 +322,32 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSess
 	a.proto = proto
 	a.degraded = hello.Degraded != ""
 	p.keepalive = true
-	if f := h.beforeAttach.Load(); f != nil {
-		(*f)()
-	}
-	// Revocations go first: the session is not routable yet, so nothing else can be queued ahead of them.
-	h.sendPendingGrantRevocations(ctx, a)
-	if a.agentView() {
-		p.send(&wire.AgentView{Envelope: env(), On: h.ents.AgentView(ctx, m.OwnerUserID)})
-	}
-	// Written after attach, so a slow write does not hold the session unroutable, and only by a
-	// registered session: a superseded, older engine must not overwrite it.
-	if h.attach(ctx, a) {
-		if err := h.db.RecordHello(ctx, m.ID, hello.EngineVersion, h.now()); err != nil {
-			slog.Warn("cp: presence", "err", err)
-		}
+	a.engineVersion = hello.EngineVersion
+	if !h.keepsLock(a) {
+		h.goOnline(ctx, a)
 	}
 	return a, nil
+}
+
+// goOnline makes the session routable, once.
+func (h *Hub) goOnline(ctx context.Context, a *engineSession) {
+	a.online.Do(func() {
+		if f := h.beforeAttach.Load(); f != nil {
+			(*f)()
+		}
+		// Revocations go first: the session is not routable yet, so nothing can be asked of the machine ahead of them.
+		h.sendPendingGrantRevocations(ctx, a)
+		if a.agentView() {
+			a.p.send(&wire.AgentView{Envelope: env(), On: h.ents.AgentView(ctx, a.ownerID)})
+		}
+		// Written after attach, so a slow write does not hold the session unroutable, and only by a
+		// registered session: a superseded, older engine must not overwrite it.
+		if h.attach(ctx, a) {
+			if err := h.db.RecordHello(ctx, a.machineID, a.engineVersion, h.now()); err != nil {
+				slog.Warn("cp: presence", "err", err)
+			}
+		}
+	})
 }
 
 // The newer session is the one whose hello_ack came later (seq), not the one reaching attach later.
@@ -380,8 +395,11 @@ func (h *Hub) supersede(ctx context.Context, older *engineSession) {
 // handshake end, since it needs the signaling path that just closed.
 func (h *Hub) detach(a *engineSession) {
 	a.p.close(wire.CloseReauth, "session ended")
+	// Waits for a goOnline that has begun, and lets none begin.
+	a.online.Do(func() {})
 	a.p.drain()
 	h.mu.Lock()
+	delete(h.placed, a)
 	if h.engines[a.machineID] == a {
 		delete(h.engines, a.machineID)
 		delete(h.presence, a.machineID)
@@ -389,7 +407,7 @@ func (h *Hub) detach(a *engineSession) {
 	var cut []*conn
 	if h.engines[a.machineID] == nil {
 		for cid, c := range h.conns {
-			if c.machineID == a.machineID && c.browser != nil && !c.established {
+			if c.machineID == a.machineID && c.holder.opened() && !c.established {
 				delete(h.conns, cid)
 				cut = append(cut, c)
 			}
@@ -399,7 +417,9 @@ func (h *Hub) detach(a *engineSession) {
 	var ids []string
 	for _, c := range cut {
 		ids = append(ids, c.jti)
-		c.browser.p.send(&wire.BrowserConnectionError{Envelope: env(), CID: c.cid, Code: "rejected"})
+		if tell := c.holder.to(); tell != nil {
+			tell(&wire.BrowserConnectionError{Envelope: env(), CID: c.cid, Code: "rejected"})
+		}
 	}
 	h.revokePermits(a.machineID, ids)
 	if err := h.db.TouchMachine(context.Background(), a.machineID, h.now()); err != nil {
@@ -418,6 +438,10 @@ func (h *Hub) serveEngine(ctx context.Context, a *engineSession) {
 		case <-p.done:
 		}
 	}(a.p)
+	if h.keepsLock(a) {
+		late := time.AfterFunc(h.t.LockPlace, func() { h.goOnline(ctx, a) })
+		defer late.Stop()
+	}
 	for {
 		v, err := a.p.read(h.t.Idle)
 		if err != nil {
@@ -430,22 +454,26 @@ func (h *Hub) serveEngine(ctx context.Context, a *engineSession) {
 			a.p.close(wire.CloseProtocol, "message rate")
 			return
 		}
+		if _, place := v.(*wire.LockPlace); !place {
+			h.goOnline(ctx, a)
+		}
 		if !h.engineMessage(ctx, a, v) {
 			a.p.close(wire.CloseProtocol, "unexpected message")
 			return
 		}
+		h.goOnline(ctx, a)
 	}
 }
 
-// Read under the lock a restart re-homes the connection under; an orphan's holder is nil.
-func (h *Hub) ownConn(a *engineSession, cid string) (*conn, *browserSession) {
+// Read under the lock a restart re-homes the connection under.
+func (h *Hub) ownConn(a *engineSession, cid string) (c *conn, tell func(msg any) bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	c := h.conns[cid]
-	if c == nil || c.machineID != a.machineID || c.browser == nil {
+	c = h.conns[cid]
+	if c == nil || c.machineID != a.machineID || !c.holder.opened() {
 		return nil, nil
 	}
-	return c, c.holder()
+	return c, c.holder.to()
 }
 
 func (h *Hub) engineMessage(ctx context.Context, a *engineSession, v any) bool {
@@ -463,26 +491,29 @@ func (h *Hub) engineMessage(ctx context.Context, a *engineSession, v any) bool {
 		h.secretResult(ctx, a, m)
 	case *wire.LockResult:
 		h.lockResult(ctx, a, m)
+	case *wire.LockPlace:
+		h.lockPlaced(ctx, a, m)
+	case *wire.LockChanges:
+		h.lockHanded(ctx, a, m)
 	case *wire.ConnectionOffer:
-		if c, b := h.ownConn(a, m.CID); b != nil && h.take(&c.offers, MaxSDPPerCID) {
-			b.p.send(&wire.ConnectionOffer{Envelope: env(), CID: m.CID, SDP: m.SDP, HP: m.HP})
+		if c, tell := h.ownConn(a, m.CID); tell != nil && h.take(&c.offers, MaxSDPPerCID) {
+			tell(&wire.ConnectionOffer{Envelope: env(), CID: m.CID, SDP: m.SDP, HP: m.HP})
 		}
 	case *wire.ConnectionICE:
-		if c, b := h.ownConn(a, m.CID); b != nil && h.take(&c.engineICE, MaxICEPerCID) {
-			b.p.send(&wire.ConnectionICE{Envelope: env(), CID: m.CID, Candidate: m.Candidate})
+		if c, tell := h.ownConn(a, m.CID); tell != nil && h.take(&c.engineICE, MaxICEPerCID) {
+			tell(&wire.ConnectionICE{Envelope: env(), CID: m.CID, Candidate: m.Candidate})
 		}
 	case *wire.EngineConnectionError:
-		if c, b := h.ownConn(a, m.CID); c != nil {
+		if c, tell := h.ownConn(a, m.CID); c != nil {
 			h.forget(c.cid)
 			// The reason stays in the audit; the browser gets the uniform code.
-			h.audit(ctx, audit.Event{Type: audit.PermitRejectedByHost, MachineID: a.machineID, ActorID: c.userID,
-				SessionSID: c.sid, Reason: m.Reason})
-			if b != nil {
-				b.p.send(&wire.BrowserConnectionError{Envelope: env(), CID: m.CID, Code: "rejected", Lock: c.lockCode(m.Lock)})
+			h.audit(ctx, c.holder.actor(audit.Event{Type: audit.PermitRejectedByHost, MachineID: a.machineID, Reason: m.Reason}))
+			if tell != nil {
+				tell(&wire.BrowserConnectionError{Envelope: env(), CID: m.CID, Code: "rejected", Lock: c.lockCode(m.Lock)})
 			}
 		}
 	case *wire.ConnectionEstablished:
-		if c, b := h.ownConn(a, m.CID); c != nil {
+		if c, tell := h.ownConn(a, m.CID); c != nil {
 			h.mu.Lock()
 			restarted := c.established && c.restarting
 			c.established = true
@@ -492,15 +523,15 @@ func (h *Hub) engineMessage(ctx context.Context, a *engineSession, v any) bool {
 			if restarted {
 				logRestart(m.CID, "established", "")
 			}
-			if b != nil {
-				b.p.send(&wire.ConnectionEstablished{Envelope: env(), CID: m.CID})
+			if tell != nil {
+				tell(&wire.ConnectionEstablished{Envelope: env(), CID: m.CID})
 			}
 		}
 	case *wire.ConnectionClosed:
-		if c, b := h.ownConn(a, m.CID); c != nil {
+		if c, tell := h.ownConn(a, m.CID); c != nil {
 			h.forget(c.cid)
-			if b != nil {
-				b.p.send(&wire.ConnectionClosed{Envelope: env(), CID: m.CID, Reason: m.Reason, Lock: c.lockCode(m.Lock)})
+			if tell != nil {
+				tell(&wire.ConnectionClosed{Envelope: env(), CID: m.CID, Reason: m.Reason, Lock: c.lockCode(m.Lock)})
 			}
 		}
 	case *wire.ConnectionDisconnected:

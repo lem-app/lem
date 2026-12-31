@@ -7,9 +7,13 @@
 !internal/
 !deploy/coturn/
 !protocol/
+!web/package.json
+!web/pnpm-workspace.yaml
+!web/pnpm-lock.yaml
 !web/dashboard/
-web/dashboard/node_modules
-web/dashboard/dist
+!web/design-system/
+web/**/node_modules
+web/**/dist
 web/dashboard/dist-admin
 !e2e/
 e2e/**/node_modules

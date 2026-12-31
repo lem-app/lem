@@ -3,9 +3,8 @@
 
 import { CircleNotchIcon, TrashIcon } from '@phosphor-icons/react';
 import { useState } from 'react';
-import { stepUpUrl } from '@/api/client';
-import type { MachineSummary } from '@/api/types';
-import { Button } from '@/components/ui/button';
+import { Button } from '@lem/design-system/react/button';
+import { cn } from '@lem/design-system/react/cn';
 import {
   Dialog,
   DialogBody,
@@ -13,11 +12,13 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@/components/ui/dialog';
+} from '@lem/design-system/react/dialog';
+import { stepUpUrl } from '@/api/client';
+import type { MachineSummary } from '@/api/types';
 import { useInventory } from '@/lib/inventory';
 import { leavePage, problemCode } from '@/lib/sharing';
 import { countMachines, unseen, UNSEEN_DAYS } from '@/lib/unseen';
-import { cn, since } from '@/lib/utils';
+import { since } from '@/lib/utils';
 import { useHoldDialog, type DialogProps } from './controller';
 import { SEEN_SINCE, useRemoveMachine, whyNotRemoved } from './remove';
 

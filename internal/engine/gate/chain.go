@@ -207,6 +207,17 @@ const (
 // that signed it, so whoever hands them over needs no pass: somebody whose own is over must still
 // be able to bring the removal of a stolen passkey.
 func (g *Gate) Take(t wire.LockTake) (refused string) {
+	return g.take(t, func() bool { return true })
+}
+
+// TakeCopy takes them from the control plane's copy, which is asked for nothing: only for the lock this
+// machine is on or was added with, and with Lock off none at all, not even as a chain on offer.
+func (g *Gate) TakeCopy(m *wire.LockChanges) (refused string) {
+	return g.take(wire.LockTake{Head: m.Head, First: m.First, Genesis: m.Genesis, Changes: m.Changes},
+		func() bool { return g.on && g.content.lockID() == m.LockID })
+}
+
+func (g *Gate) take(t wire.LockTake, wanted func() bool) (refused string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.sync()
@@ -214,6 +225,9 @@ func (g *Gate) Take(t wire.LockTake) (refused string) {
 		switch {
 		case g.broken != nil:
 			refused = string(g.broken.Code)
+			return nil
+		case !wanted():
+			refused = refusedBad
 			return nil
 		// A machine with Lock off may still keep the chain of a lock that was turned off, so what a
 		// part goes on from says which chain it is for.
@@ -373,7 +387,21 @@ func (g *Gate) takeNamesKey(k string) error {
 // Lock off, asked for by the permit as every share was before. epoch is what it was asked under: a
 // machine that has since ended its shares does not take it. A machine that never had a lock keeps no
 // such list.
+//
+// A machine's access has no record of ended ones to be refused by: what was asked for before it was taken
+// away is refused by the list. Its entry goes with its row instead, this one's too, in every write here.
 func (g *Gate) Shared(id string, notAfter int64, epoch uint32) error {
+	return g.prove(id, notAfter, 0, epoch, false)
+}
+
+// AccessGiven is Shared for a machine's access. seen is the end that had passed when the list took the
+// operation: one that passed since may have been reported, and is not undone by what was asked before it.
+// A renewal never makes an end earlier.
+func (g *Gate) AccessGiven(id string, notAfter, seen int64, epoch uint32, renews bool) error {
+	return g.prove(id, notAfter, seen, epoch, renews)
+}
+
+func (g *Gate) prove(id string, notAfter, seen int64, epoch uint32, renews bool) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.sync()
@@ -384,20 +412,161 @@ func (g *Gate) Shared(id string, notAfter int64, epoch uint32) error {
 		if err := g.shut(); err != nil {
 			return err
 		}
-		if epoch != g.epoch {
+		goesOn := protocol.ValidMachineGrantID(id) && g.content.Shares[id] == seen
+		if epoch != g.epoch || g.gone(id, true) && !goesOn {
 			return errShare
 		}
+		if renews && g.content.Shares[id] >= notAfter && !g.unlisted(id) {
+			return nil
+		}
 		c := g.content
-		c.Shares = map[string]int64{id: notAfter}
-		// A day over, for with Lock off a share's end is on the control plane's clock.
-		over := g.cfg.Now().Add(-24 * time.Hour).UnixMilli()
-		for k, end := range g.content.Shares {
-			if k != id && end > over {
-				c.Shares[k] = end
-			}
+		c.Shares = g.sharesKept()
+		c.Shares[id] = notAfter
+		g.dropUnlisted(c.Shares)
+		if err := g.commit(c); err != nil {
+			return err
+		}
+		if _, ok := g.content.Shares[id]; !ok {
+			return errShare
+		}
+		return nil
+	})
+}
+
+// ListedBy has listed asked, under the gate's lock, whether the machine's own list has a machine's access:
+// it may take no lock that is held while the gate is asked something.
+func (g *Gate) ListedBy(listed func(id string) bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.listed = listed
+}
+
+func (g *Gate) unlisted(id string) bool {
+	return protocol.ValidMachineGrantID(id) && (g.listed == nil || !g.listed(id))
+}
+
+func (g *Gate) dropUnlisted(shares map[string]int64) {
+	maps.DeleteFunc(shares, func(id string, _ int64) bool { return g.unlisted(id) })
+}
+
+// Withdrawn drops the entries of the machines' access that the list no longer has.
+func (g *Gate) Withdrawn() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.sync()
+	if g.broken == nil && !g.seen.there {
+		return nil
+	}
+	return g.change(func() error {
+		if g.broken != nil {
+			return g.broken
+		}
+		c := g.content
+		c.Shares = maps.Clone(c.Shares)
+		g.dropUnlisted(c.Shares)
+		if len(c.Shares) == len(g.content.Shares) {
+			return nil
 		}
 		return g.commit(c)
 	})
+}
+
+// ShareListed is whether the lock file has an entry for it, good or not.
+func (g *Gate) ShareListed(id string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.sync()
+	_, ok := g.content.Shares[id]
+	return ok
+}
+
+// ShareLeft is whether the entry has yet to end on this machine's own clock, with Lock on or off.
+func (g *Gate) ShareLeft(id string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.sync()
+	return g.cfg.Now().UnixMilli() < g.content.Shares[id]
+}
+
+// Over is whether an end has passed on this machine's own clock, which counts while Lock is on.
+func (g *Gate) Over(notAfter int64) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.sync()
+	return g.on && g.cfg.Now().UnixMilli() >= notAfter
+}
+
+// Passed is the end that access listed to notAfter came to on this machine's own clock, or zero. A write that
+// failed can leave the entry's end earlier than the list's, and access ends at the earlier.
+func (g *Gate) Passed(id string, notAfter int64) int64 {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.sync()
+	if end, ok := g.content.Shares[id]; ok {
+		notAfter = min(notAfter, end)
+	}
+	if !g.on || g.cfg.Now().UnixMilli() < notAfter {
+		return 0
+	}
+	return notAfter
+}
+
+// sharesKept is a copy of the shares without those a day over, for with Lock off a share's end is on the
+// control plane's clock.
+func (g *Gate) sharesKept() map[string]int64 {
+	over := g.cfg.Now().Add(-24 * time.Hour).UnixMilli()
+	kept := maps.Clone(g.content.Shares)
+	if kept == nil {
+		kept = map[string]int64{}
+	}
+	maps.DeleteFunc(kept, func(_ string, end int64) bool { return end <= over })
+	return kept
+}
+
+// Revoke ends shares now, those this machine never had too: the owner's grant of one may be held back,
+// and ShareGone refuses it when it comes. With more than are kept, a new secret opens no such grant.
+func (g *Gate) Revoke(ids []string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.off() {
+		return nil
+	}
+	return g.change(func() error {
+		if g.broken != nil {
+			return g.broken
+		}
+		if !g.on {
+			return nil
+		}
+		now := g.cfg.Now().UnixMilli()
+		c := g.content
+		c.Shares = g.sharesKept()
+		for _, id := range ids {
+			if protocol.ValidShareID(id) {
+				c.Shares[id] = now
+			}
+		}
+		if len(c.Shares) > maxUsed {
+			maps.DeleteFunc(c.Shares, func(_ string, end int64) bool { return end <= now })
+			c.SecretEpoch = g.epoch + 1
+		}
+		return g.commit(c)
+	})
+}
+
+// ShareGone is whether a share ended here under the lock in force, so that no grant brings it back.
+// listed is whether the machine's list of shares has it: the control plane sets the clock for that list,
+// and can have a share dropped from it with no revocation.
+func (g *Gate) ShareGone(id string, listed bool) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.sync()
+	return g.gone(id, listed)
+}
+
+func (g *Gate) gone(id string, listed bool) bool {
+	end, ok := g.content.Shares[id]
+	return g.on && ok && (!listed || g.cfg.Now().UnixMilli() >= end)
 }
 
 // Shorten brings the end of a proven share forward, before the list of shares does; a later end comes
@@ -446,13 +615,67 @@ func (g *Gate) ShareGood(id string) bool {
 	return g.shareRefusal(id) == nil
 }
 
+// Place is how far this machine has got with its lock, for the control plane's copy. A lock it cannot
+// read or write is never none: the copy may be deleted on that word.
+func (g *Gate) Place() wire.LockPlace {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.sync()
+	c := g.content
+	switch {
+	case g.broken != nil:
+		return wire.LockPlace{State: wire.LockUnknown}
+	case c.Joining != nil:
+		return wire.LockPlace{State: wire.LockJoining, LockID: c.Joining.LockID, Head: c.Joining.Head}
+	case c.Chain == nil:
+		return wire.LockPlace{State: wire.LockNone}
+	}
+	at := wire.LockPlace{State: wire.LockOff, LockID: c.Chain.LockID, Head: c.Chain.Head, Seq: len(g.built.heads)}
+	if g.on {
+		at.State = wire.LockOn
+	}
+	return at
+}
+
+// CopyAfter is the next part of this machine's own chain for a copy that ends where m says, or nil
+// where the chain does not have that state or nothing after it.
+func (g *Gate) CopyAfter(m *wire.LockAsk) *wire.LockChanges {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.sync()
+	c, heads := g.content.Chain, g.built.heads
+	if g.broken != nil || g.content.Joining != nil || c == nil || c.LockID != m.LockID || m.Seq > len(heads) {
+		return nil
+	}
+	part, next := &wire.LockChanges{LockID: c.LockID, Changes: []string{}}, m.Seq
+	if m.Seq == 0 {
+		part.First, part.Genesis, part.Head, next = c.First, c.Genesis, protocol.EncodeBase64URL(heads[0][:]), 1
+	} else if protocol.EncodeBase64URL(heads[m.Seq-1][:]) != m.Head {
+		return nil
+	}
+	for next < len(heads) && part.Add(c.Changes[next-1], protocol.EncodeBase64URL(heads[next][:])) {
+		next++
+	}
+	if next == m.Seq {
+		return nil
+	}
+	return part
+}
+
 // What fits a lock.result with its seal, in base64url twice.
 const maxReport = 66 << 10
 
+// MachineAccess is both of the machine's lists of machines.
+type MachineAccess struct {
+	Grants []wire.LockMachineGrant
+	Links  []wire.LockMachineLink
+}
+
 // Report is what the machine holds, from the Change after sequence number from, and who its shares let
 // in: nil shares are ones it could not read, which is not to have none.
-// names adds what a dashboard from before a lock's names would refuse the report for.
-func (g *Gate) Report(from uint32, refused string, shares []wire.LockShare, names bool) ([]byte, error) {
+// names adds what a dashboard from before a lock's names would refuse the report for. machines is likewise
+// for a browser that asks for it, and nil for any other or where the machine could not read it.
+func (g *Gate) Report(from uint32, refused string, shares []wire.LockShare, names bool, machines *MachineAccess) ([]byte, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.sync()
@@ -487,7 +710,7 @@ func (g *Gate) Report(from uint32, refused string, shares []wire.LockShare, name
 		}
 	}
 	if !r.More {
-		if err := g.lastPart(&r, size, shares); err != nil {
+		if err := g.lastPart(&r, size, shares, machines); err != nil {
 			return nil, err
 		}
 	}
@@ -514,39 +737,62 @@ func (g *Gate) addNames(r *wire.LockReport) error {
 
 // lastPart adds what comes once the browser has the whole chain. A part that brings some of the chain
 // may leave it to the next. One that brings none has no next, or the browser would ask for ever: there
-// the shares are cut and the report says so, the ones that let somebody in first.
-func (g *Gate) lastPart(r *wire.LockReport, size int, shares []wire.LockShare) error {
-	var in, ended []wire.LockShare
-	for _, s := range shares {
-		if s.Ended = g.shareRefusal(s.ID) != nil; s.Ended {
-			ended = append(ended, s)
-		} else {
-			// The list has an end of its own, on the control plane's clock.
-			if g.on {
-				s.NotAfter = g.content.Shares[s.ID]
-			}
-			in = append(in, s)
+// the lists are cut and the report says which, what still lets somebody in first.
+func (g *Gate) lastPart(r *wire.LockReport, size int, shares []wire.LockShare, machines *MachineAccess) error {
+	lists := *r
+	var in, ended []row
+	add := func(id string, v any, notAfter *int64, over *bool, keep func()) {
+		if *over = g.shareRefusal(id) != nil; *over {
+			ended = append(ended, row{v, keep})
+			return
+		}
+		// The list has an end of its own, on the control plane's clock.
+		if g.on {
+			*notAfter = g.content.Shares[id]
+		}
+		in = append(in, row{v, keep})
+	}
+	if shares != nil {
+		lists.Shares = make([]wire.LockShare, 0, len(shares))
+		for _, s := range shares {
+			add(s.ID, &s, &s.NotAfter, &s.Ended, func() { lists.Shares = append(lists.Shares, s) })
 		}
 	}
-	fit := make([]wire.LockShare, 0, len(shares))
-	for _, s := range append(in, ended...) {
-		b, err := json.Marshal(s)
+	if machines != nil {
+		lists.MachineGrants = make([]wire.LockMachineGrant, 0, len(machines.Grants))
+		for _, m := range machines.Grants {
+			add(m.ID, &m, &m.NotAfter, &m.Ended, func() { lists.MachineGrants = append(lists.MachineGrants, m) })
+		}
+		lists.Links = make([]wire.LockMachineLink, 0, len(machines.Links))
+		for _, l := range machines.Links {
+			add(l.ID, &l, &l.NotAfter, &l.Ended, func() { lists.Links = append(lists.Links, l) })
+		}
+	}
+	for _, e := range append(in, ended...) {
+		b, err := json.Marshal(e.v)
 		if err != nil {
 			return err
 		}
 		if size += len(b) + 1; size > maxReport {
 			break
 		}
-		fit = append(fit, s)
+		e.keep()
 	}
 	if size > maxReport && (r.First != "" || len(r.Changes) > 0) {
 		r.More = true
 		return nil
 	}
-	if shares != nil {
-		r.Shares, r.SharesCut = fit, len(fit) < len(shares)
+	*r = lists
+	r.SharesCut = len(r.Shares) < len(shares)
+	if machines != nil {
+		r.MachineGrantsCut, r.LinksCut = len(r.MachineGrants) < len(machines.Grants), len(r.Links) < len(machines.Links)
 	}
 	return nil
+}
+
+type row struct {
+	v    any
+	keep func()
 }
 
 // OpenTake opens Changes sealed to the machine's lock key.

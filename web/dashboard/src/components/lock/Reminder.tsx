@@ -2,13 +2,13 @@
 // Copyright (c) 2025 Lem
 
 import { useEffect, useRef, useState } from 'react';
+import { Button } from '@lem/design-system/react/button';
+import { Alert } from '@lem/design-system/react/card';
+import { cn } from '@lem/design-system/react/cn';
+import { Dialog, DialogBody } from '@lem/design-system/react/dialog';
 import { useLem, useLock } from '@/app-context';
-import { Button } from '@/components/ui/button';
-import { Alert } from '@/components/ui/card';
-import { Dialog, DialogBody } from '@/components/ui/dialog';
 import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
-import { cn } from '@/lib/utils';
 import { passkeys } from '@/lock/keeper';
 import { AllLost } from './AllLost';
 import { AddPasskeyDialog } from './AddPasskey';

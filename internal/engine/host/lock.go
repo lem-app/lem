@@ -4,6 +4,7 @@
 package host
 
 import (
+	"cmp"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -100,6 +101,22 @@ func (a *Engine) recheckAll() {
 	}
 }
 
+// lockMoved is for after whatever may have changed the lock.
+func (a *Engine) lockMoved() {
+	a.recheckAll()
+	if c := a.session(); c != nil {
+		c.sendPlace()
+	}
+}
+
+func (a *Engine) lockTaken(from, refused string) {
+	a.lockMoved()
+	if st := a.gate.Status(); refused == "" && st.Trust != nil {
+		a.logf("lock: state %d, epoch %s, on %t, %d passkeys", st.Trust.Seq, hex.EncodeToString(st.Trust.Epoch[:8]), st.On, len(st.Trust.Passkeys))
+	}
+	a.logf("%s: changes taken: %t %s", from, refused == "", refused)
+}
+
 // A refusal of the gate's, signed by nobody: the browser takes it for a hint of what to do before
 // it asks again. One that sent no lock would not know the member.
 func (a *Engine) refuseLocked(m *wire.OperationRequestMsg, err error) {
@@ -165,11 +182,11 @@ func (a *Engine) startLock(m *wire.OperationRequestMsg, sl protocol.Sealing, raw
 		return
 	default:
 		// Whatever is on disk now is what counts: a lock that is there ends the sessions too.
-		a.recheckAll()
+		a.lockMoved()
 		fail(resource.ErrStateUnavailable, "the lock could not be written")
 		return
 	}
-	a.recheckAll()
+	a.lockMoved()
 	target := wire.Ref{Kind: string(doc.Target.Kind), ID: doc.Target.ID}
 	a.answerSealed(m, sl, raw, wire.OperationReply{Key: doc.Key, State: string(resource.OpSucceeded), Target: &target})
 }
@@ -232,6 +249,80 @@ func (a *Engine) lockShares() []wire.LockShare {
 		out = append(out, wire.LockShare{ID: g.ID, Resource: g.Resource, Grantee: g.Grantee.Sub, Role: g.Role, NotAfter: g.NotAfter, Held: g.Held})
 	}
 	return out
+}
+
+// The access to and from other machines, or nil when this one cannot say.
+func (a *Engine) lockMachines() *gate.MachineAccess {
+	inv, ok := a.cfg.Resources.Snapshot()
+	if !ok {
+		return nil
+	}
+	out := &gate.MachineAccess{}
+	for _, l := range a.names.sealLinks(inv.Links) {
+		out.Links = append(out.Links, wire.LockMachineLink{LinkItem: l})
+	}
+	for _, g := range inv.MachineGrants {
+		out.Grants = append(out.Grants, wire.LockMachineGrant{MachineGrantItem: g})
+	}
+	return out
+}
+
+func (a *Engine) accessRev() string {
+	if mk, ok := a.cfg.Resources.(MachineKeeper); ok {
+		return mk.AccessRev()
+	}
+	return ""
+}
+
+// accessProven has the lock file follow the list, once the list has it: what the owner gave or kept is
+// written down with the end they proved, and what they took away is dropped.
+func (a *Engine) accessProven(op protocol.VerifiedOperation, epoch uint32, r *wire.OperationReply) {
+	if r.Rev == "" {
+		r.Rev = a.accessRev()
+	}
+	if r.State != string(resource.OpSucceeded) {
+		return
+	}
+	var args struct {
+		GrantID  string `json:"grant_id"`
+		LinkID   string `json:"link_id"`
+		NotAfter int64  `json:"not_after"`
+	}
+	err := json.Unmarshal(op.Document().Args, &args)
+	id := cmp.Or(args.GrantID, args.LinkID)
+	switch kind := op.Document().Kind; {
+	case err != nil:
+	case kind == protocol.ActLinkRevoke || kind == protocol.ActLinkRemove:
+		a.accessWithdrawn()
+	default:
+		renews, seen := kind == protocol.ActLinkRenew, int64(0)
+		// A later operation has set another end since. A renewal to an end before the list's changed nothing.
+		if mk, ok := a.cfg.Resources.(MachineKeeper); ok {
+			end, after, held := mk.MachineAccess(id)
+			if held && (end < args.NotAfter || !renews && end != args.NotAfter) {
+				return
+			}
+			seen = after
+		}
+		err = a.gate.AccessGiven(id, args.NotAfter, seen, epoch, renews)
+	}
+	if err != nil {
+		a.logf("lock: machine access %s: %v", id, err)
+		// The access may have ended since the list was written, and the owner is to give it again at once.
+		if mk, ok := a.cfg.Resources.(MachineKeeper); ok {
+			mk.LookForEnds()
+		}
+		r.State, r.OpID, r.Target, r.Rev = string(resource.OpFailed), "", nil, a.accessRev()
+		r.Error = resource.Errorf(resource.ErrStateUnavailable, "the machine could not write the access down: a new one lets nobody in, and one it had ends when it did; give it again", "").Wire()
+	}
+}
+
+// accessWithdrawn comes after the list: an entry without its row lets nobody in, so one that stays is no
+// reason to say that nothing was taken away.
+func (a *Engine) accessWithdrawn() {
+	if err := a.gate.Withdrawn(); err != nil {
+		a.logf("lock: machine access: %v", err)
+	}
 }
 
 // In the machine's own journal, and to the owner's phone: a control plane could have asked for this,
@@ -319,14 +410,14 @@ func (a *Engine) onLockRequest(m *wire.LockRequestMsg) {
 			refused = "refused"
 		} else {
 			refused = a.gate.Take(t)
-			a.recheckAll()
-			if st := a.gate.Status(); refused == "" && st.Trust != nil {
-				a.logf("lock: state %d, epoch %s, on %t, %d passkeys", st.Trust.Seq, hex.EncodeToString(st.Trust.Epoch[:8]), st.On, len(st.Trust.Passkeys))
-			}
 		}
-		a.logf("lock request %s: changes taken: %t %s", m.ID, refused == "", refused)
+		a.lockTaken("lock request "+m.ID, refused)
 	}
-	report, err := a.gate.Report(req.From, refused, a.lockShares(), m.Names)
+	var machines *gate.MachineAccess
+	if m.Machines {
+		machines = a.lockMachines()
+	}
+	report, err := a.gate.Report(req.From, refused, a.lockShares(), m.Names, machines)
 	if err != nil {
 		refuse(err)
 		return

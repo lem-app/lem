@@ -936,6 +936,24 @@ describe("FrameHost: a terminal's agent bar", () => {
   });
 });
 
+describe('FrameHost: below the page', () => {
+  it("a touch screen's terminal reaches there and is told how far, an app does neither", () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === '(pointer: coarse)' }));
+    try {
+      for (const kind of ['terminal', 'app'] as const) {
+        const f = frame(kind);
+        const post = vi.spyOn(f.host.el.contentWindow as Window, 'postMessage');
+        f.host.post(INIT);
+        const told = post.mock.calls.map((c) => c[0] as FrameOut).filter((m) => m.t === 'overhang');
+        expect(told).toEqual(kind === 'terminal' ? [{ v: 1, t: 'overhang', px: 160 }] : []);
+        expect(f.host.el.style.height).toBe(kind === 'terminal' ? 'calc(100% + 160px)' : '');
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe('FrameHost: a page a program asks to have opened', () => {
   const id = '0123456789abcdef0123456789abcdef';
   const ask = { v: 1, t: 'open_ask', id, url: 'https://github.com/login/device' };
@@ -1136,5 +1154,34 @@ describe("FrameHost: a machine's sessions", () => {
     f.deliver({ v: 1, t: 'title', s: 'x' });
     f.deliver({ v: 1, t: 'pong' });
     expect(f.got.map((m) => m.t)).toEqual(['pong']);
+  });
+});
+
+describe('a screen to keep', () => {
+  const keep = { v: 1, t: 'screen_keep', at: 1, sealed: 'A'.repeat(38) };
+
+  it('is taken from the user’s own terminal once it was begun, and not after it is stopped', () => {
+    const own = frame('terminal', true);
+    own.deliver(keep);
+    expect(own.got).toEqual([]);
+    own.host.post(INIT);
+    own.deliver(keep);
+    expect(own.got).toEqual([keep]);
+    own.host.blank();
+    own.deliver(keep);
+    expect(own.got).toHaveLength(1);
+  });
+
+  it('is refused from a guest’s terminal, viewing or typing, from an app, and from any other window', () => {
+    for (const f of [frame('terminal', false), frame('app', false), frame('app', true)]) {
+      f.host.post(INIT);
+      f.deliver(keep);
+      expect(f.got).toEqual([]);
+    }
+    const own = frame('terminal', true);
+    own.host.post(INIT);
+    own.deliver(keep, { origin: 'https://a-abc.u.lem.test' });
+    own.deliver(keep, { source: window });
+    expect(own.got).toEqual([]);
   });
 });

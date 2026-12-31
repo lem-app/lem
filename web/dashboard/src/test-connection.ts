@@ -17,6 +17,7 @@ import { ResourceConnection, type ConnectionApi } from '@/runtime/connection';
 import type { FrameHostLike } from '@/runtime/frame-host';
 import { ProgramCopy } from '@/runtime/program-copy';
 import { ReconnectLimiter, resourceKey } from '@/runtime/reconnect';
+import type { TerminalScreen } from '@/runtime/saved-screens';
 import { cryptoIdle } from '@/test-crypto';
 
 export interface OfferVector {
@@ -89,6 +90,7 @@ export function setup(
     kind = 'terminal',
     liveness = false,
     lock,
+    screen,
   }: {
     /** What is connected to: a terminal, or an app. */
     kind?: 'terminal' | 'app';
@@ -110,6 +112,8 @@ export function setup(
     liveness?: boolean;
     /** What this page knows of Lock; without it, nothing. */
     lock?: ConnectionLock;
+    /** The terminal's last screen, kept for a page loaded again. */
+    screen?: TerminalScreen;
   } = {},
 ) {
   const posted: FrameOut[] = [];
@@ -251,6 +255,7 @@ export function setup(
     ...(guest !== undefined ? { guest: { shareId: guest } } : {}),
     ...(liveness ? { liveness: true as const } : {}),
     ...(lock !== undefined ? { lock } : {}),
+    ...(screen !== undefined ? { screen } : {}),
   };
   const conn = new ResourceConnection(deps);
   const frame = (m: FrameIn) => host.onMessage?.(m);
@@ -298,6 +303,7 @@ export async function connected(
     kind?: 'terminal' | 'app';
     liveness?: boolean;
     lock?: ConnectionLock;
+    screen?: TerminalScreen;
   } = {},
 ) {
   const s = setup(v, opts);

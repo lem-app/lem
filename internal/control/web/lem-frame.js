@@ -34,6 +34,9 @@
  *           agent_start  a terminal just made for a new session: start its agent
  *                    in it, and hold its first message (agent-start.js)
  *           open_answer  a terminal: what became of an open_ask (open-stream.js)
+ *           screen   a terminal: this browser may keep its last screen, the key to seal
+ *                    it with, and the one kept before (saved-screen.js)
+ *           screen_off  a terminal: no longer; the one kept before goes from sight
  *           go       an app: its content frame goes to a page the user
  *                    chose in D's question about a pressed link
  *   F -> D  ready    on load, with the build stamp
@@ -65,6 +68,8 @@
  *           link     a terminal (term.js): the user pressed a link to the
  *                    machine itself; its port, path and fragment only, which D
  *                    opens as an app of that machine, asking first
+ *           screen_keep  a terminal: its screen, sealed with that key, to keep;
+ *                    or that none is to be kept
  *           timings  a terminal: answer to timings_ask, durations only
  *           pong     answer to ping, one each; it says only that this
  *                    document's event loop turns, and app script can send
@@ -123,11 +128,10 @@ export const MAX_ICE_PER_CID = 100;
 export const RELAY_FALLBACK_MS = 2000;
 
 /**
- * How long at most a PeerConnection of a tier given up on stays open for
- * its gathering to end: an Allocate over UDP granted after the wait still
- * gets its relay candidate and is released when the PeerConnection closes,
- * rather than holding the user's relay quota until coturn's lifetime ends
- * (up to 600 s). As the engine's retireGrace.
+ * How long at most a PeerConnection given up on stays open for its
+ * gathering to end: no browser's close() gives back an allocation whose
+ * answer is still on its way, and it would hold the user's relay quota
+ * until coturn's lifetime ends (up to 600 s). As the engine's retireGrace.
  */
 export const RETIRE_GRACE_MS = 10000;
 
@@ -203,7 +207,7 @@ const PATH_AGAIN_MS = 1000;
 /** A restart's session.ping n: 16 bytes, base64url without padding. */
 const PING_N = /^[A-Za-z0-9_-]{22}$/;
 
-export const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'files', 'agent_ask', 'agent_start', 'agent_layout', 'sessions_ask', 'open_answer', 'agent_push', 'agent_unpush', 'wheel', 'touch', 'look', 'go']);
+export const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'files', 'agent_ask', 'agent_start', 'agent_layout', 'overhang', 'sessions_ask', 'open_answer', 'agent_push', 'agent_unpush', 'screen', 'screen_off', 'wheel', 'touch', 'look', 'go']);
 
 /**
  * One resource frame. env carries what the browser provides, so the
@@ -225,6 +229,7 @@ export const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'cl
  *   onWheel(msg)            a terminal: the wheel was turned over its cover
  *   onTouch(msg)            a terminal: a finger on its cover
  *   onLook(look)            a terminal: this browser's appearance changed
+ *   onOverhang(px)          a terminal: how far the frame reaches below its pane
  *   onTimings(reset)        a terminal: D asks for its speed figures; returns
  *                           the timings message's members, or null
  *   onFiles()               a terminal: D asks it to open its Files panel
@@ -235,6 +240,8 @@ export const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'cl
  *                           machine's live agent sessions told
  *   onAgentPush(sub)        a terminal: this browser's push subscription, for the machine
  *   onAgentUnpush(endpoint) a terminal: that subscription is over
+ *   onScreen(msg)           a terminal: this browser may keep its last screen
+ *   onScreenOff()           a terminal: it may no longer
  *   onGo(path, hash)        an app: the content frame goes to this page of the app, which D sends
  *                           only after the user's click on its question about a pressed link
  */
@@ -270,7 +277,7 @@ export class ResourceFrame {
         this.remoteSeen = [];      // remote candidates taken, for a fallback's new PC
         this.relayWait = null;     // a relay-only tier's wait for its first relay candidate
         this.tier = 0;             // the tier gathered on: 0 all, 1 UDP, 2 TCP and TLS (iceServersFor)
-        this.retired = new Set();  // PeerConnections of a tier given up on, closed after retireGraceMs
+        this.retired = new Map();  // PeerConnections given up on, each with its close (retire)
         this.answered = false;
         this.swsp = new SwspChannel();
         this.swsp.onSendFailed = (dc) => this.onSendFailed(dc);
@@ -301,6 +308,7 @@ export class ResourceFrame {
         w.addEventListener('pagehide', (event) => {
             if (event && event.persisted) return;
             this.teardown('closed');
+            for (const close of this.retired.values()) close();
         });
         // To each admitted parent origin, each exactly.
         for (const o of this.parents) w.parent.postMessage({ v: 1, t: 'ready', build: this.config.build }, o);
@@ -359,6 +367,7 @@ export class ResourceFrame {
         else if (t === 'wheel' && this.kind === 'terminal') this.hooks.onWheel?.(msg);
         else if (t === 'touch' && this.kind === 'terminal') this.hooks.onTouch?.(msg);
         else if (t === 'look' && this.kind === 'terminal') this.hooks.onLook?.(msg.look);
+        else if (t === 'overhang' && this.kind === 'terminal') this.hooks.onOverhang?.(msg.px);
         else if (t === 'files' && this.kind === 'terminal') this.hooks.onFiles?.();
         else if (t === 'agent_ask' && this.kind === 'terminal') this.hooks.onAgentAsk?.();
         else if (t === 'agent_start' && this.kind === 'terminal' && !this.viaTab) this.hooks.onAgentStart?.(msg.agent ?? 'claude-code', msg.do, msg.text ?? '', msg.again === true);
@@ -371,6 +380,9 @@ export class ResourceFrame {
         // subscription.
         else if (t === 'agent_push' && this.kind === 'terminal') this.hooks.onAgentPush?.({ endpoint: msg.endpoint, p256dh: msg.p256dh, auth: msg.auth, key: msg.key });
         else if (t === 'agent_unpush' && this.kind === 'terminal') this.hooks.onAgentUnpush?.(msg.endpoint);
+        // Nor through a tab's shell: what is kept is the dashboard's, for its panes.
+        else if (t === 'screen' && this.kind === 'terminal' && !this.viaTab) this.hooks.onScreen?.(msg);
+        else if (t === 'screen_off' && this.kind === 'terminal' && !this.viaTab) this.hooks.onScreenOff?.();
         // An app's: after init, from its origin alone (above), so never the content frame's own
         // script, whose window is not the parent. The hook holds the page to the first path's rule.
         else if (t === 'go' && this.kind === 'app') this.hooks.onGo?.(msg.path, msg.hash);
@@ -561,8 +573,11 @@ export class ResourceFrame {
         // TURN URLs only, so a restart takes one allocation as the first
         // round does. The PeerConnection stays (no re-gather on another),
         // so the tier is the one it was left on.
-        const gather = iceServersFor(msg.ice_servers.map((s) => ({ ...s, urls: [...s.urls] })), this.relay, this.tier);
+        const all = msg.ice_servers.map((s) => ({ ...s, urls: [...s.urls] }));
+        const gather = iceServersFor(all, this.relay, this.tier);
         try {
+            if (!this.relay && relayTiers(all) !== null && await this.udpAnswers(all)) gather.servers = relayTiers(all)[0];
+            if (pc !== this.pc) return;
             pc.setConfiguration({
                 ...pc.getConfiguration(),
                 iceServers: gather.servers,
@@ -577,7 +592,9 @@ export class ResourceFrame {
             const queued = this.remoteQueue;
             this.remoteQueue = [];
             for (const c of queued) pc.addIceCandidate(iceCandidateInit(c)).catch(() => {});
-            await pc.setLocalDescription(await pc.createAnswer());
+            const answer = await pc.createAnswer();
+            if (pc !== this.pc) return;
+            await pc.setLocalDescription(answer);
             if (pc !== this.pc) return;
             // The answer waits for a relay candidate on its tier, as the
             // first round's; none within relayFallbackMs: the answer goes
@@ -660,11 +677,11 @@ export class ResourceFrame {
     retire(pc) {
         const close = () => {
             clearTimeout(timer);
-            if (!this.retired.delete(pc)) return;
+            this.retired.delete(pc);
             try { pc.close(); } catch (e) { /* already closed */ }
         };
         const timer = setTimeout(close, this.retireGraceMs);
-        this.retired.add(pc);
+        this.retired.set(pc, close);
         pc.onicecandidate = (e) => { if (!e.candidate) close(); };
         if (pc.iceGatheringState === 'complete') close();
     }
@@ -676,7 +693,35 @@ export class ResourceFrame {
         if (pc !== this.pc) return;
         for (const c of this.remoteSeen) pc.addIceCandidate(iceCandidateInit(c)).catch(() => {});
         this.remoteQueue = [];
-        await pc.setLocalDescription(await pc.createAnswer());
+        const answer = await pc.createAnswer();
+        if (pc !== this.pc) return;
+        await pc.setLocalDescription(answer);
+    }
+
+    // Whether a STUN server answers over UDP. An auto connection's restart
+    // then asks for the relay over UDP alone: it allocates while the
+    // connection still holds what it had, and coturn's user-quota counts both.
+    // Asked first, since a restart cannot gather twice; a question allocates
+    // nothing.
+    udpAnswers(servers) {
+        const urls = servers.flatMap((s) => s.urls).filter((u) => relayUrlTier(u) === 0);
+        if (urls.length === 0) return Promise.resolve(false);
+        const pc = new this.rtc.RTCPeerConnection({ certificates: [this.cert], iceServers: [{ urls }] });
+        return new Promise((resolve) => {
+            const timer = setTimeout(() => done(false), this.relayFallbackMs);
+            const done = (answers) => {
+                clearTimeout(timer);
+                pc.onicecandidate = null;
+                pc.close();
+                resolve(answers);
+            };
+            pc.onicecandidate = (e) => {
+                if (!e.candidate) done(false);
+                else if (/ typ srflx( |$)/.test(e.candidate.candidate)) done(true);
+            };
+            pc.createDataChannel('');
+            pc.createOffer().then((o) => pc.setLocalDescription(o)).catch(() => done(false));
+        });
     }
 
     // Whether pc gathers a relay candidate within relayFallbackMs: false at
@@ -843,13 +888,9 @@ export class ResourceFrame {
         this.remoteSeen = [];
         this.tier = 0;
         if (this.relayWait) this.relayWait.done(false);
-        for (const r of this.retired) {
-            try { r.close(); } catch (e) { /* already closed */ }
-        }
-        this.retired.clear();
         this.swsp.detach();
         if (pc) {
-            try { pc.close(); } catch (e) { /* already closed */ }
+            this.retire(pc);
             this.post({ v: 1, t: 'state', cid, s });
         }
         if (hadSession && this.hooks.onSessionEnd) this.hooks.onSessionEnd();

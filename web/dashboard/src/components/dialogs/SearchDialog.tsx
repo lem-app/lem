@@ -12,16 +12,16 @@ import {
   type Icon,
 } from '@phosphor-icons/react';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { Input } from '@lem/design-system/react/card';
+import { cn } from '@lem/design-system/react/cn';
+import { Dialog, DialogBody, DialogHeader, DialogTitle } from '@lem/design-system/react/dialog';
 import type { InventoryItem, MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
-import { Input } from '@/components/ui/card';
-import { Dialog, DialogBody, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useSettingsPages } from '@/components/settings/use-pages';
 import { STATE_ICON, STATE_WORD } from '@/components/workspace/TabSignals';
 import { useInventory } from '@/lib/inventory';
 import { machinePath, navigate } from '@/lib/router';
 import { settingsPath } from '@/lib/settings-pages';
-import { cn } from '@/lib/utils';
 import { canOpen, openInWorkspace } from '@/lib/open-resource';
 import { machineUp, resourceStatus } from '@/lib/resource-status';
 import { useOpenSession } from '@/lib/open-session';

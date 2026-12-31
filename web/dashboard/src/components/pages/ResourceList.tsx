@@ -2,9 +2,9 @@
 // Copyright (c) 2025 Lem
 
 import type { ReactNode } from 'react';
+import { Skeleton } from '@lem/design-system/react/card';
 import { Collapsible } from '@/components/Collapsible';
 import { ResourceGrid } from '@/components/ResourceCard';
-import { Skeleton } from '@/components/ui/card';
 import type { InventoryEntry } from '@/lib/inventory';
 import { splitStopped } from '@/lib/resource-status';
 import { Empty } from './Section';

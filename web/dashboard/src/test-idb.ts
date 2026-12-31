@@ -10,9 +10,9 @@ type Handler = (() => void) | null;
 
 export class FakeIdb {
   readonly dbs = new Map<string, Map<string, Map<unknown, unknown>>>();
-  private readonly versions = new Map<string, number>();
   // Transactions that never complete, so their connection stays open.
   stuck = false;
+  readonly versions = new Map<string, number>();
   private readonly connections = new Map<string, Set<{ onversionchange: Handler }>>();
   private readonly waiting: (() => void)[] = [];
 

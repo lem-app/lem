@@ -175,7 +175,6 @@ func TestOnTheEmulator(t *testing.T) {
 		{"ShellEnvironment", TestShellEnvironment},
 		{"ShellsStartWithDefaultSignals", TestShellsStartWithDefaultSignals},
 		{"ProviderLifecycle", TestProviderLifecycle},
-		{"SweepSignalsNothingOnceTheShellIsCollected", TestSweepSignalsNothingOnceTheShellIsCollected},
 		{"StoppingHolderWaitsForItsTerminalsToEnd", TestStoppingHolderWaitsForItsTerminalsToEnd},
 		{"JobsOfAShellThatExitedAreLeftAlone", TestJobsOfAShellThatExitedAreLeftAlone},
 	} {

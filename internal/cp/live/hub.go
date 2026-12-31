@@ -46,6 +46,8 @@ type Timing struct {
 	GuestOpenGrace time.Duration
 	ConfirmHold    time.Duration
 	RestartProbe   time.Duration
+	// How long a machine that has not said where it stands with Lock is kept offline for it.
+	LockPlace time.Duration
 }
 
 var DefaultTiming = Timing{
@@ -63,6 +65,7 @@ var DefaultTiming = Timing{
 	ShareSweep:     5 * time.Second,
 	GuestOpenGrace: 10 * time.Second,
 	ConfirmHold:    2 * time.Minute,
+	LockPlace:      LockPlaceWait,
 }
 
 const (
@@ -100,6 +103,13 @@ const (
 	// has room for that on twenty machines, twice over, and for as much beside it as everything else is
 	// allowed.
 	locksPerUserPerMin = 300
+	// lock.changes from a machine per minute. The most statements a lock can have, 1,281 at 64 to a
+	// message, are 21; a copy full of the largest is 46, and the rest is asked for when the machine next
+	// says where it stands. Each costs the check of the whole lock, about half a second for the longest.
+	LockPartsPerMachine = 30
+	// Of an account's machines together, so that one of them cannot spend what the others need.
+	LockPartsPerUser = 60
+	LockPlaceWait    = 5 * time.Second
 	// machine.update per machine: a resend or two of one request, never a loop of restarts.
 	UpdatesPerMachine  = 3
 	UpdateWindow       = 10 * time.Minute
@@ -165,6 +175,8 @@ type Hub struct {
 	restartsMachine  *ratelimit.Window
 	opsUser          *ratelimit.Window
 	locksUser        *ratelimit.Window
+	lockPartsMachine *ratelimit.Window
+	lockPartsUser    *ratelimit.Window
 	updatesMachine   *ratelimit.Window
 	updateSend       sync.Mutex // the check of updatesMachine, the send and the count, as one
 	engineRelease    func() string
@@ -176,6 +188,7 @@ type Hub struct {
 
 	mu       sync.Mutex
 	engines  map[string]*engineSession // machine ID → its routable session
+	placed   map[*engineSession]bool   // those that said where they stand with Lock, routable or not yet
 	browsers map[*browserSession]bool
 	conns    map[string]*conn // cid
 	ops      map[string]*op   // machine ID + "/" + request id
@@ -212,29 +225,25 @@ type Hub struct {
 }
 
 // Outlives the engine's control session (the host keeps connections across reconnects), and an
-// established one its socket, as an orphan a restart may take back. browser, orphan, ice, the
-// counts and the restart's fields change under h.mu: read them under it.
+// established one its socket, as an orphan a restart may take back. ice, the counts and the
+// restart's fields change under h.mu: read them under it.
 type conn struct {
-	cid, jti, machineID, userID, sid string
-	permit                           string
-	shareID, ownerID, resource       string
+	cid, jti, machineID        string
+	permit                     string
+	shareID, ownerID, resource string
+	holder                     holder
 	// open sends a guest connection to no engine session but the one its permit was minted for.
 	engineSeq  uint64
 	guestLimit int64
-	// Only that tab session's sockets under that key open it; a re-key or the tab session's end ends it.
-	tabID, jkt string
 	// Its answer had lock, so it knows a lock_code.
 	readsLock             bool
 	transport             string
 	ice                   []wire.ICEServer
-	browser               *browserSession
 	created               time.Time
 	extended              time.Time
 	established           bool
 	engineICE, browserICE int
 	offers, answers       int
-	// An orphan has no holder and is not extended, yet every revocation still finds it.
-	orphan bool
 	// replaceUntil ends the window in which replaces may end an established connection;
 	// never longer than RestartInFlight + RestartEvery.
 	restarting   bool
@@ -242,21 +251,6 @@ type conn struct {
 	round        int // how many of its restarts were admitted
 	replaceUntil time.Time
 	disconnected time.Time
-}
-
-// Everything relayed or sent about c goes to its holder alone. h.mu is held, or c is no longer in h.conns.
-func (c *conn) holder() *browserSession {
-	if c.orphan {
-		return nil
-	}
-	return c.browser
-}
-
-func (c *conn) pool() turn.Pool {
-	if c.shareID != "" {
-		return turn.Shared
-	}
-	return turn.Own
 }
 
 type revoked struct {
@@ -300,6 +294,9 @@ func New(o Options) *Hub {
 	if t.ConfirmHold <= 0 {
 		t.ConfirmHold = DefaultTiming.ConfirmHold
 	}
+	if t.LockPlace <= 0 {
+		t.LockPlace = DefaultTiming.LockPlace
+	}
 	if t.GuestOpenGrace <= 0 {
 		t.GuestOpenGrace = DefaultTiming.GuestOpenGrace
 	}
@@ -321,12 +318,15 @@ func New(o Options) *Hub {
 		restartsMachine:  ratelimit.New(RestartsPerMachine, ReconnectWindow),
 		opsUser:          ratelimit.New(opsPerUserPerMin, time.Minute),
 		locksUser:        ratelimit.New(locksPerUserPerMin, time.Minute),
+		lockPartsMachine: ratelimit.New(LockPartsPerMachine, time.Minute),
+		lockPartsUser:    ratelimit.New(LockPartsPerUser, time.Minute),
 		updatesMachine:   ratelimit.New(UpdatesPerMachine, UpdateWindow),
 		engineRelease:    o.EngineRelease,
 		authsNet:         ratelimit.New(AuthsPerNetPerMin, time.Minute),
 		authsWide:        ratelimit.New(AuthsPerWidePerMin, time.Minute),
 		leaveKey:         token.Random32(),
 		engines:          map[string]*engineSession{},
+		placed:           map[*engineSession]bool{},
 		browsers:         map[*browserSession]bool{},
 		conns:            map[string]*conn{},
 		ops:              map[string]*op{},
@@ -460,11 +460,11 @@ func (h *Hub) sweep() {
 	var lapsed []*conn
 	for cid, c := range h.conns {
 		switch {
-		case c.browser == nil && now.Sub(c.created) > h.t.Handshake:
+		case !c.holder.opened() && now.Sub(c.created) > h.t.Handshake:
 			delete(h.conns, cid)
-		case c.browser != nil && now.Sub(c.extended) > h.t.Lease:
+		case c.holder.opened() && now.Sub(c.extended) > h.t.Lease:
 			delete(h.conns, cid)
-			if c.holder() != nil {
+			if c.holder.to() != nil {
 				lapsed = append(lapsed, c)
 			}
 		}
@@ -487,10 +487,11 @@ func (h *Hub) sweep() {
 	h.restartsMachine.Sweep(now)
 	h.tabs.prune(h.now())
 	for _, c := range lapsed {
+		tell := c.holder.to()
 		if c.established {
-			c.browser.p.send(&wire.ConnectionClosed{Envelope: env(), CID: c.cid, Reason: "lease"})
+			tell(&wire.ConnectionClosed{Envelope: env(), CID: c.cid, Reason: "lease"})
 		} else {
-			c.browser.p.send(&wire.BrowserConnectionError{Envelope: env(), CID: c.cid, Code: "rejected"})
+			tell(&wire.BrowserConnectionError{Envelope: env(), CID: c.cid, Code: "rejected"})
 		}
 	}
 }
@@ -504,8 +505,8 @@ func (h *Hub) extendLeases(ctx context.Context, machineID string) {
 	h.mu.Lock()
 	var live []held
 	for _, c := range h.conns {
-		if c.browser != nil && (machineID == "" || c.machineID == machineID) {
-			live = append(live, held{c, c.holder() == nil || c.browser.p.closed() || c.browser.probe != nil})
+		if c.holder.opened() && (machineID == "" || c.machineID == machineID) {
+			live = append(live, held{c, !c.holder.live()})
 		}
 	}
 	h.mu.Unlock()
@@ -517,12 +518,12 @@ func (h *Hub) extendLeases(ctx context.Context, machineID string) {
 		if x.gone {
 			// No extension: the host ends it at its lease end unless a restart takes it back.
 			// Still checked, since every revocation finds it.
-			if !h.stillAllowed(ctx, c, a) {
+			if !c.holder.allowed(ctx, h, c, a) {
 				h.endUnallowed(ctx, c, a)
 			}
 			continue
 		}
-		if !h.stillAllowed(ctx, c, a) {
+		if !c.holder.allowed(ctx, h, c, a) {
 			h.endUnallowed(ctx, c, a)
 			continue
 		}
@@ -533,7 +534,7 @@ func (h *Hub) extendLeases(ctx context.Context, machineID string) {
 		// read the database unlocked. enqueue, not send: closing a slow engine writes to its socket, never under h.mu.
 		var slow bool
 		h.mu.Lock()
-		if a != nil && h.conns[c.cid] == c && c.holder() != nil && !c.browser.p.closed() && c.browser.probe == nil {
+		if a != nil && h.conns[c.cid] == c && c.holder.live() {
 			var ok bool
 			if ok, slow = a.p.enqueue(&wire.LeaseExtend{Envelope: env(), CID: c.cid}); ok {
 				c.extended = time.Now()
@@ -549,45 +550,11 @@ func (h *Hub) extendLeases(ctx context.Context, machineID string) {
 // A re-key is in the database before its teardown runs: a round between the two ends the connection as
 // that would.
 func (h *Hub) endUnallowed(ctx context.Context, c *conn, a *engineSession) {
-	if c.tabID != "" {
-		if st, err := h.db.TabByID(ctx, c.tabID); err == nil && st.JKT != c.jkt && h.allowedUnder(ctx, c, st.JKT, a) {
-			h.endRekeyed([]*conn{c})
-			return
-		}
+	if c.holder.rekeyed(ctx, h, c, a) {
+		h.endRekeyed([]*conn{c})
+		return
 	}
 	h.revokeConns(ctx, []*conn{c}, "revoked")
-}
-
-func (h *Hub) stillAllowed(ctx context.Context, c *conn, a *engineSession) bool {
-	return h.allowedUnder(ctx, c, c.jkt, a)
-}
-
-func (h *Hub) allowedUnder(ctx context.Context, c *conn, jkt string, a *engineSession) bool {
-	now := h.now()
-	sess, err := h.db.LiveSessionBySID(ctx, c.sid, now)
-	if err != nil || sess.UserID != c.userID {
-		return false
-	}
-	u, err := h.db.UserByID(ctx, c.userID)
-	if err != nil || !u.Active() {
-		return false
-	}
-	m, err := h.db.MachineByID(ctx, c.machineID)
-	if err != nil || m.Status != "active" {
-		return false
-	}
-	owner := c.userID
-	if c.shareID != "" {
-		if !h.guestStillAllowed(ctx, c, sess, now, a) {
-			return false
-		}
-		owner = c.ownerID
-	}
-	if !h.tabStillAllowed(ctx, c.tabID, jkt) {
-		return false
-	}
-	role, err := h.db.Role(ctx, m.TenantID, owner)
-	return err == nil && role == "owner"
 }
 
 func (h *Hub) engine(machineID string) *engineSession {
@@ -622,8 +589,8 @@ func (h *Hub) take(n *int, limit int) bool {
 func (h *Hub) revokeConns(_ context.Context, cs []*conn, reason string) {
 	for _, c := range cs {
 		h.forget(c.cid)
-		if b := c.holder(); b != nil {
-			b.p.send(&wire.ConnectionClosed{Envelope: env(), CID: c.cid, Reason: reason})
+		if tell := c.holder.to(); tell != nil {
+			tell(&wire.ConnectionClosed{Envelope: env(), CID: c.cid, Reason: reason})
 		}
 	}
 	h.revokeAtMachines(cs)
@@ -687,7 +654,7 @@ func (h *Hub) SessionRevoked(ctx context.Context, s store.Session) {
 	h.mu.Lock()
 	var cs []*conn
 	for _, c := range h.conns {
-		if c.sid == s.SID {
+		if c.holder.ofSession(s.SID) {
 			cs = append(cs, c)
 		}
 	}
@@ -735,8 +702,8 @@ func (h *Hub) MachineChanged(ctx context.Context, machineID string) {
 	h.mu.Unlock()
 	for _, c := range cs {
 		h.forget(c.cid)
-		if b := c.holder(); b != nil {
-			b.p.send(&wire.ConnectionClosed{Envelope: env(), CID: c.cid, Reason: "revoked"})
+		if tell := c.holder.to(); tell != nil {
+			tell(&wire.ConnectionClosed{Envelope: env(), CID: c.cid, Reason: "revoked"})
 		}
 	}
 	if m.Status != "active" {

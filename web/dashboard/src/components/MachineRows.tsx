@@ -9,17 +9,18 @@ import {
   ProhibitIcon,
   TrashIcon,
 } from '@phosphor-icons/react';
+import { Dot } from '@lem/design-system/react/brand';
+import { Badge } from '@lem/design-system/react/card';
+import { cn } from '@lem/design-system/react/cn';
+import { MenuButton } from '@lem/design-system/react/menu';
 import type { MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
-import { Dot } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
-import { Badge } from '@/components/ui/card';
-import { MenuButton } from '@/components/ui/menu';
 import { UpdateButton, UpdateStatus } from '@/components/UpdateMachine';
 import { engineStanding, engineVersionText } from '@/lib/engine-version';
 import { canUpdate } from '@/lib/machine-update';
 import { machinePath, navigate } from '@/lib/router';
-import { cn, since } from '@/lib/utils';
+import { since } from '@/lib/utils';
 
 export function MachineStatus({ m, className }: { m: MachineSummary; className?: string }) {
   if (m.status === 'revoked')

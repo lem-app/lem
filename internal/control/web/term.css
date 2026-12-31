@@ -7,13 +7,24 @@
  * No background of its own until init's look: the frame shows its element's, the dashboard's
  * colour of the same look, so a terminal opens in its colours from the first frame.
  */
-html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; }
+html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: transparent; }
+html { overflow: hidden; }
+/* The pane, which the frame may reach below (onOverhang). Contained, so that what is fixed is so to
+   the pane. */
+body { height: calc(100% - var(--lem-overhang, 0px)); contain: layout; }
 /*
  * An inset, not padding: the fit addon counts padding in the element's size, and the last row ran
  * past the frame.
  */
 #stage { position: absolute; inset: 0; }
+/* Round a grid that is not this pane's. */
+body { --lem-hatch: repeating-linear-gradient(135deg, #0a0a0a 0 6px, #171717 6px 12px); }
 #terminal { position: absolute; inset: 4px; }
+/* What edges.js draws round the grid: over xterm.js's own ground, which is as wide as the pane. */
+.lem-edges { position: absolute; inset: -4px -4px calc(-4px - var(--lem-overhang, 0px)); pointer-events: none; }
+#terminal.lem-loading .lem-edges, body:is([data-agent="agent"], .lem-view, .lem-follow) .lem-edges { display: none; }
+/* The history lies on the grid, and its ground goes on round it. The grid's edges are in the style. */
+body:has(.lem-history:not([hidden])) .lem-edges { background: #000 !important; }
 #terminal { touch-action: none; }
 #terminal { -webkit-touch-callout: none; }
 
@@ -114,6 +125,11 @@ body:has(.lem-find:not([hidden])) .lem-notice { top: auto; bottom: 104px; }
     padding: 0 4px 0 12px; display: flex; align-items: center; gap: 4px; background: #2a2a2a; color: #eee;
     font: 13px -apple-system, system-ui, sans-serif; white-space: nowrap;
 }
+/* What ends the pane goes on below it to the end of the frame (onOverhang), in its own colour. */
+:is(.lem-start, .lem-keybar, .lem-files)::after {
+    content: ''; position: absolute; top: 100%; left: 0; right: 0; height: var(--lem-overhang, 0px); background: inherit;
+}
+.lem-keybar::after { background: #111; }
 .lem-start-label { flex: none; }
 .lem-start-text { flex: 1 1 0; min-width: 0; padding: 0 8px; color: #bbb; overflow: hidden; text-overflow: ellipsis; unicode-bidi: isolate; }
 .lem-start button {
@@ -235,10 +251,14 @@ body.lem-keybar-on .lem-live { bottom: calc(12px + var(--lem-keybar-space, 0px))
     #terminal.lem-bell::after { background: none; box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.35); }
 }
 
+@media (pointer: coarse) {
+    #terminal .xterm .xterm-scrollable-element > .scrollbar { display: none; }
+}
+
 /* No scrollbar over the grid: xterm 6 draws its own over the last columns. */
 body.lem-view #terminal {
     display: flex; align-items: center; justify-content: center;
-    background: repeating-linear-gradient(135deg, #0a0a0a 0 6px, #171717 6px 12px);
+    background: var(--lem-hatch);
 }
 body.lem-view #terminal .xterm { flex: none; box-shadow: 0 0 0 1px #3a3a3a; transform-origin: center; }
 body.lem-view #terminal .xterm .xterm-scrollable-element > .scrollbar { display: none; }
@@ -247,10 +267,19 @@ body.lem-view #terminal .xterm .xterm-scrollable-element > .scrollbar { display:
    in use has it, and the rest of the window plainly none of it. */
 body.lem-follow #terminal {
     display: flex; align-items: flex-start; justify-content: flex-start;
-    background: repeating-linear-gradient(135deg, #0a0a0a 0 6px, #171717 6px 12px);
+    background: var(--lem-hatch);
 }
 body.lem-follow #terminal .xterm { flex: none; box-shadow: 0 0 0 1px #3a3a3a; transform-origin: top left; }
 body.lem-follow #terminal .xterm .xterm-scrollable-element > .scrollbar { display: none; }
+
+/* On a touch screen the pattern goes to the edges, as a terminal does. */
+@media (pointer: coarse) {
+    body:is(.lem-view, .lem-follow) #terminal { background: none; }
+    body:is(.lem-view, .lem-follow) #stage::before {
+        content: ''; position: absolute; inset: 0 0 calc(-1 * var(--lem-overhang, 0px));
+        background: var(--lem-hatch);
+    }
+}
 
 /* The viewer: one file, read only. Over the terminal with a margin; on a phone the whole height. */
 .lem-viewer {
@@ -349,10 +378,10 @@ body.lem-follow #terminal .xterm .xterm-scrollable-element > .scrollbar { displa
 .lem-md-link { color: var(--lem-md-link, #8ab4f8); text-decoration: underline; cursor: pointer; unicode-bidi: isolate; }
 /* The question a link in the document asks is over the viewer. */
 body:has(.lem-viewer:not([hidden])) .lem-link-offer { z-index: 21; }
-.lem-viewer-back { position: fixed; inset: 0; z-index: 19; background: rgba(0, 0, 0, 0.5); }
+.lem-viewer-back { position: fixed; inset: 0 0 calc(-1 * var(--lem-overhang, 0px)); z-index: 19; background: rgba(0, 0, 0, 0.5); }
 .lem-viewer-back[hidden] { display: none; }
 @media (max-width: 599px) {
-    .lem-viewer { inset: 0; border: 0; border-radius: 0; padding-top: env(safe-area-inset-top); }
+    .lem-viewer { inset: 0; border: 0; border-radius: 0; padding-top: env(safe-area-inset-top); box-shadow: 0 var(--lem-overhang, 0px) #111; }
 }
 @media (pointer: coarse) {
     .lem-viewer-bar button { min-width: 44px; height: 44px; }

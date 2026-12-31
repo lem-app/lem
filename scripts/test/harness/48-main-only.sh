@@ -199,7 +199,7 @@ mr_runs() { # SHA, runs as mr_world's: that commit's push runs
 }
 mr_issue() { mrx "repos/lem-app/lem/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" '[{"number":8,"title":"main is red","pull_request":{}},{"number":7,"title":"main is red"}]'; }
 mr_job() { # run id, job id, name, conclusion, log
-  local f="$MRF/$(mrp "repos/lem-app/lem/actions/runs/$1/jobs?filter=latest&per_page=100")"
+  local f="$MRF/$(mrp "repos/lem-app/lem/actions/runs/$1/jobs?filter=latest&per_page=50")"
   { [ -f "$f" ] && cat "$f" || echo '{"jobs":[]}'; } | jq -c --argjson id "$2" --arg n "$3" --arg c "$4" '.jobs += [{id: $id, name: $n, conclusion: $c}]' >"$f.x" && mv "$f.x" "$f"
   printf '%s\n' "$5" >"$MRF/$(mrp "repos/lem-app/lem/actions/jobs/$2/logs")"
 }
@@ -288,7 +288,7 @@ check "main red: a run commit not of a commit's form is refused, never run" mr_r
 MRG="$MO/repo"
 mr_git() { /usr/bin/git -C "$MRG" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
 mkdir -p "$MRG/scripts" "$MRG/docs" "$MRG/internal/engine" && mr_git init -q -b main
-cp scripts/ci-main-red.sh scripts/ci-paths.sh scripts/ci-table.txt "$MRG/scripts/"
+cp -r scripts/ci-main-red.sh scripts/ci-paths.sh scripts/ci-table.txt scripts/lib "$MRG/scripts/"
 mr_commit() { mr_git add -A && mr_git commit -qm "$1" && mr_git rev-parse HEAD; }
 MR_G="$(mr_commit 'the last green one')"
 echo a >"$MRG/docs/a.md"; mr_commit 'words `alone`' >/dev/null

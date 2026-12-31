@@ -30,7 +30,7 @@ var FastTiming = live.Timing{
 	LeaseExtend: 150 * time.Millisecond, Lease: time.Second, Hello: 400 * time.Millisecond,
 	AuthTotal: 3 * time.Second, ShareGrant: 1500 * time.Millisecond, ShareSweep: 100 * time.Millisecond,
 	GuestOpenGrace: time.Hour, ConfirmHold: 600 * time.Millisecond,
-	RestartProbe: 400 * time.Millisecond,
+	RestartProbe: 400 * time.Millisecond, LockPlace: 400 * time.Millisecond,
 }
 
 func WithFastTiming(s *Setup) {
@@ -247,8 +247,8 @@ func (s *Socket) Drain() {
 func (s *Socket) Close() { _ = s.ws.Close() }
 
 // A page's answer.
-func Answer(cid string) *wire.ConnectionAnswer {
-	return &wire.ConnectionAnswer{Envelope: env(), CID: cid, SDP: "v=0\r\n"}
+func Answer(cid string) *wire.BrowserConnectionAnswer {
+	return &wire.BrowserConnectionAnswer{Envelope: env(), CID: cid, SDP: "v=0\r\n"}
 }
 
 func env() wire.Envelope { return wire.Envelope{ID: token.ULID(time.Now())} }

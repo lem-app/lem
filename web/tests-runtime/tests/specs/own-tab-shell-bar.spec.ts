@@ -7,6 +7,7 @@
 import { expect, test, type Request } from '@playwright/test';
 import { D, RES, U1, U2, hostLog, originOf, setGlobalHooks, signIn } from '../lib/rt.ts';
 import { ACCOUNT_FLOOR, guestOf, hostOf, live, measureBar, shellAt, tabOf, tabRt as rt, tabState, watchFrames, watchRequests, type ToFrame } from '../lib/tab-shell.ts';
+import { taken } from '../lib/toolbar.ts';
 
 test.beforeEach(async () => {
   await setGlobalHooks(['own-tab', 'lem-shell']);
@@ -311,6 +312,19 @@ test.describe('the whose mark, by touch', () => {
     await expect(p.getByTestId('tab-shared-panel')).toBeHidden();
     // A touch has no leave: a tooltip it raised would stay over the frame.
     await expect(p.getByRole('tooltip'), 'the tooltip came after a tap, and stays over the frame').toHaveCount(0);
+  });
+});
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test("the colour under Safari's toolbar is the terminal's", async ({ page, context }) => {
+    await signIn(page);
+    const p = await shellAt(context, RES.termA);
+    await live(p);
+    const ground = await p.locator('iframe').evaluate((e) => getComputedStyle(e).backgroundColor);
+    expect(ground, 'not the page\'s own').not.toBe('rgb(252, 251, 247)');
+    expect(await taken(p)).toBe(ground);
   });
 });
 

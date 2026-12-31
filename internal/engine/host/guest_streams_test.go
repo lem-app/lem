@@ -12,11 +12,9 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// Each kind of guest asks for every kind of stream, on what is shared and beside it, and gets the
-// ones the share is for.
-func TestAGuestIsGivenNoStreamButTheShares(t *testing.T) {
-	parallel(t)
-	streams := map[string]string{
+// Every kind of stream there is, and one there is not, on each resource of the harness's.
+func everyStream() map[string]string {
+	return map[string]string{
 		"control":              terminalSYN(trmA),
 		"view":                 viewSYN(trmA),
 		"another terminal":     viewSYN(trmB),
@@ -38,6 +36,27 @@ func TestAGuestIsGivenNoStreamButTheShares(t *testing.T) {
 		"control on an app":    terminalSYN(appA),
 		"http on the terminal": fmt.Sprintf(`{"type":"http","resource":%q,"method":"GET","pathname":"/"}`, trmA),
 	}
+}
+
+func (hc *hostConn) given(t *testing.T, streams map[string]string) (got []string) {
+	t.Helper()
+	for stream, syn := range streams {
+		switch _, _, _, r := hc.admitSteps([]byte(syn)); r {
+		case nil:
+			got = append(got, stream)
+		case refuseNotFound:
+		default:
+			t.Errorf("%s: refused with %+v, which tells it from what does not exist", stream, r)
+		}
+	}
+	slices.Sort(got)
+	return got
+}
+
+// Each kind of guest asks for every kind of stream, on what is shared and beside it, and gets the
+// ones the share is for.
+func TestAGuestIsGivenNoStreamButTheShares(t *testing.T) {
+	parallel(t)
 	for name, c := range map[string]struct {
 		role protocol.Role
 		act  protocol.Action
@@ -52,18 +71,7 @@ func TestAGuestIsGivenNoStreamButTheShares(t *testing.T) {
 			h := newHarness(t, harnessOpts{cp: sharingCP})
 			h.res.setShare(protocol.Share{ID: shareID, Subject: guestSub, Resource: c.ref, Role: c.role, NotAfter: h.cp.cpNow().Add(time.Hour)})
 			g := h.establish(browserOpts{res: c.ref.ID, permitMut: guestPermit(c.act)})
-			hc := h.engine.conn(g.cid)
-			var got []string
-			for stream, syn := range streams {
-				switch _, _, _, r := hc.admitSteps([]byte(syn)); r {
-				case nil:
-					got = append(got, stream)
-				case refuseNotFound:
-				default:
-					t.Errorf("%s: refused with %+v, which tells it from what does not exist", stream, r)
-				}
-			}
-			slices.Sort(got)
+			got := h.engine.conn(g.cid).given(t, everyStream())
 			if want := slices.Sorted(slices.Values(c.may)); !slices.Equal(got, want) {
 				t.Errorf("given %q, want %q", got, want)
 			}

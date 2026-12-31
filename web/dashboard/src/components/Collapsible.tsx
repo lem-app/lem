@@ -3,10 +3,10 @@
 
 import { CaretRightIcon } from '@phosphor-icons/react';
 import { useCallback, useId, useSyncExternalStore, type ReactNode } from 'react';
+import { Button } from '@lem/design-system/react/button';
+import { Badge } from '@lem/design-system/react/card';
+import { cn } from '@lem/design-system/react/cn';
 import { useLem } from '@/app-context';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/card';
-import { cn } from '@/lib/utils';
 import { type Fold, openKey, pageStorage, readOpen, writeOpen } from '@/runtime/persist';
 
 const memo = new Map<string, boolean>();

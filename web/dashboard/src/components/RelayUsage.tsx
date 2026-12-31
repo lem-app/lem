@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
+import { Alert } from '@lem/design-system/react/card';
+import { Progress } from '@lem/design-system/react/progress';
 import type { RelayPoolUsage, RelayUsageResponse } from '@/api/types';
 import { useLem, useLoad } from '@/app-context';
-import { Alert } from '@/components/ui/card';
-import { Progress } from '@/components/ui/progress';
 
 const GB = 1_000_000_000;
 

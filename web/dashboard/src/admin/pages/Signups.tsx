@@ -5,8 +5,8 @@
 
 import { EyeIcon } from '@phosphor-icons/react';
 import { useState, type ReactNode } from 'react';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/card';
+import { Button } from '@lem/design-system/react/button';
+import { Badge } from '@lem/design-system/react/card';
 import type { SignupUser, Signups } from '../api/types';
 import { AdminCommandInline } from '../components/Command';
 import { DataTable, type Column } from '../components/DataTable';

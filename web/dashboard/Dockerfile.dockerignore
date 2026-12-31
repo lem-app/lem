@@ -1,9 +1,14 @@
-# Build context for web/dashboard/Dockerfile: the dashboard and what it imports.
+# Build context for web/dashboard/Dockerfile: the dashboard, the design system and what they import.
 *
 !internal/control/web/
+!internal/cp/auth/outcome.go
 !internal/protocol/wire/schema.json
 !protocol/
+!web/package.json
+!web/pnpm-workspace.yaml
+!web/pnpm-lock.yaml
 !web/dashboard/
-web/dashboard/node_modules
-web/dashboard/dist
+!web/design-system/
+web/**/node_modules
+web/**/dist
 web/dashboard/dist-admin

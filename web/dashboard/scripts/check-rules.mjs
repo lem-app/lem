@@ -7,11 +7,12 @@
 //   node scripts/check-rules.mjs               this tree; after `vite build`, also dist
 //
 //   1. css: no hand-written CSS. The only stylesheets are the Tailwind
-//      entries (CSS_ENTRIES): theme.css (Tailwind and the brand tokens; the
-//      tab shell's) and index.css (the dashboards', on theme.css).
+//      entries (CSS_ENTRIES): theme.css (Tailwind and the design system's
+//      theme; the tab shell's) and index.css (the dashboards', on theme.css),
+//      and the design system's own.
 //   2. disable: `any` and the `!` non-null assertion are ESLint errors
 //      (eslint.config.js); a comment that turns either off, or turns off
-//      every rule, says why after ` -- `.
+//      every rule, says why after ` -- `. The design system's too.
 //   3. tsc: every tsc in package.json's scripts and the Dockerfile is
 //      `tsc -b` (the solution-style tsconfig.json makes a bare `tsc` check
 //      no file and pass).
@@ -28,7 +29,8 @@
 //      subscription gives. The same address written as a URL is refused, and
 //      so is the pattern of any other host.
 //   5. testonly: no build reaches a test-only file (TEST_ONLY: the
-//      *.test.ts(x) files and the src/test-*.ts(x) helpers). CI plans the
+//      *.test.ts(x) files and the src/test-*.ts(x) helpers, and the design
+//      system's tests and catalog). CI plans the
 //      dashboard check alone for a change to them (scripts/ci-table.txt), so
 //      a build that read one would ship what no other suite tested. No other
 //      file of the dashboard (its configs, entries and scripts included),
@@ -36,12 +38,16 @@
 //      Tailwind entry excludes them from its sources (TAILWIND_NOT), or a
 //      class named only in a test would reach the shipped CSS; no source
 //      globs or builds an import path, and no vite config lists a
-//      directory, either of which could reach one; nothing under src is a
-//      symbolic link, which could make one of them another file.
+//      directory, either of which could reach one; nothing under src or the
+//      design system's react is a symbolic link, which could make one of them another file.
 //   6. notices: each built bundle (the dashboard's and the tab shell's in
 //      dist, the admin dashboard's in dist-admin where it is built) carries
 //      the licence notices of the React packages in it (NOTICES): no other
 //      file we ship does, and a bundler may drop comments by default.
+//   7. copies: what is written out where the design system's stylesheets do not
+//      reach is still the design system's: each document's theme-color, the
+//      Agent view's light look (agent.css), and the colors and the logo of the
+//      control plane's sign-in pages (outcome.go).
 //
 // Plain Node, no dependencies.
 
@@ -59,7 +65,6 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, normalize, relative } from 'node:path';
 
-const CSS_ENTRIES = ['src/index.css', 'src/theme.css'];
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'dist-admin', '.git']);
 const ORIGINS_ALLOWED = new Set(['www.w3.org', 'react.dev', 'tailwindcss.com', 'a', 'localhost']);
 // The terminal's page (dist/__lem/term) names a program's loopback address and its own tab's origin.
@@ -68,6 +73,24 @@ const ORIGINS_TERM = new Set(['127.0.0.1', 't']);
 // backslashes of however many string literals it sits in, up to its path.
 const PUSH_ENDPOINT = /https:\/\/web\\+\.push\\+\.apple\\+\.com\//g;
 const NOTICES = ['react', 'react-jsx-runtime', 'react-dom', 'react-dom-client', 'scheduler'];
+const DOCUMENTS = ['index.html', 'tab.html', 'admin.html'];
+const DESIGN = '../design-system';
+const CSS_ENTRIES = [
+  'src/index.css',
+  'src/theme.css',
+  ...['tokens.css', 'theme.css', 'fonts.css', 'catalog/catalog.css'].map((f) => `${DESIGN}/${f}`),
+];
+const AGENT_CSS = '../../internal/control/web/agent.css';
+const AGENT_LIGHT = {
+  '--ag-bg': '--color-background',
+  '--ag-fg': '--color-foreground',
+  '--ag-mute': '--color-muted-foreground',
+  '--ag-edge': '--color-border',
+  '--ag-fill': '--color-subtle',
+  '--ag-control': '--color-input',
+  '--ag-lift': '--color-surface',
+};
+const SIGN_IN = '../../internal/cp/auth/outcome.go';
 const OFF_RULES = ['@typescript-eslint/no-explicit-any', '@typescript-eslint/no-non-null-assertion'];
 
 // The same pattern as class dashboard-test in scripts/ci-table.txt, from the
@@ -94,19 +117,21 @@ function walk(dir, root = dir, out = []) {
   return out;
 }
 
+const withDesign = (root) => [...walk(root), ...walk(join(root, DESIGN)).map((f) => `${DESIGN}/${f}`)];
+
 export function checkCss(root) {
   const failures = [];
-  for (const f of walk(root)) {
+  for (const f of withDesign(root)) {
     if (!/\.(css|scss|sass|less|styl)$/.test(f)) continue;
     if (!CSS_ENTRIES.includes(f))
-      failures.push(`${f}: hand-written CSS; style with Tailwind and src/components/ui`);
+      failures.push(`${f}: hand-written CSS; style with Tailwind and @lem/design-system`);
   }
   return failures;
 }
 
 export function checkDisables(root) {
   const failures = [];
-  for (const f of walk(root)) {
+  for (const f of withDesign(root)) {
     if (!/\.(ts|tsx|js|jsx|mjs|cjs)$/.test(f) || f.startsWith('scripts/')) continue;
     const lines = readFileSync(join(root, f), 'utf8').split('\n');
     lines.forEach((line, i) => {
@@ -191,6 +216,7 @@ function target(f, spec) {
 
 // Whether `p`, with or without its extension, is a test-only file.
 function testOnly(p) {
+  if (/^\.\.\/design-system\/(test|catalog)\//.test(p)) return true;
   const stem = p.replace(/\.[cm]?[jt]sx?$/, '');
   return ['.ts', '.tsx'].some((ext) => TEST_ONLY.test(stem + ext));
 }
@@ -243,8 +269,6 @@ export function checkTestOnly(root) {
       const t = target(f, m[2] ?? '');
       if (t !== '' && testOnly(t)) failures.push(`${f} loads ${m[2]}, a test-only file`);
     }
-    if (f.startsWith('src/') && /import\.meta\.glob|\bimport\s*\(\s*(?!['"])/.test(text))
-      failures.push(`${f} globs or builds an import path, which could reach a test-only file`);
     // A vite config, and the local modules it imports.
     if (/^vite[^/]*\.config\.[cm]?[jt]s$/.test(f))
       for (const g of [f, ...[...text.matchAll(specs)].map((m) => target(f, m[2] ?? ''))]) {
@@ -256,7 +280,16 @@ export function checkTestOnly(root) {
           );
       }
   }
-  for (const l of links(join(root, 'src'))) failures.push(`src/${l} is a symbolic link`);
+  for (const dir of ['src', `${DESIGN}/react`]) {
+    for (const l of links(join(root, dir))) failures.push(`${dir}/${l} is a symbolic link`);
+    for (const f of walk(join(root, dir)).map((name) => `${dir}/${name}`))
+      if (
+        !TEST_ONLY.test(f) &&
+        /\.(ts|tsx|js|jsx|mjs|cjs|html)$/.test(f) &&
+        /import\.meta\.glob|\bimport\s*\(\s*(?!['"])/.test(readFileSync(join(root, f), 'utf8'))
+      )
+        failures.push(`${f} globs or builds an import path, which could reach a test-only file`);
+  }
   for (const dir of OUTSIDE)
     for (const f of walk(join(root, dir))) {
       if (!/\.(ts|tsx|js|jsx|mjs|cjs)$/.test(f)) continue;
@@ -269,6 +302,57 @@ export function checkTestOnly(root) {
   return failures;
 }
 
+export function checkCopies(root) {
+  const failures = [];
+  const read = (f) => readFileSync(join(root, f), 'utf8');
+  const tokens = Object.fromEntries(
+    [...read(`${DESIGN}/tokens.css`).matchAll(/^ *(--[\w-]+): (.+);$/gm)].map((m) => [m[1], m[2]]),
+  );
+  const hold = (f, what, got, token) => {
+    if (got === undefined || got !== tokens[token])
+      failures.push(`${f}: ${what} is ${got}, and ${token} of the design system is ${tokens[token]}`);
+  };
+  for (const f of DOCUMENTS)
+    hold(f, 'theme-color', /name="theme-color" content="([^"]+)"/.exec(read(f))?.[1], '--color-background');
+
+  const agent = read(AGENT_CSS);
+  const light = /\[data-agent-look="light"\] \{([^}]*)\}/.exec(agent)?.[1] ?? '';
+  for (const [name, token] of Object.entries(AGENT_LIGHT))
+    hold(AGENT_CSS, name, new RegExp(`${name}: ([^;]+);`).exec(light)?.[1], token);
+  hold(
+    AGENT_CSS,
+    '--card-fill',
+    /="light"\] \.lem-agent-decide \{ --card-fill: ([^;]+);/.exec(agent)?.[1],
+    '--color-subtle',
+  );
+  hold(AGENT_CSS, '--ag-ring', /--ag-ring: (#[^;]+);/.exec(agent)?.[1], '--color-ring');
+  hold(AGENT_CSS, '--ag-font', /--ag-font: ('[^;]+);/.exec(agent)?.[1], '--font-sans');
+  hold(
+    AGENT_CSS,
+    '--ag-mono',
+    /--ag-mono: var\(--lem-agent-code, (ui-[^;]+)\);/.exec(agent)?.[1],
+    '--font-mono',
+  );
+
+  const page = read(SIGN_IN);
+  hold(
+    SIGN_IN,
+    "the page's background",
+    /body\{[^}]*background:([^;]+);/.exec(page)?.[1],
+    '--color-background',
+  );
+  const colors = new Set(Object.values(tokens));
+  for (const [color] of page.matchAll(
+    /#[0-9a-f]{3,8}\b|\b(rgb|hsl|hwb|lab|lch|oklab|oklch|color)\([^)]*\)/gi,
+  ))
+    if (!colors.has(color.length === 4 ? color.replace(/[0-9a-f]/gi, '$&$&') : color))
+      failures.push(`${SIGN_IN}: ${color} is no color of the design system, as tokens.css writes it`);
+  const shapes = (svg) => [...svg.matchAll(/points="([^"]+)"/g)].map((m) => m[1]).join();
+  if (shapes(page) === '' || shapes(page) !== shapes(read(`${DESIGN}/brand/lem-black.svg`)))
+    failures.push(`${SIGN_IN}: its logo is not brand/lem-black.svg of the design system`);
+  return failures;
+}
+
 const CHECKS = {
   css: checkCss,
   disable: checkDisables,
@@ -276,6 +360,7 @@ const CHECKS = {
   origins: checkOrigins,
   testonly: checkTestOnly,
   notices: checkNotices,
+  copies: checkCopies,
 };
 
 function run(root) {
@@ -288,7 +373,7 @@ function run(root) {
   const dist = existsSync(join(root, 'dist')) ? '' : ' (no dist: origins and notices not checked)';
   const gone = OUTSIDE.filter((d) => !existsSync(join(root, d)));
   const outside = gone.length === 0 ? '' : ` (no ${gone.join(', ')}: not checked for test imports)`;
-  console.log(`check-rules: ok (css, disable, tsc, origins, testonly, notices)${dist}${outside}`);
+  console.log(`check-rules: ok (css, disable, tsc, origins, testonly, notices, copies)${dist}${outside}`);
 }
 
 // Each check passes on a clean planted tree and fails on its planted defect.
@@ -314,6 +399,25 @@ function selfTest() {
   const notices = NOTICES.map(
     (n) => `/**\n * @license React\n * ${n}.production.js\n *\n * Copyright (c) Meta\n */\n`,
   );
+  const themeColor = '<meta name="theme-color" content="#fcfbf7" />\n';
+  const design = { ...Object.fromEntries(Object.values(AGENT_LIGHT).map((t, i) => [t, `#00000${i}`])) };
+  design['--color-background'] = '#fcfbf7';
+  design['--color-surface'] = '#ffffff';
+  design['--color-ring'] = '#ff4900';
+  design['--font-sans'] = "'Instrument Sans', sans-serif";
+  design['--font-mono'] = 'ui-monospace, monospace';
+  const tokens = Object.entries(design)
+    .map(([k, v]) => `  ${k}: ${v};\n`)
+    .join('');
+  const agent =
+    `body { --ag-ring: ${design['--color-ring']}; --ag-font: ${design['--font-sans']}; ` +
+    `--ag-mono: var(--lem-agent-code, ${design['--font-mono']}); }\n` +
+    `body[data-agent-look="light"] { ${Object.entries(AGENT_LIGHT)
+      .map(([k, t]) => `${k}: ${design[t]};`)
+      .join(' ')} }\n` +
+    `body[data-agent-look="light"] .lem-agent-decide { --card-fill: ${design['--color-subtle']}; }\n`;
+  const logo = '<svg><polygon points="0 832 512 832"/></svg>\n';
+  const signIn = `const css = \`body{background:#fcfbf7;color:#fff}\`\nconst logo = \`${logo}\`\n`;
   const clean = {
     'src/index.css': "@import './theme.css';\n",
     'src/theme.css': theme,
@@ -333,7 +437,13 @@ function selfTest() {
     'dist/index.js':
       'x="http://www.w3.org/2000/svg";y=`https://a${core}`;z="https://react.dev/errors/1";' +
       'p="^https://web\\\\.push\\\\.apple\\\\.com/[a-z]+$";q=/^https:\\/\\/web\\.push\\.apple\\.com\\//',
-    'index.html': '<script type="module" src="/src/main.tsx"></script>\n',
+    'index.html': `${themeColor}<script type="module" src="/src/main.tsx"></script>\n`,
+    'tab.html': themeColor,
+    'admin.html': themeColor,
+    [`${DESIGN}/tokens.css`]: tokens,
+    [`${DESIGN}/brand/lem-black.svg`]: logo,
+    [AGENT_CSS]: agent,
+    [SIGN_IN]: signIn,
     'src/main.tsx': "import { a } from '@/lib/a';\nimport('./lazy');\n",
     'src/lib/a.ts': "export { b } from './b';\n",
     'src/lib/a.test.ts': "import { r } from '@/test-utils';\nimport.meta.glob('/src/**');\n",
@@ -346,7 +456,9 @@ function selfTest() {
   const cases = [
     ['css', { 'src/extra.css': '.x { color: red }\n' }],
     ['css', { 'src/components/ui/x.scss': '.x {}\n' }],
+    ['css', { [`${DESIGN}/react/x.css`]: '.x {}\n' }],
     ['disable', { 'src/b.ts': '// eslint-disable-next-line @typescript-eslint/no-explicit-any\n' }],
+    ['disable', { [`${DESIGN}/react/b.tsx`]: '/* eslint-disable */\n' }],
     ['disable', { 'src/b.tsx': '  /* eslint-disable @typescript-eslint/no-non-null-assertion */\n' }],
     ['disable', { 'src/b.ts': '/* eslint-disable */\n' }],
     ['disable', { 'src/b.ts': '// eslint-disable-line @typescript-eslint/no-explicit-any --\n' }],
@@ -366,8 +478,30 @@ function selfTest() {
     ['notices', { 'dist/__lem/tab/assets/tab.js': 'x();\n' }],
     ['notices', { 'dist-admin/assets/admin.js': 'x();\n' }],
     ...notices.map((n) => ['notices', { 'dist/assets/index.js': notices.filter((m) => m !== n).join('') }]),
+    ['copies', { 'tab.html': themeColor.replace('#fcfbf7', '#ffffff') }],
+    ['copies', { 'admin.html': '' }],
+    ['copies', { [`${DESIGN}/tokens.css`]: tokens.replace('#fcfbf7', '#fcfbf8') }],
+    ['copies', { [AGENT_CSS]: agent.replace('--ag-edge: #', '--ag-edge: #1') }],
+    ['copies', { [AGENT_CSS]: agent.replace('light', 'dark') }],
+    ['copies', { [AGENT_CSS]: agent.replace('#ff4900', '#ff4901') }],
+    ['copies', { [AGENT_CSS]: agent.replace("'Instrument Sans'", "'Inter'") }],
+    ['copies', { [AGENT_CSS]: agent.replace('ui-monospace', 'ui-serif') }],
+    ['copies', { [AGENT_CSS]: agent.replace('--card-fill: #', '--card-fill: #1') }],
+    ['copies', { [SIGN_IN]: signIn.replace('#fcfbf7', '#fff') }],
+    ['copies', { [SIGN_IN]: signIn.replace('#fff', '#eee') }],
+    ['copies', { [SIGN_IN]: signIn.replace('#fff', '#FFE') }],
+    ['copies', { [SIGN_IN]: signIn.replace('#fff', 'rgb(1,2,3)') }],
+    [
+      'copies',
+      {
+        [SIGN_IN]: signIn.replace('points', 'd'),
+        [`${DESIGN}/brand/lem-black.svg`]: logo.replace('points', 'd'),
+      },
+    ],
+    ['copies', { [SIGN_IN]: signIn.replace('512', '513') }],
     ['testonly', { 'src/lib/b.ts': "import { render } from '@/test-utils';\n" }],
     ['testonly', { 'src/lib/b.ts': "import { x } from '../test-workspace.tsx';\n" }],
+    ['testonly', { 'src/lib/b.ts': "import { x } from '../../../design-system/test/x';\n" }],
     ['testonly', { 'src/lib/b.ts': "export * from './a.test';\n" }],
     ['testonly', { 'src/lib/b.ts': "import type { X } from '@/components/x/y.test.tsx';\n" }],
     ['testonly', { 'src/lib/b.ts': "await import('@/test-sharing');\n" }],
@@ -375,6 +509,9 @@ function selfTest() {
     ['testonly', { 'tab.html': '<script type="module" src="/src/test-utils.tsx"></script>\n' }],
     ['testonly', { 'src/lib/b.ts': "const all = import.meta.glob('/src/**/*.tsx');\n" }],
     ['testonly', { 'src/lib/b.ts': 'const m = await import(`./pages/${name}.tsx`);\n' }],
+    ['testonly', { [`${DESIGN}/react/kbd.tsx`]: "const all = import.meta.glob('../test/*.tsx');\n" }],
+    ['testonly', { [`${DESIGN}/react/kbd.tsx`]: 'const m = await import(`../test/${name}.tsx`);\n' }],
+    ['testonly', { [`${DESIGN}/react/kbd.tsx`]: { link: '../test/menu.test.tsx' } }],
     ['testonly', { 'src/theme.css': theme.replace("@source not './test-*.tsx';", '') }],
     ['testonly', { 'src/theme.css': theme.replace("@source not './**/*.test.ts';", '') }],
     ['testonly', { 'src/theme.css': theme.replace(/@source not .*\n/g, '') }],

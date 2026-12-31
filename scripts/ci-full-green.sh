@@ -27,6 +27,8 @@
 # attempt, with every job of full_want green and none other than green.
 
 set -uo pipefail
+# shellcheck source=lib/gh-retry.sh
+. "$(dirname "$0")/lib/gh-retry.sh"
 
 GH="${GH:-gh}"
 REPO="${REPO:-${GITHUB_REPOSITORY:-}}"
@@ -94,7 +96,7 @@ if [ "${1:-}" = --run ]; then
   [[ "${2:-}" =~ ^[0-9]+$ ]] && [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "usage: REPO=<owner/name> scripts/ci-full-green.sh --run <run>" >&2; exit 2; }
   # GitHub's list can be some seconds behind the jobs that have just ended.
   for wait in 5 10 20 40 0; do
-    got="$(api --paginate "repos/$REPO/actions/runs/$2/jobs?filter=latest&per_page=100" | jq -r '.jobs[] | select(.name != "full verdict") | [.name, (.conclusion // "-")] | @tsv')" &&
+    got="$(run_jobs "$REPO" "$2" latest | jq -r '.jobs[] | select(.name != "full verdict") | [.name, (.conclusion // "-")] | @tsv')" &&
       bad="$(full_jobs "$(full_want | grep -vx 'full verdict')" <<<"$got")" || bad="its jobs could not be read"
     [ -n "$bad" ] || { echo "full-green: run $2 holds every job of scripts/ci-table.txt, green"; exit 0; }
     sleep "${FULL_GREEN_WAIT:-$wait}"
@@ -126,7 +128,7 @@ if [ -n "$full" ]; then
   [ "$status" = completed ] || no "is $status: wait for it, then re-run this job"
   [ "$concl" = success ] || no "ended $concl"
   [ "$attempt" = 1 ] || no "is green on attempt $attempt, not its first: start a new run (gh workflow run full.yml) or tag the newest green commit"
-  got="$(api --paginate "repos/$REPO/actions/runs/$id/jobs?filter=all&per_page=100" | jq -r '.jobs[] | [.name, (.conclusion // "-")] | @tsv')" || no "has no job list"
+  got="$(run_jobs "$REPO" "$id" all | jq -r '.jobs[] | [.name, (.conclusion // "-")] | @tsv')" || no "has no job list"
   bad="$(full_jobs "$(full_want)" <<<"$got")" || no "has jobs that cannot be read"
   [ -z "$bad" ] || no "does not hold every job green: $(paste -sd';' - <<<"$bad")"
   echo "full-green: full.yml run $id is green on $SHA, every job of it"
@@ -146,7 +148,7 @@ fi
 running_red() {
   local id bad
   for id in $(awk -F'\t' -v w=".github/workflows/$1" '$1 == w && $3 != "completed" {print $2}' <<<"$runs"); do
-    bad="$(api --paginate "repos/$REPO/actions/runs/$id/jobs?filter=latest&per_page=100" |
+    bad="$(run_jobs "$REPO" "$id" latest |
       jq -rs 'if length > 0 and all(.[]; (.jobs | type) == "array")
         then [.[].jobs[] | select(.conclusion != null and .conclusion != "success" and .conclusion != "skipped") | .name + " (" + .conclusion + ")"] | first // empty
         else "no jobs list" end')" ||
@@ -181,9 +183,9 @@ while IFS='|' read -r wf suite jobs; do
     missing=1
     continue
   fi
-  got="$(api --paginate "repos/$REPO/actions/runs/$id/jobs?filter=latest&per_page=100" | jq -r '.jobs[] | [.name, (.conclusion // "-")] | @tsv')" ||
+  got="$(run_jobs "$REPO" "$id" latest | jq -r '.jobs[] | [.name, (.conclusion // "-")] | @tsv')" ||
     { echo "full-green: no jobs of run $id" >&2; missing=1; continue; }
-  all="$(api --paginate "repos/$REPO/actions/runs/$id/jobs?filter=all&per_page=100" | jq -r '.jobs[] | [.name, (.conclusion // "-")] | @tsv')" ||
+  all="$(run_jobs "$REPO" "$id" all | jq -r '.jobs[] | [.name, (.conclusion // "-")] | @tsv')" ||
     { echo "full-green: no job history of run $id" >&2; missing=1; continue; }
   # A matrix skipped whole keeps its unexpanded name (it holds `${{`).
   unx="$(printf '%s\n%s\n' "$got" "$all" | awk -F'\t' 'index($1, "${{") && $2 != "skipped" {print $1; exit}')"

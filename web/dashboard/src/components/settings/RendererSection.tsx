@@ -2,9 +2,9 @@
 // Copyright (c) 2025 Lem
 
 import { useId, useState } from 'react';
+import { Card } from '@lem/design-system/react/card';
+import { Switch } from '@lem/design-system/react/switch';
 import { SettingsSection } from '@/components/pages/SettingsSection';
-import { Card } from '@/components/ui/card';
-import { Switch } from '@/components/ui/switch';
 import { newRendererOn, setNewRenderer } from '@/runtime/renderer-pref';
 
 export function RendererSection() {

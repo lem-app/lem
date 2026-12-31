@@ -11,7 +11,6 @@ import {
   RELEASE_CLICK_MS,
   keyboardState,
   keyboardUpNow,
-  keyboardViewport,
   resetKeyboardState,
   takesText,
   useKeyboardLayout,
@@ -19,25 +18,6 @@ import {
   useStillWhilePressed,
   watchPress,
 } from './viewport';
-
-describe('keyboardViewport', () => {
-  it('is null with no keyboard, or where the layout viewport shrinks itself (Chrome on Android)', () => {
-    expect(keyboardViewport(null, 844)).toBeNull();
-    expect(keyboardViewport({ height: 844, offsetTop: 0, scale: 1 }, 844)).toBeNull();
-    expect(keyboardViewport({ height: 500, offsetTop: 0, scale: 1 }, 500)).toBeNull();
-  });
-
-  it("is the visible part of the page under Safari's keyboard", () => {
-    expect(keyboardViewport({ height: 480.4, offsetTop: 120.2, scale: 1 }, 844)).toEqual({
-      top: 120,
-      height: 480,
-    });
-  });
-
-  it('ignores pinch zoom, which is no keyboard', () => {
-    expect(keyboardViewport({ height: 422, offsetTop: 100, scale: 2 }, 844)).toBeNull();
-  });
-});
 
 describe('keyboardState', () => {
   it('is up once the focused page is KEYBOARD_MIN shorter than with no focus, at the same width', () => {

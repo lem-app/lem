@@ -1014,6 +1014,57 @@
       "ok": true
     },
     {
+      "id": "overhang-ok",
+      "name": "overhang",
+      "json": "{\"v\":1,\"t\":\"overhang\",\"px\":160}",
+      "ok": true
+    },
+    {
+      "id": "overhang-unknown-member",
+      "name": "overhang",
+      "json": "{\"v\":1,\"t\":\"overhang\",\"px\":160,\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "overhang-missing-v",
+      "name": "overhang",
+      "json": "{\"t\":\"overhang\",\"px\":160}",
+      "ok": false
+    },
+    {
+      "id": "overhang-missing-t",
+      "name": "overhang",
+      "json": "{\"v\":1,\"px\":160}",
+      "ok": false
+    },
+    {
+      "id": "overhang-missing-px",
+      "name": "overhang",
+      "json": "{\"v\":1,\"t\":\"overhang\"}",
+      "ok": false
+    },
+    {
+      "id": "overhang-case-folded-duplicate",
+      "name": "overhang",
+      "json": "{\"v\":1,\"t\":\"overhang\",\"px\":160,\"Px\":160}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "overhang-other-version",
+      "name": "overhang",
+      "json": "{\"v\":2,\"t\":\"overhang\",\"px\":160}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "overhang-none",
+      "name": "overhang",
+      "json": "{\"v\":1,\"t\":\"overhang\",\"px\":0}",
+      "ok": true
+    },
+    {
       "id": "agent_layout-agent",
       "name": "agent_layout",
       "json": "{\"v\":1,\"t\":\"agent_layout\",\"layout\":\"agent\"}",
@@ -1069,6 +1120,96 @@
       "name": "agent_layout",
       "json": "{\"v\":1,\"t\":\"agent_layout\",\"layout\":\"both\"}",
       "ok": true
+    },
+    {
+      "id": "screen-key",
+      "name": "screen",
+      "json": "{\"v\":1,\"t\":\"screen\",\"key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}",
+      "ok": true
+    },
+    {
+      "id": "screen-unknown-member",
+      "name": "screen",
+      "json": "{\"v\":1,\"t\":\"screen\",\"key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "screen-missing-v",
+      "name": "screen",
+      "json": "{\"t\":\"screen\",\"key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}",
+      "ok": false
+    },
+    {
+      "id": "screen-missing-t",
+      "name": "screen",
+      "json": "{\"v\":1,\"key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}",
+      "ok": false
+    },
+    {
+      "id": "screen-missing-key",
+      "name": "screen",
+      "json": "{\"v\":1,\"t\":\"screen\"}",
+      "ok": false
+    },
+    {
+      "id": "screen-case-folded-duplicate",
+      "name": "screen",
+      "json": "{\"v\":1,\"t\":\"screen\",\"key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"Key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "screen-other-version",
+      "name": "screen",
+      "json": "{\"v\":2,\"t\":\"screen\",\"key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "screen-saved",
+      "name": "screen",
+      "json": "{\"v\":1,\"t\":\"screen\",\"key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"saved\":{\"at\":1753500000000,\"sealed\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}}",
+      "ok": true
+    },
+    {
+      "id": "screen_off-ok",
+      "name": "screen_off",
+      "json": "{\"v\":1,\"t\":\"screen_off\"}",
+      "ok": true
+    },
+    {
+      "id": "screen_off-unknown-member",
+      "name": "screen_off",
+      "json": "{\"v\":1,\"t\":\"screen_off\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "screen_off-missing-v",
+      "name": "screen_off",
+      "json": "{\"t\":\"screen_off\"}",
+      "ok": false
+    },
+    {
+      "id": "screen_off-missing-t",
+      "name": "screen_off",
+      "json": "{\"v\":1}",
+      "ok": false
+    },
+    {
+      "id": "screen_off-case-folded-duplicate",
+      "name": "screen_off",
+      "json": "{\"v\":1,\"t\":\"screen_off\",\"T\":\"screen_off\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "screen_off-other-version",
+      "name": "screen_off",
+      "json": "{\"v\":2,\"t\":\"screen_off\"}",
+      "ok": false,
+      "note": "one version per channel"
     },
     {
       "id": "agent_push-ok",
@@ -1290,6 +1431,57 @@
       "id": "go-hash",
       "name": "go",
       "json": "{\"v\":1,\"t\":\"go\",\"path\":\"/\",\"hash\":\"#/settings\"}",
+      "ok": true
+    },
+    {
+      "id": "screen_keep-ok",
+      "name": "screen_keep",
+      "json": "{\"v\":1,\"t\":\"screen_keep\",\"at\":1753500000000,\"sealed\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}",
+      "ok": true
+    },
+    {
+      "id": "screen_keep-unknown-member",
+      "name": "screen_keep",
+      "json": "{\"v\":1,\"t\":\"screen_keep\",\"at\":1753500000000,\"sealed\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "screen_keep-missing-v",
+      "name": "screen_keep",
+      "json": "{\"t\":\"screen_keep\",\"at\":1753500000000,\"sealed\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}",
+      "ok": false
+    },
+    {
+      "id": "screen_keep-missing-t",
+      "name": "screen_keep",
+      "json": "{\"v\":1,\"at\":1753500000000,\"sealed\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}",
+      "ok": false
+    },
+    {
+      "id": "screen_keep-missing-at",
+      "name": "screen_keep",
+      "json": "{\"v\":1,\"t\":\"screen_keep\",\"sealed\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}",
+      "ok": false
+    },
+    {
+      "id": "screen_keep-case-folded-duplicate",
+      "name": "screen_keep",
+      "json": "{\"v\":1,\"t\":\"screen_keep\",\"at\":1753500000000,\"sealed\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"Sealed\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "screen_keep-other-version",
+      "name": "screen_keep",
+      "json": "{\"v\":2,\"t\":\"screen_keep\",\"at\":1753500000000,\"sealed\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "screen_keep-none",
+      "name": "screen_keep",
+      "json": "{\"v\":1,\"t\":\"screen_keep\",\"at\":1753500000000}",
       "ok": true
     },
     {
@@ -3480,6 +3672,34 @@
       "note": "p256dh is a public key"
     },
     {
+      "id": "screen-no-key",
+      "name": "screen",
+      "json": "{\"v\":1,\"t\":\"screen\",\"saved\":{\"at\":1,\"sealed\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}}",
+      "ok": false,
+      "note": "key is required"
+    },
+    {
+      "id": "screen-saved-text",
+      "name": "screen",
+      "json": "{\"v\":1,\"t\":\"screen\",\"key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"saved\":{\"at\":1,\"sealed\":\"ls -la: a screen in the clear, with its spaces\"}}",
+      "ok": false,
+      "note": "sealed is base64url"
+    },
+    {
+      "id": "screen-keep-short",
+      "name": "screen_keep",
+      "json": "{\"v\":1,\"t\":\"screen_keep\",\"at\":1,\"sealed\":\"AAAA\"}",
+      "ok": false,
+      "note": "an IV and a tag at least"
+    },
+    {
+      "id": "screen-keep-title",
+      "name": "screen_keep",
+      "json": "{\"v\":1,\"t\":\"screen_keep\",\"at\":1,\"title\":\"vim\"}",
+      "ok": false,
+      "note": "no other member"
+    },
+    {
       "id": "agent-unpush-another-host",
       "name": "agent_unpush",
       "json": "{\"v\":1,\"t\":\"agent_unpush\",\"endpoint\":\"https://evil.example/abc\"}",
@@ -3940,6 +4160,20 @@
       "json": "{\"v\":1,\"t\":\"agent_started\",\"is\":\"done\",\"text\":\"hello\"}",
       "ok": false,
       "note": "agent_started carries no text"
+    },
+    {
+      "id": "overhang-negative",
+      "name": "overhang",
+      "json": "{\"v\":1,\"t\":\"overhang\",\"px\":-1}",
+      "ok": false,
+      "note": "a frame is never shorter than its pane"
+    },
+    {
+      "id": "overhang-colour",
+      "name": "overhang",
+      "json": "{\"v\":1,\"t\":\"overhang\",\"px\":160,\"colour\":\"#000000\"}",
+      "ok": false,
+      "note": "overhang is a length, and nothing else"
     },
     {
       "id": "agent-layout-asking",

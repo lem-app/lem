@@ -6,11 +6,10 @@
 
 import { CircleNotchIcon, DotsThreeIcon, HardDrivesIcon } from '@phosphor-icons/react';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { useLem, useLock } from '@/app-context';
-import { CommandBox } from '@/components/brand';
-import { Text } from '@/components/sharing/bits';
-import { Button } from '@/components/ui/button';
-import { Card, Input, Label } from '@/components/ui/card';
+import { CommandBox } from '@lem/design-system/react/brand';
+import { Button } from '@lem/design-system/react/button';
+import { Card, Input, Label } from '@lem/design-system/react/card';
+import { cn } from '@lem/design-system/react/cn';
 import {
   Dialog,
   DialogBody,
@@ -18,9 +17,10 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@/components/ui/dialog';
-import { MenuButton } from '@/components/ui/menu';
-import { cn } from '@/lib/utils';
+} from '@lem/design-system/react/dialog';
+import { MenuButton } from '@lem/design-system/react/menu';
+import { useLem, useLock } from '@/app-context';
+import { Text } from '@/components/sharing/bits';
 import { failure } from './attempt';
 import { useActive, useLockRows } from './MachineNames';
 import { Names } from './Names';

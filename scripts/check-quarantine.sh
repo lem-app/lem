@@ -282,7 +282,7 @@ fix_ok() { # ID URL
 # What the browser jobs of one attempt say of E_*: retried, failed, passed.
 seen_in() { # RUN ATTEMPT
   local jobs j
-  jobs="$(read_gh --paginate "repos/$REPO/actions/runs/$1/attempts/$2/jobs?per_page=100" \
+  jobs="$(gh_retry run_jobs "$REPO" "$1/attempts/$2" latest \
     --jq ".jobs[] | select(.name | test(\"(^|/ )runtime(-e2e)? [(]$E_ENGINE \")) | select(.conclusion == \"success\" or .conclusion == \"failure\") | .id")" || return 1
   for j in $jobs; do
     read_gh "repos/$REPO/actions/jobs/$j/logs" >"$SCRATCH/log" || return 1

@@ -158,12 +158,6 @@ describe('AddMachineDialog', () => {
     history.replaceState(null, '', '/');
   });
 
-  it('a control carries a label only: nothing is said under the line', async () => {
-    setup();
-    await screen.findByText(/lem1_/);
-    expect(screen.queryByText(/brew install|On a Mac/)).toBeNull();
-  });
-
   it('a machine named as one in the account’s list, case aside, is shown with its key fingerprint', async () => {
     const t = setup({ listed: [machine('m_01JY0000000000000000000000', 'Build-Box')] });
     const line = (await screen.findByText(/lem1_/)).textContent ?? '';
@@ -174,15 +168,6 @@ describe('AddMachineDialog', () => {
     expect(fp.textContent).toBe(await humanFingerprint(m.pub));
     // The name is isolated from the text around it.
     expect(screen.getByText('build-box').tagName).toBe('BDI');
-  });
-
-  it('a machine named as one in the account’s list is shown with its key fingerprint', async () => {
-    const t = setup({ listed: [machine('m_01JX0000000000000000000000', 'build-box')] });
-    const line = (await screen.findByText(/lem1_/)).textContent ?? '';
-    const m = await machineHello(line, NOT_ENROLLED);
-    t.answer(m.hello);
-    const fp = await screen.findByTestId('added-fingerprint', undefined, { timeout: 4000 });
-    expect(fp.textContent).toBe(await humanFingerprint(m.pub));
   });
 
   const refused: [string, (line: string) => ReturnType<typeof machineHello>][] = [

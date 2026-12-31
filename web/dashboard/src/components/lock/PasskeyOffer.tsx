@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
+import { Button } from '@lem/design-system/react/button';
 import { useLem } from '@/app-context';
-import { Button } from '@/components/ui/button';
 import type { Offer } from '@/lock/keeper';
 
 const ASKS: Record<Offer, { ask: string; add: string }> = {

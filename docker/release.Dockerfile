@@ -30,7 +30,7 @@ FROM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c
 RUN npm install -g --silent pnpm@10.34.9
 COPY --from=src /w/src /w/src
 WORKDIR /w/src/web/dashboard
-RUN pnpm install --frozen-lockfile --silent && pnpm exec vite build && pnpm exec vite build --config vite.admin.config.ts
+RUN pnpm install --frozen-lockfile --silent --filter lem-dashboard... && pnpm exec vite build && pnpm exec vite build --config vite.admin.config.ts
 
 FROM golang:1.27-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS package
 ARG LEM_VERSION

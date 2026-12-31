@@ -55,7 +55,8 @@ rule_of() {
     *_test.go) echo go ;;
     web/tests-runtime/tests/*.ts | web/tests-runtime/tests/*.js | web/tests-runtime/tests/*.mjs | \
       e2e/tests/*.ts | e2e/tests/*.js | e2e/tests/*.mjs | \
-      web/dashboard/src/*.test.ts | web/dashboard/src/*.test.tsx | web/dashboard/src/test-*.ts | web/dashboard/src/test-*.tsx) echo js-tests ;;
+      web/dashboard/src/*.test.ts | web/dashboard/src/*.test.tsx | web/dashboard/src/test-*.ts | web/dashboard/src/test-*.tsx | \
+      web/design-system/test/*.ts | web/design-system/test/*.tsx) echo js-tests ;;
     web/tests-runtime/*.ts | web/tests-runtime/*.js | web/tests-runtime/*.mjs | \
       e2e/*.ts | e2e/*.js | e2e/*.mjs) echo js ;;
     scripts/test/*.sh | scripts/*-test.sh | e2e/*.sh) echo sh ;;

@@ -33,7 +33,7 @@ const (
 // Only the versions this engine serves: it runs no operation that is not sealed but the control
 // plane's share.grant, which every version from 2 carries, and below 10 no sealed one can come.
 // 1 is listed because hello must hold it; the frozen hello also takes at most 8 entries.
-var supportedProto = []int{wire.Version, wire.VersionSealed, wire.VersionLock, wire.VersionNames, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList}
+var supportedProto = []int{wire.Version, wire.VersionSealed, wire.VersionLock, wire.VersionNames, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList, wire.VersionLockCopy}
 
 // 4009 (superseded) backs off like a failure, or a clone and its original would take turns at
 // the minimum delay.
@@ -76,6 +76,17 @@ type ctrl struct {
 	// What its names were sealed with. Not the secret's epoch: a machine that lost its secret makes another
 	// of the same one.
 	named *protocol.Names
+
+	// One at a time, so that no older place follows a newer one.
+	placeMu sync.Mutex
+	placed  wire.LockPlace
+}
+
+func (a *Engine) offered() []int {
+	if o := a.cfg.hooks.offers; o != nil {
+		return o
+	}
+	return supportedProto
 }
 
 func (c *ctrl) version() int {
@@ -225,7 +236,7 @@ func (c *ctrl) handshake() error {
 	if err := c.send(&wire.Hello{
 		Envelope:      env(),
 		EngineVersion: a.cfg.EngineVersion,
-		Proto:         supportedProto,
+		Proto:         a.offered(),
 		MachineID:     enr.MachineID,
 		StateID:       hi.StateID,
 		InventorySeq:  hi.InventorySeq,
@@ -243,7 +254,7 @@ func (c *ctrl) handshake() error {
 	if !isAck {
 		return violation("expected hello_ack")
 	}
-	if !slices.Contains(supportedProto, ack.Proto) {
+	if !slices.Contains(a.offered(), ack.Proto) {
 		return &protoError{code: wire.CloseVersion, reason: "hello_ack.proto was not offered"}
 	}
 	c.mu.Lock()
@@ -260,6 +271,7 @@ func (c *ctrl) handshake() error {
 		CPTime:     protocol.NewCPTime(time.UnixMilli(ack.ServerTime), mono),
 		Sharing:    ack.Proto >= wire.VersionSharing,
 		AppSharing: ack.Proto >= wire.VersionAppSharing,
+		Machines:   ack.Proto >= wire.VersionMachines,
 	}
 	return nil
 }
@@ -269,6 +281,9 @@ func (c *ctrl) serve() error {
 	if a.cfg.hooks.beforeServe != nil {
 		a.cfg.hooks.beforeServe()
 	}
+	// Before anything else is sent: the control plane sends what this machine missed of its lock before it
+	// lets anybody reach it, and another first message ends that wait.
+	c.sendPlace()
 	a.mu.Lock()
 	a.ctrl = c
 	kept := a.closedKept
@@ -327,7 +342,11 @@ func (c *ctrl) dispatch(v any) error {
 	case *wire.ConnectionRequest:
 		a.onConnectionRequest(m)
 	case *wire.ConnectionAnswer:
-		a.onAnswer(m)
+		var peer *protocol.PeerSignature
+		if m.Peer != nil {
+			peer = &protocol.PeerSignature{Alg: m.Peer.Alg, Key: m.Peer.Key, Sig: m.Peer.Sig}
+		}
+		a.onAnswer(m, peer)
 	case *wire.ConnectionICE:
 		a.onRemoteICE(m)
 	case *wire.ConnectionRestart:
@@ -354,6 +373,14 @@ func (c *ctrl) dispatch(v any) error {
 			// Unanswered: the browser asks again.
 			a.logf("lock request %s: busy", m.ID)
 		}
+	case *wire.LockAsk:
+		if part := a.gate.CopyAfter(m); part != nil {
+			part.Envelope = env()
+			a.sendOn(c, part)
+		}
+	case *wire.LockChanges:
+		// Here and not beside the reader: a removal is then in force for every connection arranged after it.
+		a.lockTaken("lock.changes "+m.ID, a.gate.TakeCopy(m))
 	case *wire.OperationRequestMsg:
 		select {
 		case a.opSlots <- struct{}{}:
@@ -462,8 +489,30 @@ func (c *ctrl) keepalive() {
 			if err != nil {
 				return
 			}
+			// lem lock off is another process, and tells this one nothing.
+			c.sendPlace()
 		}
 	}
+}
+
+// sendPlace says how far this machine has got with its lock, if that is not what it said last.
+func (c *ctrl) sendPlace() {
+	if c.version() < wire.VersionLockCopy {
+		return
+	}
+	c.placeMu.Lock()
+	defer c.placeMu.Unlock()
+	at := c.a.gate.Place()
+	if at == c.placed {
+		return
+	}
+	m := at
+	m.Envelope = env()
+	if err := c.send(&m); err != nil {
+		c.a.logf("control: lock.place: %v", err)
+		return
+	}
+	c.placed = at
 }
 
 // No delay here: Changed is already debounced, and a second delay pushed presence past its 2 s bound.
@@ -505,6 +554,10 @@ func (c *ctrl) snapshot() {
 	if items == nil {
 		items = []wire.InventoryItem{}
 	}
+	if c.version() < wire.VersionMachines {
+		items = slices.DeleteFunc(items, func(it wire.InventoryItem) bool { return it.Ref.Kind == string(protocol.KindService) })
+		inv.AttachedBy = slices.DeleteFunc(inv.AttachedBy, func(at wire.Attachment) bool { return at.Machine != "" })
+	}
 	snap := &wire.InventorySnapshot{Envelope: env(), StateID: inv.StateID, Seq: inv.Seq, Resources: items}
 	if c.version() >= wire.VersionSharing {
 		snap.Grants, snap.AttachedBy = inv.Grants, inv.AttachedBy
@@ -522,6 +575,9 @@ func (c *ctrl) snapshot() {
 	// At every version: a control plane that wanted the names would choose one without sealed ones.
 	for i := range items {
 		items[i].Label = wire.ConstantLabel(items[i].Ref.Kind)
+	}
+	if c.version() >= wire.VersionMachines {
+		snap.AccessRev, snap.MachineGrants, snap.Links = inv.AccessRev, inv.MachineGrants, c.a.names.sealLinks(inv.Links)
 	}
 	c.fitNames(snap)
 	if err := c.send(snap); err != nil {
@@ -542,9 +598,18 @@ func (c *ctrl) fitNames(snap *wire.InventorySnapshot) {
 	if err != nil {
 		return
 	}
-	left := wire.LeaveOffNames(snap.Resources, len(b)-maxControlBytes)
+	over, left := len(b)-maxControlBytes, 0
+	// First those of other machines' services, which the signed report has as well.
+	for i := range snap.Links {
+		if l := &snap.Links[i]; over > 0 && l.Name != "" {
+			over -= len(`"name":"",`) + len(l.Name)
+			l.Name = ""
+			left++
+		}
+	}
+	left += wire.LeaveOffNames(snap.Resources, over)
 	if left != c.unnamed {
-		c.a.logf("inventory: %d of %d names left off, to fit in one message", left, len(snap.Resources))
+		c.a.logf("inventory: %d of %d names left off, to fit in one message", left, len(snap.Resources)+len(snap.Links))
 	}
 	c.unnamed = left
 }
@@ -582,15 +647,19 @@ func (a *Engine) onRevoke(m *wire.PolicyRevoke) {
 		a.closeAll(closeReason{wire: "revoked", audit: protocol.ReasonRevoked})
 		return
 	}
-	if len(m.Grants) > 0 {
-		sh, ok := a.cfg.Resources.(Sharer)
-		if ok {
-			if err := sh.RevokeShares(m.Grants, now); err != nil {
-				a.logf("policy.revoke: persist grants: %v; closing every connection", err)
-				a.closeAll(closeReason{wire: "revoked", audit: protocol.ReasonRevoked})
-				return
-			}
-		}
+	// Each list, whether or not the other could be written.
+	var err error
+	if sh, ok := a.cfg.Resources.(Sharer); ok && len(m.Grants) > 0 {
+		err = errors.Join(a.gate.Revoke(m.Grants), sh.RevokeShares(m.Grants, now))
+	}
+	if mk, ok := a.cfg.Resources.(MachineKeeper); ok && len(m.MachineGrants) > 0 {
+		err = errors.Join(err, mk.RevokeMachineGrants(m.MachineGrants))
+		a.accessWithdrawn()
+	}
+	if err != nil {
+		a.logf("policy.revoke: persist grants: %v; closing every connection", err)
+		a.closeAll(closeReason{wire: "revoked", audit: protocol.ReasonRevoked})
+		return
 	}
 	a.policyGen.Add(1)
 	a.verifier.PolicyChanged()

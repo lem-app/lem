@@ -56,14 +56,24 @@ const (
 	VersionTerminals = 14
 	// The engine admits a connection permit for the machine's list of sessions alone.
 	VersionSessionsList = 15
-	MaxVersion          = VersionSessionsList
+	// The control plane's copy of a lock's signed Changes: lock.place, lock.ask and lock.changes.
+	VersionLockCopy = 16
+	// One machine may reach a service of another: its access, and the connections between machines.
+	VersionMachines = 17
+	MaxVersion      = VersionMachines
+
+	// The newest that either end offers. What is past it is in the schema and in use nowhere.
+	NewestOffered = VersionLockCopy
 )
 
 // What a sealed name's item has as its label. A dashboard loaded before there were sealed names
 // takes no item without one, and the schema has a first version for a member but no last.
 func ConstantLabel(kind string) string {
-	if kind == "app" {
+	switch kind {
+	case "app":
 		return "App"
+	case "service":
+		return "Service"
 	}
 	return "Terminal"
 }
@@ -113,6 +123,7 @@ func init() {
 		{"operation.request", OperationRequestMsg{}}, {"operation.result", OperationResult{}},
 		{"secret.request", SecretRequestMsg{}}, {"secret.result", SecretResult{}},
 		{"lock.request", LockRequestMsg{}}, {"lock.result", LockResult{}},
+		{"lock.place", LockPlace{}}, {"lock.ask", LockAsk{}}, {"lock.changes", LockChanges{}},
 		{"policy.revoke", PolicyRevoke{}}, {"lease.extend", LeaseExtend{}},
 		{"connection.request", ConnectionRequest{}}, {"connection.offer", ConnectionOffer{}},
 		{"connection.answer", ConnectionAnswer{}}, {"connection.ice", ConnectionICE{}},
@@ -120,6 +131,9 @@ func init() {
 		{"connection.closed", ConnectionClosed{}}, {"disconnect", Disconnect{}},
 		{"connection.restart", ConnectionRestart{}}, {"connection.disconnected", ConnectionDisconnected{}},
 		{"agent_view", AgentView{}},
+		{"peer.connect", PeerConnect{}}, {"peer.connection", PeerConnection{}}, {"peer.offer", PeerOffer{}},
+		{"peer.answer", PeerAnswer{}}, {"peer.ice", PeerICE{}}, {"peer.established", PeerEstablished{}},
+		{"peer.closed", PeerClosed{}}, {"peer.restart", PeerRestart{}}, {"peer.error", PeerError{}},
 	} {
 		reg(ChanControl, r.name, r.v)
 	}
@@ -128,7 +142,7 @@ func init() {
 		v    any
 	}{
 		{"connection.open", ConnectionOpen{}}, {"connection.offer", ConnectionOffer{}},
-		{"connection.answer", ConnectionAnswer{}}, {"connection.ice", ConnectionICE{}},
+		{"connection.answer", BrowserConnectionAnswer{}}, {"connection.ice", ConnectionICE{}},
 		{"connection.error", BrowserConnectionError{}}, {"connection.established", ConnectionEstablished{}},
 		{"connection.closed", ConnectionClosed{}}, {"connection.client_error", ConnectionClientError{}},
 		{"operation.result", BrowserOperationResult{}}, {"secret.result", BrowserSecretResult{}}, {"lock.result", BrowserLockResult{}}, {"heartbeat", Heartbeat{}},
@@ -194,7 +208,7 @@ func init() {
 		{"clear_failed", FrameClearFailed{}}, {"copy", FrameCopy{}}, {"focus", FrameFocus{}}, {"copy_ask", FrameCopyAsk{}}, {"open_ask", FrameOpenAsk{}}, {"open_answer", FrameOpenAnswer{}}, {"open_gone", FrameOpenGone{}},
 		{"keys", FrameKeys{}}, {"focus_out", FrameFocusOut{}}, {"copy_supported", FrameCopySupported{}}, {"kept", FrameKept{}}, {"view_size", FrameViewSize{}}, {"stream_end", FrameStreamEnd{}},
 		{"content", FrameContent{}}, {"title", FrameTitle{}}, {"bell", FrameBell{}}, {"link", FrameLink{}}, {"go", FrameGo{}}, {"at", FrameAt{}}, {"status", FrameStatus{}},
-		{"ping", FramePing{}}, {"pong", FramePong{}}, {"timings_ask", FrameTimingsAsk{}}, {"files", FrameFiles{}}, {"agent_ask", FrameAgentAsk{}}, {"agent_start", FrameAgentStart{}}, {"agent_started", FrameAgentStarted{}}, {"agent_setup", FrameAgentSetup{}}, {"agent", FrameAgent{}}, {"agent_layout", FrameAgentLayout{}}, {"sessions_ask", FrameSessionsAsk{}}, {"sessions", FrameSessions{}}, {"agent_push", FrameAgentPush{}}, {"agent_unpush", FrameAgentUnpush{}}, {"timings", FrameTimings{}}, {"wheel", FrameWheel{}}, {"touch", FrameTouch{}}, {"look", FrameLook{}},
+		{"ping", FramePing{}}, {"pong", FramePong{}}, {"timings_ask", FrameTimingsAsk{}}, {"files", FrameFiles{}}, {"agent_ask", FrameAgentAsk{}}, {"agent_start", FrameAgentStart{}}, {"agent_started", FrameAgentStarted{}}, {"agent_setup", FrameAgentSetup{}}, {"agent", FrameAgent{}}, {"agent_layout", FrameAgentLayout{}}, {"overhang", FrameOverhang{}}, {"sessions_ask", FrameSessionsAsk{}}, {"sessions", FrameSessions{}}, {"screen", FrameScreen{}}, {"screen_off", FrameScreenOff{}}, {"screen_keep", FrameScreenKeep{}}, {"agent_push", FrameAgentPush{}}, {"agent_unpush", FrameAgentUnpush{}}, {"timings", FrameTimings{}}, {"wheel", FrameWheel{}}, {"touch", FrameTouch{}}, {"look", FrameLook{}},
 	} {
 		reg(ChanFrame, r.name, r.v)
 	}
@@ -207,6 +221,8 @@ func init() {
 		{"terminal.rename", TerminalRename{}}, {"app.rename", AppRename{}},
 		{"share.grant", ShareGrant{}}, {"machine.update", MachineUpdate{}}, {"lock.start", LockStart{}},
 		{"terminals.restart", TerminalsRestart{}},
+		{"link.grant", LinkGrant{}}, {"link.renew", LinkRenew{}}, {"link.revoke", LinkRevoke{}},
+		{"link.set", LinkSet{}}, {"link.remove", LinkRemove{}},
 	} {
 		reg(ChanOperation, r.name, r.v)
 	}
@@ -444,6 +460,11 @@ func (*AppDiscover) UnmarshalJSON([]byte) error                { return ErrUseDe
 func (*MachineUpdate) UnmarshalJSON([]byte) error              { return ErrUseDecode }
 func (*LockStart) UnmarshalJSON([]byte) error                  { return ErrUseDecode }
 func (*TerminalsRestart) UnmarshalJSON([]byte) error           { return ErrUseDecode }
+func (*LinkGrant) UnmarshalJSON([]byte) error                  { return ErrUseDecode }
+func (*LinkRenew) UnmarshalJSON([]byte) error                  { return ErrUseDecode }
+func (*LinkRevoke) UnmarshalJSON([]byte) error                 { return ErrUseDecode }
+func (*LinkSet) UnmarshalJSON([]byte) error                    { return ErrUseDecode }
+func (*LinkRemove) UnmarshalJSON([]byte) error                 { return ErrUseDecode }
 
 const (
 	ICEMid        = "0"
@@ -553,6 +574,11 @@ func (d *AppDiscover) setEnvelope(string)      { d.Kind = "app.discover" }
 func (d *MachineUpdate) setEnvelope(string)    { d.Kind = "machine.update" }
 func (d *LockStart) setEnvelope(string)        { d.Kind = "lock.start" }
 func (d *TerminalsRestart) setEnvelope(string) { d.Kind = "terminals.restart" }
+func (d *LinkGrant) setEnvelope(string)        { d.Kind = "link.grant" }
+func (d *LinkRenew) setEnvelope(string)        { d.Kind = "link.renew" }
+func (d *LinkRevoke) setEnvelope(string)       { d.Kind = "link.revoke" }
+func (d *LinkSet) setEnvelope(string)          { d.Kind = "link.set" }
+func (d *LinkRemove) setEnvelope(string)       { d.Kind = "link.remove" }
 
 // Title and status are fixed by code, so an unknown resource and a forbidden one
 // get identical bytes.

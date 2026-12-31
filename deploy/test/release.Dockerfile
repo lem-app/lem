@@ -38,13 +38,16 @@ ARG NODE_IMAGE
 # the builder's cache serves both).
 FROM ${NODE_IMAGE} AS dashboard
 RUN npm install -g --silent pnpm@10.34.9
-WORKDIR /src/web/dashboard
-COPY web/dashboard/package.json web/dashboard/pnpm-lock.yaml ./
-RUN pnpm install --frozen-lockfile --silent
+WORKDIR /src/web
+COPY web/package.json web/pnpm-workspace.yaml web/pnpm-lock.yaml ./
+COPY web/dashboard/package.json ./dashboard/
+COPY web/design-system/package.json ./design-system/
+RUN pnpm install --frozen-lockfile --silent --filter lem-dashboard...
 WORKDIR /src
 COPY internal/control/web ./internal/control/web
 COPY internal/protocol/wire/schema.json ./internal/protocol/wire/schema.json
 COPY protocol ./protocol
+COPY web/design-system ./web/design-system
 COPY web/dashboard ./web/dashboard
 WORKDIR /src/web/dashboard
 RUN pnpm exec vite build && pnpm exec vite build --config vite.admin.config.ts

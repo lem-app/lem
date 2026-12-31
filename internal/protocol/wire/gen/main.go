@@ -32,6 +32,8 @@ const (
 	pushSigning  = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA"
 )
 
+const screenKey = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+
 func main() {
 	root := flag.String("root", ".", "repository root")
 	flag.Parse()
@@ -893,6 +895,26 @@ func sealedNameRejects() []Case {
 	return out
 }
 
+// What version 17 brings, a version early.
+func machineRejects() []Case {
+	const early = wire.VersionLockCopy
+	head := func(typ string, v int) string { return fmt.Sprintf(`{"type":"%s","v":%d,"id":"%s",`, typ, v, msgID) }
+	inv := func(v int, rest string) string {
+		return head("inventory.snapshot", v) + `"state_id":"` + id16("state") + `","seq":1,` + rest + `}`
+	}
+	svc := `{"ref":{"kind":"service","id":"` + serviceID + `"},"label":"%s","created_at":1,"updated_at":1,"upstream":{"kind":"loopback","port":80,"family":"v4"}}`
+	return []Case{
+		rjV(early, "peer-at-v16", "connection.answer", head("connection.answer", early)+`"cid":"`+cid+`","sdp":"v=0\r\n","peer":{"alg":"Ed25519","key":"`+peerSig.Key+`","sig":"`+peerSig.Sig+`"}}`, "a machine's proof is version 17"),
+		rjV(early, "access-rev-at-v16", "inventory.snapshot", inv(early, `"resources":[],"access_rev":"`+id16("rev")+`"`), ""),
+		rjV(early, "machine-grants-at-v16", "inventory.snapshot", inv(early, `"resources":[],"machine_grants":[]`), "an engine lists them to nobody that would not know them"),
+		rjV(early, "links-at-v16", "inventory.snapshot", inv(early, `"resources":[],"links":[]`), ""),
+		rjV(early, "service-at-v16", "inventory.snapshot", inv(early, `"resources":[`+fmt.Sprintf(svc, "Service")+`]`), "a kind of version 17"),
+		rjV(wire.VersionMachines, "service-named-in-the-clear", "inventory.snapshot", inv(wire.VersionMachines, `"resources":[`+fmt.Sprintf(svc, "postgres")+`]`), "the label is a constant"),
+		rjV(early, "revoke-machine-grants-at-v16", "policy.revoke", head("policy.revoke", early)+`"epoch":1,"permit_ids":[],"machine_grants":["`+machineGrantID+`"]}`, ""),
+		rjV(wire.VersionMachines, "revoke-machine-grant-among-shares", "policy.revoke", head("policy.revoke", wire.VersionMachines)+`"epoch":1,"permit_ids":[],"grants":["`+machineGrantID+`"]}`, "grants is for shares alone"),
+	}
+}
+
 func id16(label string) string { return b64(bytesOf(label, 16)) }
 func b32(label string) string  { return b64(bytesOf(label, 32)) }
 
@@ -917,8 +939,11 @@ const (
 	guestID   = "u_01JDX5Q0Z8K3M4N5P6R7S8T9GB"
 	appID     = "app_01JDX5Q0Z8K3M4N5P6R7S8T9VX"
 	opID      = "op_01JDX5Q0Z8K3M4N5P6R7S8T9QP"
-	cpOrigin  = "https://app.lem.example"
-	now       = 1795800010000
+	serviceID = "svc_01JDX5Q0Z8K3M4N5P6R7S8T9SV"
+
+	machineGrantID = "mgr_01JDX5Q0Z8K3M4N5P6R7S8T9MG"
+	cpOrigin       = "https://app.lem.example"
+	now            = 1795800010000
 )
 
 var (
@@ -943,7 +968,14 @@ var (
 	sealedSecret = b64(bytesOf("sealed secret", protocol.SecretSealedLen))
 	lockShown    = b64(bytesOf("lock shown", 1200))
 	lockAsk      = b64(append(append([]byte{4}, bytesOf("lock epk", 64)...), 0, 0, 0, 0))
+	lockSigned   = b64(bytesOf("lock signed", 900))
 	lockReport   = b64(bytesOf("lock report", 2400))
+)
+
+var (
+	serviceRef = wire.Ref{Kind: "service", ID: serviceID}
+	laptop     = wire.PinnedMachine{Machine: "m_01JDX5Q0Z8K3M4N5P6R7S8T9MB", KeyVersion: 1, Alg: protocol.KeyAlgEd25519, KeyID: b32("laptop key")}
+	peerSig    = &wire.PeerSignature{Alg: protocol.KeyAlgEd25519, Key: b32("laptop pub"), Sig: b64sig("peer")}
 )
 
 // The documents the CP sends in the clear: its own share.grant, and machine.update to an engine
@@ -1444,6 +1476,8 @@ func examples() map[string][]example {
 		return it
 	}
 	sealedTerm, sealedApp, unnamed := named(termItem, "terminal name"), named(appItem, "app name"), named(exited, "")
+	service := named(wire.InventoryItem{Ref: serviceRef, CreatedAt: now - 60000, UpdatedAt: now,
+		Upstream: &wire.Upstream{Kind: "loopback", Port: 5432, Family: "v4"}}, "service name")
 	platform := wire.Platform{OS: "linux", EngineVersion: "0.1.0"}
 	return map[string][]example{
 		"control/auth.challenge": {ex("ok", wire.AuthChallenge{Envelope: env(), Challenge: b32("challenge")})},
@@ -1486,7 +1520,13 @@ func examples() map[string][]example {
 			{id: "names-v12", version: wire.VersionNames, note: "each name sealed, beside a label that is a constant; an item without one is one the machine could not seal or fit",
 				v: wire.InventorySnapshot{Envelope: env(), StateID: id16("state"), Seq: 13, Resources: []wire.InventoryItem{sealedTerm, sealedApp, unnamed}}},
 			exV(wire.VersionTerminals, "terminals-lack", wire.InventorySnapshot{Envelope: env(), StateID: id16("state"), Seq: 14, Resources: []wire.InventoryItem{sealedTerm},
-				TerminalsLack: []string{"agents", "fronts"}})},
+				TerminalsLack: []string{"agents", "fronts"}}),
+			exV(wire.VersionMachines, "machines", wire.InventorySnapshot{Envelope: env(), StateID: id16("state"), Seq: 15, Resources: []wire.InventoryItem{service},
+				AttachedBy:    []wire.Attachment{{Resource: serviceID, Sub: userID, Machine: laptop.Machine, Mode: wire.ModeUse}},
+				AccessRev:     id16("rev"),
+				MachineGrants: []wire.MachineGrantItem{{ID: machineGrantID, Resource: serviceID, Grantee: wire.MachineGrantee{Kind: wire.GranteeMachine, PinnedMachine: laptop}, NotAfter: now + 90*86400000}},
+				Links: []wire.LinkItem{{ID: "mgr_01JDX5Q0Z8K3M4N5P6R7S8T9MH", Host: laptop, Resource: serviceID, Listen: &wire.Listen{Port: 15432, Kind: "tcp"},
+					NotAfter: now + 90*86400000, Name: b64(bytesOf("link name", protocol.SealedNameLen))}}})},
 		"control/inventory.ack": {ex("ok", wire.InventoryAck{Envelope: env(), Seq: 8})},
 		"control/operation.request": {exV(wire.VersionSealed, "ok", wire.OperationRequestMsg{Envelope: env(), Request: sealedOp, Permit: permit}),
 			{id: "share-grant", note: "the CP's own share.grant, in the clear under act share.grant, at every version from 2", version: wire.VersionSharing,
@@ -1503,21 +1543,34 @@ func examples() map[string][]example {
 				v: wire.OperationResult{Envelope: env(), RequestID: reqID, State: "failed", Error: &wire.OpError{Code: "not_found", Message: "not found", Retryable: false}, Reason: "principal", Lock: "machine_behind"}},
 		},
 		"control/lock.request": {exV(wire.VersionLock, "read", wire.LockRequestMsg{Envelope: env(), Request: lockAsk, Permit: permit}),
-			exV(wire.VersionLockNames, "names", wire.LockRequestMsg{Envelope: env(), Request: lockAsk, Permit: permit, Names: true})},
+			exV(wire.VersionLockNames, "names", wire.LockRequestMsg{Envelope: env(), Request: lockAsk, Permit: permit, Names: true}),
+			exV(wire.VersionMachines, "machines", wire.LockRequestMsg{Envelope: env(), Request: lockAsk, Permit: permit, Machines: true})},
 		"control/lock.result": {exV(wire.VersionLock, "ok", wire.LockResult{Envelope: env(), RequestID: reqID, Sealed: lockReport, Sig: b64sig("lock sig")}),
 			exV(wire.VersionLock, "refused", wire.LockResult{Envelope: env(), RequestID: reqID, Reason: "signature"})},
+		"control/lock.place": {exV(wire.VersionLockCopy, "on", wire.LockPlace{Envelope: env(), State: wire.LockOn, LockID: b32("lock id"), Head: b32("head"), Seq: 3}),
+			exV(wire.VersionLockCopy, "off", wire.LockPlace{Envelope: env(), State: wire.LockOff, LockID: b32("lock id"), Head: b32("head"), Seq: 4}),
+			exV(wire.VersionLockCopy, "joining", wire.LockPlace{Envelope: env(), State: wire.LockJoining, LockID: b32("lock id"), Head: b32("head")}),
+			exV(wire.VersionLockCopy, "none", wire.LockPlace{Envelope: env(), State: wire.LockNone}),
+			exV(wire.VersionLockCopy, "unknown", wire.LockPlace{Envelope: env(), State: wire.LockUnknown})},
+		"control/lock.ask": {exV(wire.VersionLockCopy, "after", wire.LockAsk{Envelope: env(), LockID: b32("lock id"), Seq: 2, Head: b32("head")}),
+			exV(wire.VersionLockCopy, "from-the-first", wire.LockAsk{Envelope: env(), LockID: b32("lock id")})},
+		"control/lock.changes": {exV(wire.VersionLockCopy, "ok", wire.LockChanges{Envelope: env(), LockID: b32("lock id"), Head: b32("head"), Changes: []string{lockSigned}}),
+			exV(wire.VersionLockCopy, "full", wire.LockChanges{Envelope: env(), LockID: b32("lock id"), Head: b32("head"), Changes: slices.Repeat([]string{lockSigned}, 64)}),
+			exV(wire.VersionLockCopy, "from-the-first", wire.LockChanges{Envelope: env(), LockID: b32("lock id"), Head: b32("head"), First: lockSigned, Genesis: b64(bytesOf("genesis", 129)), Changes: []string{}})},
 		"control/secret.request": {exV(wire.VersionLock, "lock", wire.SecretRequestMsg{Envelope: env(), EPK: b64(append([]byte{4}, bytesOf("epk", 64)...)), Permit: permit, Lock: lockShown}), exV(wire.VersionSealed, "ok", wire.SecretRequestMsg{Envelope: env(), EPK: b64(append([]byte{4}, bytesOf("epk", 64)...)), Permit: permit})},
 		"control/secret.result": {exV(wire.VersionSealed, "ok", wire.SecretResult{Envelope: env(), RequestID: reqID, Sealed: sealedSecret, Epoch: 1, Sig: b64sig("secret sig")}),
 			exV(wire.VersionSealed, "refused", wire.SecretResult{Envelope: env(), RequestID: reqID, Reason: "signature"}),
 			exV(wire.VersionLock, "lock", wire.SecretResult{Envelope: env(), RequestID: reqID, Reason: "principal", Lock: "pass_required"})},
 		"control/policy.revoke": {ex("ok", wire.PolicyRevoke{Envelope: env(), Epoch: 5, PermitIDs: []string{id16("jti1"), id16("jti2")}}), ex("epoch-only", wire.PolicyRevoke{Envelope: env(), Epoch: 6, PermitIDs: []string{}}),
-			exV(wire.VersionSharing, "grants-v2", wire.PolicyRevoke{Envelope: env(), Epoch: 6, PermitIDs: []string{}, Grants: []string{shareID}})},
+			exV(wire.VersionSharing, "grants-v2", wire.PolicyRevoke{Envelope: env(), Epoch: 6, PermitIDs: []string{}, Grants: []string{shareID}}),
+			exV(wire.VersionMachines, "machine-grants", wire.PolicyRevoke{Envelope: env(), Epoch: 6, PermitIDs: []string{}, MachineGrants: []string{machineGrantID}})},
 		"control/agent_view":         {exV(wire.VersionAgentView, "on", wire.AgentView{Envelope: env(), On: true}), exV(wire.VersionAgentView, "off", wire.AgentView{Envelope: env()})},
 		"control/lease.extend":       {ex("ok", wire.LeaseExtend{Envelope: env(), CID: cid})},
 		"control/connection.request": {ex("ok", wire.ConnectionRequest{Envelope: env(), CID: cid, Permit: permit, Transport: "relay", ICEServers: ice}), ex("no-transport", wire.ConnectionRequest{Envelope: env(), CID: cid, Permit: permit, ICEServers: []wire.ICEServer{}})},
 		"control/connection.offer":   {ex("ok", wire.ConnectionOffer{Envelope: env(), CID: cid, SDP: sdp, HP: b64sig("hp")})},
 		"control/connection.answer": {ex("ok", wire.ConnectionAnswer{Envelope: env(), CID: cid, SDP: sdp}),
-			exV(wire.VersionLock, "lock", wire.ConnectionAnswer{Envelope: env(), CID: cid, SDP: sdp, Lock: lockShown})},
+			exV(wire.VersionLock, "lock", wire.ConnectionAnswer{Envelope: env(), CID: cid, SDP: sdp, Lock: lockShown}),
+			exV(wire.VersionMachines, "peer", wire.ConnectionAnswer{Envelope: env(), CID: cid, SDP: sdp, Peer: peerSig})},
 		"control/connection.ice": {ex("ok", wire.ConnectionICE{Envelope: env(), CID: cid, Candidate: candidate}), ex("end-of-candidates", wire.ConnectionICE{Envelope: env(), CID: cid, Candidate: ""}),
 			ex("relay", wire.ConnectionICE{Envelope: env(), CID: cid, Candidate: "candidate:3 1 udp 41885439 198.51.100.4 50000 typ relay raddr 203.0.113.7 rport 46154"})},
 		"control/connection.error": {ex("ok", wire.EngineConnectionError{Envelope: env(), CID: cid, Code: "rejected", Reason: "signature"}),
@@ -1531,11 +1584,27 @@ func examples() map[string][]example {
 				v: wire.ConnectionRestart{Envelope: env(), CID: cid, ICEServers: ice[:1]}}},
 		"control/connection.disconnected": {exV(wire.VersionRestart, "ok", wire.ConnectionDisconnected{Envelope: env(), CID: cid})},
 
+		"control/peer.connect": {exV(wire.VersionMachines, "ok", wire.PeerConnect{Envelope: env(), RID: id16("rid"), Machine: machineID, Resource: serviceID, Grant: machineGrantID,
+			CNF: b32("cnf"), Transport: "auto"})},
+		"control/peer.connection": {exV(wire.VersionMachines, "ok", wire.PeerConnection{Envelope: env(), RID: id16("rid"), CID: cid, Permit: permit,
+			HostKey: wire.PeerHostKey{Alg: protocol.KeyAlgEd25519, Key: b32("host key"), KeyVersion: 1}, Transport: "relay", ICEServers: ice})},
+		"control/peer.offer": {exV(wire.VersionMachines, "ok", wire.PeerOffer{Envelope: env(), CID: cid, SDP: sdp, HP: b64sig("hp")})},
+		"control/peer.answer": {exV(wire.VersionMachines, "ok", wire.PeerAnswer{Envelope: env(), CID: cid, SDP: sdp, Peer: peerSig}),
+			exV(wire.VersionMachines, "restart", wire.PeerAnswer{Envelope: env(), CID: cid, SDP: sdp})},
+		"control/peer.ice":         {exV(wire.VersionMachines, "ok", wire.PeerICE{Envelope: env(), CID: cid, Candidate: candidate})},
+		"control/peer.established": {exV(wire.VersionMachines, "ok", wire.PeerEstablished{Envelope: env(), CID: cid})},
+		"control/peer.closed":      {exV(wire.VersionMachines, "ok", wire.PeerClosed{Envelope: env(), CID: cid, Reason: "revoked"})},
+		"control/peer.restart": {exV(wire.VersionMachines, "ask", wire.PeerRestart{Envelope: env(), CID: cid}),
+			exV(wire.VersionMachines, "answer", wire.PeerRestart{Envelope: env(), CID: cid, ICEServers: ice})},
+		"control/peer.error": {exV(wire.VersionMachines, "refused", wire.PeerError{Envelope: env(), RID: id16("rid"), Code: "not_found"}),
+			exV(wire.VersionMachines, "limited", wire.PeerError{Envelope: env(), RID: id16("rid"), Code: "limited", Wait: 25}),
+			exV(wire.VersionMachines, "ended", wire.PeerError{Envelope: env(), CID: cid, Code: "rejected"})},
+
 		"signaling/connection.open":  {ex("ok", wire.ConnectionOpen{Envelope: env(), CID: cid})},
 		"signaling/connection.offer": {ex("ok", wire.ConnectionOffer{Envelope: env(), CID: cid, SDP: sdp, HP: b64sig("hp")})},
-		"signaling/connection.answer": {ex("ok", wire.ConnectionAnswer{Envelope: env(), CID: cid, SDP: sdp}),
-			ex("lock", wire.ConnectionAnswer{Envelope: env(), CID: cid, SDP: sdp, Lock: lockShown}),
-			ex("no-pass", wire.ConnectionAnswer{Envelope: env(), CID: cid, SDP: sdp, Lock: "AA"})},
+		"signaling/connection.answer": {ex("ok", wire.BrowserConnectionAnswer{Envelope: env(), CID: cid, SDP: sdp}),
+			ex("lock", wire.BrowserConnectionAnswer{Envelope: env(), CID: cid, SDP: sdp, Lock: lockShown}),
+			ex("no-pass", wire.BrowserConnectionAnswer{Envelope: env(), CID: cid, SDP: sdp, Lock: "AA"})},
 		"signaling/connection.ice": {ex("ok", wire.ConnectionICE{Envelope: env(), CID: cid, Candidate: candidate})},
 		"signaling/connection.error": {ex("ok", wire.BrowserConnectionError{Envelope: env(), CID: cid, Code: "rejected"}),
 			ex("lock", wire.BrowserConnectionError{Envelope: env(), CID: cid, Code: "rejected", Lock: "pass_required"})},
@@ -1713,6 +1782,9 @@ func examples() map[string][]example {
 			ex("short-session", wire.MeResponse{User: wire.MeUser{ID: userID, Issuer: "https://accounts.google.com", Name: "Ada"},
 				Tenant: wire.Tenant{ID: tenantID, Name: "Personal"}, StepUpFresh: true, CPOrigin: cpOrigin,
 				ShortSession: &wire.ShortSession{EndsAt: now + 43200000}, CanTrust: true}),
+			ex("screen-half", wire.MeResponse{User: wire.MeUser{ID: userID, Issuer: "https://accounts.google.com", Name: "Ada"},
+				Tenant: wire.Tenant{ID: tenantID, Name: "Personal"}, StepUpFresh: true, CPOrigin: cpOrigin, SessionID: "sd_9sKq2mVbX1rT0aYpL3nW",
+				ScreenHalf: screenKey}),
 		},
 		"http/session.list.response": {ex("ok", wire.SessionListResponse{Provider: "Google", Sessions: []wire.SessionInfo{
 			{SessionID: "sd_9sKq2mVbX1rT0aYpL3nW", SignedInAt: now, Network: "203.0.113.0/24", Agent: "Firefox on Linux", Current: true},
@@ -1852,7 +1924,13 @@ func examples() map[string][]example {
 			ex("most", frameSessions(true, slices.Repeat([]wire.FrameSession{{Terminal: termID, Title: "a", Folder: "/a", State: "idle", Since: 1}}, 64)...)),
 			ex("untitled", frameSessions(false, wire.FrameSession{Terminal: termID, State: "idle"})),
 			ex("cannot", wire.FrameSessions{FrameEnvelope: fenv(), S: "cannot"}), ex("ended", wire.FrameSessions{FrameEnvelope: fenv(), S: "ended"})},
+		"frame/overhang":     {ex("ok", wire.FrameOverhang{FrameEnvelope: fenv(), Px: 160}), ex("none", wire.FrameOverhang{FrameEnvelope: fenv()})},
 		"frame/agent_layout": {ex("agent", wire.FrameAgentLayout{FrameEnvelope: fenv(), Layout: "agent"}), ex("terminal", wire.FrameAgentLayout{FrameEnvelope: fenv(), Layout: "terminal"}), ex("both", wire.FrameAgentLayout{FrameEnvelope: fenv(), Layout: "both"})},
+		"frame/screen_off":   {ex("ok", wire.FrameScreenOff{FrameEnvelope: fenv()})},
+		"frame/screen": {ex("key", wire.FrameScreen{FrameEnvelope: fenv(), Key: screenKey}),
+			ex("saved", wire.FrameScreen{FrameEnvelope: fenv(), Key: screenKey, Saved: &wire.SavedScreen{At: 1753500000000, Sealed: strings.Repeat("A", 38)}})},
+		"frame/screen_keep": {ex("ok", wire.FrameScreenKeep{FrameEnvelope: fenv(), At: 1753500000000, Sealed: strings.Repeat("A", 38)}),
+			ex("none", wire.FrameScreenKeep{FrameEnvelope: fenv(), At: 1753500000000})},
 		"frame/agent_push":   {ex("ok", wire.FrameAgentPush{FrameEnvelope: fenv(), Endpoint: pushEndpoint, P256DH: pushP256DH, Auth: pushAuth, Key: pushSigning})},
 		"frame/agent_unpush": {ex("ok", wire.FrameAgentUnpush{FrameEnvelope: fenv(), Endpoint: pushEndpoint})},
 		"frame/timings_ask":  {ex("ok", wire.FrameTimingsAsk{FrameEnvelope: fenv()}), ex("reset", wire.FrameTimingsAsk{FrameEnvelope: fenv(), Reset: ptr(true)})},
@@ -1888,6 +1966,22 @@ func examples() map[string][]example {
 			ex("unicode", wire.TerminalRename{Key: "opkey-10", NotAfter: now + 60000, Target: wire.Ref{Kind: "terminal", ID: termID}, Args: wire.RenameArgs{Label: "café ☕"}}),
 		},
 		"operation/app.rename": {ex("ok", wire.AppRename{Key: "opkey-11", NotAfter: now + 60000, Target: wire.Ref{Kind: "app", ID: appID}, Args: wire.RenameArgs{Label: "grafana"}})},
+		"operation/link.grant": {ex("ok", wire.LinkGrant{Key: "opkey-18", NotAfter: now + 60000, Target: serviceRef,
+			Args: wire.LinkGrantArgs{Rev: id16("rev"), GrantID: machineGrantID, Grantee: wire.MachineGrantee{Kind: wire.GranteeMachine, PinnedMachine: laptop},
+				NotAfter: now + 90*86400000, Display: "laptop"}})},
+		"operation/link.renew": {
+			ex("ok", wire.LinkRenew{Key: "opkey-19", NotAfter: now + 60000, Target: serviceRef,
+				Args: wire.LinkRenewArgs{Rev: id16("rev"), GrantID: machineGrantID, NotAfter: now + 90*86400000}}),
+			ex("keep", wire.LinkRenew{Key: "opkey-20", NotAfter: now + 60000, Target: serviceRef,
+				Args: wire.LinkRenewArgs{Rev: id16("rev"), GrantID: machineGrantID, NotAfter: now + 90*86400000, Keep: true}})},
+		"operation/link.revoke": {ex("ok", wire.LinkRevoke{Key: "opkey-21", NotAfter: now + 60000, Target: serviceRef, Args: wire.LinkRevokeArgs{GrantID: machineGrantID}})},
+		"operation/link.set": {
+			ex("ok", wire.LinkSet{Key: "opkey-22", NotAfter: now + 60000, Target: wire.Ref{Kind: "machine", ID: machineID},
+				Args: wire.LinkSetArgs{Rev: id16("rev"), LinkID: machineGrantID, Host: laptop, Resource: serviceID, Name: "postgres", MachineName: "devbox", NotAfter: now + 90*86400000}}),
+			ex("port", wire.LinkSet{Key: "opkey-23", NotAfter: now + 60000, Target: wire.Ref{Kind: "machine", ID: machineID},
+				Args: wire.LinkSetArgs{Rev: id16("rev"), LinkID: machineGrantID, Host: laptop, Resource: serviceID, Name: "postgres", MachineName: "devbox", NotAfter: now + 90*86400000,
+					Listen: &wire.Listen{Port: 15432, Kind: "tcp"}}})},
+		"operation/link.remove": {ex("ok", wire.LinkRemove{Key: "opkey-24", NotAfter: now + 60000, Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.LinkRemoveArgs{LinkID: machineGrantID}})},
 		"operation/share.grant": {ex("ok", wire.ShareGrant{Key: "opkey-12", NotAfter: now + 60000, Target: wire.Ref{Kind: "terminal", ID: termID},
 			Args: wire.ShareGrantArgs{GrantID: shareID, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "terminal.typist", NotAfter: now + 86400000, Display: "Bob"}}),
 			ex("no-display", wire.ShareGrant{Key: "opkey-13", NotAfter: now + 60000, Target: wire.Ref{Kind: "terminal", ID: termID},
@@ -1953,7 +2047,7 @@ func handRejects(channel string) []Case {
 	switch channel {
 	case wire.ChanControl:
 		big := `{"type":"heartbeat",` + e + `,"ts":1,"pad":"` + strings.Repeat("x", 262144) + `"}`
-		return append(sealedNameRejects(),
+		return append(append(sealedNameRejects(), machineRejects()...),
 			rj("unknown-type", "", `{"type":"auth.bypass",`+e+`}`, "unknown message types are refused"),
 			rj("no-type", "", `{`+e+`,"ts":1}`, ""),
 			rj("type-case", "", `{"type":"Heartbeat",`+e+`,"ts":1}`, "names are exact"),
@@ -1972,6 +2066,18 @@ func handRejects(channel string) []Case {
 			rj("dup-escaped", "heartbeat", `{"type":"heartbeat",`+e+`,"ts":1,"\u0074s":2}`, "a duplicate written as an escape"),
 			rj("agent-view-at-v6", "agent_view", `{"type":"agent_view","v":6,"id":"`+msgID+`","on":true}`, "agent_view is version 7"),
 			rj("agent-view-string", "agent_view", `{"type":"agent_view","v":7,"id":"`+msgID+`","on":"true"}`, "on is a boolean"),
+			rj("lock-place-at-v15", "lock.place", `{"type":"lock.place","v":15,"id":"`+msgID+`","state":"none"}`, "lock.place is version 16"),
+			rj("lock-place-on-without-a-head", "lock.place", `{"type":"lock.place","v":16,"id":"`+msgID+`","state":"on","lock_id":"`+b32("lock id")+`","seq":1}`, "a machine on a lock says where"),
+			rj("lock-place-off-without-a-head", "lock.place", `{"type":"lock.place","v":16,"id":"`+msgID+`","state":"off"}`, "a lock that was turned off is named: only none names nothing"),
+			rj("lock-place-unknown-with-a-head", "lock.place", `{"type":"lock.place","v":16,"id":"`+msgID+`","state":"unknown","lock_id":"`+b32("lock id")+`","head":"`+b32("head")+`"}`, "a machine that cannot read its lock says nothing of it"),
+			rj("lock-place-unreadable", "lock.place", `{"type":"lock.place","v":16,"id":"`+msgID+`","state":"unreadable"}`, ""),
+			rj("lock-ask-head-without-seq", "lock.ask", `{"type":"lock.ask","v":16,"id":"`+msgID+`","lock_id":"`+b32("lock id")+`","head":"`+b32("head")+`"}`, ""),
+			rj("lock-changes-names-key", "lock.changes", `{"type":"lock.changes","v":16,"id":"`+msgID+`","lock_id":"`+b32("lock id")+`","head":"`+b32("head")+`","changes":["`+lockSigned+`"],"names_key":"`+b32("names key")+`"}`, "the CP reads this message, and never the key to the names"),
+			rj("lock-changes-without-a-lock-id", "lock.changes", `{"type":"lock.changes","v":16,"id":"`+msgID+`","head":"`+b32("head")+`","changes":["`+lockSigned+`"]}`, "a machine takes them by their lock ID"),
+			rj("lock-changes-none", "lock.changes", `{"type":"lock.changes","v":16,"id":"`+msgID+`","lock_id":"`+b32("lock id")+`","head":"`+b32("head")+`","changes":[]}`, "without a first, one Change at least"),
+			rj("lock-changes-first-without-genesis", "lock.changes", `{"type":"lock.changes","v":16,"id":"`+msgID+`","lock_id":"`+b32("lock id")+`","head":"`+b32("head")+`","first":"`+lockSigned+`","changes":[]}`, ""),
+			rj("lock-changes-65", "lock.changes", `{"type":"lock.changes","v":16,"id":"`+msgID+`","lock_id":"`+b32("lock id")+`","head":"`+b32("head")+`","changes":["`+strings.Repeat(`AAAAAAAAAAAAAA","`, 64)+`AAAAAAAAAAAAAA"]}`, "at most 64"),
+			rj("lock-changes-oversize", "lock.changes", `{"type":"lock.changes","v":16,"id":"`+msgID+`","lock_id":"`+b32("lock id")+`","head":"`+b32("head")+`","changes":["`+strings.Repeat(strings.Repeat("A", 30720)+`","`, 4)+strings.Repeat("A", 30720)+`"]}`, "over the 128 KiB cap"),
 			rj("cid-stray-bits", "lease.extend", `{"type":"lease.extend",`+e+`,"cid":"`+cid[:21]+`B"}`, "16 bytes exactly"),
 			rj("cid-padded", "lease.extend", `{"type":"lease.extend",`+e+`,"cid":"`+cid+`=="}`, ""),
 			rj("disconnect-code", "disconnect", `{"type":"disconnect",`+e+`,"code":1000,"reason":""}`, "only Lem's close codes"),
@@ -2029,6 +2135,7 @@ func handRejects(channel string) []Case {
 		return []Case{
 			rj("unknown-type", "", `{"type":"connection.request",`+e+`,"cid":"`+cid+`","permit":"`+permit+`","ice_servers":[]}`, "a control-channel message on the browser channel"),
 			rj("error-with-reason", "connection.error", `{"type":"connection.error",`+e+`,"cid":"`+cid+`","code":"rejected","reason":"signature"}`, "the browser never sees the audit reason"),
+			rj("answer-with-peer", "connection.answer", `{"type":"connection.answer",`+e+`,"cid":"`+cid+`","sdp":"v=0\r\n","peer":{"alg":"Ed25519","key":"`+peerSig.Key+`","sig":"`+peerSig.Sig+`"}}`, "a machine's proof is the control channel's alone"),
 			rj("restart-with-servers", "connection.restart", `{"type":"connection.restart",`+e+`,"cid":"`+cid+`","ice_servers":[]}`, "the browser names no servers: the CP mints them"),
 			rj("deep", "heartbeat", `{"type":"heartbeat",`+e+`,"ts":1,"x":{"a":{"b":{"c":{}}}}}`, "deeper than four levels"),
 			rj("result-with-reason", "operation.result", `{"type":"operation.result",`+e+`,"machine_id":"`+machineID+`","key":"k","sealed":"`+sealedReply+`","sig":"`+b64sig("s")+`","reason":"signature"}`, "the audit reason is never relayed"),
@@ -2254,6 +2361,10 @@ func handRejects(channel string) []Case {
 			rj("agent-push-extra", "agent_push", `{"v":1,"t":"agent_push","endpoint":"https://web.push.apple.com/abc","p256dh":"`+pushP256DH+`","auth":"`+pushAuth+`","key":"`+pushSigning+`","text":"hi"}`, "no other member"),
 			rj("agent-push-no-key", "agent_push", `{"v":1,"t":"agent_push","endpoint":"https://web.push.apple.com/abc","p256dh":"`+pushP256DH+`","auth":"`+pushAuth+`"}`, "key is required"),
 			rj("agent-push-private-for-public", "agent_push", `{"v":1,"t":"agent_push","endpoint":"https://web.push.apple.com/abc","p256dh":"`+pushSigning+`","auth":"`+pushAuth+`","key":"`+pushSigning+`"}`, "p256dh is a public key"),
+			rj("screen-no-key", "screen", `{"v":1,"t":"screen","saved":{"at":1,"sealed":"`+strings.Repeat("A", 38)+`"}}`, "key is required"),
+			rj("screen-saved-text", "screen", `{"v":1,"t":"screen","key":"`+screenKey+`","saved":{"at":1,"sealed":"ls -la: a screen in the clear, with its spaces"}}`, "sealed is base64url"),
+			rj("screen-keep-short", "screen_keep", `{"v":1,"t":"screen_keep","at":1,"sealed":"AAAA"}`, "an IV and a tag at least"),
+			rj("screen-keep-title", "screen_keep", `{"v":1,"t":"screen_keep","at":1,"title":"vim"}`, "no other member"),
 			rj("agent-unpush-another-host", "agent_unpush", `{"v":1,"t":"agent_unpush","endpoint":"https://evil.example/abc"}`, "not the push service"),
 			rj("agent-unpush-keys", "agent_unpush", `{"v":1,"t":"agent_unpush","endpoint":"https://web.push.apple.com/abc","key":"`+pushSigning+`"}`, "the endpoint alone"),
 			rj("init-rows-string", "init", `{"v":1,"t":"init","kind":"terminal","user_id":"u","machine_id":"m","resource_id":"`+termID+`","rows":"on"}`, "rows is a boolean"),
@@ -2320,6 +2431,8 @@ func handRejects(channel string) []Case {
 			rj("agent-start-long", "agent_start", `{"v":1,"t":"agent_start","do":"start","text":"`+strings.Repeat("a", 32769)+`"}`, "at most 32768 bytes"),
 			rj("agent-started-word", "agent_started", `{"v":1,"t":"agent_started","is":"sent"}`, "is is one of its words"),
 			rj("agent-started-text", "agent_started", `{"v":1,"t":"agent_started","is":"done","text":"hello"}`, "agent_started carries no text"),
+			rj("overhang-negative", "overhang", `{"v":1,"t":"overhang","px":-1}`, "a frame is never shorter than its pane"),
+			rj("overhang-colour", "overhang", `{"v":1,"t":"overhang","px":160,"colour":"#000000"}`, "overhang is a length, and nothing else"),
 			rj("agent-layout-asking", "agent_layout", `{"v":1,"t":"agent_layout","layout":"asking"}`, "the pane's bar asks for one of the three"),
 			rj("agent-layout-none", "agent_layout", `{"v":1,"t":"agent_layout","layout":"none"}`, "the pane's bar asks for one of the three"),
 			rj("agent-layout-keys", "agent_layout", `{"v":1,"t":"agent_layout","layout":"terminal","keys":true}`, "agent_layout gives no keys"),
@@ -2432,6 +2545,9 @@ func handRejects(channel string) []Case {
 			rj("machine-update-url", "machine.update", `{"key":"k","kind":"machine.update","target":{"kind":"machine","id":"m"},"args":{"version":"0.2.2","from":"https://example.com/"}}`, "no source: the engine fetches from its own release URL"),
 			rj("machine-update-downgrade-flag", "machine.update", `{"key":"k","kind":"machine.update","target":{"kind":"machine","id":"m"},"args":{"version":"0.2.2","allow_downgrade":true}}`, "no downgrade, and no flag for one"),
 			rj("machine-update-on-terminal", "machine.update", `{"key":"k","kind":"machine.update","target":{"kind":"terminal","id":"`+termID+`"},"args":{"version":"0.2.2"}}`, "the target is the machine"),
+			rjV(wire.VersionLockCopy, "link-revoke-at-v16", "link.revoke", `{"key":"k","not_after":1,"kind":"link.revoke","target":{"kind":"service","id":"`+serviceID+`"},"args":{"grant_id":"`+machineGrantID+`"}}`, "machines' access is version 17"),
+			rj("link-grant-network", "link.grant", `{"key":"k","not_after":1,"kind":"link.grant","target":{"kind":"service","id":"`+serviceID+`"},"args":{"rev":"`+id16("rev")+`","grant_id":"`+machineGrantID+`","grantee":{"kind":"network"},"not_after":1,"display":"laptop"}}`, "one machine by its key is the only grantee there is"),
+			rj("link-grant-share-id", "link.grant", `{"key":"k","not_after":1,"kind":"link.grant","target":{"kind":"service","id":"`+serviceID+`"},"args":{"rev":"`+id16("rev")+`","grant_id":"`+shareID+`","grantee":{"kind":"machine","machine":"m","key_version":1,"alg":"Ed25519","key_id":"`+b32("k")+`"},"not_after":1,"display":"laptop"}}`, "a share's ID is not a machine's"),
 			rjV(wire.VersionLockNames, "terminals-restart-at-v13", "terminals.restart", `{"key":"k","not_after":1,"kind":"terminals.restart","target":{"kind":"machine","id":"m"},"args":{}}`, "terminals.restart is version 14"),
 			rj("terminals-restart-on-terminal", "terminals.restart", `{"key":"k","not_after":1,"kind":"terminals.restart","target":{"kind":"terminal","id":"`+termID+`"},"args":{}}`, "it is the whole machine's"),
 			rjV(wire.VersionSharing, "app-discover-at-v2", "app.discover", `{"key":"k","kind":"app.discover","target":{"kind":"machine","id":"m"},"args":{}}`, "app.discover is version 3"),

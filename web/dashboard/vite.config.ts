@@ -13,8 +13,8 @@ const here = (p: string): string => fileURLToPath(new URL(p, import.meta.url));
 
 /**
  * Phosphor ships each icon's six weights in one Map (dist/defs/<Name>.es.js),
- * so a bundled icon carries all six. The dashboard draws two (src/lib/icons.tsx;
- * eslint refuses any other weight), so the build keeps only those: about
+ * so a bundled icon carries all six. The dashboard draws two (the design system's
+ * react/icons.tsx; eslint refuses any other weight), so the build keeps only those: about
  * two thirds of the icons' bytes. A file not of the expected shape fails the
  * build rather than ship an icon with a weight missing. Build only: the dev
  * server and Vitest use the package as published.

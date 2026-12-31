@@ -86,6 +86,8 @@ export interface MeResponse {
   agent_view?: boolean;
   // Read through session/trust.ts alone.
   short_session?: { ends_at: number };
+  // The control plane's half of the key the last screens are kept under. Only while signed in, in a trusted browser.
+  screen_half?: string;
 }
 
 export type SharingLimit =
@@ -719,7 +721,15 @@ export type SignalingOut =
     }
   | { type: 'heartbeat'; ts: number };
 
+// A terminal's last screen as its frame sealed it: nothing in the dashboard opens it.
+export interface SavedScreen {
+  // When, in Unix milliseconds.
+  at: number;
+  sealed: string;
+}
+
 export type FrameIn =
+  | { v: 1; t: 'screen_keep'; at: number; sealed?: string }
   | { v: 1; t: 'ready'; build: string }
   | { v: 1; t: 'fp'; fp_b: string }
   | { v: 1; t: 'answer'; cid: string; sdp: string }
@@ -889,10 +899,13 @@ export type FrameOut =
   | { v: 1; t: 'agent_start'; do: AgentStart; agent?: AgentId; again?: true; text?: string }
   | { v: 1; t: 'sessions_ask'; on: boolean }
   | { v: 1; t: 'open_answer'; id: string; state: OpenState }
+  | { v: 1; t: 'screen'; key: string; saved?: SavedScreen }
+  | { v: 1; t: 'screen_off' }
   | { v: 1; t: 'agent_push'; endpoint: string; p256dh: string; auth: string; key: string }
   | { v: 1; t: 'agent_unpush'; endpoint: string }
   | { v: 1; t: 'go'; path: string; hash?: string }
   | { v: 1; t: 'agent_layout'; layout: AgentLayout }
+  | { v: 1; t: 'overhang'; px: number }
   | {
       v: 1;
       t: 'touch';

@@ -5,7 +5,7 @@
 // (scripts/check-admin-bundle.mjs).
 
 import { createRoot } from 'react-dom/client';
-import { IconDefaults } from '@/lib/icons';
+import { IconDefaults } from '@lem/design-system/react/icons';
 import '@/index.css';
 import { App } from './App';
 

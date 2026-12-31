@@ -154,7 +154,8 @@ quick_plan() {
         done
         [ "$hit" = 1 ] || echo "all $p"
         ;;
-      web/dashboard/*) [ -e "$p" ] && echo "dev $p"; echo "all $p" ;;
+      web/design-system/test/* | web/design-system/catalog/*) [ -e "$p" ] && echo "dev $p" ;;
+      web/dashboard/* | web/design-system/*) [ -e "$p" ] && echo "dev $p"; echo "all $p" ;;
       "$SPECS"/*.spec.ts) [ -e "$p" ] && s="${p##*/}" && echo "spec ${s%.spec.ts}" ;;
       "$LIBS"/*.ts) lib_users "${p##*/}" | sed 's/^/spec /' ;;
       web/tests-runtime/*.md | web/tests-runtime/tests/meta/* | web/tests-runtime/tests/measure*) echo "skip $p" ;;

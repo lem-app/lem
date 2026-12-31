@@ -14,9 +14,13 @@ internal/deploytest
 !LICENSE
 !THIRD_PARTY_NOTICES.md
 !protocol/
+!web/package.json
+!web/pnpm-workspace.yaml
+!web/pnpm-lock.yaml
 !web/dashboard/
-web/dashboard/node_modules
-web/dashboard/dist
+!web/design-system/
+web/**/node_modules
+web/**/dist
 web/dashboard/dist-admin
 !deploy/bin/lem-build-image
 !deploy/pins.env

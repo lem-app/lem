@@ -11,13 +11,9 @@ import {
   UserSwitchIcon,
 } from '@phosphor-icons/react';
 import { useEffect, useState } from 'react';
-import type { InvitationRef, ShareItem } from '@/api/types';
-import { useLem } from '@/app-context';
-import { Eyebrow } from '@/components/brand';
-import { useDialogs, type DialogProps } from '@/components/dialogs/controller';
-import { useLive } from '@/components/dialogs/use-live';
-import { Button } from '@/components/ui/button';
-import { Alert, Card, CardContent, Skeleton } from '@/components/ui/card';
+import { Eyebrow } from '@lem/design-system/react/brand';
+import { Button } from '@lem/design-system/react/button';
+import { Alert, Card, CardContent, Skeleton } from '@lem/design-system/react/card';
 import {
   Dialog,
   DialogBody,
@@ -25,7 +21,11 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@/components/ui/dialog';
+} from '@lem/design-system/react/dialog';
+import type { InvitationRef, ShareItem } from '@/api/types';
+import { useLem } from '@/app-context';
+import { useDialogs, type DialogProps } from '@/components/dialogs/controller';
+import { useLive } from '@/components/dialogs/use-live';
 import { navigate } from '@/lib/router';
 import { useSharingStore } from '@/lib/share-store';
 import {

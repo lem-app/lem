@@ -163,6 +163,10 @@ type fakeResources struct {
 	originErr     error           // what SetOrigins answers, as the resource side refusing hello_ack's configuration
 	shares        map[string]protocol.Share
 	revokedShares []string
+	links         map[string]protocol.MachineGrant
+	// The real lists of the machines' access, and what runs between an operation on them and its entry in the lock.
+	access        atomic.Pointer[resources.Manager]
+	afterAccess   func()
 	sharesChanged func()
 	grants        []wire.ShareItem
 	attached      []wire.Attachment
@@ -202,8 +206,14 @@ func (r *fakeResources) Snapshot() (Inventory, bool) {
 	time.Sleep(slow) // wait-ok: the fault itself, a report slow enough for what is sent beside it to overtake it
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return Inventory{StateID: r.stateID, Seq: r.seq, Items: append([]wire.InventoryItem(nil), r.items...),
-		Grants: append([]wire.ShareItem(nil), r.grants...), AttachedBy: append([]wire.Attachment(nil), r.attached...), TerminalsLack: r.lack}, !r.unread
+	inv := Inventory{StateID: r.stateID, Seq: r.seq, Items: append([]wire.InventoryItem(nil), r.items...),
+		Grants: append([]wire.ShareItem(nil), r.grants...), AttachedBy: append([]wire.Attachment(nil), r.attached...), TerminalsLack: r.lack}
+	if r.access.Load() != nil {
+		real, links, _ := r.access.Load().Inventory()
+		inv.Items = append(inv.Items, real.Resources...)
+		inv.AccessRev, inv.MachineGrants, inv.Links = real.AccessRev, real.MachineGrants, links
+	}
+	return inv, !r.unread
 }
 
 func (r *fakeResources) Share(id string) (protocol.Share, bool) {
@@ -228,10 +238,15 @@ func (r *fakeResources) RevokeShares(ids []string, _ time.Time) error {
 }
 
 func (r *fakeResources) OnSharesChanged(f func()) {
+	if r.access.Load() != nil {
+		r.access.Load().OnSharesChanged(f)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.sharesChanged = f
 }
+
+func (r *fakeResources) RefuseShares(func(string, bool) bool) {}
 
 func (r *fakeResources) setShare(s protocol.Share) {
 	r.mu.Lock()
@@ -243,7 +258,12 @@ func (r *fakeResources) setShare(s protocol.Share) {
 	}
 }
 
-func (r *fakeResources) Changed() <-chan struct{} { return r.changed }
+func (r *fakeResources) Changed() <-chan struct{} {
+	if r.access.Load() != nil {
+		return r.access.Load().Changes()
+	}
+	return r.changed
+}
 
 func (r *fakeResources) Exists(ref protocol.Ref) bool {
 	r.mu.Lock()
@@ -304,7 +324,17 @@ func (r *fakeResources) OpenAppStream(_ context.Context, l *protocol.ConnectionL
 	return r.up.upstream(l), nil
 }
 
-func (r *fakeResources) ApplyOperation(_ context.Context, op protocol.VerifiedOperation, _ int) wire.OperationReply {
+func (r *fakeResources) ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, version int) wire.OperationReply {
+	if resource.OpKind(op.Document().Kind).Links() && r.access.Load() != nil {
+		out := r.access.Load().ApplyOperation(ctx, op, version).Reply()
+		r.mu.Lock()
+		f := r.afterAccess
+		r.mu.Unlock()
+		if f != nil {
+			f()
+		}
+		return out
+	}
 	r.mu.Lock()
 	r.ops = append(r.ops, op)
 	block := r.block
@@ -336,7 +366,7 @@ func (r *fakeResources) ApplyOperation(_ context.Context, op protocol.VerifiedOp
 func (r *fakeResources) Ran(op protocol.VerifiedOperation) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return !r.noLog && slices.ContainsFunc(r.ops, func(o protocol.VerifiedOperation) bool { return o.Document().Key == op.Document().Key })
+	return !r.noLog && (r.access.Load() != nil && r.access.Load().Ran(op)) || !r.noLog && slices.ContainsFunc(r.ops, func(o protocol.VerifiedOperation) bool { return o.Document().Key == op.Document().Key })
 }
 
 func (r *fakeResources) lastTerm() *echoTerminal {
@@ -659,6 +689,8 @@ type cpSession struct {
 	code    atomic.Int32 // the engine's close code
 	reading atomic.Bool  // the reader goroutine owns reads
 	proto   atomic.Int32 // the session's version once hello_ack is sent
+
+	received [][]byte // under cp.mu
 }
 
 func (cp *fakeCP) handle(w http.ResponseWriter, r *http.Request) {
@@ -680,10 +712,11 @@ func (cp *fakeCP) handle(w http.ResponseWriter, r *http.Request) {
 	cp.sessions <- s
 }
 
-func (cp *fakeCP) keep(b []byte) {
-	cp.mu.Lock()
-	defer cp.mu.Unlock()
-	cp.received = append(cp.received, b)
+func (s *cpSession) keep(b []byte) {
+	s.cp.mu.Lock()
+	defer s.cp.mu.Unlock()
+	s.cp.received = append(s.cp.received, b)
+	s.received = append(s.received, b)
 }
 
 func (s *cpSession) read() (any, error) {
@@ -692,7 +725,7 @@ func (s *cpSession) read() (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.cp.keep(b)
+	s.keep(b)
 	return wire.Decode(wire.ChanControl, "", b)
 }
 
@@ -818,7 +851,7 @@ func (s *cpSession) reader() {
 			}
 			return
 		}
-		s.cp.keep(b)
+		s.keep(b)
 		v, err := wire.Decode(wire.ChanControl, "", b)
 		if err != nil {
 			s.cp.t.Errorf("fake CP: the engine sent a message the contract refuses: %v: %s", err, b)
@@ -973,6 +1006,9 @@ type harnessOpts struct {
 	agents bool
 	// With real: programs in the terminals may ask for a page (openSock).
 	opens bool
+	// Beside the fakes, the real lists of the machines' access and a service; the control session is at the version
+	// that has them.
+	access bool
 	// With agents: the folder of the user's Claude Code; "" for none.
 	claude string
 }
@@ -1022,6 +1058,9 @@ func newHarness(t *testing.T, o harnessOpts) *harness {
 	}
 	pub := key.Public()
 	cp := newFakeCP(t, ed25519.PublicKey(pub[:]))
+	if o.access {
+		cp.helloAckProto = wire.VersionMachines
+	}
 	if o.cp != nil {
 		o.cp(cp)
 	}
@@ -1070,6 +1109,10 @@ func (h *harness) start() {
 	h.res.mu.Unlock()
 	pol := store
 	hk := h.o.hooks
+	if h.o.access {
+		hk.offers = offersMachines
+		h.keepAccess(store, opened)
+	}
 	prevPC := hk.onNewPeerConnection
 	hk.onNewPeerConnection = func() {
 		h.pcs.Add(1)
@@ -1366,6 +1409,9 @@ type browserOpts struct {
 	net             transport.Net // the browser's sockets
 	// What the browser shows for Lock with its answer to this offer.
 	lock func(b *browser, offerSDP string) string
+	// It is a machine, and proves so. Below the version for machines no message carries the proof: the
+	// answer then goes to the engine and not over the control channel.
+	peer func(b *browser, offerSDP string) *protocol.PeerSignature
 }
 
 type browser struct {
@@ -1424,7 +1470,15 @@ func (h *harness) newBrowser(o browserOpts) *browser {
 				cand = o.mangleCandidate(cand)
 			}
 		} else if o.last != nil {
-			<-o.last
+			// The library can call this from inside SetLocalDescription, whose answer must not wait.
+			go func() {
+				select {
+				case <-o.last:
+					h.session().send(&wire.ConnectionICE{Envelope: env(), CID: b.cid})
+				case <-t.Context().Done():
+				}
+			}()
+			return
 		}
 		h.session().send(&wire.ConnectionICE{Envelope: env(), CID: b.cid, Candidate: cand})
 	})
@@ -1523,7 +1577,20 @@ func (b *browser) answer(sdp string) {
 	if b.o.lock != nil {
 		shown = b.o.lock(b, sdp)
 	}
-	h.session().send(&wire.ConnectionAnswer{Envelope: env(), CID: b.cid, SDP: asdp, Lock: shown})
+	m := &wire.ConnectionAnswer{Envelope: env(), CID: b.cid, SDP: asdp, Lock: shown}
+	var proof *protocol.PeerSignature
+	if b.o.peer != nil {
+		proof = b.o.peer(b, sdp)
+	}
+	switch {
+	case proof != nil && h.session().proto.Load() < wire.VersionMachines:
+		h.engine.onAnswer(m, proof)
+	default:
+		if proof != nil {
+			m.Peer = &wire.PeerSignature{Alg: proof.Alg, Key: proof.Key, Sig: proof.Sig}
+		}
+		h.session().send(m)
+	}
 	b.mu.Lock()
 	b.answers++
 	first := b.answers == 1

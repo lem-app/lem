@@ -5,7 +5,7 @@
 
 import { ArrowLeftIcon } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
-import { Badge } from '@/components/ui/card';
+import { Badge } from '@lem/design-system/react/card';
 import type { MachineDetail } from '../api/types';
 import { AdminCommand } from '../components/Command';
 import { DataTable } from '../components/DataTable';

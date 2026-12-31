@@ -3,12 +3,8 @@
 
 import { ArrowsClockwiseIcon, CircleNotchIcon } from '@phosphor-icons/react';
 import { useState } from 'react';
-import { stepUpUrl } from '@/api/client';
-import { terminalsRestart } from '@/api/operations';
-import { agentViewOn, useLem } from '@/app-context';
-import { useOperate } from '@/components/dialogs/operate';
-import { Button } from '@/components/ui/button';
-import { Alert } from '@/components/ui/card';
+import { Button } from '@lem/design-system/react/button';
+import { Alert } from '@lem/design-system/react/card';
 import {
   Dialog,
   DialogBody,
@@ -16,7 +12,11 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@/components/ui/dialog';
+} from '@lem/design-system/react/dialog';
+import { stepUpUrl } from '@/api/client';
+import { terminalsRestart } from '@/api/operations';
+import { agentViewOn, useLem } from '@/app-context';
+import { useOperate } from '@/components/dialogs/operate';
 import { machinePath } from '@/lib/router';
 import { leavePage } from '@/lib/sharing';
 

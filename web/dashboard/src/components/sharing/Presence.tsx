@@ -10,18 +10,24 @@ import {
   UsersThreeIcon,
 } from '@phosphor-icons/react';
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { Badge } from '@lem/design-system/react/card';
+import { cn } from '@lem/design-system/react/cn';
+import {
+  Dialog,
+  DialogBody,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@lem/design-system/react/dialog';
+import { MenuButton, type MenuItem } from '@lem/design-system/react/menu';
 import type { PresenceEntry, ShareItem } from '@/api/types';
 import { useLem } from '@/app-context';
 import { useDialogs } from '@/components/dialogs/controller';
 import { useConn } from '@/components/workspace/conn';
-import { Badge } from '@/components/ui/card';
-import { Dialog, DialogBody, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { MenuButton, type MenuItem } from '@/components/ui/menu';
 import { usePresenceOf, usePresenceStore, type PresenceSource } from '@/lib/presence-store';
 import { useSharing } from '@/lib/share-store';
 import { granteeName, heldGuestText, heldOwnerText, isHeld, plain, toastName } from '@/lib/sharing';
 import { useToast } from '@/lib/toasts';
-import { cn } from '@/lib/utils';
 import { useCompact } from '@/lib/viewport';
 import type { Tab } from '@/runtime/workspace';
 import { useActiveShares, useStopSharing } from './actions';

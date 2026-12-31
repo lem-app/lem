@@ -2,10 +2,10 @@
 // Copyright (c) 2025 Lem
 
 import { createRoot } from 'react-dom/client';
+import { IconDefaults } from '@lem/design-system/react/icons';
 import { App } from './App';
 import { captureAddLink } from './lib/add-link';
 import { readConfig } from './lib/config';
-import { IconDefaults } from './lib/icons';
 import { keyboardReadout } from './lib/keyboard-readout';
 import { lockRoot } from './lib/root-lock';
 import { captureTabOpen } from './lib/own-tab';

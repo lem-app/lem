@@ -3,9 +3,9 @@
 
 import { CaretRightIcon } from '@phosphor-icons/react';
 import { Fragment } from 'react';
-import { Eyebrow } from '@/components/brand';
+import { Eyebrow } from '@lem/design-system/react/brand';
+import { Card } from '@lem/design-system/react/card';
 import { NavLink } from '@/components/shell/nav';
-import { Card } from '@/components/ui/card';
 import { navigate } from '@/lib/router';
 import {
   settingsPath,

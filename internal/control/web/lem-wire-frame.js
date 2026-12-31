@@ -419,6 +419,17 @@ export const FRAME_CONTRACT = Object.freeze({
           },
           "when": "a terminal's: the engine withdrew an open_ask the frame had posted, as the program that asked no longer waits. D takes the question down unless another ask is on it, and answers nothing"
         },
+        "overhang": {
+          "dir": "D→frame",
+          "fields": {
+            "px": {
+              "max": 1000,
+              "min": 0,
+              "type": "integer"
+            }
+          },
+          "when": "a terminal's: how far the frame's element reaches below the pane, in CSS pixels, under what a phone's browser and system draw over the page's end: the grid and every control stay above it, and the frame only paints it, as it does its padding. 0, or no message: none. Sent after each init where there is any, and when it changes. The page's own layout, and nothing else"
+        },
         "ping": {
           "dir": "D→frame",
           "fields": {},
@@ -449,6 +460,39 @@ export const FRAME_CONTRACT = Object.freeze({
             "sdp": "sdp"
           },
           "when": "an ICE restart of the frame's open connection: the host's new offer for cid, after D verified HP again and that its fp_H is the original offer's, with the fresh ice_servers of signaling connection.restarting. The frame takes it only for its own cid, with its session open and no restart of its own in flight, and only when the offer's fp_H (strict grammar) is the one of the offer it opened the connection with; anything else ends the connection. It keeps its certificate and its ICE transport policy (relay only stays relay only, and its candidate filter applies), takes the fresh servers, and answers with answer (fp_b unchanged) and ice, at most 100 candidates each way again. Then it answers the host's stream-0 session.ping once with session.pong"
+        },
+        "screen": {
+          "dir": "D→frame",
+          "fields": {
+            "key": "b64_32",
+            "saved": {
+              "fields": {
+                "at": "unix_ms",
+                "sealed": "sealed_screen"
+              },
+              "type": "object"
+            }
+          },
+          "optional": [
+            "saved"
+          ],
+          "when": "a terminal's: this browser may keep the terminal's last screen for a page loaded again. D sends it only into a terminal frame of the user's own machine that the user opened as its owner, after init, in a browser the user trusts, and where Lock is on at the machine only while it is open there: never a guest's, never an app's, never through a tab's shell. key is this terminal's alone, derived in D: the frame imports it as one nothing can export. saved is what D kept, sealed with that key; at is when it was sealed and is authenticated with it. The frame opens it and shows it until the connection's own screen comes, taking no input for it, or makes nothing of it: one that does not open, one an hour old, or one that comes after a connection's screen"
+        },
+        "screen_keep": {
+          "dir": "frame→D",
+          "fields": {
+            "at": "unix_ms",
+            "sealed": "sealed_screen"
+          },
+          "optional": [
+            "sealed"
+          ],
+          "when": "a terminal's: the screen its connection shows now, sealed with the key D gave in screen, for D to keep in this browser in place of the one before; without sealed, D keeps none (the session ended, or the screen is too large). Only the cells in sight and the cursor's place are in it. D takes it only from a frame it gave a key, asks again whether the browser may keep it as it writes, and never opens it, logs it or sends it anywhere"
+        },
+        "screen_off": {
+          "dir": "D→frame",
+          "fields": {},
+          "when": "a terminal's: this browser may keep its last screen no longer (the user stopped trusting it, turned the screens off, or Lock shut it out) while the one from before the page was loaded is still up. The frame takes that one off, forgets the key, and seals nothing more until another screen message. It carries nothing"
         },
         "sessions": {
           "dir": "frame→D",
@@ -916,6 +960,13 @@ export const FRAME_CONTRACT = Object.freeze({
       "doc": "printable ASCII, CR and LF only",
       "max_len": 65536,
       "pattern": "^[\\x20-\\x7e\\r\\n]+$",
+      "type": "string"
+    },
+    "sealed_screen": {
+      "doc": "a terminal's screen sealed in the browser, in base64url: a 12-byte IV, then AES-256-GCM's ciphertext and tag",
+      "max_len": 65536,
+      "min_len": 38,
+      "pattern": "^[A-Za-z0-9_-]+$",
       "type": "string"
     },
     "str16": {

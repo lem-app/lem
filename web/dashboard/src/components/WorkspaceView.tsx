@@ -6,13 +6,16 @@
 
 import { CloudSlashIcon } from '@phosphor-icons/react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Button } from '@lem/design-system/react/button';
+import { Alert, AlertRow } from '@lem/design-system/react/card';
+import { cn } from '@lem/design-system/react/cn';
+import { useNarrow } from '@lem/design-system/react/viewport';
 import { terminalCreate } from '@/api/operations';
 import { useLem } from '@/app-context';
 import { useDialogs } from '@/components/dialogs/controller';
 import { useCreateResource } from '@/components/dialogs/create';
-import { Button } from '@/components/ui/button';
-import { Alert, AlertRow } from '@/components/ui/card';
 import { Reminder } from '@/components/lock/Reminder';
+import { ToolbarColour } from '@/components/shell/ToolbarColour';
 import { FullBar } from '@/components/workspace/FullBar';
 import { useBackdrop } from '@/components/workspace/agent-bar';
 import { giveTab, type BesideAction } from '@/components/workspace/Panes';
@@ -44,11 +47,10 @@ import {
   useFocusedElement,
   useKeyboardUp,
   useKeyboardLayout,
-  useNarrow,
+  useOverhang,
   watchPress,
 } from '@/lib/viewport';
 import { WorkspaceFull, frameAway, type Tab } from '@/runtime/workspace';
-import { cn } from '@/lib/utils';
 
 const NEW_TERMINAL_NAME = 'shell';
 
@@ -396,7 +398,11 @@ export function WorkspaceView({
   const granted = useSyncExternalStore(guard.subscribe, () => guard.granted);
   const [prefs] = useViewPrefs();
   const flush = edgeToEdge(prefs);
-  const backdrop = useBackdrop(fullTab ?? null);
+  const alone = view.full ?? (narrow ? view.tiles?.selected : undefined);
+  const below = useOverhang();
+  // The browser's rules hold what it has full screen to the screen, with no toolbar over it.
+  const over = browserFull ? 0 : below;
+  const backdrop = useBackdrop(view.tabs.find((t) => t.id === alone) ?? null);
   if (view.tiles === null) return null;
   return (
     <section
@@ -409,14 +415,15 @@ export function WorkspaceView({
           ? cn(
               'fixed inset-0 z-40 gap-0 bg-background',
               'pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]',
-              kb === null && 'pb-[env(safe-area-inset-bottom)]',
             )
           : !flush && 'md:gap-1.5',
         visible ? '' : 'hidden',
       )}
       style={{
         backgroundColor: backdrop,
-        ...(full && kb !== null ? { top: kb.top, height: kb.height, bottom: 'auto' } : {}),
+        ...(full && { bottom: -over, paddingBottom: `calc(${over}px + env(safe-area-inset-bottom))` }),
+        ...(full &&
+          kb !== null && { top: kb.top, height: kb.height + over, bottom: 'auto', paddingBottom: over }),
       }}
       aria-label="Workspace"
       aria-keyshortcuts="Control+Shift+Space"
@@ -425,6 +432,8 @@ export function WorkspaceView({
       data-layout={view.layout}
       data-typing={typing && !full ? 'true' : undefined}
     >
+      {/* Not after the panes, which cut what reaches below them where anything follows (Tiling). */}
+      {!browserFull && <ToolbarColour colour={backdrop} />}
       {full && (
         <FullBar
           tab={fullTab}

@@ -3,9 +3,9 @@
 
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { menusSettled } from '@lem/design-system/react/menu';
 import type { InventoryItem, MachineSummary } from '@/api/types';
 import { useDialogs } from '@/components/dialogs/controller';
-import { menusSettled } from '@/components/ui/menu';
 import { useLem } from '@/app-context';
 import { useChromeAway, WorkspaceView } from '@/components/WorkspaceView';
 import type { DashboardConfig } from '@/lib/config';
@@ -137,6 +137,13 @@ describe('A pane waiting for its turn to connect', () => {
     expect(screen.getByRole('button', { name: 'Connection: shell' }).textContent).toBe('Waiting to connect');
     act(() => conn.set({ wait: 8 }));
     expect(card.textContent).toContain('About 8 s');
+    // A screen that is not live has the words that say so.
+    act(() => conn.set({ kept: true }));
+    expect(screen.queryByTestId('pane-waiting')).toBeNull();
+    expect(screen.getByText('Connecting to shell on alpha…')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Connection: shell' }).textContent).toBe('Connecting…');
+    act(() => conn.set({ kept: undefined }));
+    expect(screen.getByTestId('pane-waiting')).toBeTruthy();
     // Its turn came: the usual words again.
     act(() => conn.set({ wait: undefined }));
     expect(screen.queryByTestId('pane-waiting')).toBeNull();

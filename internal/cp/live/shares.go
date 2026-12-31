@@ -218,7 +218,7 @@ func (h *Hub) guestStillAllowed(ctx context.Context, c *conn, sess store.Session
 	}
 	s, err := h.db.ShareByID(ctx, c.shareID)
 	if err != nil || s.State != store.ShareActive || s.NotAfter == nil || !now.Before(*s.NotAfter) ||
-		s.GranteeUserID != c.userID || s.OwnerUserID != c.ownerID || s.MachineID != c.machineID {
+		s.GranteeUserID != c.holder.account() || s.OwnerUserID != c.ownerID || s.MachineID != c.machineID {
 		return false
 	}
 	if age := now.Sub(sess.LastAuthAt); s.Role == protocol.RoleTerminalTypist && (age < 0 || age > GuestTypeReauth) {
@@ -627,10 +627,10 @@ func (h *Hub) guestConnections(machineID, resource, user string, wall time.Time)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, c := range h.conns {
-		if c.shareID != "" && c.machineID == machineID && c.resource == resource && !c.orphan &&
-			(c.browser != nil || wall.Sub(c.created) < h.t.GuestOpenGrace) {
+		if c.shareID != "" && c.machineID == machineID && c.resource == resource && !c.holder.orphaned() &&
+			(c.holder.opened() || wall.Sub(c.created) < h.t.GuestOpenGrace) {
 			all++
-			if c.userID == user {
+			if c.holder.account() == user {
 				own++
 			}
 		}
@@ -645,9 +645,9 @@ func (h *Hub) guestOpenRefused(c *conn) bool {
 	}
 	var n, own int64
 	for _, o := range h.conns {
-		if o != c && o.shareID != "" && o.browser != nil && !o.orphan && o.machineID == c.machineID && o.resource == c.resource {
+		if o != c && o.shareID != "" && o.holder.opened() && !o.holder.orphaned() && o.machineID == c.machineID && o.resource == c.resource {
 			n++
-			if o.userID == c.userID {
+			if o.holder.account() == c.holder.account() {
 				own++
 			}
 		}

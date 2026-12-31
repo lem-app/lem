@@ -22,6 +22,8 @@ const (
 	PermitVersion  = 1
 	// An engine that predates pv 2 refuses it outright, so no guest permit can be read as an owner's.
 	PermitVersionGuest = 2
+	// Likewise, so that no machine's permit can be read as its owner's.
+	PermitVersionMachine = 3
 )
 
 const (
@@ -95,11 +97,14 @@ type Confirmation struct {
 
 type ConnectionClaims struct {
 	PermitClaims
-	SessionID    string       `json:"sid"`
+	SessionID    string       `json:"sid,omitempty"`
 	CID          string       `json:"cid"`
 	Transport    Transport    `json:"trn"`
 	Confirmation Confirmation `json:"cnf"`
 	Grant        string       `json:"grt,omitempty"`
+	// The machine that connects. Its permit has no sid: no sign-in stands behind a machine.
+	RequesterMachine    string `json:"rqm,omitempty"`
+	RequesterKeyVersion uint32 `json:"rqv,omitempty"`
 }
 
 type OperationClaims struct {
@@ -114,6 +119,16 @@ func (c PermitClaims) MachineID() string {
 		return ""
 	}
 	return id
+}
+
+func (c PermitClaims) principal() Principal {
+	return Principal{Issuer: c.Issuer, Subject: c.Subject, Tenant: c.Tenant}
+}
+
+func (c ConnectionClaims) principal() Principal {
+	p := c.PermitClaims.principal()
+	p.Machine = c.RequesterMachine
+	return p
 }
 
 func (c ConnectionClaims) Validate() error {
@@ -146,7 +161,17 @@ func (c ConnectionClaims) validateClaims() *RejectError {
 	if err := c.PermitClaims.validateClaims(); err != nil {
 		return err
 	}
-	if !validRandomID(c.SessionID) {
+	machine := c.Version == PermitVersionMachine
+	switch {
+	case machine && c.SessionID != "":
+		return reject(ReasonClaims, "sid: not in a pv 3 permit")
+	case machine && !validStr16(c.RequesterMachine):
+		return reject(ReasonClaims, "rqm: not 1-255 printable ASCII")
+	case machine && c.RequesterKeyVersion == 0:
+		return reject(ReasonClaims, "rqv: must be at least 1")
+	case !machine && (c.RequesterMachine != "" || c.RequesterKeyVersion != 0):
+		return reject(ReasonClaims, "rqm, rqv: only in a pv 3 permit")
+	case !machine && !validRandomID(c.SessionID):
 		return reject(ReasonClaims, "sid: not 16 random bytes in base64url")
 	}
 	if !validRandomID(c.CID) {
@@ -163,6 +188,8 @@ func (c ConnectionClaims) validateClaims() *RejectError {
 		return reject(ReasonClaims, "grt: not in a pv 1 permit")
 	case c.Version == PermitVersionGuest && !ValidShareID(c.Grant):
 		return reject(ReasonClaims, "grt: not shr_ and a ULID")
+	case machine && !ValidMachineGrantID(c.Grant):
+		return reject(ReasonClaims, "grt: not mgr_ and a ULID")
 	case c.Version == PermitVersion && c.Action == ActTerminalView:
 		return reject(ReasonScope, "act: terminal.view is a guest permit's")
 	case c.Version == PermitVersionGuest && c.Action == ActSessionsList:
@@ -205,8 +232,8 @@ func (c PermitClaims) validateClaims() *RejectError {
 		return reject(ReasonClaims, "pev: out of range")
 	case c.KeyVersion == 0:
 		return reject(ReasonClaims, "mkv: must be at least 1")
-	case c.Version != PermitVersion && c.Version != PermitVersionGuest:
-		return reject(ReasonClaims, "pv: must be 1 or 2")
+	case c.Version < PermitVersion || c.Version > PermitVersionMachine:
+		return reject(ReasonClaims, "pv: must be 1, 2 or 3")
 	}
 	return nil
 }
@@ -227,6 +254,9 @@ func (c PermitClaims) scope(typ string) (Scope, *RejectError) {
 	var kind Kind
 	switch typ {
 	case TypConnection:
+		if (c.Action == ActServiceConnect) != (c.Version == PermitVersionMachine) {
+			return Scope{}, reject(ReasonScope, "act: service.connect is a pv 3 permit's, and its only one")
+		}
 		switch c.Action {
 		case ActTerminalAttach, ActTerminalView:
 			kind = KindTerminal
@@ -234,6 +264,8 @@ func (c PermitClaims) scope(typ string) (Scope, *RejectError) {
 			kind = KindApp
 		case ActSessionsList:
 			kind = KindMachine
+		case ActServiceConnect:
+			kind = KindService
 		default:
 			return Scope{}, reject(ReasonScope, "act: not a connection action")
 		}
@@ -277,15 +309,18 @@ func (c PermitClaims) scope(typ string) (Scope, *RejectError) {
 }
 
 func validResourceID(kind Kind, id string) bool {
-	var prefix string
 	switch kind {
 	case KindTerminal:
-		prefix = "trm_"
+		return validULID("trm_", id)
 	case KindApp:
-		prefix = "app_"
-	default:
-		return false
+		return validULID("app_", id)
+	case KindService:
+		return validULID("svc_", id)
 	}
+	return false
+}
+
+func validULID(prefix, id string) bool {
 	u, ok := strings.CutPrefix(id, prefix)
 	if !ok || len(u) != 26 || u[0] < '0' || u[0] > '7' {
 		return false
@@ -447,7 +482,7 @@ func readCommon(c *claimSet) PermitClaims {
 		KeyVersion:  uint32(c.uint("mkv", 1, 1<<32-1)),
 		Resource:    c.str("res"),
 		Action:      Action(c.str("act")),
-		Version:     c.uint("pv", PermitVersion, PermitVersionGuest),
+		Version:     c.uint("pv", PermitVersion, PermitVersionMachine),
 	}
 }
 
@@ -458,14 +493,20 @@ func parseConnectionClaims(payload []byte) (ConnectionClaims, *RejectError) {
 	}
 	cs := newClaimSet(m)
 	c := ConnectionClaims{PermitClaims: readCommon(cs)}
-	c.SessionID = cs.str("sid")
 	c.CID = cs.str("cid")
 	c.Transport = Transport(cs.str("trn"))
 	cnf := cs.object("cnf")
 	c.Confirmation.X5tS256 = cnf.str("x5t#S256")
-	if c.Version == PermitVersionGuest {
-		// Required in a guest permit; in any other, an unknown member.
+	// Each is required in the versions that read it, and an unknown member in the others.
+	if c.Version != PermitVersionMachine {
+		c.SessionID = cs.str("sid")
+	}
+	if c.Version == PermitVersionGuest || c.Version == PermitVersionMachine {
 		c.Grant = cs.str("grt")
+	}
+	if c.Version == PermitVersionMachine {
+		c.RequesterMachine = cs.str("rqm")
+		c.RequesterKeyVersion = uint32(cs.uint("rqv", 1, 1<<32-1))
 	}
 	if err := cs.done(); err != nil {
 		return ConnectionClaims{}, rejectErr(ReasonClaims, err)

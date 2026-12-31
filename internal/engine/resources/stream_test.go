@@ -224,7 +224,7 @@ func TestNothingLeaks(t *testing.T) {
 
 	var msgs [][]byte
 	enc := func(ch string, v any) {
-		b, err := wire.Encode(ch, v)
+		b, err := wire.EncodeV(ch, wire.MaxVersion, v)
 		if err != nil {
 			t.Fatalf("encode %T: %v", v, err)
 		}

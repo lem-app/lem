@@ -3,26 +3,39 @@
 
 // What this browser keeps of the signed-in account until sign-out, as keys nothing can export: the
 // account's own (HeldAccount), with the newest versions seen, and the one that opens each machine's
-// names (HeldNameKey), and what opens the names of a lock's passkeys. Only a convenience: whatever fails
-// here reads as nothing kept, and a machine gives the names again.
+// names (HeldNameKey), and what opens the names of a lock's passkeys; and the last screens of its
+// terminals, sealed (runtime/saved-screens.ts). Only a convenience: whatever fails here reads as nothing
+// kept, and a machine gives it again.
 
 import { bytesEqual, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
+import type { SavedScreen } from '@/api/types';
 import type { Account, DocKind, HeldAccount, HeldNameKey, Seen } from './names';
 
 export const NAMES_DB = 'lem-names';
+// Apart, so that a dashboard from before it opens the other as ever.
+export const SCREENS_DB = 'lem-screens';
 const ACCOUNTS = 'accounts';
 // By [account id, machine id].
 const MACHINES = 'machines';
 // By [account id, names key ID].
 const LOCKS = 'locks';
+// By [account id, machine id, terminal id].
+const SCREENS = 'screens';
+const OF_ACCOUNT = [MACHINES, LOCKS] as const;
+type Store = typeof ACCOUNTS | (typeof OF_ACCOUNT)[number] | typeof SCREENS;
 const FORGET_WAIT_MS = 3_000;
 
 const factory = (): IDBFactory | undefined => globalThis.indexedDB;
 
-function connect(idb: IDBFactory): Promise<IDBDatabase> {
+function connect(idb: IDBFactory, store: Store): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const r = idb.open(NAMES_DB, 3);
+    const name = store === SCREENS ? SCREENS_DB : NAMES_DB;
+    const r = store === SCREENS ? idb.open(name, 1) : idb.open(name, 3);
     r.onupgradeneeded = (e) => {
+      if (store === SCREENS) {
+        r.result.createObjectStore(SCREENS);
+        return;
+      }
       if (e.oldVersion < 1) r.result.createObjectStore(ACCOUNTS);
       if (e.oldVersion < 2) r.result.createObjectStore(MACHINES);
       r.result.createObjectStore(LOCKS);
@@ -31,25 +44,22 @@ function connect(idb: IDBFactory): Promise<IDBDatabase> {
       r.result.onversionchange = () => r.result.close();
       resolve(r.result);
     };
-    r.onerror = () => reject(r.error ?? new Error('lem-names did not open'));
-    r.onblocked = () => reject(new Error('lem-names is blocked'));
+    r.onerror = () => reject(r.error ?? new Error(`${name} did not open`));
+    r.onblocked = () => reject(new Error(`${name} is blocked`));
   });
 }
 
 // One connection per use, so sign-out's deleteDatabase never waits for this tab.
-async function withStore(
-  run: (s: IDBObjectStore) => unknown,
-  store: typeof ACCOUNTS | typeof MACHINES | typeof LOCKS = ACCOUNTS,
-): Promise<void> {
+async function withStore(run: (s: IDBObjectStore) => unknown, store: Store = ACCOUNTS): Promise<void> {
   const idb = factory();
   if (idb === undefined) throw new Error('no IndexedDB');
-  const db = await connect(idb);
+  const db = await connect(idb, store);
   try {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(store, 'readwrite');
       tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error ?? new Error('lem-names failed'));
-      tx.onabort = () => reject(tx.error ?? new Error('lem-names aborted'));
+      tx.onerror = () => reject(tx.error ?? new Error(`${db.name} failed`));
+      tx.onabort = () => reject(tx.error ?? new Error(`${db.name} aborted`));
       run(tx.objectStore(store));
     });
   } finally {
@@ -83,6 +93,27 @@ function readNameKey(v: unknown, machineId: string): HeldNameKey | null {
     Number.isInteger(h.epoch) &&
     isSecret(h.key);
   return whole ? (h as HeldNameKey) : null;
+}
+
+// [machine id, terminal id]
+export type ScreenPlace = [string, string];
+
+export interface KeptScreen extends SavedScreen {
+  session: string;
+  // This browser's half of the key it is sealed with.
+  half: CryptoKey;
+}
+
+function readScreen(v: unknown): KeptScreen | null {
+  const s = v as Partial<KeptScreen> | null | undefined;
+  const whole =
+    typeof s === 'object' &&
+    s !== null &&
+    typeof s.session === 'string' &&
+    typeof s.at === 'number' &&
+    typeof s.sealed === 'string' &&
+    isSecret(s.half);
+  return whole ? (s as KeptScreen) : null;
 }
 
 interface KeptLockKey {
@@ -124,7 +155,7 @@ export class AccountStore {
           found = mine.result;
         };
       });
-      for (const store of [MACHINES, LOCKS] as const)
+      for (const store of OF_ACCOUNT)
         await withStore((s) => {
           if (this.over) return;
           const keys = s.getAllKeys();
@@ -252,6 +283,66 @@ export class AccountStore {
     }
   }
 
+  async screen(at: ScreenPlace): Promise<KeptScreen | null> {
+    if (this.over) return null;
+    let found: unknown;
+    try {
+      await withStore((s) => {
+        const r = s.get([this.a.id, ...at]);
+        r.onsuccess = () => {
+          found = r.result;
+        };
+      }, SCREENS);
+    } catch {
+      return null;
+    }
+    return this.over ? null : readScreen(found);
+  }
+
+  // Which may stay is asked once the transaction has begun, of the new one too (as in keepNameKey), and
+  // only the newest `most` do. Says when the oldest left was taken.
+  async keepScreens(
+    stays: (at: ScreenPlace, s: KeptScreen) => boolean,
+    most: number,
+    fresh?: { at: ScreenPlace; screen: KeptScreen },
+  ): Promise<number | null> {
+    let oldest: number | null = null;
+    try {
+      await withStore((s) => {
+        const keys = s.getAllKeys();
+        const values = s.getAll();
+        values.onsuccess = () => {
+          if (this.over) return;
+          const all = new Map<string, KeptScreen | null>();
+          keys.result.forEach((k, i) => all.set(JSON.stringify(k), readScreen(values.result[i])));
+          if (fresh !== undefined) {
+            const k = [this.a.id, ...fresh.at];
+            if (stays(fresh.at, fresh.screen)) s.put(fresh.screen, k);
+            all.set(JSON.stringify(k), fresh.screen);
+          }
+          let left = most;
+          for (const [k, screen] of [...all].sort(([, x], [, y]) => (y?.at ?? 0) - (x?.at ?? 0))) {
+            const key = JSON.parse(k) as [string, ...ScreenPlace];
+            const [, machineId, terminalId] = key;
+            if (screen !== null && stays([machineId, terminalId], screen) && left-- > 0) oldest = screen.at;
+            else s.delete(key);
+          }
+        };
+      }, SCREENS);
+    } catch {
+      // Not kept, or still there: it is shown only where it may be, and goes at the next load.
+    }
+    return oldest;
+  }
+
+  async dropScreen(at: ScreenPlace): Promise<void> {
+    try {
+      await withStore((s) => s.delete([this.a.id, ...at]), SCREENS);
+    } catch {
+      // As in keepScreens.
+    }
+  }
+
   end(): void {
     this.over = true;
   }
@@ -261,7 +352,7 @@ export class AccountStore {
     this.over = true;
     try {
       await withStore((s) => s.delete(this.a.id));
-      for (const store of [MACHINES, LOCKS] as const)
+      for (const store of [...OF_ACCOUNT, SCREENS] as const)
         await withStore((s) => {
           const keys = s.getAllKeys();
           keys.onsuccess = () => {
@@ -276,7 +367,12 @@ export class AccountStore {
 
 // At sign-out, everything goes. Another tab's connection closes on versionchange; the wait is
 // capped, so sign-out never hangs on it. False where it may still be there.
-export function forgetAccounts(waitMs = FORGET_WAIT_MS): Promise<boolean> {
+export async function forgetAccounts(waitMs = FORGET_WAIT_MS): Promise<boolean> {
+  const gone = await Promise.all([NAMES_DB, SCREENS_DB].map((name) => forgetDatabase(name, waitMs)));
+  return gone.every((g) => g);
+}
+
+function forgetDatabase(name: string, waitMs: number): Promise<boolean> {
   const idb = factory();
   if (idb === undefined) return Promise.resolve(true);
   return new Promise((resolve) => {
@@ -286,7 +382,7 @@ export function forgetAccounts(waitMs = FORGET_WAIT_MS): Promise<boolean> {
     };
     const timer = setTimeout(() => end(false), waitMs);
     try {
-      const r = idb.deleteDatabase(NAMES_DB);
+      const r = idb.deleteDatabase(name);
       r.onsuccess = () => end(true);
       r.onerror = () => end(false);
     } catch {

@@ -41,6 +41,7 @@ class FakePC {
     static instances = [];
     static answerFp = null;
     static sldGate = null;
+    static gathers = 'complete';
     static async generateCertificate() {
         certSeq++;
         return { fp: new Uint8Array(32).fill(certSeq) };
@@ -53,6 +54,7 @@ class FakePC {
         this.closed = false;
         this.remoteDescription = null;
         this.connectionState = 'new';
+        this.iceGatheringState = FakePC.gathers;
         FakePC.instances.push(this);
     }
     createDataChannel() {}
@@ -79,8 +81,9 @@ class FakePC {
     close() { this.closed = true; }
 }
 
-function setup({ kind = 'terminal', host = byId('terminal').host, topLevel = false, config = CONFIG, loc = {}, hooks = {}, relayFallbackMs, retireGraceMs } = {}) {
+function setup({ kind = 'terminal', host = byId('terminal').host, topLevel = false, config = CONFIG, loc = {}, hooks = {}, relayFallbackMs, retireGraceMs, gathers = 'complete' } = {}) {
     FakePC.instances = [];
+    FakePC.gathers = gathers;
     FakePC.answerFp = null;
     FakePC.sldGate = null;
     const posted = [];
@@ -433,6 +436,27 @@ test('the messages taken from the dashboard are the schema\'s to a frame, and no
     assert.deepEqual([...D_TO_F].sort(), toFrame.sort());
 });
 
+test('overhang: a terminal takes the length after init, from its origin only; an app never', async () => {
+    for (const kind of ['terminal', 'app']) {
+        const got = [];
+        const s = setup({ kind, host: byId(kind === 'app' ? 'base-app' : 'terminal').host, hooks: { onOverhang: (px) => got.push(px) } });
+        const say = (px, over) => s.send({ v: 1, t: 'overhang', px }, over);
+        say(160);
+        await settle();
+        s.send(initFor(kind === 'app' ? 'base-app' : 'terminal', kind));
+        await settle();
+        say(160, { origin: 'https://evil.test' });
+        say(1001);
+        say('1px;x:y');
+        await settle();
+        assert.deepEqual(got, [], 'before init, another origin, or not in the schema');
+        say(160);
+        say(0);
+        await settle();
+        assert.deepEqual(got, kind === 'terminal' ? [160, 0] : []);
+    }
+});
+
 test('agent_layout: a terminal takes it after init, from its origin only; an app never', async () => {
     for (const kind of ['terminal', 'app']) {
         const got = [];
@@ -647,7 +671,7 @@ test('relay only: UDP first; the answer waits for its relay candidate, and TCP/T
 
 test('relay only, UDP blocked: after the wait a new PC gathers over TCP/TLS, and its answer alone is posted', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
-    const s = await ready({ relayFallbackMs: 30, retireGraceMs: 150 });
+    const s = await ready({ relayFallbackMs: 30, retireGraceMs: 150, gathers: 'gathering' });
     s.send(offer({ transport: 'relay', ice_servers: PRODUCTION_ICE }));
     await settle();
     s.send({ v: 1, t: 'ice', cid: CID, candidate: 'candidate:9 1 udp 1 198.51.100.1 7000 typ relay raddr 0.0.0.0 rport 0' });
@@ -680,7 +704,7 @@ test('relay only, UDP blocked: after the wait a new PC gathers over TCP/TLS, and
 
 test('an allocation granted after the wait is given back as the gathering ends, not after the grace', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
-    const s = await ready({ relayFallbackMs: 20, retireGraceMs: 10_000 });
+    const s = await ready({ relayFallbackMs: 20, retireGraceMs: 10_000, gathers: 'gathering' });
     s.send(offer({ transport: 'relay', ice_servers: PRODUCTION_ICE }));
     await settle();
     t.mock.timers.tick(20);
@@ -698,7 +722,7 @@ test('an allocation granted after the wait is given back as the gathering ends, 
 
 test('a tier whose gathering ended with no relay candidate is closed as it is given up on', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
-    const s = await ready({ relayFallbackMs: 10_000, retireGraceMs: 10_000 });
+    const s = await ready({ relayFallbackMs: 10_000, retireGraceMs: 10_000, gathers: 'gathering' });
     s.send(offer({ transport: 'relay', ice_servers: PRODUCTION_ICE }));
     await settle();
     const udp = FakePC.instances[1];
@@ -726,15 +750,80 @@ test('relay only, on the fallback tier: no non-relay candidate leaves, and the P
     assert.equal(ice.length, 0, 'no host, srflx or TCP candidate of the fallback tier leaves the frame');
 });
 
-test('a teardown during the wait closes both PCs and posts no answer', async () => {
+test('a teardown during the wait makes no fallback PC and posts no answer', async () => {
     const s = await ready({ relayFallbackMs: 10_000 });
     s.send(offer({ transport: 'relay', ice_servers: PRODUCTION_ICE }));
     await settle();
     s.send({ v: 1, t: 'close', cid: CID, reason: 'user' });
     await settle();
-    assert.ok(FakePC.instances[1].closed);
     assert.equal(FakePC.instances.length, 2, 'no fallback PC');
     assert.ok(!s.types().includes('answer'));
+});
+
+for (const [how, after] of [
+    ['as the gathering ends', (pc) => pc.onicecandidate({ candidate: null })],
+    ['after the grace', (pc, t) => t.mock.timers.tick(10_000)],
+]) {
+    test(`a connection refused while it gathers ends at once, and its PC closes ${how}, though the next has begun`, async (t) => {
+        t.mock.timers.enable({ apis: ['setTimeout'] });
+        const s = await ready({ gathers: 'gathering' });
+        s.send(offer({ ice_servers: PRODUCTION_ICE }));
+        await settle();
+        const pc = FakePC.instances[1];
+        const dc = { readyState: 'open', close() { this.readyState = 'closed'; } };
+        pc.ondatachannel({ channel: dc });
+        s.send({ v: 1, t: 'close', cid: CID, reason: 'error' });
+        await settle();
+        assert.equal(dc.readyState, 'closed', 'its channel stays open with its PC');
+        assert.deepEqual(s.posted.at(-1).msg, { v: 1, t: 'state', cid: CID, s: 'closed' });
+        s.send({ v: 1, t: 'prepare' });
+        await settle();
+        pc.onicecandidate({ candidate: { candidate: RELAY } });
+        assert.ok(!pc.closed, 'closed with an allocation on its way');
+        after(pc, t);
+        assert.ok(pc.closed);
+        assert.equal(s.frame.retired.size, 0);
+        assert.equal(s.posted.filter((p) => p.msg.t === 'ice').length, 0);
+    });
+}
+
+for (const [what, begin] of [
+    ['the first answer', async () => {
+        const s = await ready();
+        return { s, ask: () => s.send(offer()) };
+    }],
+    ['a restart\'s answer', async () => {
+        const { s } = await openSession();
+        return { s, ask: () => s.send(restartMsg()) };
+    }],
+]) {
+    test(`a connection that ends while ${what} is made does not begin to gather`, async (t) => {
+        const { s, ask } = await begin();
+        let made;
+        t.mock.method(FakePC.prototype, 'createAnswer', () => new Promise((r) => { made = r; }));
+        const gathers = t.mock.method(FakePC.prototype, 'setLocalDescription');
+        ask();
+        await settle();
+        s.send({ v: 1, t: 'close', cid: CID, reason: 'error' });
+        await settle();
+        made({ type: 'answer', sdp: sdpWith(new Uint8Array(32)) });
+        await settle();
+        assert.equal(gathers.mock.callCount(), 0);
+    });
+}
+
+test('a page that goes away waits for no gathering, of this connection or of one before', async () => {
+    const s = await ready({ gathers: 'gathering' });
+    s.send(offer());
+    await settle();
+    s.send({ v: 1, t: 'close', cid: CID, reason: 'error' });
+    s.send({ v: 1, t: 'prepare' });
+    await settle();
+    s.send(offer());
+    await settle();
+    s.fire('pagehide', { persisted: false });
+    const [, before, , now] = FakePC.instances;
+    assert.deepEqual([before.closed, now.closed], [true, true]);
 });
 
 test('iceServersFor: the servers of one gather, for the start and a restart', () => {
@@ -1595,6 +1684,43 @@ test('a relay-only restart that gathers no relay candidate answers anyway, and t
     assert.deepEqual(turnUrls(pc), ['turns:turn.lem.test:443?transport=tcp']);
 });
 
+const SRFLX = 'candidate:3 1 udp 1 203.0.113.9 5001 typ srflx raddr 0.0.0.0 rport 0';
+
+for (const [network, says, urls] of [
+    ['UDP answers', (probe) => probe.onicecandidate({ candidate: { candidate: SRFLX } }), ['turn:turn.lem.test:3478?transport=udp']],
+    ['UDP is blocked', () => {}, turnUrls({ cfg: { iceServers: PRODUCTION_ICE } })],
+    ['gathering ends without an answer', (probe) => probe.onicecandidate({ candidate: null }), turnUrls({ cfg: { iceServers: PRODUCTION_ICE } })],
+]) {
+    test(`an auto restart where ${network} asks for ${urls.length} TURN URL(s), after a question that allocates nothing`, async (t) => {
+        const { s, pc } = await openSession({ transport: 'auto', ice_servers: PRODUCTION_ICE });
+        t.mock.timers.enable({ apis: ['setTimeout'] });
+        s.send(restartMsg({ ice_servers: PRODUCTION_ICE }));
+        await settle();
+        const probe = FakePC.instances[2];
+        assert.deepEqual(probe.cfg.iceServers, [{ urls: ['stun:turn.lem.test:3478'] }]);
+        assert.equal(pc.srd.length, 1, 'the offer waits for the answer');
+        probe.onicecandidate({ candidate: { candidate: 'candidate:1 1 udp 1 10.0.0.1 5000 typ host' } });
+        says(probe);
+        if (network === 'UDP is blocked') t.mock.timers.tick(2000);
+        await settle();
+        assert.ok(probe.closed);
+        assert.deepEqual(turnUrls(pc), urls);
+        assert.equal(pc.srd.length, 2);
+        assert.equal(s.posted.filter((p) => p.msg.t === 'answer').length, 2);
+    });
+}
+
+test('a connection closed during an auto restart\'s question takes no offer', async () => {
+    const { s, pc } = await openSession({ transport: 'auto', ice_servers: PRODUCTION_ICE });
+    s.send(restartMsg({ ice_servers: PRODUCTION_ICE }));
+    await settle();
+    s.send({ v: 1, t: 'close', cid: CID, reason: 'user' });
+    FakePC.instances[2].onicecandidate({ candidate: { candidate: SRFLX } });
+    await settle();
+    assert.equal(pc.srd.length, 1);
+    assert.ok(FakePC.instances[2].closed);
+});
+
 test('a PeerConnection of a tier given up on never takes a restart', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const s = await ready({ relayFallbackMs: 20, retireGraceMs: 10_000 });
@@ -1616,6 +1742,23 @@ test('a PeerConnection of a tier given up on never takes a restart', async (t) =
     udp.iceConnectionState = 'disconnected';
     udp.oniceconnectionstatechange?.();
     assert.ok(!s.posted.some((p) => p.msg.t === 'state' && p.msg.s === 'disconnected'), 'the retired PC says nothing');
+});
+
+for (const screen of [{ v: 1, t: 'screen', key: 'A'.repeat(43) }, { v: 1, t: 'screen_off' }]) test(`${screen.t}: only a terminal takes it, from D, and not through a tab's shell`, async () => {
+    for (const [id, via, takes] of [['terminal', CP, 1], ['terminal', tabOf('terminal'), 0], ['base-app', CP, 0]]) {
+        const seen = [];
+        const s = setup({ kind: id === 'terminal' ? 'terminal' : 'app', host: byId(id).host, config: TAB_CONFIG, hooks: { onScreen: () => seen.push('screen'), onScreenOff: () => seen.push('screen_off') } });
+        s.send(screen, { origin: via });
+        await settle();
+        s.send(initFor(id, id === 'terminal' ? 'terminal' : 'app'), { origin: via });
+        await settle();
+        s.send(screen, { origin: 'https://evil.test' });
+        await settle();
+        assert.deepEqual(seen, [], 'before init, or from another origin');
+        s.send(screen, { origin: via });
+        await settle();
+        assert.deepEqual(seen, takes ? [screen.t] : [], `${id} ${via}`);
+    }
 });
 
 test('agent_push: only a terminal takes the browser\'s subscription, whole and from its origin; an app frame makes nothing of it', async () => {

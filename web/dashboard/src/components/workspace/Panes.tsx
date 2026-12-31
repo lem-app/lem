@@ -30,6 +30,9 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
+import { Button } from '@lem/design-system/react/button';
+import { cn } from '@lem/design-system/react/cn';
+import { useMenuShield, type MenuItem } from '@lem/design-system/react/menu';
 import { stepUpUrl } from '@/api/client';
 import { useLem, useLock } from '@/app-context';
 import { useAskAgain } from '@/components/lock/ask-again';
@@ -38,15 +41,12 @@ import { OWN_TAB, useOpenOwnTab } from '@/components/own-tab/OwnTab';
 import { useActiveShares, useStopSharing } from '@/components/sharing/actions';
 import { useSharedByMe } from '@/components/sharing/Presence';
 import { useDialogs } from '@/components/dialogs/controller';
-import { Button } from '@/components/ui/button';
-import { useMenuShield, type MenuItem } from '@/components/ui/menu';
 import { useBackdrop } from '@/components/workspace/agent-bar';
 import { StillLoading } from '@/components/workspace/StillLoading';
 import { useInventory } from '@/lib/inventory';
 import { newerEngineNeeded } from '@/lib/engine-features';
 import { useAppSharing, useSharing } from '@/lib/share-store';
 import { atStart, granteeName, isOver, markPendingOpen, plain, stateText, tabStorage } from '@/lib/sharing';
-import { cn } from '@/lib/utils';
 import { cardStop, STOP_TEXT, stopText, type CardStop } from '@/lock/keeper';
 import { RESTARTED_TEXT } from '@/runtime/connection';
 import type { Side } from '@/runtime/layout/ops';
@@ -501,14 +501,12 @@ export function PaneState({
   const { workspace } = useLem();
   const at = cn(place, 'z-10 min-h-0 overflow-hidden');
   if (isElsewhere(tab)) return <Elsewhere tab={tab} at={at} area={area} />;
-  if (s.status === 'open' && s.restarted === true)
-    return (
+  if (s.status === 'open' && !connecting(s))
+    return s.restarted === true ? (
       <Note at={at} area={area}>
         {RESTARTED_TEXT}
       </Note>
-    );
-  if (s.status === 'open' && !connecting(s))
-    return tab.conn !== null && tab.ref.kind === 'app' ? (
+    ) : tab.conn !== null && tab.ref.kind === 'app' ? (
       <StillLoading conn={tab.conn} label={tab.label} className={at} style={area} />
     ) : null;
   const where = `${tab.label} on ${tab.machineAlias}`;
@@ -530,7 +528,7 @@ export function PaneState({
   if (tab.idle === 'ready' || connecting(s))
     return (
       <Waiting at={at} area={area}>
-        {s.restarted === true ? RESTARTED_TEXT : `Connecting to ${where}…`}
+        {`Connecting to ${where}…`}
       </Waiting>
     );
   if (tab.guest !== undefined && s.viewEnd !== undefined && tab.conn !== null)
@@ -739,6 +737,8 @@ function ViewEnded({
 export interface TiledSlot {
   style: CSSProperties;
   edge: boolean;
+  // No other pane lies below it.
+  last: boolean;
   share: boolean;
   active: boolean;
   off: boolean;
@@ -789,7 +789,8 @@ export function FrameSlot({
   return (
     <div
       className={cn(
-        'relative flex min-h-0 flex-col overflow-hidden bg-surface',
+        'relative flex min-h-0 flex-col bg-surface',
+        !(t?.edge && t.last) && 'overflow-hidden',
         t === undefined && 'rounded-b-xl border border-t-0',
         t === undefined && (keys ? 'border-brand' : 'border-border'),
         // The padding a divider's hit area reaches over is the slot's own, so a press there is

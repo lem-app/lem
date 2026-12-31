@@ -6,12 +6,13 @@
 
 import { test as base, expect } from '@playwright/test';
 import { commitsNavigations } from './committed.ts';
+import { leavesTheRelay } from './leave.ts';
 import { loadKnownFailing, testKey } from './ratchet.ts';
 import { hookContext } from './term-hook.ts';
 
 const known = loadKnownFailing();
 
-export const test = base.extend<{ ratchet: void; navigations: void }>({
+export const test = base.extend<{ ratchet: void; relay: void; navigations: void }>({
   ratchet: [
     async ({}, use, testInfo) => {
       const entry = known.get(testKey(testInfo.project.name, testInfo.titlePath.slice(1)));
@@ -23,6 +24,7 @@ export const test = base.extend<{ ratchet: void; navigations: void }>({
     },
     { auto: true },
   ],
+  relay: [async ({ browser }, use, testInfo) => leavesTheRelay(browser, testInfo, use), { auto: true }],
   navigations: [
     async ({ browser }, use) => {
       const make = browser.newContext.bind(browser);

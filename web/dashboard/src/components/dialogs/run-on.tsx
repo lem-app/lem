@@ -3,9 +3,9 @@
 
 import { PlusIcon, WifiSlashIcon } from '@phosphor-icons/react';
 import { useState } from 'react';
+import { Button } from '@lem/design-system/react/button';
+import { Alert, Label, Select, Skeleton } from '@lem/design-system/react/card';
 import type { MachineSummary } from '@/api/types';
-import { Button } from '@/components/ui/button';
-import { Alert, Label, Select, Skeleton } from '@/components/ui/card';
 import { useInventory } from '@/lib/inventory';
 import { useDialogs } from './controller';
 

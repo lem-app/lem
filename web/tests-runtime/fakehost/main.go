@@ -133,7 +133,7 @@ func (c *control) handle(msg map[string]any) {
 	case "connection.request":
 		go c.request(msg)
 	case "connection.answer":
-		if s := c.get(cid); s != nil {
+		if s := c.get(cid); s != nil && !refuseOnGrant.Load() {
 			s.answer(str(msg, "sdp"))
 		}
 	case "connection.restart":
@@ -206,7 +206,7 @@ func (c *control) request(msg map[string]any) {
 	}
 	relay := cl.Trn == "relay" || str(msg, "transport") == "relay"
 	var servers []webrtc.ICEServer
-	if list, ok := msg["ice_servers"].([]any); ok {
+	if list, ok := msg["ice_servers"].([]any); ok && !refuseOnGrant.Load() {
 		for _, x := range list {
 			o, _ := x.(map[string]any)
 			s := webrtc.ICEServer{Username: str(o, "username"), Credential: str(o, "credential")}

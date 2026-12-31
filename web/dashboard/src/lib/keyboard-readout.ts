@@ -19,7 +19,11 @@ interface Seen {
 function numbers(win: Window): Record<string, number> {
   const doc = win.document;
   const v = win.visualViewport;
-  const end = (el: Element | null | undefined) => el?.getBoundingClientRect().bottom ?? NaN;
+  // Not what reaches below the page.
+  const end = (el: Element | null | undefined) =>
+    el == null
+      ? NaN
+      : el.getBoundingClientRect().bottom - (parseFloat(win.getComputedStyle(el).paddingBottom) || 0);
   const frame = [...doc.querySelectorAll('iframe')].find((f) => f.getBoundingClientRect().height > 0);
   return {
     inner: win.innerHeight,
@@ -29,7 +33,7 @@ function numbers(win: Window): Record<string, number> {
     shell: end(doc.querySelector('[data-testid="tab-shell"]') ?? doc.querySelector('#root > div')),
     panes: end(doc.querySelector('[data-testid="panes"]')),
     top: frame?.getBoundingClientRect().top ?? NaN,
-    end: end(frame),
+    end: end(frame?.parentElement),
   };
 }
 

@@ -524,6 +524,18 @@ one in the report. Given again with an earlier end, a share is shortened there b
 of shares changes, and with a later one after it, so that if a write fails between the two the earlier
 end holds.
 
+A share that ended is not given again. The machine writes down each revocation it is told of, for a
+share it never had too, and refuses a later `share.grant` with that ID. It refuses one as well for a
+share it let somebody in on that is no longer in its list, whatever took it off. It looks in the write
+that would add or renew the share, so a revocation that comes while a grant runs counts too. So a grant
+the control plane held back brings back no share the machine had, once the report is without it.
+
+The machine keeps these for a day by its own clock, from the last revocation, and a grant can be run for
+10 minutes and 30 seconds. It keeps 8192 of them. The control plane can name IDs that nobody ever had, and
+one revocation that does not fit makes a new secret: that opens no grant sealed before, and ends the
+owner's sessions, but not the shares in force. A new epoch or lock starts afresh, and its secret opens no
+earlier grant either.
+
 A guest carries no pass. For its term a share admits whoever the control plane names as its guest.
 
 The owner's browser gives a share by a `share.grant` of its own, sealed and proven as every operation
@@ -541,9 +553,38 @@ none past the role's longest.
 The control plane's own `share.grant` changes nothing while Lock is on. It succeeds only when it
 names a share the owner has proven, with the same grantee, resource and role, so that the control
 plane can record it as active. For a new share, then, the browser asks for the confirmation, is told
-`machine_locked`, proves the share to the machine and asks again within two minutes. For a held app
-share it proves a `share.grant` with `repin`, and that is all. The end in it must be the very one the
-machine holds, which the report gives and the control plane's own record may not.
+`machine_locked`, proves the share to the machine and asks again within two minutes. The control
+plane revokes a share that is not recorded soon after that, and the machine then refuses that invitation
+for a day: the owner invites the person again. For a held app share the browser proves a `share.grant`
+with `repin`, and that is all. The end in it must be the very one the machine holds, which the report
+gives and the control plane's own record may not.
+
+### Access between your machines
+
+No control plane or engine offers this yet.
+
+A machine may be given access to a service on another of the owner's machines. Both ends write it down:
+the one with the service whom it lets in, by that machine's key, and the other which machine it trusts
+for the service. Both records come from operations sealed to the machine. With Lock on they are the owner's
+alone. With Lock off the control plane can get the machine's secret and make them itself.
+
+Under Lock either record counts as a share does: under the lock and epoch it was proven in, and until the
+end the owner proved, by the machine's own clock. Turning Lock on and a new epoch end them all, and the
+owner proves again each they keep. No renewal does that unasked.
+
+Something taken away is not remembered by its ID, as a share is. Each machine has an access revision
+instead, 16 random bytes in memory alone, which it replaces whenever something is taken away, altered or
+has ended, for an ID taken away that it never had too. An end counts by the control plane's time and, with
+Lock on, by the machine's own clock too. An operation that gives or renews access names the
+revision its maker saw, and the machine compares it in the write to its list. So what the control plane
+held back until after that does nothing.
+
+The record is written before its entry in `lock.json`, and is taken away before it. An entry with no
+record lets nobody in; the next write of the file drops it. Until then no grant is given under its ID, and
+no record of another machine's service is made under it before the entry has ended.
+
+The report has both lists for a browser that asks for them, each row whole but for its names, which are
+sealed as a machine's other names are.
 
 ### The report
 
@@ -563,9 +604,9 @@ head, `refused` when it does not verify, `ended` when they are of a lock that wa
 A machine that cannot read its lock never reports `off`. It reports `unreadable` when the file is
 damaged, and `unwritable` when its disk or memory fails and it has not read the lock before.
 
-The shares come once the browser has the whole chain. A part that brings some of the chain may leave
+The shares, and the lists of access between machines, come once the browser has the whole chain. A part that brings some of the chain may leave
 them to the next; one that brings none never says `more`. What does not fit there
-is cut from the shares, `shares_cut` says so, and the shares that let somebody in come first. A part
+is cut, `shares_cut` and its like for the other lists say so, and what lets somebody in comes first. A part
 with `more` therefore says nothing of the shares; only in the last does a missing `shares` mean that the
 machine could not read them.
 
@@ -606,10 +647,11 @@ The browser that adds a machine names the lock's ID and head in its sealed reply
 only if it checked the chain itself. The machine writes both down before it is enrolled. From its
 first moment it lets nobody in, with the code `machine_behind`, until it holds the chain up to that head: a
 control plane that brings a chain cut short could otherwise have it trust a passkey that was
-removed. Its report says `joining`, with that ID and head and nothing of a chain. Any browser of the
-owner's that asks it brings the chain: `first` and `genesis` with the first Changes, and the rest in as many
-parts as they take. A page whose hand-over failed does not ask again by itself. An engine from before Lock does
-not read a reply that names a lock, and is not added.
+removed. Its report says `joining`, with that ID and head and nothing of a chain. The control
+plane's [copy](#the-control-planes-copy) brings the chain, or any browser of the owner's that asks it: `first`
+and `genesis` with the first Changes, and the rest in as many parts as they take. A page whose
+hand-over failed does not ask again by itself. An engine from before Lock does not read a reply that names a
+lock, and is not added.
 
 A lock may have two true histories, where two browsers changed it at once. The machine writes nothing
 down before the chain holds the head it was added with, which need not be the last. It answers `gap` to
@@ -695,7 +737,7 @@ Turning Lock off ends nothing and keeps the chain, for the owner's other machine
 
 | File             | Holds                                                                                               |
 | ---------------- | --------------------------------------------------------------------------------------------------- |
-| `lock.json`      | the lock ID, First, Changes, head and when it came on; every lock ID turned off; the least epoch of the secret; the lock a machine was added with; the shares in force; the names key |
+| `lock.json`      | the lock ID, First, Changes, head and when it came on; every lock ID turned off; the least epoch of the secret; the lock a machine was added with; the shares and the access between machines in force, and for a day the shares that ended; the names key |
 | `lock.exists`    | nothing: it is there once `lock.json` was, so that a file gone missing admits nobody                |
 | `lock-used.json` | the key of each operation that ran, until 30 seconds past its end, and the latest end it has forgotten |
 | `lock-told.json` | the lock ID and the head up to which the owner was told what changed. How far each start since then told it, three at most. Without it, the news begins with the next Change |
@@ -716,6 +758,65 @@ machine is added again with that lock.
 aside. A machine it removes from the account is removed as from the dashboard: the control plane drops
 its wraps, no other machine's lock changes, and its own files stay as they were. Once `lock.json` exists
 the installer goes back to no engine that cannot read it.
+
+## The control plane's copy
+
+From control version 16 the control plane keeps the First, its genesis and the signed Changes of a lock, so that a
+machine that was off gets a Change it missed as it connects, with no browser open. They travel in `lock.place`,
+`lock.ask` and `lock.changes` ([messages](messages.md)). With an engine below that version nothing of this happens.
+
+- **Only the owner's machines hand it anything or get anything of it**, each on the connection it keeps to the
+  control plane. A browser, a guest and another account do neither.
+- **It keeps what verifies**, by the code a machine checks with: what follows the newest state it has, for that
+  account and RP ID. There is one history for a lock. Of two branches it keeps the one that reached it first,
+  sends a machine on the other nothing, and repairs nothing.
+- **It compares heads.** A machine is sent what follows its own before the control plane counts it as online. A
+  machine that has not said where it stands within 5 seconds is online without.
+- **It decides nothing.** What it sends counts by the signatures in it, at the machine.
+- **It is bounded**: 4 MiB for one lock. The machines keep what is past that, and browsers bring it. The parts of
+  one account are checked one after another. One that has waited 3 seconds for the others is dropped.
+
+**What a machine does:**
+
+- It sends `lock.place` as its first message, and again after every change of where it stands. That includes every
+  turn-off: `off` after a Change that turns Lock off, and `none` after `lem lock off`, which drops the chain and is
+  seen at the next ping of the session. The copy is not deleted without it. With a `lock.json` that it cannot read
+  or write it says `unknown`, never `none`.
+- It answers `lock.ask` from its own chain alone, with Changes it has taken, and only where that chain has the head
+  the copy ends at. Otherwise it sends nothing. An answer is one `lock.changes` of at most 64 Changes and 128 KiB
+  as sent. It holds as many as fit, and the control plane asks for the rest. One that is larger ends the session, so
+  a machine that packs by count alone would be asked the same as it reconnects and never stay online.
+- It takes a `lock.changes` only for the lock it is on or was added with, by `lock_id`. With Lock off or no lock
+  it takes nothing and keeps nothing: unlike a browser's, such a message never begins a lock on offer.
+- A machine that joins starts only from a chain that has the head it was added with. It holds the parts before
+  that in memory.
+- It takes them where it reads the control channel, before it reads the next message, so that a removal is in
+  force before the first connection that is arranged after it.
+- That none came tells it nothing. It never reports that it is up to date by it.
+
+**What the control plane can read there**, which is all of each statement and of the assertion that signs it:
+
+- the lock ID, the account ID, the RP ID and the origins; for each state its number, its epoch, the head before it,
+  whether Lock is on, and the ID of the names key, a hash that shows when that key changed;
+- each passkey's credential ID, public key and algorithm, its AAGUID, which names the password manager or the model
+  of the key, whether it can be synced, its transports, and when it was added;
+- for each signature, the passkey that made it, the origin it was made at and whatever else the browser wrote
+  beside that, and the authenticator's data: that the person was present and verified, whether the passkey can be
+  synced and is backed up, its count of signatures, and what extensions answered;
+- of each pass that came with a statement, the browser's public key, and when the pass starts and ends;
+- the genesis: a public key that was used once, and its signature.
+
+Beside the copy it keeps, for each machine, the lock it is on and the number of the last statement it is known to
+have, so whoever has the database or a backup can see which machine may still accept a removed passkey.
+
+**What it cannot read:** a passkey's name, which is [sealed](#names) and shows only that there is one and when it
+changed. The names key and the machines' secrets are not in the copy, nor is any private key, and nothing in it
+admits anybody.
+
+**When it is deleted:** once no machine is known to be on the lock. A machine is no longer on it when it says that
+its lock is off, that it has none or that it is on another, or when the owner removes it. One that says `unknown`
+still counts. The rows then go from the database. What they held can stay in the free space of the database file
+until it is written over, and in a backup until that expires.
 
 ## What Lock does not do
 
@@ -749,11 +850,14 @@ the installer goes back to no engine that cannot read it.
 - A start counts as one of a change's three tellings even when nothing could be sent, so three restarts
   during an outage just after a change use them up and the phone is not told; the log and
   `lem lock status` still show it.
-- A machine learns of a Change from whoever brings it. The control plane can keep the removal of a
-  passkey from a machine for as long as it holds back what the browsers bring, and until then that machine
-  admits the removed passkey.
+- A machine learns of a Change from whoever brings it: a browser, and on control version 16 [the control plane's
+  copy](#the-control-planes-copy). The control plane can keep the removal of a passkey from a machine for as
+  long as it holds back what they bring, and until then that machine admits the removed passkey. A machine
+  cannot tell a Change that is held back from one that was never made.
+- Who holds a passkey of the lock can fill that copy. A machine that was off then waits for a browser to bring
+  what came after, the removal of that passkey included.
 - An older copy of `lock.json`, put back from a backup, is a good lock. A passkey removed since is in
-  it again, until a browser brings the Changes after it.
+  it again, until somebody brings the Changes after it.
 - It does not undo what was done at the machine before it came on: a program left running, a key
   added to `authorized_keys`.
 - An engine from before Lock knows nothing of it and admits any browser. The installer does not go
@@ -775,11 +879,19 @@ the installer goes back to no engine that cannot read it.
 - The same two can take a machine that is behind onto a branch too: while it has not seen the Change
   that removed a passkey, it takes a new Change signed by that passkey.
 - An app page served on the dashboard's own host, or below it, could ask for a touch of its own. The
-  control plane offers no Lock where resource frames are served there. That, and that it keeps no
-  state of Lock, is what an honest control plane's code does. It binds a compromised one to nothing.
+  control plane offers no Lock where resource frames are served there. That is what an honest control
+  plane's code does. It binds a compromised one to nothing.
 - A share admits whoever the control plane names as its guest, until the end the owner proved. To end
   it sooner is a message that the control plane has to deliver, and it can keep it back. A new epoch
   ends every share for certain, on each machine that has the Change.
+- The control plane can hold back the owner's `share.grant` itself. When it also keeps back the
+  revocation, a share the machine never had can start after a report without it, and one that a new
+  epoch ended can start again. That can happen for as long as the grant can be run: 10 minutes and 30
+  seconds at most, and longer by as much as the browser's clock is ahead.
+- A share given again with an earlier end can get a later one back in the same way, from a grant the
+  owner made before.
+- A grant from a browser whose clock is about a day ahead or more can outlast the day for which the
+  machine keeps a revocation.
 - The first key a browser sees a machine with is the control plane's word. One that lies then can show a
   machine of its own as locked, until a person compares the fingerprint. It is 100 bits: all of it must
   match.

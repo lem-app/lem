@@ -285,6 +285,12 @@ serve_requests() {
             res=ok
           else res="failed"; fi
           say "$out" ;;
+        "relay-cancel "*)
+          # What a test left on the relay and nothing gives back any more (e2e/tests/lib/leave.ts).
+          say "asked: $action"
+          # shellcheck disable=SC2086 # the sessions' ids
+          if [[ "$action" =~ ^relay-cancel(\ [0-9]{18})+$ ]] &&
+            timeout 60 "${COMPOSE[@]}" exec -T coturn bash /usr/local/bin/relay-cancel.sh ${action#relay-cancel } >/dev/null 2>&1; then res=ok; else res="failed"; fi ;;
         "relayed c")
           # The suites see only the logs volume.
           if "${COMPOSE[@]}" exec -T nat sh /usr/local/bin/nat.sh relayed 2>/dev/null |
@@ -577,7 +583,7 @@ phase() {
 # The lock lane's tests are what shows that a machine refuses a browser, so
 # none may drop out unseen: how many there are, and the reasons for which one
 # may be skipped, a pattern. No reason: none may.
-LOCK_TESTS=41
+LOCK_TESTS=42
 # lock_lane_ok RESULTS LIST ARG...: RESULTS is Playwright's JSON report; LIST
 # its --list output, with the ARGs of this shard, or - for a whole lane. Every
 # test ran and passed: a skipped one is red too. Says it in one line.

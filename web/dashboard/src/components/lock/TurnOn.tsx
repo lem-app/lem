@@ -3,12 +3,8 @@
 
 import { CircleNotchIcon, FingerprintIcon, KeyIcon, LockIcon } from '@phosphor-icons/react';
 import { useEffect, useRef, useState } from 'react';
-import type { MachineSummary } from '@/api/types';
-import { useLem, useLock } from '@/app-context';
-import { useDialogs, type DialogProps } from '@/components/dialogs/controller';
-import { Text } from '@/components/sharing/bits';
-import { Button } from '@/components/ui/button';
-import { Alert } from '@/components/ui/card';
+import { Button } from '@lem/design-system/react/button';
+import { Alert } from '@lem/design-system/react/card';
 import {
   Dialog,
   DialogBody,
@@ -16,7 +12,11 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@/components/ui/dialog';
+} from '@lem/design-system/react/dialog';
+import type { MachineSummary } from '@/api/types';
+import { useLem, useLock } from '@/app-context';
+import { useDialogs, type DialogProps } from '@/components/dialogs/controller';
+import { Text } from '@/components/sharing/bits';
 import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import { tidyLabel } from '@/lock/label';

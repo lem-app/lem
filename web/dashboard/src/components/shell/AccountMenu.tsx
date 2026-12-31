@@ -2,14 +2,14 @@
 // Copyright (c) 2025 Lem
 
 import { BellSimpleIcon, CaretUpDownIcon, GearSixIcon, SignOutIcon } from '@phosphor-icons/react';
+import { cn } from '@lem/design-system/react/cn';
+import { MenuButton, type MenuItem } from '@lem/design-system/react/menu';
 import { useLem } from '@/app-context';
 import { useUnseen } from '@/components/dialogs/ActivityDialog';
 import { useDialogs } from '@/components/dialogs/controller';
-import { MenuButton, type MenuItem } from '@/components/ui/menu';
 import { useViewPrefs } from '@/components/workspace/tiling/view-prefs';
 import { navigate } from '@/lib/router';
 import { SETTINGS_PATH } from '@/lib/settings-pages';
-import { cn } from '@/lib/utils';
 
 export function initials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);

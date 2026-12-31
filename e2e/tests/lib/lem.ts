@@ -77,11 +77,12 @@ export function relayHeld(handle: string): number {
   return relaySessions(handle).held.size;
 }
 
-/** From coturn's log: every session allocated so far (seen), and those not closed yet (held). */
-export function relaySessions(handle: string): { seen: Set<string>; held: Set<string> } {
+/** From coturn's log: every session allocated so far (seen), and those not closed yet (held), of
+ * one handle or of all. */
+export function relaySessions(handle?: string): { seen: Set<string>; held: Set<string> } {
   const seen = new Set<string>();
   const held = new Set<string>();
-  const mine = `:${handle}>`;
+  const mine = handle === undefined ? '' : `:${handle}>`;
   for (const l of log('coturn.log').split('\n')) {
     // A coturn restart drops what it held without logging a close.
     if (l.includes(' Coturn Version ')) held.clear();
@@ -112,8 +113,13 @@ export async function relayIdle(page: Page, timeoutMs = 120_000): Promise<void> 
   await page.goto(at);
 }
 
+/** Every action asked for, in order, and when it was done. */
+export const asked: { action: string; done: number }[] = [];
+
 /** scripts/e2e.sh acts only on its own fixed list of actions. */
 export async function ask(action: string, timeoutMs = 120_000): Promise<void> {
+  const entry = { action, done: Infinity };
+  asked.push(entry);
   const dir = `${LOGS}/ctl`;
   mkdirSync(dir, { recursive: true });
   const id = `${Date.now()}-${randomBytes(4).toString('hex')}`;
@@ -126,18 +132,7 @@ export async function ask(action: string, timeoutMs = 120_000): Promise<void> {
   }
   const res = readFileSync(`${dir}/${id}.done`, 'utf8').trim();
   if (res !== 'ok') throw new Error(`harness: ${action}: ${res}`);
-}
-
-/** Reopens UDP only once the page is gone and its allocations given back: a retransmitted
- * Allocate reaching coturn after its connection closed is held by nobody for 2 min, which the
- * next spec's relayIdle would wait out. */
-export async function udpOpenAfter(page: Page, handle: string): Promise<void> {
-  await page.goto('about:blank').catch(() => {});
-  await expect
-    .poll(() => relayHeld(handle), { timeout: 30_000, intervals: [500] })
-    .toBe(0)
-    .catch(() => {});
-  await ask('udp-open c');
+  entry.done = Date.now();
 }
 
 /** The link machine m's lem enroll shows on its terminal (e2e/config/machine-engine.sh, interactive). */

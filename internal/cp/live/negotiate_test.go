@@ -40,6 +40,21 @@ func TestNegotiate(t *testing.T) {
 	}
 }
 
+// The schema has version 17 before both ends are whole. Until the control plane serves machines it
+// meets no engine there.
+func TestVersion17IsNotOffered(t *testing.T) {
+	t.Parallel()
+	if newest := SupportedProto[len(SupportedProto)-1]; newest != wire.NewestOffered || newest >= wire.VersionMachines {
+		t.Fatalf("the newest offered is %d, and the catalogue says %d", newest, wire.NewestOffered)
+	}
+	if v, ok := negotiate(SupportedProto, []int{1, wire.VersionLockCopy, wire.VersionMachines}); !ok || v != wire.VersionLockCopy {
+		t.Fatal(v, ok)
+	}
+	if v, ok := negotiate(SupportedProto, []int{1, wire.VersionMachines}); !ok || v != wire.Version {
+		t.Fatal(v, ok)
+	}
+}
+
 func items(ids ...string) []wire.InventoryItem {
 	var out []wire.InventoryItem
 	for _, id := range ids {

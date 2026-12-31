@@ -15,17 +15,17 @@ import {
   type Icon,
 } from '@phosphor-icons/react';
 import { Fragment, useEffect, useRef, type ReactNode } from 'react';
+import { LemLogo } from '@lem/design-system/react/brand';
+import { Button } from '@lem/design-system/react/button';
+import { Badge } from '@lem/design-system/react/card';
+import { cn } from '@lem/design-system/react/cn';
+import { Kbd, modShortcut } from '@lem/design-system/react/kbd';
 import { useLem } from '@/app-context';
-import { LemLogo } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/card';
-import { Kbd, modShortcut } from '@/components/ui/kbd';
 import { useInventory } from '@/lib/inventory';
 import { sharedBadge, useSharing } from '@/lib/share-store';
 import { navigate, type Route } from '@/lib/router';
 import { SETTINGS_PAGES, SETTINGS_PATH } from '@/lib/settings-pages';
-import { cn } from '@/lib/utils';
 import { AccountMenu } from './AccountMenu';
 import { NavLink, NewCount, WorkspaceCount } from './nav';
 

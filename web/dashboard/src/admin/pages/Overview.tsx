@@ -2,9 +2,9 @@
 // Copyright (c) 2025 Lem
 
 import type { ReactNode } from 'react';
-import { Progress } from '@/components/ui/progress';
-import { Card, Label, Select } from '@/components/ui/card';
-import { cn } from '@/lib/utils';
+import { Card, Label, Select } from '@lem/design-system/react/card';
+import { cn } from '@lem/design-system/react/cn';
+import { Progress } from '@lem/design-system/react/progress';
 import type { Overview as OverviewData } from '../api/types';
 import { AdminBars } from '../components/AdminBars';
 import { AttentionList } from '../components/Attention';

@@ -273,13 +273,13 @@ func TestDegradedHelloIsStable(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
 	stored := e.m.cfg.Store.Snapshot().StateID
-	_ = os.WriteFile(filepath.Join(e.dir, state.FileName), []byte(fmt.Sprintf(`{"schema":4,"state_id":%q,"resources":{}}`, stored)), 0o600)
+	_ = os.WriteFile(filepath.Join(e.dir, state.FileName), []byte(fmt.Sprintf(`{"schema":5,"state_id":%q,"resources":{}}`, stored)), 0o600)
 	e.restart()
 	h1, h2 := e.m.Hello(context.Background()), e.m.Hello(context.Background())
 	if h1.StateID != stored || h2.StateID != stored || h1.Degraded != state.DegradedNewerSchema {
 		t.Fatalf("degraded hello: %+v %+v, stored %s", h1, h2, stored)
 	}
-	_ = os.WriteFile(filepath.Join(e.dir, state.FileName), []byte(`{"schema":4,"state_id":17}`), 0o600)
+	_ = os.WriteFile(filepath.Join(e.dir, state.FileName), []byte(`{"schema":5,"state_id":17}`), 0o600)
 	e.restart()
 	h1, h2 = e.m.Hello(context.Background()), e.m.Hello(context.Background())
 	if h1.StateID != h2.StateID || h1.StateID != sentinelStateID(machineID) {
@@ -335,7 +335,7 @@ func (ve *verifierEnv) connect(t *testing.T, res resource.Ref, act protocol.Acti
 	for i, b := range fp {
 		parts[i] = fmt.Sprintf("%02X", b)
 	}
-	if err := l.AcceptAnswer("v=0\r\na=fingerprint:sha-256 " + strings.Join(parts, ":") + "\r\n"); err != nil {
+	if err := l.AcceptAnswer("v=0\r\na=fingerprint:sha-256 "+strings.Join(parts, ":")+"\r\n", nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := l.CheckPeerCertificate(der); err != nil {

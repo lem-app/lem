@@ -104,6 +104,12 @@ func (h *harness) result(id string) *wire.OperationResult {
 // and sealed for it.
 func (h *harness) opened(m *wire.OperationRequestMsg, r *wire.OperationResult) wire.OperationReply {
 	h.t.Helper()
+	return h.openedUnder(h.secret(), h.binding(), m, r)
+}
+
+// openedUnder is opened for a request sealed to a secret that may have been replaced since.
+func (h *harness) openedUnder(km protocol.MachineSecret, bind protocol.OpBinding, m *wire.OperationRequestMsg, r *wire.OperationResult) wire.OperationReply {
+	h.t.Helper()
 	if r.Sealed == "" || r.State != "" || r.Error != nil || r.Key != "" {
 		h.t.Fatalf("not a sealed reply: %+v", r)
 	}
@@ -117,10 +123,10 @@ func (h *harness) opened(m *wire.OperationRequestMsg, r *wire.OperationResult) w
 	}
 	request, _ := protocol.DecodeBase64URL(m.Request)
 	pub := h.key.Public()
-	if !protocol.VerifySealedReply(pub[:], h.binding(), request, sealed, sig) {
+	if !protocol.VerifySealedReply(pub[:], bind, request, sealed, sig) {
 		h.t.Fatal("the reply is not the machine's")
 	}
-	pt, err := h.secret().OpenReply(h.binding(), request, sealed)
+	pt, err := km.OpenReply(bind, request, sealed)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -458,11 +464,24 @@ func TestShareGrantInTheClear(t *testing.T) {
 	}
 }
 
-// An engine lists only the versions it serves: the first, the sealed one, Lock's, the names', that of a lock's own names, that of the terminals' restart and that of the list's permit.
+// An engine lists only the versions it serves: the first, the sealed one, Lock's, the names', that of a lock's own names, that of the terminals' restart, that of the list's permit and that of the copy of a lock.
 func TestEngineOffersItsVersions(t *testing.T) {
-	if fmt.Sprint(supportedProto) != fmt.Sprint([]int{wire.Version, wire.VersionSealed, wire.VersionLock, wire.VersionNames, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList}) ||
-		wire.VersionSealed != 10 || wire.VersionLock != 11 || wire.VersionNames != 12 || wire.VersionLockNames != 13 || wire.VersionTerminals != 14 || wire.VersionSessionsList != 15 {
+	if fmt.Sprint(supportedProto) != fmt.Sprint([]int{wire.Version, wire.VersionSealed, wire.VersionLock, wire.VersionNames, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList, wire.VersionLockCopy}) ||
+		wire.VersionSealed != 10 || wire.VersionLock != 11 || wire.VersionNames != 12 || wire.VersionLockNames != 13 || wire.VersionTerminals != 14 || wire.VersionSessionsList != 15 || wire.VersionLockCopy != 16 {
 		t.Fatalf("offered %v", supportedProto)
+	}
+}
+
+// hello is frozen and holds 8 versions, so the engine that offers one more leaves another out.
+func TestHelloHasRoomForTheNewestVersion(t *testing.T) {
+	offered := slices.Clone(supportedProto)
+	if !slices.Contains(offered, wire.NewestOffered) {
+		offered = append(offered, wire.NewestOffered)
+	}
+	hello := &wire.Hello{Envelope: env(), EngineVersion: "1.0.0", Proto: offered, MachineID: "m_1", StateID: "AAAAAAAAAAAAAAAAAAAAAA",
+		Capabilities: []wire.Capability{}}
+	if _, err := wire.Encode(wire.ChanControl, hello); err != nil {
+		t.Fatalf("hello with %v: %v", offered, err)
 	}
 }
 

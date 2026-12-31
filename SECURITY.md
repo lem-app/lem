@@ -62,6 +62,27 @@ its own, which the control plane, the person you share it with and whoever opens
 link can read. It is cleared from the live database when the share ends; backups keep it until they
 expire.
 
+The control plane keeps a copy of the signed changes of a **Lock**, so that a machine that was off when a change was
+made gets it as it connects. Only your own machines hand the copy over and get it, and only those on an engine that
+speaks version 16 of the control channel. The control plane can read in it:
+
+- for each passkey, its ID and public key, the password manager or model of key it is from, whether it can sync,
+  how a browser reaches it, and when it was added and removed;
+- for each change, which passkey signed it, at which address of Lem, and at which addresses the lock works; what the
+  passkey's authenticator reports with a signature: that you were present and verified, whether the passkey is backed
+  up, and a count of signatures; and an ID of the key that the passkeys' names are encrypted under, not the key;
+- the public key of a browser that was unlocked with it, and from when until when.
+
+Beside the copy it keeps, for each machine, which lock it is on and the last change it is known to have, so whoever
+has the database or a backup can see which machine may still accept a removed passkey.
+
+The names you give your passkeys are encrypted and not read. Nothing in the copy opens a machine. Each machine
+checks every change itself, so the control plane cannot make one up or alter one. It can hold one back, and a machine
+then goes on accepting a removed passkey until a browser that has the change opens it. A machine cannot tell that a
+change is held back. The copy is deleted once Lock is off on every machine that was on it, or those machines are
+removed. Deleted data can stay in the database file until it is written over, and backups keep it until they
+expire. The details, down to each field, are in [the Lock protocol](./docs/protocol/lock.md#the-control-planes-copy).
+
 An app's address opened outside its frame (pasted, or opened in a new browser tab) is never written
 down on the host, which is not the same as never sent: a Chromium or Firefox browser that has opened
 the app in its own tab before keeps the address to itself, but any other browser, and WebKit (Safari)
@@ -85,7 +106,9 @@ pinned at enrolment, that the permit names this machine, your account and the ex
 expiry (permits live 60 seconds, with 30 seconds of clock tolerance), and that it has not been
 revoked. Each connection is bound to the browser's own WebRTC certificate, so a permit is useless
 without the browser that asked for it. Only the owner's permits are admitted, except for what the
-owner shared; shares are kept on the engine. A connection holds a 5-minute lease that the control
+owner shared; shares are kept on the engine. With Lock on, the engine
+refuses a grant that the control plane held back until after the share was removed, within the limits
+[Lock](docs/protocol/lock.md#what-lock-does-not-do) states. A connection holds a 5-minute lease that the control
 plane renews while your browser stays connected to it. The engine refuses to run as root.
 
 The dashboard's Update button asks a machine to update Lem Engine to the release the control plane
@@ -126,6 +149,32 @@ Adding or removing a machine needs a sign-in within the last 10 minutes; in a br
 the sign-in that opened the session does not count. The sign-ins page lists your sessions and has
 **Sign out everywhere**. Your account is only as safe as your sign-in provider's: turn on two-factor
 authentication there.
+
+### Terminal screens kept in the browser
+
+In a browser you said you trust, the dashboard keeps the last screen of up to 8 of your own terminals
+for an hour, so that a refresh shows them at once: what was in sight, never what was above it. A
+terminal shared with you is never kept, nor is anything where Lock does not let the browser in. The
+screens are encrypted, in the storage of the dashboard's own origin, which no terminal or app can read.
+They are not sent anywhere.
+
+Half of each key is in the browser, where script cannot export it, and the control plane derives the other
+half for as long as you are signed in. It keeps neither, and is never sent a screen. Copied browser files
+alone open none once the session is over. There are three limits to that:
+
+- While you are signed in, whoever has a copy of your browser profile can open the screens in it. Where
+  Lock is on, that includes screens from after the pass ran out, if no page of the dashboard has been
+  opened since: the terminals themselves refuse that copy.
+- The hour is kept by the page, not by the key. A copy taken within it opens for as long as the sign-in
+  lasts.
+- The control plane's half can be derived again after sign-out by whoever holds the permit key and the
+  session's ID, which the control plane keeps in its records.
+
+They go from the browser, and from the page that shows one, after that hour (with no page of the
+dashboard open, at its next visit), at sign-out, when you stop trusting the browser, when Lock shuts it
+out, when another account signs in, when the machine is removed or the terminal ends, and when you turn
+them off under **Settings**, **Security**. A screen that shows after a refresh is there before the
+machine has answered: it can show briefly for a machine that then refuses. Nothing typed on it is sent.
 
 ### A lost or copied machine key
 

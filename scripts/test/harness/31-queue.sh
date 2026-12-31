@@ -41,7 +41,6 @@ case "$1 $2" in
       jq -Rn --arg c "$c" '[inputs | split(" ") | select(.[3] == $c) |
         {databaseId: (.[0] | tonumber), status: .[1], conclusion: .[2]}]' | jq -r "$q"
     ;;
-  "run view") sed 's/^/success /' <<<"$QU_JOBS" ;;
   "api graphql")
     # Never moved to another base; a watched pull request's state from QU_WATCH.
     case "$*" in *BASE_REF_CHANGED_EVENT*) echo never; exit 0 ;; *'pullRequest(number'*) echo "${QU_WATCH:-MERGED none}"; exit 0 ;; esac
@@ -49,6 +48,7 @@ case "$1 $2" in
     case " $* " in *" id=PR_node "*" oid=${QU_HEAD_NOW:-$QU_A} "*) echo 3 >"$QU/enqueued"; echo 3 ;; *) echo "GraphQL: head changed" >&2; exit 1 ;; esac
     ;;
   # A pull request's files from $QU/files.<number>.
+  "api --paginate") sed 's/^/success /' <<<"$QU_JOBS" ;;
   "api repos/"*/labels) [ -n "${QU_SHUT:-}" ] || echo fixes-main; exit 0 ;;
   "api repos/"*) n="${2%/files}"; cat "$QU/files.${n##*/}" 2>/dev/null; exit 0 ;;
   *) exit 1 ;;

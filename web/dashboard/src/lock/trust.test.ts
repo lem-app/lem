@@ -1036,13 +1036,15 @@ describe('what is left in a browser the person does not trust', () => {
   });
 
   it('has the names deleted at a later visit too, where another page held on to them', async () => {
+    // The names, and the terminals' last screens.
+    const DATABASES = 2;
     (await unlocked(short('sd_1'))).lock.close();
     const deleteDatabase = vi.fn((): { onsuccess?: () => void } => {
       throw new Error('blocked');
     });
     vi.stubGlobal('indexedDB', { deleteDatabase });
     await clearUntrusted(null, store);
-    expect(deleteDatabase).toHaveBeenCalledTimes(1);
+    expect(deleteDatabase).toHaveBeenCalledTimes(DATABASES);
     deleteDatabase.mockImplementation(() => {
       const r: { onsuccess?: () => void } = {};
       queueMicrotask(() => r.onsuccess?.());
@@ -1050,7 +1052,7 @@ describe('what is left in a browser the person does not trust', () => {
     });
     await clearUntrusted(null, store);
     await clearUntrusted(null, store);
-    expect(deleteDatabase).toHaveBeenCalledTimes(2);
+    expect(deleteDatabase).toHaveBeenCalledTimes(2 * DATABASES);
     vi.stubGlobal('indexedDB', undefined);
   });
 });

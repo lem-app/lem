@@ -2,15 +2,17 @@
 // Copyright (c) 2025 Lem
 
 import { SignOutIcon } from '@phosphor-icons/react';
-import { useState } from 'react';
+import { useId, useState, useSyncExternalStore } from 'react';
+import { Button } from '@lem/design-system/react/button';
+import { Alert } from '@lem/design-system/react/card';
+import { Switch } from '@lem/design-system/react/switch';
 import { useLem, useLock, useSignInEnd } from '@/app-context';
 import { NOT_TRUSTED } from '@/components/TrustQuestion';
-import { Button } from '@/components/ui/button';
-import { Alert } from '@/components/ui/card';
 import { delegatedLine } from '@/lib/own-tab';
 import { settingsPath } from '@/lib/settings-pages';
 import { tabStorage } from '@/lib/sharing';
 import { clock } from '@/lib/utils';
+import { keepsScreens, setKeepsScreens, watchKeepsScreens } from '@/runtime/screens-pref';
 import { pressTrust } from '@/session/trust-press';
 
 /** What can be done about the sign-in of this browser: on its own row, and without one while there is none. */
@@ -38,6 +40,7 @@ export function ThisBrowser() {
                 .filter((line) => line !== null)
                 .join(' ')}
       </p>
+      {endsAt === null && trusted && session.screen_half !== undefined && <KeepsScreens />}
       <div className="flex flex-wrap gap-2">
         {endsAt === null ? (
           <Button variant="outline" size="sm" onClick={stopTrusting}>
@@ -54,6 +57,19 @@ export function ThisBrowser() {
         </Button>
       </div>
       {error !== null && <Alert variant="destructive">{error}</Alert>}
+    </div>
+  );
+}
+
+function KeepsScreens() {
+  const id = useId();
+  const on = useSyncExternalStore(watchKeepsScreens, keepsScreens);
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <label htmlFor={id} className="font-medium">
+        Show the last screen after a refresh
+      </label>
+      <Switch id={id} checked={on} onCheckedChange={setKeepsScreens} />
     </div>
   );
 }

@@ -29,7 +29,7 @@ sr_run() { # [job conclusion]: the queue's run with everything green but that jo
   cr_jobs 101 "$SR_ALL" "$SR_ALL;$SR_VERDICTS"
   [ -n "$job" ] || return 0
   [ "$c" = missing ] || { cr_conclude "$job" "$c"; return; }
-  f="$CRF/$(fxp "repos/$CR_REPO/actions/runs/101/jobs?filter=latest&per_page=100")"
+  f="$CRF/$(fxp "repos/$CR_REPO/actions/runs/101/jobs?filter=latest&per_page=50")"
   jq -c --arg n "$job" '.jobs |= map(select(.name != $n))' "$f" >"$f.x" && mv "$f.x" "$f"
 }
 sr_candidate() { PATH="$CR/bin:$PATH" REPO="$CR_REPO" bash "$CR_SCRIPT" --candidate "$1" "$CR_SHA" 2>/dev/null | grep -x 'proven=true' >/dev/null; }
