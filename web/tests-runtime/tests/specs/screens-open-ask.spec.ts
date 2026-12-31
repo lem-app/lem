@@ -6,7 +6,7 @@
 
 import { expect, test } from '../lib/fixtures.ts';
 import { shell } from '../lib/local-link.ts';
-import { askOpen, offerOpens, openButton, questionWhole } from '../lib/opens.ts';
+import { askOpen, noTabs, offerOpens, openButton, questionWhole, returning } from '../lib/opens.ts';
 import { RES, hostPrint } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
@@ -34,3 +34,20 @@ for (const w of WIDTHS)
       if (name !== 'long') await expect(openButton(page)).toHaveAttribute('aria-disabled', 'false', { timeout: 10_000 });
       await page.screenshot({ path: `${OUT}/open-ask-${w}-${name}.png` });
     });
+
+for (const w of WIDTHS)
+  test(`a sign-in that returns to the machine at ${w} px`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: w < 600 ? 640 : 800 });
+    const f = await shell(page);
+    await hostPrint(RES.termA, 'claude\r\n');
+    await expect(f.locator('.lem-test-rows')).toContainText('claude');
+    await noTabs(page);
+    await askOpen(RES.termA, 'https://id.example/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A54545%2Fcallback');
+    await expect(openButton(page)).toHaveAttribute('aria-disabled', 'false', { timeout: 10_000 });
+    await openButton(page).click();
+    await expect(returning(page)).toBeVisible();
+    await page.screenshot({ path: `${OUT}/open-return-${w}.png` });
+    await returning(page).getByRole('textbox').fill('http://localhost:9999/');
+    await questionWhole(page, returning(page));
+    await page.screenshot({ path: `${OUT}/open-return-${w}-wrong.png` });
+  });

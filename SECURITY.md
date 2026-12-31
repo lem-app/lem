@@ -201,6 +201,10 @@ log when a copy and the original both connect; while the original is offline, a 
 - **Program copy.** Once you allow it for a machine, anything printed in a terminal on that machine,
   including hosts you connect to from it, can replace your clipboard while you use that terminal.
   Each copy is shown. Lem never reads your clipboard.
+- **Sign-ins that end on the machine.** The address you paste to finish one holds the sign-in's code. The
+  engine makes one request with it, to the program that asked or one above it in its terminal, at the port
+  on `localhost` that was named and that it listens on. It checks that program with the kernel, but cannot
+  tell an honest one from another of your own programs in that terminal: finish only a sign-in you started.
 - **Paste.** A multi-line paste into a terminal is not confirmed, so text an app put on the
   clipboard runs as typed.
 - **Whoever serves the dashboard's code** has your full authority in the browser. Self-hosting

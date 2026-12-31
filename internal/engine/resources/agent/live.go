@@ -18,6 +18,9 @@ type Live struct {
 	Terminal string
 	// Where the agent itself runs: Terminal, or the pane Terminal follows.
 	In string
+	// What names the session to a page: random digits, the same for as long as the agent's process
+	// runs, whatever conversation it has and however often its link is made anew.
+	Key string
 	// The agent's own process, by the kernel's word.
 	PID int
 	// Which agent it is, its own id of the conversation, the folder it began in, and what it calls
@@ -32,10 +35,22 @@ type Live struct {
 func (h *Hub) Live() []Live {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	var out []Live
+	return h.live(h.shownIn)
+}
+
+// Apart has the shown session of each terminal and pane once, where it runs: a terminal that follows
+// a pane has its own here, or none.
+func (h *Hub) Apart() []Live {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.live((*terminal).shown)
+}
+
+// live is what shown gives of each terminal and pane. The caller holds the hub's lock.
+func (h *Hub) live(shown func(*terminal) *session) (out []Live) {
 	for id, t := range h.terms {
-		if s := h.shownIn(t); s != nil {
-			out = append(out, Live{Terminal: id, In: s.term, PID: s.pid, Agent: s.who.Agent, ID: s.who.ID, Cwd: s.who.Cwd, Title: s.title, State: s.does, Since: s.since})
+		if s := shown(t); s != nil {
+			out = append(out, Live{Terminal: id, In: s.term, Key: s.key, PID: s.pid, Agent: s.who.Agent, ID: s.who.ID, Cwd: s.who.Cwd, Title: s.title, State: s.does, Since: s.since})
 		}
 	}
 	return out
