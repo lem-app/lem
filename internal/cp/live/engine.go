@@ -119,11 +119,13 @@ func (a *engineSession) setRouted() {
 	a.isRouted = true
 }
 
-func (a *engineSession) routable() bool {
+func (a *engineSession) routed() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.isRouted && !a.p.closed()
+	return a.isRouted
 }
+
+func (a *engineSession) routable() bool { return a.routed() && !a.p.closed() }
 
 func (a *engineSession) epoch() uint64 {
 	a.mu.Lock()
@@ -323,6 +325,9 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSess
 	a.degraded = hello.Degraded != ""
 	p.keepalive = true
 	a.engineVersion = hello.EngineVersion
+	h.mu.Lock()
+	h.signedIn[a] = true
+	h.mu.Unlock()
 	if !h.keepsLock(a) {
 		h.goOnline(ctx, a)
 	}
@@ -334,6 +339,16 @@ func (h *Hub) goOnline(ctx context.Context, a *engineSession) {
 	a.online.Do(func() {
 		if f := h.beforeAttach.Load(); f != nil {
 			(*f)()
+		}
+		// A removal that ran before the session was in signedIn did not see it: check again.
+		m, err := h.db.MachineByID(ctx, a.machineID)
+		if err != nil {
+			_ = fail(a.p, err, wire.CloseReauth)
+			return
+		}
+		if m.Status != "active" {
+			a.p.close(wire.CloseRevoked, "machine revoked")
+			return
 		}
 		// Revocations go first: the session is not routable yet, so nothing can be asked of the machine ahead of them.
 		h.sendPendingGrantRevocations(ctx, a)
@@ -400,6 +415,7 @@ func (h *Hub) detach(a *engineSession) {
 	a.p.drain()
 	h.mu.Lock()
 	delete(h.placed, a)
+	delete(h.signedIn, a)
 	if h.engines[a.machineID] == a {
 		delete(h.engines, a.machineID)
 		delete(h.presence, a.machineID)
@@ -422,6 +438,9 @@ func (h *Hub) detach(a *engineSession) {
 		}
 	}
 	h.revokePermits(a.machineID, ids)
+	if !a.routed() {
+		return
+	}
 	if err := h.db.TouchMachine(context.Background(), a.machineID, h.now()); err != nil {
 		slog.Warn("cp: presence", "err", err)
 	}

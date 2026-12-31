@@ -14,6 +14,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 - A browser whose connection a machine refuses, or that ends while it opens, gives its place on the relay
   back. It could keep one of a person's 16 for up to 10 minutes.
+- Removing a machine ends its sessions and its open connections at once, and "unless seen since" counts
+  only a machine that is online.
 
 ## [0.3.3] - 2026-12-30
 
