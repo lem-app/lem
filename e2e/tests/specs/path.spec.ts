@@ -196,6 +196,37 @@ test('a terminal works over the relay, moves to a direct path that opens later a
   expect(await signalled('connection.open'), 'no new connection was opened').toBe(opened);
 });
 
+test('a direct path that stalls, works again and is lost soon after: the same connection comes back over the relay, with every key typed meanwhile', async ({
+  page,
+  browserName,
+}) => {
+  test.setTimeout(240_000);
+  const lists = listRequests(page);
+  const { seen } = await tapSignaling(page);
+  await signIn(page);
+  await relayIdle(page);
+  await ask('direct c');
+  const t = await createTerminal(page, await onlineC(page));
+  const path = tab(page, t);
+  await expect(path).toHaveAttribute('data-path', 'direct', { timeout: 15_000 });
+  const f = await resourceFrame(page, t);
+  const signalled = async (type: string) => {
+    await Promise.all(lists.map((l) => l.read));
+    return seen.filter((s) => s.type === type && !lists.some((l) => l.cid === s.cid)).length;
+  };
+  const opened = await signalled('connection.open');
+  const established = await signalled('connection.established');
+  const quiet = await bothWaysThrough(page, f, async () => {
+    await ask('stall c');
+    await expect.poll(() => signalled('connection.established'), { timeout: 20_000, intervals: [50], message: 'the restart after the stall' }).toBe(established + 1);
+    await ask('nodirect c');
+    await expect(path).toHaveAttribute('data-path', 'relay', { timeout: 40_000 });
+  });
+  console.log(`MEASURE path: ${browserName}: the direct path stalled, then died: ${quiet} ms without output`);
+  expect(await signalled('connection.restart'), 'a restart for each loss').toBe(2);
+  expect(await signalled('connection.open'), 'no new connection was opened').toBe(opened);
+});
+
 test('a terminal whose direct path opens only after about 2 s ends on it', async ({ page, browserName }) => {
   test.setTimeout(240_000);
   await signIn(page);

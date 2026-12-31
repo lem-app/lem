@@ -146,15 +146,18 @@ func (h *harness) pathOf(b *browser) string {
 	return pairTypes(pc)
 }
 
-func (h *harness) disconnected(cid string) bool {
+func (h *harness) disconnected(cid string) bool { return h.losses(cid) > 0 }
+
+func (h *harness) losses(cid string) int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	n := 0
 	for _, v := range h.log {
 		if m, ok := v.(*wire.ConnectionDisconnected); ok && m.CID == cid {
-			return true
+			n++
 		}
 	}
-	return false
+	return n
 }
 
 func relayed(pair string) bool { return strings.HasSuffix(pair, "/relay") }
@@ -266,6 +269,127 @@ func TestASilentPathIsLostAfterTwoSecondsAndGivenUpAfterThirty(t *testing.T) {
 	}
 	if d := time.Since(silent); d < 29500*time.Millisecond || d > 32*time.Second {
 		t.Errorf("given up after %v of silence, want 30 s", d)
+	}
+}
+
+func (h *harness) iceState(b *browser) webrtc.ICEConnectionState {
+	hc := h.engine.conn(b.cid)
+	if hc == nil {
+		return webrtc.ICEConnectionStateClosed
+	}
+	hc.mu.Lock()
+	defer hc.mu.Unlock()
+	return hc.pc.ICEConnectionState()
+}
+
+func (h *harness) restartAfterLoss(b *browser, wall *walledNet, losses int) (reported time.Time) {
+	h.t.Helper()
+	waitFor(h.t, func() bool { return h.losses(b.cid) == losses }, fmt.Sprint("the report of loss ", losses))
+	reported = time.Now()
+	wall.open.Store(true)
+	h.askRestart(b, nil)
+	b.pong(b.ping())
+	waitFor(h.t, func() bool { return h.established(b.cid) == losses+1 }, fmt.Sprint("established after loss ", losses))
+	return reported
+}
+
+func TestALossSoonAfterAnotherIsReported(t *testing.T) {
+	for _, works := range []time.Duration{0, 500 * time.Millisecond, time.Second, 2 * time.Second, 3 * time.Second, 4 * time.Second} {
+		t.Run(fmt.Sprint("the path works for ", works), func(t *testing.T) {
+			parallel(t)
+			h, b, wall := directOnly(t)
+			wall.open.Store(false)
+			first := h.restartAfterLoss(b, wall, 1)
+			time.Sleep(works) // wait-ok: the time the path works
+			wall.open.Store(false)
+			second := h.restartAfterLoss(b, wall, 2)
+			if d := second.Sub(first); d < disconnectedEvery {
+				t.Errorf("reported %v after the first, which the control plane drops", d)
+			}
+			b.echoes("the same connection")
+		})
+	}
+}
+
+// The page and the control plane refuse a second restart within 5 s, whatever the first was for.
+func TestALossSoonAfterARestartForAnotherReasonIsReported(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		first func(h *harness, b *browser)
+	}{
+		{"signaling came back", func(*harness, *browser) {}},
+		{"the engine's own word on a path that passes checks", func(h *harness, b *browser) {
+			h.engine.conn(b.cid).onDisconnected()
+			waitFor(h.t, func() bool { return h.losses(b.cid) == 1 }, "the first word")
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			parallel(t)
+			h, b, wall := directOnly(t)
+			c.first(h, b)
+			told := h.losses(b.cid)
+			restarted := time.Now()
+			h.askRestart(b, nil)
+			b.pong(b.ping())
+			waitFor(t, func() bool { return h.established(b.cid) == 2 }, "established after the restart")
+			wall.open.Store(false)
+			waitFor(t, func() bool { return h.losses(b.cid) == told+1 }, "the report of the loss")
+			if d := time.Since(restarted); d < disconnectedEvery {
+				t.Errorf("reported %v after the restart, which refuses another", d)
+			}
+			wall.open.Store(true)
+			h.askRestart(b, nil)
+			b.pong(b.ping())
+			waitFor(t, func() bool { return h.established(b.cid) == 3 }, "established again")
+			b.echoes("the same connection")
+		})
+	}
+}
+
+// No restart is asked for in between, as when the page has none left to ask for.
+func TestSilenceSoonAfterAnotherWordIsReported(t *testing.T) {
+	parallel(t)
+	h, b, wall := directOnly(t)
+	h.engine.conn(b.cid).onDisconnected()
+	waitFor(t, func() bool { return h.losses(b.cid) == 1 }, "the first word")
+	wall.open.Store(false)
+	waitFor(t, func() bool { return h.losses(b.cid) == 2 }, "the silence")
+}
+
+// secondLossWaits is a connection whose path was lost twice, the second time too soon to be told.
+func secondLossWaits(t *testing.T) (*harness, *browser, *walledNet) {
+	t.Helper()
+	h, b, wall := directOnly(t)
+	state := func(want webrtc.ICEConnectionState) func() bool {
+		return func() bool { return h.iceState(b) == want }
+	}
+	wall.open.Store(false)
+	waitFor(t, func() bool { return h.disconnected(b.cid) }, "the first loss")
+	wall.open.Store(true)
+	waitFor(t, state(webrtc.ICEConnectionStateConnected), "the path again")
+	wall.open.Store(false)
+	waitFor(t, state(webrtc.ICEConnectionStateDisconnected), "the second loss")
+	return h, b, wall
+}
+
+func TestALossThatIsOverBeforeItsReportIsNotReported(t *testing.T) {
+	parallel(t)
+	h, b, wall := secondLossWaits(t)
+	wall.open.Store(true)
+	time.Sleep(disconnectedAgain) // wait-ok: nothing is to be sent for a time
+	if n := h.losses(b.cid); n != 1 {
+		t.Errorf("%d losses reported, want the first alone", n)
+	}
+	b.echoes("never restarted")
+}
+
+func TestALossIsNotReportedOnceTheConnectionIsClosed(t *testing.T) {
+	parallel(t)
+	h, b, _ := secondLossWaits(t)
+	h.engine.conn(b.cid).close(closePeer)
+	time.Sleep(disconnectedAgain) // wait-ok: nothing is to be sent for a time
+	if n := h.losses(b.cid); n != 1 {
+		t.Errorf("%d losses reported, want the first alone", n)
 	}
 }
 

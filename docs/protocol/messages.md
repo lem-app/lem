@@ -666,7 +666,7 @@ channel stay, nothing in flight is lost and no permit is spent. The host stays t
   peer's certificate is `cnf` and, for relay only, that the selected pair is relayed, and only then
   sends `connection.established`. ICE alone never does.
 - `connection.disconnected` is at most once per connection in 5 s, never during a restart, and ends
-  nothing.
+  nothing. A loss sooner after the last is told once those 5 s are over, if the path is still lost.
 
 ## Display text
 

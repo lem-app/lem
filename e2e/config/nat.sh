@@ -24,6 +24,7 @@
 #   nat.sh cut off       the cut undone.
 #   nat.sh direct on|off a direct path between the LAN and the browsers
 #                        (.30), and none again (the default).
+#   nat.sh direct stall  a direct path gone for 2.6 s and there again.
 #   nat.sh relayed       how many UDP packets passed so far between the
 #                        machine and relayed addresses on coturn: "OUT IN".
 #                        Its questions to coturn's STUN port are none.
@@ -148,7 +149,11 @@ case "${1:-}" in
           iptables -I lem_peers 1 -s "$NET.30" -d "$LAN.0/24" -j DROP
         echo "nat: no direct path between $LAN.0/24 and $NET.30"
         ;;
-      *) echo "usage: nat.sh direct on|off" >&2; exit 2 ;;
+      stall)
+        # Gone for long enough to be taken for lost, and there again.
+        sh "$0" direct off && sleep 2.6 && sh "$0" direct on
+        ;;
+      *) echo "usage: nat.sh direct on|off|stall" >&2; exit 2 ;;
     esac
     ;;
   relayed)

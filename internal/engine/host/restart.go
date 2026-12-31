@@ -27,6 +27,9 @@ const (
 	restartEvery      = 4 * time.Second
 	restartInFlight   = 9 * time.Second
 	disconnectedEvery = 5 * time.Second
+	// The control plane and the page refuse what arrives within 5 s of the last: the same second, so
+	// that a word delayed less on its way than the last is not refused.
+	disconnectedAgain = disconnectedEvery + (disconnectedEvery - restartEvery)
 )
 
 var errRestartRefused = errors.New("not an established connection free to restart")
@@ -357,18 +360,32 @@ func pairWords(pair *webrtc.ICECandidatePair, err error) string {
 	return "pair " + pair.Local.Typ.String() + "/" + pair.Remote.Typ.String()
 }
 
+// onDisconnected asks the browser for a restart, whoever noticed that the path is lost. One that
+// comes too soon after the last waits, since pion tells of each loss once, and is dropped if pion no
+// longer calls the path lost by then.
 func (hc *hostConn) onDisconnected() {
-	now := time.Now()
-	hc.mu.Lock()
-	ok := hc.established && !hc.closed &&
-		!(hc.restarting && now.Sub(hc.restartAt) < restartInFlight) &&
-		now.Sub(hc.disconnectedAt) >= disconnectedEvery
-	if ok {
-		hc.disconnectedAt = now
-	}
-	hc.mu.Unlock()
-	if ok && hc.a.controlVersion() >= wire.VersionRestart {
-		hc.a.send(&wire.ConnectionDisconnected{Envelope: env(), CID: hc.cid})
+	for waited := false; ; waited = true {
+		now := time.Now()
+		hc.mu.Lock()
+		last := hc.disconnectedAt
+		if hc.restartAt.After(last) {
+			last = hc.restartAt
+		}
+		wait := last.Add(disconnectedAgain).Sub(now)
+		lost := hc.established && !hc.closed &&
+			(!waited || hc.pc.ICEConnectionState() == webrtc.ICEConnectionStateDisconnected)
+		tell := lost && wait <= 0 && !(hc.restarting && now.Sub(hc.restartAt) < restartInFlight)
+		if tell {
+			hc.disconnectedAt = now
+		}
+		hc.mu.Unlock()
+		if tell && hc.a.controlVersion() >= wire.VersionRestart {
+			hc.a.send(&wire.ConnectionDisconnected{Envelope: env(), CID: hc.cid})
+		}
+		if !lost || wait <= 0 {
+			return
+		}
+		time.Sleep(wait)
 	}
 }
 
