@@ -564,7 +564,7 @@ func (h *Hub) extendLeases(ctx context.Context, machineID string) {
 		}
 		h.mu.Unlock()
 		if slow {
-			a.p.close(wire.CloseReauth, "too slow")
+			a.p.hangUp(wire.CloseReauth, "too slow")
 		}
 	}
 }
@@ -701,7 +701,7 @@ func (h *Hub) SessionRevoked(ctx context.Context, s store.Session) {
 		h.revokePermits(m, ids)
 	}
 	for _, b := range socks {
-		b.p.close(wire.SignalingSessionEnded, "session ended")
+		b.p.hangUp(wire.SignalingSessionEnded, "session ended")
 	}
 }
 

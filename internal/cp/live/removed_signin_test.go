@@ -56,7 +56,7 @@ func TestMachineRemovedBeforeItsSignInEnds(t *testing.T) {
 	parallel(t)
 	for name, query := range map[string]string{"whatever was seen": "", "unless seen since": "?last_seen=0"} {
 		t.Run(name, func(t *testing.T) {
-			w := enrolled(t, slowSignIn)
+			w := enrolled(t, noLeaseRounds, slowSignIn)
 			s := signedInButHello(t, w)
 			if r := w.b.Do(http.MethodPost, revokePath(w.m.ID)+query, nil); r.Status != http.StatusNoContent {
 				t.Fatalf("revoke: %d %s", r.Status, r.Body)
@@ -73,7 +73,7 @@ func TestMachineRemovedOnceSignedInAndNotOnline(t *testing.T) {
 	parallel(t)
 	for name, says := range map[string]bool{"waiting for lock.place": false, "lock.place handled": true} {
 		t.Run(name, func(t *testing.T) {
-			w := enrolled(t, placeWait(time.Hour))
+			w := enrolled(t, noLeaseRounds, placeWait(time.Hour))
 			w.m.Proto = []int{wire.Version, wire.VersionLockCopy}
 			reached, attach := make(chan struct{}), make(chan struct{})
 			free := sync.OnceFunc(func() { close(attach) })
@@ -107,7 +107,7 @@ func TestMachineRemovedOnceSignedInAndNotOnline(t *testing.T) {
 // that is still as its owner's list says.
 func TestMachineThatNeverComesOnlineIsNotSeen(t *testing.T) {
 	parallel(t)
-	w := enrolled(t, placeWait(time.Hour))
+	w := enrolled(t, noLeaseRounds, placeWait(time.Hour))
 	w.m.Proto = []int{wire.Version, wire.VersionLockCopy}
 	var ctl *cptest.Socket
 	for range 3 {
@@ -208,7 +208,7 @@ func waiting(t *testing.T, w *world) *cptest.Socket {
 
 func TestARemovalClosesEverySessionOfTheMachine(t *testing.T) {
 	parallel(t)
-	w := enrolled(t, placeWait(time.Hour))
+	w := enrolled(t, noLeaseRounds, placeWait(time.Hour))
 	first, second := waiting(t, w), waiting(t, w)
 	if r := w.b.Do(http.MethodPost, revokePath(w.m.ID), nil); r.Status != http.StatusNoContent {
 		t.Fatalf("revoke: %d %s", r.Status, r.Body)
@@ -219,7 +219,7 @@ func TestARemovalClosesEverySessionOfTheMachine(t *testing.T) {
 
 func TestASessionThatDoesNotReadHoldsUpNoRemoval(t *testing.T) {
 	parallel(t)
-	w := enrolled(t, placeWait(time.Hour))
+	w := enrolled(t, noLeaseRounds, placeWait(time.Hour))
 	stuck := waiting(t, w)
 	release := w.h.Core.Hub.HoldWrites()
 	defer release()

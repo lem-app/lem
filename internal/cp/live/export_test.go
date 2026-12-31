@@ -360,10 +360,29 @@ func (h *Hub) HoldFullPages(t testing.TB) (release func()) {
 	t.Helper()
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	var held []*peer
+	var pages []*peer
 	for b := range h.browsers {
-		b.p.wmu.Lock()
-		held = append(held, b.p)
+		pages = append(pages, b.p)
+	}
+	return holdFull(t, pages, &wire.ConnectionClosed{Envelope: env(), CID: token.RandomID16(), Reason: "lease"})
+}
+
+// As HoldFullPages, for the machine's session.
+func (h *Hub) HoldFullEngine(t testing.TB, machineID string) (release func()) {
+	t.Helper()
+	return holdFull(t, []*peer{h.sessionOf(t, machineID).p}, &wire.LeaseExtend{Envelope: env(), CID: token.RandomID16()})
+}
+
+func holdFull(t testing.TB, held []*peer, msg any) (release func()) {
+	t.Helper()
+	for _, p := range held {
+		p.wmu.Lock()
+		// The other end sees its socket open before the hub has it.
+		for p.ws == nil {
+			p.wmu.Unlock()
+			runtime.Gosched()
+			p.wmu.Lock()
+		}
 	}
 	release = sync.OnceFunc(func() {
 		for _, p := range held {
@@ -373,9 +392,9 @@ func (h *Hub) HoldFullPages(t testing.TB) (release func()) {
 	t.Cleanup(release)
 	for _, p := range held {
 		fill := func() (slow bool) {
-			ok, slow := p.enqueue(&wire.ConnectionClosed{Envelope: env(), CID: token.RandomID16(), Reason: "lease"})
+			ok, slow := p.enqueue(msg)
 			if !ok && !slow {
-				t.Fatal("a page's queue takes nothing")
+				t.Fatal("a peer's queue takes nothing")
 			}
 			return slow
 		}
