@@ -61,6 +61,8 @@ export const STOP_TEXT: Record<Stop, string> = {
   unsaved: 'Your passkey worked, but this browser could not save that. Reload the page, then try again.',
 };
 
+export const VERIFY_FIRST = 'Verify this machine first.';
+
 export class LockStop extends Error {
   // sent: what was asked for had gone out already, and only the machine could say that it did not do it.
   constructor(

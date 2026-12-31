@@ -61,8 +61,11 @@ readable one from there on. What was stored readable before stays stored. Withou
 that cheats can still ask a machine for that key as if it were one of your browsers. A browser that is new
 to your account believes the control plane when it says that nothing is encrypted yet. A browser that has
 never heard of your Lock, while every machine that would say so is off, or hidden by the control plane, can
-still give the key to a machine that nobody vouched for. The names of terminals and apps are stored
-encrypted and not read; one that an older engine sends unencrypted is not stored. It never stores terminal titles or screen
+still give the key to a machine that nobody vouched for. Where a page stays open while Lock goes off and on
+again, and the control plane keeps that from it, the control plane can read the names and the layout saved
+from that page until the page hears of the new Lock. Without a Lock, after you remove a machine, changes go
+on under the old key until the next one is stored. The names of terminals and apps are stored encrypted and
+not read; one that an older engine sends unencrypted is not stored. It never stores terminal titles or screen
 contents. Something you share has a name of
 its own, which the control plane, the person you share it with and whoever opens the invitation
 link can read. It is cleared from the live database when the share ends; backups keep it until they

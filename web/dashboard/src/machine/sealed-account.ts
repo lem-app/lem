@@ -21,6 +21,7 @@ import type {
 } from '@/api/types';
 import { REFOCUS_MS } from '@/lib/inventory';
 import { freeName, isTaken } from '@/lib/names';
+import { VERIFY_FIRST } from '@/lock/stop';
 import type { AccountStore } from './names-store';
 import {
   addWrap,
@@ -86,6 +87,9 @@ interface Doc {
   revision: number;
   blob: Uint8Array;
 }
+
+// under: the lock that its secret was asked for under, null where it could not vouch, undefined without Lock.
+type Met = HeldMachine & { under: Uint8Array | null | undefined };
 
 interface Stored {
   wraps: Uint8Array;
@@ -195,6 +199,8 @@ export class SealedAccount {
     await this.turn(async () => {
       await this.read();
       if (this.none()) return readable();
+      if (!this.sure() && this.d.mayOpen(machineId) && !this.d.mayHold(machineId))
+        throw new Error(VERIFY_FIRST);
       await this.write((ms) => {
         const others = [...ms.values()].filter((m) => m.machineId !== machineId && this.stands(m.machineId));
         if (
@@ -322,15 +328,26 @@ export class SealedAccount {
     return bytesEqual(vouched.lock, lock) && bytesEqual(vouched.wraps, this.stored?.wraps ?? NONE);
   }
 
-  private gives(machineId: string): boolean {
-    return this.d.mayHold(machineId) && (!this.d.lockKnown() || this.d.lockNow() !== null);
+  private under(machineId: string): Met['under'] {
+    if (!this.d.lockKnown()) return undefined;
+    return this.d.mayHold(machineId) ? this.d.lockNow() : null;
   }
 
-  // What it is worth here that this machine opened the set.
-  private vouch(machineId: string, wraps: Uint8Array): HeldAccount['vouched'] {
+  private gives(machineId: string): boolean {
+    return this.d.mayHold(machineId) && this.under(machineId) !== null;
+  }
+
+  // What it is worth here that this machine opened the set. The control plane says when an answer comes, so
+  // it counts for the lock there was when it was asked for.
+  private vouch({ under }: Met, wraps: Uint8Array): HeldAccount['vouched'] {
     if (!this.d.lockKnown()) return undefined;
-    const lock = this.d.lockNow();
-    return lock !== null && this.d.mayHold(machineId) ? { wraps, lock } : 'nobody';
+    return under instanceof Uint8Array ? { wraps, lock: under } : 'nobody';
+  }
+
+  // Its secret may be one from before the lock there is now.
+  private isLate({ machineId, under }: Met): boolean {
+    const now = this.under(machineId);
+    return under instanceof Uint8Array && now instanceof Uint8Array ? !bytesEqual(under, now) : under !== now;
   }
 
   // One at a time, and at once when nothing else is under way.
@@ -552,6 +569,7 @@ export class SealedAccount {
     const may = () => !this.over && this.d.mayOpen(id);
     if (m.status !== 'active' || !m.online || this.gone.has(id) || !this.wants(m) || !may()) return;
     if (this.now() < (this.rests.get(id)?.until ?? 0)) return;
+    const under = this.under(id);
     try {
       let s = this.d.had(id);
       if (s === null) {
@@ -561,7 +579,7 @@ export class SealedAccount {
       }
       if (!this.d.lockKnown() && (await this.d.locked(this.listed))) return;
       if (!may()) return;
-      const by = { machineId: id, keyVersion: s.keyVersion, epoch: s.epoch, km: s.key };
+      const by = { machineId: id, keyVersion: s.keyVersion, epoch: s.epoch, km: s.key, under };
       await this.turn(() => this.met(by));
       this.rests.delete(id);
     } catch (e) {
@@ -571,8 +589,12 @@ export class SealedAccount {
     }
   }
 
-  private async met(m: HeldMachine): Promise<void> {
+  private async met(m: Met): Promise<void> {
     if (!this.open) await this.read();
+    if (this.isLate(m)) {
+      this.again = true;
+      return;
+    }
     const gives = this.gives(m.machineId);
     if (this.none() && gives) await this.begin(m);
     if (!this.open && !(this.opensBy(m.machineId) && (await this.unlockBy(m)))) {
@@ -592,18 +614,18 @@ export class SealedAccount {
       );
   }
 
-  private async vouchedBy(m: HeldMachine): Promise<boolean> {
+  private async vouchedBy(m: Met): Promise<boolean> {
     const { held, stored } = this;
     if (held === null || stored === null || stored === undefined) return false;
     if (!(await wrapOpens(held, stored.wraps, m))) return false;
-    await this.keep({ ...held, vouched: this.vouch(m.machineId, stored.wraps) });
+    await this.keep({ ...held, vouched: this.vouch(m, stored.wraps) });
     return true;
   }
 
-  private async unlockBy(m: HeldMachine): Promise<boolean> {
+  private async unlockBy(m: Met): Promise<boolean> {
     const s = this.stored;
     if (s === null || s === undefined) return false;
-    const vouched = this.vouch(m.machineId, s.wraps);
+    const vouched = this.vouch(m, s.wraps);
     const held = await unlock(this.d.account, m, s.wraps, this.held);
     await this.openStored(held && { ...held, vouched });
     return this.open;
@@ -611,7 +633,7 @@ export class SealedAccount {
 
   // The account's first key, or its next, with everything this browser knows sealed under it. One that had
   // the key and has not read the documents knows only what the control plane says is in them.
-  private async begin(m: HeldMachine): Promise<void> {
+  private async begin(m: Met): Promise<void> {
     if (this.held !== null && this.layout === null) return;
     const s = this.stored ?? null;
     const state = this.layout?.state ?? (await this.d.api.workspace()).state;

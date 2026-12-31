@@ -320,6 +320,36 @@
         "file": "lock/names-core.test.ts",
         "name": "the key to the names > is the account’s only under a lock that a machine which was vouched for stands on now"
       }
+    },
+    {
+      "id": "sealed-vouched-by-when-the-answer-comes",
+      "file": "machine/sealed-account.ts",
+      "find": "private vouch({ under }: Met, wraps: Uint8Array): HeldAccount['vouched'] {\n",
+      "put": "private vouch({ machineId }: Met, wraps: Uint8Array): HeldAccount['vouched'] {\n    const under = this.under(machineId);\n",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > a machine that nobody vouched for on a locked account, which says that it is locked > and the control plane, which holds an answer back until Lock is on in the page that asked > gets nothing written that the secret from before opens: that it took the first set"
+      }
+    },
+    {
+      "id": "sealed-wrap-for-a-late-secret",
+      "file": "machine/sealed-account.ts",
+      "find": "if (this.isLate(m)) {",
+      "put": "if (this.isLate(m) && !this.on) {",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > a machine that nobody vouched for on a locked account, which says that it is locked > and the control plane, which holds an answer back until Lock is on in the page that asked > nor a wrap for that secret, where another tab has the next key"
+      }
+    },
+    {
+      "id": "lock-new-secret-heard-by-another-tab",
+      "file": "lock/core.ts",
+      "find": "if (this.stored !== 'loading')\n        for",
+      "put": "if (this.stored === 'loading')\n        for",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "turning Lock on > tells it too where another tab turned Lock on and heard the machine first"
+      }
     }
   ]
 }

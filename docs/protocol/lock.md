@@ -160,6 +160,8 @@ That counts for one set of wraps, one lock ID and one epoch:
 - A lock is in force for this once a machine that was vouched for has signed, since the page opened, that it
   stands at that very state. What the browser kept from an earlier visit is not enough. So with Lock on and no
   such machine reached yet, a page reads the names and the layout and saves no change to them.
+- A machine's answer counts for the lock that its secret was asked for under. One that comes once another is in
+  force is not used, and the machine is asked again.
 - Once a machine was removed, or says that it is not locked, nothing is written until the next key is stored.
 
 ## The lock ID

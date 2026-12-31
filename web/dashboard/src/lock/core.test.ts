@@ -387,6 +387,20 @@ describe('turning Lock on', () => {
     expect(since()).toBe(1);
   });
 
+  it('tells it too where another tab turned Lock on and heard the machine first', async () => {
+    const { cp } = await world();
+    const told: string[] = [];
+    const b = new Browser(cp, { renewed: (id) => void told.push(id) });
+    const all = listed('mch_1');
+    await b.lock.look(all);
+    told.length = 0;
+    await b.page().turnOn(new FakeAuthenticator(), 'Lem', all, go);
+    b.store.wrote();
+    await vi.waitFor(() => expect(b.lock.view.state).toBe('open'));
+    await b.lock.look(all);
+    expect(told).toContain('mch_1');
+  });
+
   it('asks a machine that was off once it is there, and locks it with one press', async () => {
     const { cp, machines } = await world('mch_1', 'mch_2');
     const b = new Browser(cp);

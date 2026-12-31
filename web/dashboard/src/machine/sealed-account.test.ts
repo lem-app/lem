@@ -15,7 +15,7 @@ import type {
 } from '@/api/types';
 import { FakeIdb } from '@/test-idb';
 import { FakeMachine, must } from '@/test-machine';
-import { wrapRefs, type Account } from './names';
+import { unlock, wrapRefs, type Account } from './names';
 import { AccountStore } from './names-store';
 import { SEALED_FROM, SealedAccount } from './sealed-account';
 
@@ -147,7 +147,12 @@ describe('the names and the layout that the control plane is given sealed', () =
   });
 
   // One page: the account as it reads it, through the client that the rest of the page uses.
-  const page = ({ asked = true, lock = NO_LOCK, keep = (): boolean => true } = {}) => {
+  const page = ({
+    asked = true,
+    lock = NO_LOCK,
+    keep = (): boolean => true,
+    late = async (): Promise<void> => {},
+  } = {}) => {
     const had = new Map<string, Awaited<ReturnType<FakeMachine['held']>>>();
     const asks: string[] = [];
     const api = new HttpApi(host.fetch).forUser('u_1', () => {});
@@ -164,6 +169,7 @@ describe('the names and the layout that the control plane is given sealed', () =
         if (m === undefined || host.offline.has(id)) throw new Error('no answer');
         const s = await m.held();
         had.set(id, s);
+        await late();
         return s;
       },
       room: async () => {},
@@ -672,6 +678,92 @@ describe('the names and the layout that the control plane is given sealed', () =
       }
     });
 
+    describe('and the control plane, which holds an answer back until Lock is on in the page that asked', () => {
+      const turnedOn = (word: LockWord, had: Map<string, unknown>) => {
+        for (const [id, m] of machines) machines.set(id, m.renewed());
+        had.clear();
+        Object.assign(word, lock([M1, M2]));
+      };
+      const gate = () => {
+        let open = () => {};
+        const opened = new Promise<void>((r) => (open = r));
+        const at = { held: false, open: () => open(), wait: async () => ((at.held = true), await opened) };
+        return at;
+      };
+      const before = async (id: string) => {
+        const { b, held } = must(machines.get(id));
+        const s = await held.call(must(machines.get(id)));
+        const by = { machineId: id, keyVersion: b.keyVersion, epoch: b.epoch, km: s.key };
+        return async () =>
+          (await unlock(ACCOUNT, by, decodeBase64Url(must(host.sealed.wraps)), null)) !== null;
+      };
+
+      it.each([
+        ['the set', 'GET', 2],
+        ['the secret', '', 0],
+        ['that it took the first set', 'PUT', 1],
+      ])('gets nothing written that the secret from before opens: %s', async (_, method, nth) => {
+        const slow = gate();
+        if (method !== 'PUT') await page().names();
+        fresh();
+        const { fetch } = host;
+        let n = 0;
+        host.fetch = async (url, init) => {
+          const r = await fetch(url, init);
+          if (url === '/v1/sealed' && (init?.method ?? 'GET') === method && ++n === nth) await slow.wait();
+          return r;
+        };
+        const opensNow = await before(M1);
+        const word = { ...NO_LOCK };
+        const p = page({
+          lock: word,
+          late: async () => (method === '' && !slow.held ? slow.wait() : undefined),
+        });
+        await p.api.machines();
+        await vi.waitFor(() => expect(slow.held).toBe(true));
+        expect(host.sealed.wraps === undefined || (await opensNow())).toBe(true);
+        turnedOn(word, p.had);
+        slow.open();
+        await settle(p.sealed);
+        await p.names();
+        await p.api.renameMachine(M1, 'moonbase');
+        expect(await p.names()).toEqual(['moonbase']);
+        expect(await opensNow()).toBe(false);
+      });
+
+      it('nor a wrap for that secret, where another tab has the next key', async () => {
+        await theirs();
+        const slow = gate();
+        const opensNow = await before(M2);
+        const word = { ...NO_LOCK };
+        host.offline = new Set([M1]);
+        const p = page({ lock: word, late: async () => (slow.held ? undefined : slow.wait()) });
+        await p.api.machines();
+        await vi.waitFor(() => expect(slow.held).toBe(true));
+        turnedOn(word, p.had);
+        host.offline = new Set([M2]);
+        await page({ lock: lock([M1, M2]) }).names();
+        expect(wrapped()).toEqual([M1]);
+        slow.open();
+        host.offline.clear();
+        await settle(p.sealed);
+        await p.names();
+        expect(wrapped()).toEqual([M1, M2]);
+        expect(await opensNow()).toBe(false);
+      });
+    });
+
+    it('is said to be verified first where its name cannot be changed before that', async () => {
+      await theirs();
+      await page({ lock: lock([M1]) }).names();
+      fresh();
+      host.offline = new Set([M1]);
+      const p = page({ lock: { ...lock([M1]), may: (id) => id === M2 } });
+      await p.names();
+      await expect(p.api.renameMachine(M2, 'barn')).rejects.toThrow(/^Verify this machine first\.$/);
+      await expect(p.api.renameMachine(M1, 'moonbase')).rejects.toThrow('Nothing was changed');
+    });
+
     it('gets nothing by a lock that no machine which was vouched for has confirmed yet', async () => {
       await page({ lock: lock([M1]) }).names();
       const was = sealedText();
@@ -761,7 +853,7 @@ describe('the names and the layout that the control plane is given sealed', () =
       const heard = host.heard.length;
       expect(await q.names()).toEqual(['attic', 'shed']);
       const { revision } = await q.sealed.workspace();
-      await expect(q.api.renameMachine(M1, 'moonbase')).rejects.toThrow('Nothing was changed');
+      await expect(q.api.renameMachine(M1, 'moonbase')).rejects.toThrow('Verify this machine first');
       await expect(q.sealed.putWorkspace('u_1', revision, layout('Divorce'))).rejects.toThrow(
         'Nothing was changed',
       );
@@ -778,7 +870,7 @@ describe('the names and the layout that the control plane is given sealed', () =
       fresh();
       const q = page({ lock: lock([]) });
       expect(await q.names()).toEqual(['attic']);
-      await expect(q.api.renameMachine(M1, 'moonbase')).rejects.toThrow('Nothing was changed');
+      await expect(q.api.renameMachine(M1, 'moonbase')).rejects.toThrow('Verify this machine first');
       const before = must(host.sealed.wraps);
       const r = page({ lock: lock([M1]) });
       await r.names();

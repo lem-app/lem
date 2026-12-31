@@ -373,7 +373,11 @@ export class LockKeeper implements Lock {
       this.pending = pending;
       this.ended = old;
       this.reader.take(text);
+      const known = new Map(this.ids('known').map((id) => [id, this.machines.at(id).pin]));
       this.machines.load(machines);
+      // Another tab heard of these first. This page may still hold the secrets from before.
+      if (this.stored !== 'loading')
+        for (const m of machines) this.tellRenewed(m, known.get(m.machineId)?.lockKey ?? null);
       if (this.holdsUntrusted) {
         this.secretsToGo = false;
         void this.dropSecrets();
@@ -825,7 +829,11 @@ export class LockKeeper implements Lock {
   private async keep(m: KnownMachine): Promise<void> {
     const was = this.machines.at(m.machineId).pin?.lockKey ?? null;
     this.machines.pin(await this.d.store.keepMachine(m));
-    // It makes its lock key from its secret, so a new one means a new secret.
+    this.tellRenewed(m, was);
+  }
+
+  // It makes its lock key from its secret, so a new one means a new secret.
+  private tellRenewed(m: KnownMachine, was: Uint8Array | null): void {
     if (m.lockKey !== null && (was === null || !same(was, m.lockKey))) this.d.renewed?.(m.machineId);
   }
 
