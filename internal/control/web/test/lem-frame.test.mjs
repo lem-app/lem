@@ -239,16 +239,16 @@ test('a frame that failed answers a prepare with no fingerprint, so no permit is
     s.send({ v: 1, t: 'prepare' });
     await settle();
     assert.ok(!s.types().includes('fp'));
-    assert.equal(FakePC.instances.length, 0, 'no certificate made');
+    assert.equal(s.frame.cert, null);
 });
 
 test('a frame that fails while its certificate is being made reports no fingerprint either', async (t) => {
-    const s = setup();
-    s.send(initFor('terminal'));
-    await settle();
     const make = FakePC.generateCertificate;
     let made;
     t.mock.method(FakePC, 'generateCertificate', () => new Promise((r) => { made = r; }));
+    const s = setup();
+    s.send(initFor('terminal'));
+    await settle();
     s.send({ v: 1, t: 'prepare' });
     await settle();
     s.frame.fail();
@@ -265,6 +265,55 @@ test('prepare reports the certificate fingerprint from a throwaway offer', async
     assert.equal(fp.origin, CP);
     assert.equal(fp.msg.fp_b, encodeBase64Url(s.frame.fpB));
     assert.ok(FakePC.instances[0].closed, 'the throwaway PC is closed');
+});
+
+test('the first certificate is being made before the dashboard has answered ready; a later connection gets its own', async (t) => {
+    const make = t.mock.method(FakePC, 'generateCertificate', FakePC.generateCertificate);
+    const s = setup();
+    assert.equal(make.mock.callCount(), 1);
+    s.send(initFor('terminal'));
+    s.send({ v: 1, t: 'prepare' });
+    await settle();
+    assert.equal(make.mock.callCount(), 1, 'the first prepare takes the one under way');
+    const first = s.frame.cert;
+    s.send({ v: 1, t: 'prepare' });
+    await settle();
+    assert.equal(make.mock.callCount(), 2);
+    assert.notEqual(s.frame.cert, first);
+});
+
+test('the fingerprint is the one the browser says, with no offer made for it, and the answer is held to it', async (t) => {
+    const make = FakePC.generateCertificate;
+    let said;
+    t.mock.method(FakePC, 'generateCertificate', async () => {
+        const cert = await make();
+        const value = () => hex(said ?? cert.fp).toLowerCase();
+        return { ...cert, getFingerprints: () => [{ algorithm: 'sha-1', value: '00' }, { algorithm: 'sha-256', value: value() }] };
+    });
+    const s = await ready();
+    assert.equal(FakePC.instances.length, 0);
+    assert.deepEqual(s.posted.filter((p) => p.msg.t === 'fp').map((p) => p.msg.fp_b), [encodeBase64Url(s.frame.cert.fp)]);
+    s.send(offer());
+    await settle();
+    assert.ok(s.types().includes('answer'));
+    said = new Uint8Array(32).fill(0xee);
+    const wrong = await ready();
+    wrong.send(offer());
+    await settle();
+    assert.ok(!wrong.types().includes('answer'));
+});
+
+test('a first certificate that could not be made leaves the next prepare to make one', async (t) => {
+    t.mock.method(FakePC, 'generateCertificate', async () => { throw new Error('none'); }, { times: 1 });
+    t.mock.method(console, 'error', () => {});
+    const s = setup();
+    s.send(initFor('terminal'));
+    s.send({ v: 1, t: 'prepare' });
+    await settle();
+    assert.ok(!s.types().includes('fp'));
+    s.send({ v: 1, t: 'prepare' });
+    await settle();
+    assert.ok(s.types().includes('fp'));
 });
 
 test('a prepare sent right behind init waits for init, and is not dropped', async () => {
@@ -592,9 +641,10 @@ test('offer before prepare is ignored', async () => {
     const s = setup({ hooks: { onOffer: () => { offers++; } } });
     s.send(initFor('terminal'));
     await settle();
+    const pcs = FakePC.instances.length;
     s.send(offer());
     await settle();
-    assert.equal(FakePC.instances.length, 0);
+    assert.equal(FakePC.instances.length, pcs);
     assert.equal(offers, 0, 'an offer ignored is no step of the opening');
 });
 
@@ -1888,12 +1938,12 @@ test('a message from the other admitted origin, sent before the init from the fi
 });
 
 test('a prepare overtaken by a later one reports no fingerprint and leaves no certificate', async (t) => {
-    const s = setup();
-    s.send(initFor('terminal'));
-    await settle();
     const make = FakePC.generateCertificate;
     let slow;
     t.mock.method(FakePC, 'generateCertificate', () => new Promise((r) => { slow = r; }), { times: 1 });
+    const s = setup();
+    s.send(initFor('terminal'));
+    await settle();
     s.send({ v: 1, t: 'prepare' });
     await settle();
     s.send({ v: 1, t: 'prepare' });
