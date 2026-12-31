@@ -10,6 +10,11 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ## [Unreleased]
 
+### Changed
+
+- A terminal whose connection goes quiet comes back in about 3 seconds, not 7. Update the machine with
+  `lem update`.
+
 ### Fixed
 
 - A browser whose connection a machine refuses, or that ends while it opens, gives its place on the relay

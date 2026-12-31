@@ -84,6 +84,13 @@ const (
 	// A direct pair keeps being checked for longer than the relay is withheld: a port-restricted
 	// NAT opens only once its side has sent a check of its own.
 	iceMaxBindingRequests = 40
+	// A path from which nothing has come for silentFor is lost, and the browser is asked to restart
+	// it. pathLook is how often the library checks the path and looks for that silence: a path that
+	// works is heard from several times in silentFor, also where a packet is lost.
+	silentFor = 2 * time.Second
+	pathLook  = 500 * time.Millisecond
+	// The library counts this from the end of silentFor: it gives a path up after 30 s in all.
+	failedAfter = 28 * time.Second
 )
 
 type closeReason struct {
@@ -391,6 +398,7 @@ func (hc *hostConn) newPeerConnection(cert webrtc.Certificate, servers []wire.IC
 	se.SetSrflxAcceptanceMinWait(srflxAcceptanceMinWait)
 	se.SetPrflxAcceptanceMinWait(prflxAcceptanceMinWait)
 	se.SetICEMaxBindingRequests(iceMaxBindingRequests)
+	se.SetICETimeouts(silentFor, failedAfter, pathLook)
 	// No mDNS socket: nothing on the local network reaches the engine by a well-known port.
 	se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
 	if a.cfg.hooks.disablePionFingerprintCheck {
