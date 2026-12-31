@@ -2086,10 +2086,11 @@ test.describe('a machine added from a browser that never met the lock', () => {
     const { page } = next;
     await page.route('**/v1/locks', (route) => route.abort());
     const dialog = await runLine(page, 'c');
-    await expect(dialog.getByRole('heading', { name: 'Lock could not be checked' })).toBeVisible({ timeout: 90_000 });
+    await expect(dialog.getByRole('heading', { name: 'Is Lock on?' })).toBeVisible({ timeout: 90_000 });
+    await expect(dialog.getByRole('listitem')).toHaveText([`${MACHINES.a} did not answer.`, `${MACHINES.b} did not answer.`]);
     await picture(page, 'add-unchecked');
     await page.unroute('**/v1/locks');
-    await dialog.getByRole('button', { name: 'Try again' }).click();
+    await dialog.getByRole('button', { name: 'Check again' }).click();
     const use = dialog.getByRole('button', { name: 'Use passkey', exact: true });
     await expect(use).toBeVisible({ timeout: 60_000 });
     await picture(page, 'add-passkey-first');

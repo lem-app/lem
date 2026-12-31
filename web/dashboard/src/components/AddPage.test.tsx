@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { encodeBase64Url, encodeStr16, shortCode } from '@lem/runtime/lem-protocol.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError, type Api } from '@/api/client';
 import type { LinkHello } from '@/api/types';
 import { ascii, concat, sha256 } from '@/machine/codec';
-import { ANSWER_MS, ENROL_TEXT, linkKeys, POLL_MS, seal } from '@/machine/link';
+import { ANSWER_MS, ENROL_TEXT, linkKeys, POLL_MS, seal, STARTING_MS } from '@/machine/link';
 import { LockStop } from '@/lock/keeper';
 import { fakeLock, type FakeLock } from '@/test-lock';
 import { at, known } from '@/test-lock-screens';
@@ -15,7 +15,7 @@ import { fromHex, must, sealedVectors } from '@/test-machine';
 import { ARM_MS } from '@/lib/arming';
 import { fakeWorkspace, machine, renderSignedIn } from '@/test-utils';
 import { ASK_AGAIN_MS, NEW_TEXT, NewLocked, SLOW_MS } from '@/components/dialogs/AddMachineDialog';
-import { UNTOLD } from '@/components/lock/standing';
+import { UNSURE_TITLE } from '@/components/UnsureCard';
 import { AddPage, ADD_TEXT } from './AddPage';
 
 const L = sealedVectors.link;
@@ -56,7 +56,7 @@ async function helloFrom(hostname: string, keys = fromHex(L.keys_hex)): Promise<
 }
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true });
   vi.spyOn(document, 'hasFocus').mockReturnValue(true);
 });
 afterEach(() => {
@@ -88,12 +88,17 @@ function page(
     if (opts.reply !== undefined) throw opts.reply;
   });
   const linkHello = vi.fn(async () => opts.hello ?? HELLO);
+  const revokeMachine = vi.fn(async (id: string) => {
+    const at = (opts.machines ?? []).findIndex((m) => m.machine_id === id);
+    opts.machines?.splice(at, 1);
+  });
   const api: Partial<Api> = {
     machines: vi.fn(async () => {
       const joined = replyLink.mock.calls.length > 0 ? (opts.joins?.() ?? [machine(NEW, 'build-box')]) : [];
       return { machines: [...(opts.machines ?? []), ...joined] };
     }),
     linkHello,
+    revokeMachine,
     claimLink,
     replyLink,
   };
@@ -109,7 +114,7 @@ function page(
       },
     } as never,
   });
-  return { claimLink, replyLink, linkHello };
+  return { claimLink, replyLink, linkHello, revokeMachine };
 }
 
 const problem = (status: number, code: 'conflict' | 'not_found') =>
@@ -189,11 +194,12 @@ describe('AddPage', () => {
     });
     const p = page({ lock, machines: [machine('m_a', 'alpha')] });
     await pressAdd();
-    expect(await screen.findByText(UNTOLD)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText(UNSURE_TITLE)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
     lock.answer('look', async () => 'locked');
     await waitFor(() => expect(lock.calls.filter((c) => c.what === 'look')).toHaveLength(2));
-    const without = await screen.findByRole('button', { name: 'Add without Lock' });
+    expect(await screen.findByText('Still no answer.')).toBeTruthy();
+    const without = screen.getByRole('button', { name: 'Add without Lock' });
     // A press that was meant for the button in this place before.
     press(without);
     await act(() => new Promise((r) => setTimeout(r, 50)));
@@ -201,6 +207,48 @@ describe('AddPage', () => {
     await waitFor(() => expect(without.getAttribute('aria-disabled')).toBe('false'), { timeout: 2 * ARM_MS });
     press(without);
     expect(await screen.findByRole('heading', { name: 'Added build-box' })).toBeTruthy();
+  });
+
+  it('names the machines that could not say, and goes on by itself once the last of them is removed there', async () => {
+    const day = 86_400_000;
+    const off = (id: string, name: string, days: number) =>
+      machine(id, name, { online: false, last_seen: Date.now() - days * day });
+    const machines = [off('m_a', 'old-box', 90), off('m_b', 'atlas', 12)];
+    const lock = fakeLock({ offered: true });
+    lock.answer('look', async (list) => (list.length === 0 ? 'none' : 'silent'));
+    const p = page({ lock, machines });
+    await screen.findByRole('button', { name: 'Add' });
+    vi.setSystemTime(Date.now() + STARTING_MS);
+    await pressAdd();
+    expect(await screen.findByText('None of your machines is online to say.')).toBeTruthy();
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'atlaslast seen 12 d agoRemove',
+      'old-boxlast seen 90 d agoRemove',
+    ]);
+    for (const name of ['old-box', 'atlas']) {
+      expect(p.claimLink).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: `Remove ${name}` }));
+      const dialog = await screen.findByRole('alertdialog', { name: `Remove ${name}?` });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    }
+    expect(p.revokeMachine.mock.calls.map(([id]) => id)).toEqual(['m_a', 'm_b']);
+    expect(await screen.findByRole('heading', { name: 'Added build-box' })).toBeTruthy();
+  });
+
+  it('says of a machine that is online why it could not say', async () => {
+    const lock = fakeLock({ offered: true, machines: known({ m_b: at('changed') }).machines });
+    lock.answer('look', async () => 'silent');
+    page({ lock, machines: [machine('m_a', 'atlas'), machine('m_b', 'forge')] });
+    await screen.findByRole('button', { name: 'Add' });
+    vi.setSystemTime(Date.now() + STARTING_MS);
+    await pressAdd();
+    await screen.findByText(UNSURE_TITLE);
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'atlas did not answer.',
+      'forge answered with a different key.',
+    ]);
+    expect(screen.queryByRole('button', { name: /^Remove/ })).toBeNull();
   });
 
   it('with Lock off nothing is said of it', async () => {

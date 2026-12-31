@@ -2122,10 +2122,40 @@
       }
     },
     {
+      "id": "unsure-last-one-removed-asks-nobody",
+      "file": "machine/link.ts",
+      "find": "if (unheard.length === 0) await this.retry();",
+      "put": "if (unheard.length === 0) await this.enrol(true);",
+      "test": {
+        "file": "machine/link.test.ts",
+        "name": "EnrolFlow > a browser that knows no lock > with the last one that could not say removed, asks who is left before it goes on"
+      }
+    },
+    {
+      "id": "unsure-too-old-is-no-lock",
+      "file": "machine/link.ts",
+      "find": "if (e instanceof LockStop && e.what === 'old') return this.unheard(machines);",
+      "put": "if (e instanceof LockStop && e.what === 'old') return null;",
+      "test": {
+        "file": "machine/link.test.ts",
+        "name": "EnrolFlow > a browser that knows no lock > names a machine that is called too old, and one that says nothing"
+      }
+    },
+    {
+      "id": "unsure-other-key-unnamed",
+      "file": "machine/link.ts",
+      "find": "if (v.stands === 'changed') return [{ machine, why: 'changed' }];",
+      "put": "if (v.stands === 'changed') return [];",
+      "test": {
+        "file": "machine/link.test.ts",
+        "name": "EnrolFlow > a browser that knows no lock > takes an answer under a key it refuses for none"
+      }
+    },
+    {
       "id": "unsure-by-the-offer-alone",
       "file": "machine/link.ts",
-      "find": "if (!offered && kept === 'none') return false;",
-      "put": "if (!offered) return false;",
+      "find": "if (!offered && kept === 'none') return null;",
+      "put": "if (!offered) return null;",
       "test": {
         "file": "machine/link.test.ts",
         "name": "EnrolFlow > a browser that knows no lock > asks where it knew a lock and lost what it kept of it, though a machine says there is none: the control plane leaves out that it offers one"

@@ -25,7 +25,11 @@ import { useRemoveMachine, whyNotRemoved } from './remove';
 // Back from a step-up the dialog asked for: the machine's page opens it again, for one more click.
 export const REMOVE_MACHINE_RESUME = 'remove=machine';
 
-export function RemoveMachineDialog({ request, close }: DialogProps<'remove-machine'>) {
+export function RemoveMachineDialog({
+  request,
+  close,
+  onRemoved,
+}: DialogProps<'remove-machine'> & { onRemoved?: () => void }) {
   const removeMachine = useRemoveMachine();
   const inv = useInventory();
   const [busy, setBusy] = useState(false);
@@ -53,6 +57,7 @@ export function RemoveMachineDialog({ request, close }: DialogProps<'remove-mach
     try {
       await removeMachine(asked);
       close();
+      onRemoved?.();
       void reload();
       if (location.pathname === machinePath(machineId)) navigate('/machines');
     } catch (e) {

@@ -39,7 +39,7 @@ export async function lockOf(m: MachineName): Promise<'on' | 'off' | 'joining' |
   throw new Error(`lem lock status on ${m} says: ${text}`);
 }
 
-const ADDING = /^(Add machine|Add this machine\?|Lock could not be checked)$/;
+const ADDING = /^(Add machine|Add this machine\?|Is Lock on\?)$/;
 
 /** Machine m's line, made in the Add machine dialog, run there, and Add pressed. */
 export async function runLine(page: Page, m: MachineName): Promise<Locator> {

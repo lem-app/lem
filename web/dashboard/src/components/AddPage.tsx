@@ -13,17 +13,9 @@ import { Alert, Card } from '@lem/design-system/react/card';
 import { stepUpUrl } from '@/api/client';
 import { useLem } from '@/app-context';
 import { AddButton, CodeLine, NameField, useNewName } from '@/components/AddForm';
-import {
-  NewLocked,
-  NewUp,
-  NotListed,
-  UnsureButtons,
-  UNSURE_TEXT,
-  useEnrolFlow,
-  useNewUp,
-} from '@/components/dialogs/AddMachineDialog';
-import { UNTOLD } from '@/components/lock/standing';
+import { NewLocked, NewUp, NotListed, useEnrolFlow, useNewUp } from '@/components/dialogs/AddMachineDialog';
 import { UnlockCard } from '@/components/lock/UnlockCard';
+import { UNSURE_TITLE, UnsureButtons, UnsureText } from '@/components/UnsureCard';
 import { ENROL_TEXT, type EnrolFlow, type EnrolState } from '@/machine/link';
 import { ADD_PATH, addLink, forgetAddLink } from '@/lib/add-link';
 import { useInventory } from '@/lib/inventory';
@@ -183,10 +175,10 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
     case 'unsure':
       return (
         <Frame>
-          <h1 className="text-xl font-semibold tracking-tight">{UNTOLD}</h1>
-          <p className="-mt-2 text-sm text-muted-foreground">{UNSURE_TEXT}</p>
+          <h1 className="text-xl font-semibold tracking-tight">{UNSURE_TITLE}</h1>
+          <UnsureText state={state} flow={flow} />
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <UnsureButtons flow={flow} />
+            <UnsureButtons state={state} flow={flow} />
           </div>
         </Frame>
       );

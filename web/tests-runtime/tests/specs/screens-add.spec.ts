@@ -118,12 +118,18 @@ for (const w of WIDTHS) {
     await page.route(`${D}/v1/machines?*`, async (r) => {
       const answer = await r.fetch();
       const { machines } = (await answer.json()) as { machines: object[] };
-      await r.fulfill({ response: answer, json: { machines: machines.map((m) => ({ ...m, online: false, last_seen: 0 })) } });
+      await r.fulfill({ response: answer, json: { machines: machines.map((m, i) => ({ ...m, online: false, last_seen: Date.now() - (i === 0 ? 12 : 90) * 86_400_000 })) } });
     });
     await page.goto(`${D}/add#k=${b64(new Uint8Array([...rid, ...secret]))}`);
     await page.getByRole('button', { name: 'Add', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Add without Lock' })).toBeVisible({ timeout: 60_000 });
     await snap(page, `add-page-unchecked-${w}`);
+    await page.getByRole('button', { name: 'Check again' }).click();
+    await expect(page.getByText('Still no answer.')).toBeVisible({ timeout: 60_000 });
+    await snap(page, `add-page-unchecked-again-${w}`);
+    await page.getByRole('button', { name: 'Remove' }).first().click();
+    await expect(page.getByRole('alertdialog')).toBeVisible();
+    await snap(page, `add-page-unchecked-remove-${w}`);
   });
 }
 

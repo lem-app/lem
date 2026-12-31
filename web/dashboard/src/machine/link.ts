@@ -244,6 +244,23 @@ export interface EnrolApi extends LinkApi {
   claimLink(rid: string, tenantId: string, alias: string): Promise<LinkClaim>;
 }
 
+// A machine that did not settle whether there is a lock. changed: it answered under another key than its own.
+export interface Unheard {
+  machine: MachineSummary;
+  why: 'offline' | 'silent' | 'old' | 'changed';
+}
+
+export interface Unsure {
+  s: 'unsure';
+  hostname: string;
+  code: string;
+  // Empty: it was not down to any one of them.
+  unheard: readonly Unheard[];
+  noneOnline: boolean;
+  // again: asked once more, with no better answer.
+  asked: 'once' | 'checking' | 'again';
+}
+
 export type EnrolState =
   | { s: 'opening' }
   | { s: 'reauth' }
@@ -252,8 +269,8 @@ export type EnrolState =
   | { s: 'confirm'; hostname: string; code: string }
   // This browser needs a touch before it may name the lock: resume() goes on.
   | { s: 'unlock'; hostname: string; code: string }
-  // No machine said whether there is a lock: retry() asks again, withoutLock() goes on.
-  | { s: 'unsure'; hostname: string; code: string }
+  // What the machines said leaves open whether there is a lock: retry() asks again, withoutLock() goes on.
+  | Unsure
   | { s: 'adding'; hostname: string; code: string }
   // name: the one the control plane saved, with a number where another machine had it first.
   | {
@@ -322,6 +339,8 @@ export class EnrolFlow {
   private stopped = false;
   private started = false;
   private pending: Pending | null = null;
+  // When the question about Lock began, whose first try waits STARTING_MS for a machine to come online.
+  private asking = 0;
 
   // owner and tenant: the session's, which the reply names and the machine confirms.
   constructor(
@@ -428,6 +447,7 @@ export class EnrolFlow {
       const code = await shortCode(ok.machine.pub);
       if (this.stopped) return;
       this.pending = { k, rid, ridText, hello: ok, code, alias: aliasOf(ok.hostname) };
+      this.asking = Date.now();
       this.set({ s: 'confirm', hostname: ok.hostname, code });
     };
     void poll();
@@ -447,7 +467,18 @@ export class EnrolFlow {
   }
 
   async retry(): Promise<void> {
-    if (this.state.s === 'unsure') await this.enrol();
+    if (this.state.s !== 'unsure' || this.state.asked === 'checking') return;
+    this.asking = Date.now();
+    this.set({ ...this.state, asked: 'checking' });
+    await this.enrol();
+  }
+
+  // The person removed one that could not say. With none left there is nobody to wait for.
+  async removed(machineId: string): Promise<void> {
+    if (this.state.s !== 'unsure') return;
+    const unheard = this.state.unheard.filter((u) => u.machine.machine_id !== machineId);
+    this.set({ ...this.state, unheard });
+    if (unheard.length === 0) await this.retry();
   }
 
   // The person said to add it though Lock could not be checked.
@@ -455,30 +486,46 @@ export class EnrolFlow {
     if (this.state.s === 'unsure') await this.enrol(true);
   }
 
-  // A browser that knows no lock asks the machines, as before turning one on. True: what they said leaves it
-  // open whether there is one.
-  private async unsure(): Promise<boolean> {
+  // A browser that knows no lock asks the machines, as before turning one on. Null: there is none.
+  private async unsure(): Promise<Pick<Unsure, 'unheard' | 'noneOnline'> | null> {
     const { offered, kept } = this.lock.view;
-    if (!offered && kept === 'none') return false;
-    const until = Date.now() + STARTING_MS;
+    if (!offered && kept === 'none') return null;
+    const nobody = { unheard: [], noneOnline: false };
+    const until = this.asking + STARTING_MS;
+    let machines: MachineSummary[] = [];
     try {
       for (;;) {
         const list = await this.api.machines().catch(() => null);
-        if (list === null) return true;
+        if (list === null) return nobody;
+        machines = list.machines.filter((m) => m.status === 'active');
         // One that is there and says nothing may be locked, whatever the others say.
-        const said = await this.lock.look(
-          list.machines.filter((m) => m.status === 'active'),
-          true,
-        );
+        const said = await this.lock.look(machines, true);
         // One says there is no lock, and this browser knew one: another that has it may be away.
-        if (said !== 'silent') return said === 'locked' || this.lock.view.mayRetire;
-        if (this.stopped || Date.now() >= until) return true;
+        if (said === 'none' && !this.lock.view.mayRetire) return null;
+        if (said !== 'silent' || this.stopped || Date.now() >= until) return this.unheard(machines);
         await new Promise((r) => setTimeout(r, AGAIN_MS));
       }
     } catch (e) {
-      if (e instanceof LockStop && (e.what === 'old' || e.what === 'busy')) return true;
+      if (e instanceof LockStop && e.what === 'busy') return nobody;
+      if (e instanceof LockStop && e.what === 'old') return this.unheard(machines);
       throw e;
     }
+  }
+
+  // Those that are online and did not say; where there is none, those that are not online.
+  private unheard(machines: readonly MachineSummary[]): Pick<Unsure, 'unheard' | 'noneOnline'> {
+    const online = machines.filter((m) => m.online);
+    const silent = online.flatMap((machine): Unheard[] => {
+      const v = this.lock.view.machines.get(machine.machine_id);
+      if (v === undefined || v.stands === 'offline') return [{ machine, why: 'silent' }];
+      if (v.stands === 'changed') return [{ machine, why: 'changed' }];
+      return v.stands === 'unlocked' && !v.off ? [{ machine, why: 'old' }] : [];
+    });
+    const offline = machines
+      .filter((m) => !m.online)
+      .sort((a, b) => (b.last_seen ?? 0) - (a.last_seen ?? 0))
+      .map((machine): Unheard => ({ machine, why: 'offline' }));
+    return { unheard: silent.length > 0 ? silent : offline, noneOnline: online.length === 0 };
   }
 
   private unsay(machineId: string): void {
@@ -491,16 +538,18 @@ export class EnrolFlow {
     this.pending = null;
     const { hostname } = p.hello;
     const { code } = p;
-    this.set({ s: 'adding', hostname, code });
+    const { state } = this;
+    const again = state.s === 'unsure' && state.asked === 'checking';
+    if (!again) this.set({ s: 'adding', hostname, code });
     let known: ReturnType<Lock['forNew']>;
     try {
       known = this.lock.forNew();
       if (known === null && !without) {
         const unsure = await this.unsure();
         known = this.lock.forNew();
-        if (known === null && unsure) {
+        if (known === null && unsure !== null) {
           this.pending = p;
-          this.set({ s: 'unsure', hostname, code });
+          this.set({ s: 'unsure', hostname, code, ...unsure, asked: again ? 'again' : 'once' });
           return;
         }
       }
@@ -512,6 +561,7 @@ export class EnrolFlow {
       return;
     }
     if (this.stopped) return;
+    if (again) this.set({ s: 'adding', hostname, code });
     let claim: LinkClaim;
     try {
       claim = await this.api.claimLink(p.ridText, this.owner.tenant, p.alias);

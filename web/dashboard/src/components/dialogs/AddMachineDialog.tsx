@@ -19,13 +19,13 @@ import { AddButton, CodeLine, NameField, useNewName, type NewName } from '@/comp
 import { UnlockCard } from '@/components/lock/UnlockCard';
 import { browserName } from '@/machine/codec';
 import { ENROL_TEXT, EnrolFlow, type EnrolState } from '@/machine/link';
-import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import { machineUp } from '@/lib/resource-status';
 import { machinePath, navigate } from '@/lib/router';
 import { tabStorage } from '@/lib/sharing';
 import { stepUp } from '@/session/step-up';
-import { untold, UNTOLD } from '@/components/lock/standing';
+import { untold } from '@/components/lock/standing';
+import { UNSURE_TITLE, UnsureButtons, UnsureText } from '@/components/UnsureCard';
 import { STANDING_TEXT } from '@/lock/keeper';
 import { useDialogs, type DialogProps } from './controller';
 
@@ -88,7 +88,6 @@ export function AddMachineDialog({ close }: DialogProps<'add-machine'>) {
   const [round, setRound] = useState(0);
   const { flow, state } = useEnrolFlow(round, (f) => f.start(cfg.installCommand));
   const added = state.s === 'added';
-  const unsure = state.s === 'unsure';
   const asked = state.s === 'confirm' || state.s === 'adding';
   const form = useId();
   const up = useNewUp(state);
@@ -114,16 +113,16 @@ export function AddMachineDialog({ close }: DialogProps<'add-machine'>) {
   return (
     <Dialog open onOpenChange={(o) => !o && close()}>
       <DialogHeader>
-        <DialogTitle>{unsure ? UNTOLD : asked ? 'Add this machine?' : 'Add machine'}</DialogTitle>
-        {!asked && (
+        <DialogTitle>
+          {state.s === 'unsure' ? UNSURE_TITLE : asked ? 'Add this machine?' : 'Add machine'}
+        </DialogTitle>
+        {!asked && state.s !== 'unsure' && (
           <DialogDescription>
             {added
               ? 'Its terminals and apps open from here.'
               : state.s === 'reauth'
                 ? 'Sign in again to add a machine.'
-                : unsure
-                  ? UNSURE_TEXT
-                  : 'Run this line in a terminal on the machine. It works once, for 10 minutes.'}
+                : 'Run this line in a terminal on the machine. It works once, for 10 minutes.'}
           </DialogDescription>
         )}
       </DialogHeader>
@@ -137,6 +136,11 @@ export function AddMachineDialog({ close }: DialogProps<'add-machine'>) {
             up={up}
             onUnlocked={() => void flow?.resume()}
           />
+        </DialogBody>
+      )}
+      {state.s === 'unsure' && (
+        <DialogBody>
+          <UnsureText state={state} flow={flow} />
         </DialogBody>
       )}
       <DialogFooter>
@@ -165,8 +169,8 @@ export function AddMachineDialog({ close }: DialogProps<'add-machine'>) {
               Open machine
             </Button>
           </>
-        ) : unsure ? (
-          <UnsureButtons flow={flow} />
+        ) : state.s === 'unsure' ? (
+          <UnsureButtons state={state} flow={flow} />
         ) : (
           <Button variant="outline" onClick={close}>
             Close
@@ -306,26 +310,6 @@ export function NewUp({ up }: { up: Up }) {
       />
       {UP_TEXT[up]}
     </p>
-  );
-}
-
-export const UNSURE_TEXT =
-  'Not all of your machines could say whether Lock is on. Added without Lock, this one opens in any browser signed in to your account.';
-
-export function UnsureButtons({ flow }: { flow: EnrolFlow | null }) {
-  const { armed, guard, say } = useArming();
-  return (
-    <>
-      <Button
-        variant="outline"
-        data-arm="without"
-        aria-disabled={!armed}
-        onClick={guard('without', () => void flow?.withoutLock())}
-      >
-        {say('without', 'Add without Lock')}
-      </Button>
-      <Button onClick={() => void flow?.retry()}>Try again</Button>
-    </>
   );
 }
 
