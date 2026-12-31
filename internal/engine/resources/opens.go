@@ -349,16 +349,28 @@ func (o *opens) ask(id, address string, back opener.Back, l lease, now time.Time
 	if !o.spend(id, now) {
 		return nil, nil
 	}
-	a := &openAsk{id: openID(), address: address, page: p, at: now, signIn: back != nil, back: back,
+	asked := openID()
+	a := &openAsk{id: asked, address: address, page: p, at: now, signIn: back != nil, back: back,
 		answered: make(chan struct{}), waiting: 1}
 	select {
-	case p.out <- openLine(a.id, a.address):
+	case p.out <- openLine(asked, address):
 	default:
 		return nil, nil
 	}
 	o.asks[id] = a
+	time.AfterFunc(openKept, func() { o.forget(id, asked) })
 	log.Printf("open: a program in terminal %s asks for a page", id)
 	return a, p
+}
+
+// forget lets ask asked of terminal id go, where it still is: its address may hold a secret, and its
+// page may be gone for good.
+func (o *opens) forget(id, asked string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if a := o.asks[id]; a != nil && a.id == asked {
+		delete(o.asks, id)
+	}
 }
 
 // spend takes one ask off what terminal id and the machine have left.

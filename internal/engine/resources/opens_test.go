@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lem-app/lem/internal/engine/resources/provider"
@@ -759,6 +760,42 @@ func TestOpenSignInLeftBehindMakesRoom(t *testing.T) {
 	if next.gives(was, returned) || prog.given.Load() != 0 {
 		t.Fatal("given for an ask that made room")
 	}
+}
+
+// Planted: a sign-in shown and then left by a page that is gone for good. It is let go at its ten
+// minutes, and one that took a closed one's place has ten of its own.
+func TestOpenIsForgottenAtItsTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakeLease{}
+		p := &OpenPage{out: make(chan []byte, 1), done: make(chan struct{})}
+		o := opens{pages: map[string]map[lease]*OpenPage{"one": {l: p}}, asks: map[string]*openAsk{}, spent: map[string]openBudget{}}
+		ask := func() {
+			if a, _ := o.ask("one", pageIn, &program{}, l, time.Now()); a == nil {
+				t.Fatal("not asked")
+			}
+			<-p.out
+		}
+		is := func(want int, when string) {
+			t.Helper()
+			synctest.Wait()
+			o.mu.Lock()
+			defer o.mu.Unlock()
+			if len(o.asks) != want {
+				t.Fatalf("%s: %d asks", when, len(o.asks))
+			}
+		}
+		ask()
+		time.Sleep(time.Minute)
+		delete(o.asks, "one")
+		ask()
+		close(p.done)
+		time.Sleep(openKept - time.Minute)
+		is(1, "ten minutes after the first")
+		time.Sleep(time.Minute - time.Second)
+		is(1, "a second before its end")
+		time.Sleep(time.Second)
+		is(0, "at its end")
+	})
 }
 
 // Planted: a program outside every terminal that asks. Until a page takes asks, the holder hears of
