@@ -25,8 +25,9 @@ async function made(t0: number): Promise<string[]> {
 /** The list let go, and asked for again, for a pane that only the relay could carry. */
 const again = async (t0: number) => ((await cpState()).connections.some((c) => c.at >= t0 && c.resource === RES.termA.id && c.transport === 'relay') ? [RES.termB.machine] : []);
 const hidden = (page: Page) => page.frames().filter((f) => f.url().endsWith('/__bb/machine')).length;
-const asks = async (t0: number) => (await hostLog('syn')).filter((l) => l.at >= t0 && l['type'] === 'sessions');
-const asked = async (t0: number) => (await asks(t0)).map((l) => String(l['machine'])).sort();
+// The engine here does not know `panes`: every ask comes with it first, is refused, and comes again without.
+const asks = async (t0: number, panes?: 'every') => (await hostLog('syn')).filter((l) => l.at >= t0 && l['type'] === 'sessions' && l['panes'] === panes);
+const asked = async (t0: number, panes?: 'every') => (await asks(t0, panes)).map((l) => String(l['machine'])).sort();
 const both = [RES.termA.machine, RES.termB.machine].sort();
 
 /** Signed in with the Agent view on or off, on Home, from a fresh page load. */
@@ -261,7 +262,7 @@ test('a machine that gives no list, or stops, is let go of alone', async ({ page
   await expect.poll(() => hidden(page)).toBe(1);
   await settled(page);
   expect(await hostSessionsOpen()).toEqual([RES.termB.machine]);
-  expect(await asked(t0), 'a machine that refused was asked again').toEqual(both);
+  for (const panes of [undefined, 'every'] as const) expect(await asked(t0, panes), 'a machine that refused was asked again').toEqual(both);
 });
 
 // Planted: an engine that sends what is no list.
