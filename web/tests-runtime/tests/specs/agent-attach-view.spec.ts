@@ -10,7 +10,7 @@ import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { RES, activateFrame, hostLog, resourceFrame } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
-import { agent, layoutButton, says, sent, state, terminal, units } from '../lib/agent.ts';
+import { SESSION, agent, layoutButton, says, sent, state, terminal, units } from '../lib/agent.ts';
 
 test.beforeEach(async () => {
   await agent.on();
@@ -97,6 +97,19 @@ test('files dropped anywhere on the conversation go with the next message, and i
   await expect(again.locator('.lem-agent-plain')).toHaveText('what is wrong here? /home/rt/dev/api/notes.txt');
   await expect(again.getByRole('list', { name: 'Files' }).getByRole('listitem')).toHaveText(['paste-20261217-101010.png']);
   await expect(again.getByRole('list', { name: 'Files' }).locator('canvas')).toBeHidden();
+});
+
+test('a file dropped on a session with a key goes to that session\'s folder, not the terminal\'s', async ({ page }) => {
+  await agent.session({ ...SESSION, key: 'fedcba9876543210' });
+  await agent.say(says('a1', 'Ready.'), state('idle'));
+  const f = await inView(page, await terminal(page));
+  expect(await drag(f, '.lem-agent-scroll', ['dragover', 'drop'])).toEqual([true, true]);
+  await expect(shelf(f).getByRole('listitem').filter({ hasText: 'notes.txt' })).not.toContainText('Sending');
+  await expect(shelf(f).getByRole('listitem').filter({ hasText: 'shot.png' })).not.toContainText('Sending');
+  const t0 = Date.now();
+  await f.locator('.lem-box-field').fill('look');
+  await f.locator('.lem-box-field').press('Enter');
+  await expect.poll(() => agent.actions(t0)).toEqual([expect.objectContaining({ text: 'look', files: ['/home/rt/dev/web/notes.txt', PASTED] })]);
 });
 
 test('a guest’s drop on the conversation shows nothing and does nothing, and never opens the file', async ({ page }) => {

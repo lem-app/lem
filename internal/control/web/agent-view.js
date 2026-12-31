@@ -540,7 +540,10 @@ export class AgentView {
             },
             // Its row let go of (Dismiss, Edit, Send again, which sends anew): it is no longer this page's.
             dropped: (id) => this.forgetSent(this.sending.find((r) => r.id === id && !r.landed)),
-            files: this.host.files ?? null,
+            files: this.host.files === undefined ? null : {
+                ...this.host.files,
+                send: (file, into, ...rest) => this.host.files.send(file, into, this.model.session?.key ?? null, ...rest),
+            },
         });
         this.panel.host.box = this.box;
         this.boxEl.append(this.box.element);

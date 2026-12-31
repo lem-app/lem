@@ -26,10 +26,11 @@ import (
 
 // A file the owner's browser puts on the machine through a terminal: a picture pasted into it,
 // which goes to a folder of Lem's in the home folder and is deleted after a week, or a file
-// dropped on it, which goes to the folder its program in front works in: the one the page
-// showed the user, or none. A new file only, never over another; no link followed on the way to
-// the folder or in it; a folder the user owns; no control character or leading dash in its
-// name; no execute bit; a temporary name until it is whole, and nothing left when it is not.
+// dropped on it, which goes to the folder its program in front works in, or that of the session it
+// was dropped on (terminalFolder): the one the page showed the user, or none. A new file only,
+// never over another; no link followed on the way to the folder or in it; a folder the user owns;
+// no control character or leading dash in its name; no execute bit; a temporary name until it is
+// whole, and nothing left when it is not.
 
 // MaxFileSize is the most one file may be.
 const MaxFileSize = 1 << 30
@@ -85,18 +86,18 @@ var ErrFolderChanged = &resource.Error{Code: resource.ErrUnavailable, Message: "
 // OpenFile admits a write of size bytes for the owner's typing permit of terminal ref, and
 // opens its temporary file. Anyone else, a guest who may type included, is refused as if the
 // terminal did not exist. shown is the folder the page showed for a drop, which must still be
-// the terminal's; a paste has none.
-func (m *Manager) OpenFile(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, into FileInto, shown, name string, size int64) (*FileWrite, error) {
-	return m.openFile(ctx, l, ref, into, shown, name, size)
+// the terminal's, or that of the session of key; a paste has neither.
+func (m *Manager) OpenFile(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, key string, into FileInto, shown, name string, size int64) (*FileWrite, error) {
+	return m.openFile(ctx, l, ref, key, into, shown, name, size)
 }
 
-func (m *Manager) openFile(ctx context.Context, l lease, ref protocol.Ref, into FileInto, shown, name string, size int64) (*FileWrite, error) {
-	folder, home, err := m.terminalFolder(ctx, l, ref)
+func (m *Manager) openFile(ctx context.Context, l lease, ref protocol.Ref, key string, into FileInto, shown, name string, size int64) (*FileWrite, error) {
+	folder, home, err := m.terminalFolder(ctx, l, ref, key)
 	if err != nil {
 		return nil, err
 	}
 	switch {
-	case into == IntoPaste && shown == "":
+	case into == IntoPaste && shown == "" && key == "":
 	case into == IntoHere && shown != "":
 		if shown != folder {
 			return nil, ErrFolderChanged
@@ -146,10 +147,10 @@ func (m *Manager) openFile(ctx context.Context, l lease, ref protocol.Ref, into 
 	return w, nil
 }
 
-// TerminalFolder says where a file dropped on terminal ref would go, and the user's home, for
-// the owner's typing permit only, as OpenFile.
-func (m *Manager) TerminalFolder(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref) (folder, home string, err error) {
-	return m.terminalFolder(ctx, l, ref)
+// TerminalFolder says where a file dropped on terminal ref would go, or on the session of key in
+// it, and the user's home, for the owner's typing permit only, as OpenFile.
+func (m *Manager) TerminalFolder(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, key string) (folder, home string, err error) {
+	return m.terminalFolder(ctx, l, ref, key)
 }
 
 // admitOwner admits the owner's typing permit of terminal ref and no one else's.
@@ -174,11 +175,43 @@ func (m *Manager) ownerMay(l lease, act protocol.Action, ref protocol.Ref, kind 
 	return g, err
 }
 
-func (m *Manager) terminalFolder(ctx context.Context, l lease, ref protocol.Ref) (folder, home string, err error) {
+// terminalFolder is the folder of what the person sees in terminal ref: of the program in front,
+// or of the pane in focus where that is a terminal multiplexer that says (innerFolder). With key, it
+// is that of the session of key, which ref must have (hasSession): the folder its agent works in for
+// one in a pane, whatever has the focus, and none in its place when that cannot be read, as no other
+// was shown.
+func (m *Manager) terminalFolder(ctx context.Context, l lease, ref protocol.Ref, key string) (folder, home string, err error) {
 	if err := m.admitOwner(l, ref); err != nil {
 		return "", "", err
 	}
-	return m.folderOf(ctx, ref)
+	folder, home, front, err := m.folderInFront(ctx, ref)
+	if err != nil {
+		return "", "", err
+	}
+	if key == "" {
+		if pane := shownFolder(ctx, folder, home, front); isFolder(pane) {
+			folder = pane
+		}
+		return folder, home, nil
+	}
+	if !m.agentView() || !m.hasSession(l, ref.ID, key) {
+		return "", "", resource.NotFound()
+	}
+	in, pid, ok := m.agents.Where(key)
+	if !ok {
+		return "", "", resource.NotFound()
+	}
+	if in != ref.ID {
+		if folder, ok = agentsFolder(pid); !ok || !typeable(folder) {
+			return "", "", resource.Errorf(resource.ErrUnsupported, "the session's folder cannot be read", "")
+		}
+	}
+	return folder, home, nil
+}
+
+func isFolder(path string) bool {
+	fi, err := os.Lstat(path)
+	return err == nil && fi.IsDir()
 }
 
 // fronter says, with the folder, which program in front works there (innerFolder).

@@ -23,10 +23,9 @@ import (
 // given their paths, so only the terminal's owner may name any, as only they may put files there:
 // a guest who may type gets no way to hand the agent a file. The paths are kept to those two
 // places, each a file reached through no link, so that a page names only what it sent or what the
-// terminal's folder holds. A page that reads one session by its key may name what the folder that
-// session's agent works in holds too: in a pane of a multiplexer that is another folder than the
-// terminal's, which is where a file dropped on the page still goes. None of it keeps anything from
-// the owner, whose agent may read their files anyway.
+// terminal's folder holds. The folder that the agent of the session it reads works in counts too: in
+// a pane of a multiplexer that is another than the terminal's, and it is where a file dropped on that
+// session goes. None of it keeps anything from the owner, whose agent may read their files anyway.
 
 // How long the holder has to say where the terminal works.
 const attachWait = 5 * time.Second
@@ -51,11 +50,9 @@ func (m *Manager) attachments(l lease, ref protocol.Ref, key string) agent.Attac
 			return "failed"
 		}
 		folders := []string{folder}
-		if key != "" {
-			if in, pid, ok := m.agents.Where(key); ok && in != ref.ID {
-				if folder, ok := folderOfProcess(pid); ok {
-					folders = append(folders, folder)
-				}
+		if in, pid, ok := m.readsIn(ref.ID, key); ok && in != ref.ID {
+			if folder, ok := agentsFolder(pid); ok {
+				folders = append(folders, folder)
 			}
 		}
 		for _, p := range paths {
@@ -65,6 +62,20 @@ func (m *Manager) attachments(l lease, ref protocol.Ref, key string) agent.Attac
 		}
 		return ""
 	}
+}
+
+// readsIn is where the session runs that a page of terminal id reads, by key or, for "", as the
+// terminal shows it, and its agent's process.
+func (m *Manager) readsIn(id, key string) (in string, pid int, ok bool) {
+	if key != "" {
+		return m.agents.Where(key)
+	}
+	for _, s := range m.agents.Live() {
+		if s.Terminal == id {
+			return s.In, s.PID, true
+		}
+	}
+	return "", 0, false
 }
 
 // attachable says whether path is a picture Lem pasted or a file under folder, there now as a

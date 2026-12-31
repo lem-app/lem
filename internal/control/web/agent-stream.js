@@ -97,7 +97,7 @@ export class AgentModel {
         switch (e.kind) {
         case 'start': {
             this.session = isObject(e.session) ? {
-                agent: str(e.session.agent), version: str(e.session.version), id: str(e.session.id), cwd: str(e.session.cwd),
+                agent: str(e.session.agent), version: str(e.session.version), id: str(e.session.id), cwd: str(e.session.cwd), key: str(e.session.key, null),
             } : null;
             this.can = strings(e.can);
             this.cut = e.cut === true || (e.resumed === true && this.cut);

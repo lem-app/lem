@@ -69,14 +69,14 @@ var (
 	files   = map[*fakeResources][]*fakeFile{}
 )
 
-func (r *fakeResources) OpenFile(_ context.Context, l *protocol.ConnectionLease, ref protocol.Ref, into, folder, name string, size int64) (FileWrite, error) {
+func (r *fakeResources) OpenFile(_ context.Context, l *protocol.ConnectionLease, ref protocol.Ref, session, into, folder, name string, size int64) (FileWrite, error) {
 	r.mu.Lock()
 	r.opens = append(r.opens, openCall{ref: ref, kind: "file"})
 	r.mu.Unlock()
 	if _, live := l.Grant(); !live {
 		return nil, resource.NotFound()
 	}
-	if into == "here" && folder != fakeFolder {
+	if into == "here" && folder != folderIn(session) {
 		return nil, resources.ErrFolderChanged
 	}
 	f := &fakeFile{name: name, size: size}
@@ -86,14 +86,22 @@ func (r *fakeResources) OpenFile(_ context.Context, l *protocol.ConnectionLease,
 	return f, nil
 }
 
-func (r *fakeResources) TerminalFolder(_ context.Context, l *protocol.ConnectionLease, ref protocol.Ref) (string, string, error) {
+func (r *fakeResources) TerminalFolder(_ context.Context, l *protocol.ConnectionLease, ref protocol.Ref, session string) (string, string, error) {
 	r.mu.Lock()
 	r.opens = append(r.opens, openCall{ref: ref, kind: "folder"})
 	r.mu.Unlock()
 	if _, live := l.Grant(); !live {
 		return "", "", resource.NotFound()
 	}
-	return fakeFolder, "/home/u", nil
+	return folderIn(session), "/home/u", nil
+}
+
+// folderIn is where the fake's session works, and the fake's terminal for "".
+func folderIn(session string) string {
+	if session != "" {
+		return "/home/u/" + session
+	}
+	return fakeFolder
 }
 
 // Where the fake's terminal works.
@@ -214,6 +222,45 @@ func TestFolderStreamOwner(t *testing.T) {
 	}
 	if _, reset := b.open(3, fmt.Sprintf(`{"type":"folder","resource":%q,"mode":"control"}`, trmA)); reset == nil {
 		t.Fatal("a folder SYN with a mode was taken")
+	}
+}
+
+// Both streams may name the session the drop is for, by its key: it is told and checked by that
+// session's folder.
+func TestFileStreamsNameTheSession(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{})
+	b := h.establish(browserOpts{res: trmA})
+	const key = "fedcba9876543210"
+	if _, reset := b.open(1, fmt.Sprintf(`{"type":"folder","resource":%q,"session":%q}`, trmA, key)); reset != nil {
+		t.Fatalf("folder: %+v", reset)
+	}
+	var where struct{ Folder string }
+	if fin := b.nextOn(1); json.Unmarshal(fin.Payload, &where) != nil || where.Folder != folderIn(key) {
+		t.Fatalf("the session's folder: %q", fin.Payload)
+	}
+	file := func(folder string) string {
+		return fmt.Sprintf(`{"type":"file","resource":%q,"into":"here","session":%q,"folder":%q,"name":"a","size":1}`, trmA, key, folder)
+	}
+	if _, reset := b.open(3, file(fakeFolder)); reset == nil || reset.Code != "folder_changed" {
+		t.Fatalf("a drop on the session for the terminal's folder: %+v", reset)
+	}
+	if _, reset := b.open(5, file(where.Folder)); reset != nil {
+		t.Fatalf("a drop on the session: %+v", reset)
+	}
+	for i, syn := range []string{
+		fmt.Sprintf(`{"type":"folder","resource":%q,"session":""}`, trmA),
+		fmt.Sprintf(`{"type":"folder","resource":%q,"session":null}`, trmA),
+		fmt.Sprintf(`{"type":"folder","resource":%q,"session":"../../etc"}`, trmA),
+		fmt.Sprintf(`{"type":"folder","resource":%q,"folder":"/etc"}`, trmA),
+		fmt.Sprintf(`{"type":"folder","resource":%q,"session":%q,"folder":"/etc"}`, trmA, key),
+		fmt.Sprintf(`{"type":"file","resource":%q,"into":"here","session":"","folder":%q,"name":"a","size":1}`, trmA, fakeFolder),
+		fmt.Sprintf(`{"type":"file","resource":%q,"into":"here","session":%q,"name":"a","size":1}`, trmA, key),
+		fmt.Sprintf(`{"type":"file","resource":%q,"into":"paste","session":%q,"name":"a","size":1}`, trmA, key),
+	} {
+		if _, reset := b.open(uint32(2*i+7), syn); reset == nil || reset.Code != "invalid_argument" {
+			t.Errorf("%s: %+v", syn, reset)
+		}
 	}
 }
 
