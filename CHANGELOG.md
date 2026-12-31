@@ -10,6 +10,12 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ## [Unreleased]
 
+### Changed
+
+- A machine that runs the line from **Add machine** is no longer added at once. The dialog shows its name,
+  which you can change, and adds it when you press **Add**. The machine waits for as long as its line
+  lasts, 10 minutes, and is not added if nobody presses.
+
 ### Fixed
 
 - A browser whose connection a machine refuses, or that ends while it opens, gives its place on the relay
