@@ -140,6 +140,10 @@ jobs:
         run: ./scripts/check-license-headers.sh
       - name: Migration pins (scripts/check-migration-pins.sh)
         run: ./scripts/check-migration-pins.sh
+      - name: A release's notes stay as they were (scripts/check-released-notes.sh)
+        env:
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+        run: ./scripts/check-released-notes.sh ${QUEUE_BASE:+"$QUEUE_BASE"}
       - name: No local notes and no addresses in commits (scripts/check-pr-diff.sh)
         run: ./scripts/check-pr-diff.sh
       - name: No merged work undone unsaid (scripts/check-undone-work.sh)
