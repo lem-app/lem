@@ -194,7 +194,7 @@ func newModel(t *testing.T) *model {
 	return m
 }
 
-var order = regexp.MustCompile(`(?m)^(SAY|SHELL|QUESTION|WRITE|DECOY|EDIT|QUOTES|PATCH|TWICE|MOVE|HIDDEN|SUBAGENT|SLOW)(?: (.*))?$`)
+var order = regexp.MustCompile(`(?m)^(SAY|SHELL|QUESTION|WRITE|DECOY|EDIT|QUOTES|PATCH|PIECES|MOVE|HIDDEN|SUBAGENT|SLOW)(?: (.*))?$`)
 
 func (m *model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var ask struct {
@@ -278,8 +278,8 @@ func (m *model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		call("edit", map[string]any{"path": o[2], "oldString": `say "hi" - now`, "newString": `say "bye" - now`})
 	case "PATCH":
 		call("patch", map[string]any{"patchText": "*** Begin Patch\n*** Update File: a.txt\n@@\n-gamma\n+GAMMA\n*** Add File: b.txt\n+    new\n*** End Patch"})
-	case "TWICE":
-		call("patch", map[string]any{"patchText": "*** Begin Patch\n*** Update File: a.txt\n@@\n-alpha\n+ALPHA\n*** Update File: a.txt\n@@\n-beta\n+BETA\n*** End Patch"})
+	case "PIECES":
+		call("patch", map[string]any{"patchText": "*** Begin Patch\n" + strings.ReplaceAll(o[2], "|", "\n") + "\n*** End Patch"})
 	case "MOVE":
 		call("patch", map[string]any{"patchText": "*** Begin Patch\n*** Update File: " + o[2] + "\n*** Move to: moved.txt\n@@\n-    three\n+    THREE\n*** End Patch"})
 	case "SUBAGENT":
@@ -777,12 +777,32 @@ func TestRealOpenCodeCardsSayWhatIsDone(t *testing.T) {
 		t.Fatalf("the edits of a patch that moves a file: %s", got)
 	}
 
-	v.done("send", line{"text": "TWICE"})
-	card = v.wait(line{"kind": "approval", "state": "open", "name": "Patch"})
-	v.allow(card)
-	v.idle()
-	if got := v.edits(card); got != "a.txt [-alpha -beta +ALPHA +BETA GAMMA]" {
-		t.Fatalf("the edits of a patch that changes a file twice: %s", got)
+	// Several pieces of one patch on one file: each line changed is told, and once.
+	const (
+		one, two, three = "*** Update File: a.txt|@@|-alpha|+ALPHA", "*** Update File: a.txt|@@|-beta|+BETA", "*** Update File: a.txt|*** Move to: z.txt|@@|-gamma|+GAMMA"
+		add, gone       = "*** Add File: a.txt|+new", "*** Delete File: a.txt"
+		again, away     = "*** Update File: z.txt|@@|-alpha|+ALPHA", "*** Update File: z.txt|*** Move to: y.txt|@@|-beta|+BETA"
+	)
+	for _, c := range []struct {
+		pieces []string
+		want   string
+	}{
+		{[]string{one, two}, "a.txt [-alpha -beta +ALPHA +BETA gamma]"},
+		{[]string{one, two, three}, "a.txt [-alpha +ALPHA beta gamma], a.txt [ALPHA -beta +BETA gamma], z.txt [ALPHA BETA -gamma +GAMMA]"},
+		{[]string{one, three, add}, "a.txt [-alpha -beta -gamma +new], z.txt [ALPHA beta -gamma +GAMMA]"},
+		{[]string{one, gone, add}, "a.txt [-alpha -beta -gamma +new]"},
+		{[]string{three, again}, "z.txt [-alpha +ALPHA beta -gamma +GAMMA]"},
+		{[]string{three, again, away}, "z.txt [alpha beta -gamma +GAMMA], z.txt [-alpha +ALPHA beta GAMMA], y.txt [ALPHA -beta +BETA GAMMA]"},
+	} {
+		_ = os.Remove(filepath.Join(oc.project, "z.txt"))
+		oc.write(filepath.Join(oc.project, "a.txt"), "alpha\nbeta\ngamma\n")
+		v.done("send", line{"text": "PIECES " + strings.Join(c.pieces, "|")})
+		card = v.wait(line{"kind": "approval", "state": "open", "name": "Patch"})
+		v.allow(card)
+		v.idle()
+		if got := v.edits(card); got != c.want {
+			t.Errorf("the edits of %q: %s", c.pieces, got)
+		}
 	}
 }
 

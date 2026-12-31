@@ -9,7 +9,7 @@ import { once } from 'node:events'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { after, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -366,22 +366,40 @@ test('each file of a patch is an edit, as it happens and in what is told of befo
   assert.deepEqual(edits(c.h.said.slice(c.h.said.findLastIndex(m => m.t === 'begin')).filter(m => m.t === 'event').map(m => m.event)), patchedFiles)
 })
 
-// OpenCode has each piece of a patch from the file as that piece found it to the file as the whole patch
-// left it, where it left one: the first piece that does not delete the file then has all of it.
-test('what a patch did to a file is told once', async t => {
+// The pieces are as OpenCode 2.6.7 gives them, in a session in /w/app: a moved file has its new name, and
+// its old path in the diff. told: which of them are, by their place.
+test('what a patch did to a file is told once, and none of it is left out', async t => {
   const c = await opencode(t)
-  const piece = (file, status, name) => ({ file, status, patch: `@@ -1,1 +1,1 @@\n-${name}\n+x\n` })
-  const [changed, added, deleted] = ['modified', 'added', 'deleted'].map(status => name => piece('a', status, name))
-  const other = piece('b', 'modified', 'other')
-  for (const [i, [pieces, told]] of [
-    [[changed(1), other, changed(2)], [1, 'other']], [[added(1), changed(2)], [1]], [[changed(1), deleted(2), added(3)], [1]],
-    [[deleted(1), added(2), changed(3)], [1, 2]], [[changed(1), changed(2), deleted(3)], [1, 2, 3]],
-  ].entries()) {
-    const does = (type, more) => c.happens(`session.tool.${type}`, { sessionID: 'a', assistantMessageID: 'm', id: `c${i}`, ...more })
+  const piece = (status, file, from = file) => ({ file, status, patch: `Index: ${resolve('/w/app', from)}\n===\n--- ${resolve('/w/app', from)}\n+++ ${resolve('/w/app', from)}\n` })
+  const change = file => piece('modified', file)
+  const add = file => piece('added', file)
+  const gone = file => piece('deleted', file)
+  const move = (from, to) => piece('modified', to, from)
+  for (const [what, pieces, told] of [
+    ['changed twice', [change('a'), change('b'), change('a')], [0, 1]],
+    ['added, changed', [add('a'), change('a')], [0]],
+    ['changed, deleted, added', [change('a'), gone('a'), add('a')], [0]],
+    ['deleted, added, changed', [gone('a'), add('a'), change('a')], [0, 1]],
+    ['changed twice, deleted', [change('a'), change('a'), gone('a')], [0, 1, 2]],
+    ['changed twice, moved', [change('a'), change('a'), move('a', 'z')], [0, 1, 2]],
+    ['changed, moved, the old name added', [change('a'), move('a', 'z'), add('a')], [0, 1]],
+    ['changed, moved, the old name added and moved too', [change('a'), move('a', 'z'), add('a'), move('a', 'y')], [0, 1, 2, 3]],
+    ['moved, changed', [move('a', 'z'), change('z')], [0]],
+    ['moved, changed, moved on', [move('a', 'z'), change('z'), move('z', 'y')], [0, 1, 2]],
+    ['moved, changed, the old name added', [move('a', 'z'), change('z'), add('a')], [0, 2]],
+    ['moved up, changed, the old name added', [move('sub/a', 'a'), change('a'), add('sub/a')], [0, 2]],
+    ['changed twice, moved up', [change('sub/a'), change('sub/a'), move('sub/a', 'a')], [0, 1, 2]],
+    ['changed twice, one of its name moved', [change('a'), change('a'), move('sub/a', 'z')], [0, 2]],
+    ['changed twice, moved, outside the folder', [change('../a'), change('../a'), move('../a', '../z')], [0, 1, 2]],
+    ['changed twice, outside the folder', [change('../a'), change('../a')], [0]],
+    ['two moved to one name, moved on', [move('a', 'z'), move('b', 'z'), move('z', 'y')], [0, 1, 2]],
+  ]) {
+    const does = (type, more) => c.happens(`session.tool.${type}`, { sessionID: 'a', assistantMessageID: 'm', id: what, ...more })
+    const before = c.events().length
     does('input.started', { name: 'patch' })
-    does('success', { ...patched, metadata: { files: pieces } })
+    does('success', { ...patched, metadata: { files: pieces.map((p, n) => ({ ...p, patch: `${p.patch}@@ -1,1 +1,1 @@\n-${n}\n+x\n` })) } })
     await c.flush()
-    assert.deepEqual(edits(c.events().filter(e => e.id?.endsWith(`m:c${i}`))).map(e => e[1][0]), told.map(n => `-${n}`), `the ${i}th`)
+    assert.deepEqual(edits(c.events().slice(before)), told.map(n => [pieces[n].file, [`-${n}`, '+x']]), what)
   }
 })
 

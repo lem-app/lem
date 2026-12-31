@@ -85,6 +85,13 @@ for (const [how, word] of [['failed', 'Failed'], ['refused', 'Refused']] as cons
   });
 }
 
+test('a change that worked and has no lines says nothing under it', async ({ page }) => {
+  const f = await opened(page, tool('p', 'Edit', { file_path: file('moved.ts') }), result('p'));
+  await f.getByRole('button', { name: 'Edited moved.ts' }).press('Enter');
+  await expect(f.locator('.lem-agent-call')).toBeVisible();
+  await expect(f.locator('.lem-agent-call')).toHaveText('');
+});
+
 test('a run that grows keeps what was opened, and the keys', async ({ page }) => {
   const f = await opened(page, ...ran('b1', 'ls', 'one.txt'), state('busy'));
   await lines(f).first().click();

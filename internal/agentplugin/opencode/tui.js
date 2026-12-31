@@ -126,6 +126,22 @@ function changed({ resources, metadata }, { name, input }, directory) {
   return { name: to, input: { ...rest, diff: lines(files[0]) } }
 }
 
+// within is whether an earlier piece of a patch has all that piece i did. OpenCode gives each as a change
+// up to the file as the whole patch left it, so the first that does not delete the file has the rest. Of
+// a file that is gone in the end, deleted or moved, each has its own part alone.
+function within(files, i) {
+  const { file } = files[i]
+  if (!files.slice(0, i).some(f => f.file === file && f.status !== 'deleted')) return false
+  // A piece has the file's new name, and in its diff the whole path it was read from. The path of this
+  // name is the shortest that ends in it: a file moved here from a folder below has a longer one.
+  const from = f => /^--- (.*)/m.exec(f.patch)?.[1]
+  const name = file.replace(/^(\.\.\/)+/, '')
+  const [path] = files.filter(f => f.file === file).map(from).filter(p => p?.endsWith(name)).sort((a, b) => a.length - b.length)
+  if (path === undefined) return false
+  const last = files.findLast(f => f.file === file || from(f) === path)
+  return last.file === file && last.status !== 'deleted'
+}
+
 // questions is a form as a question card has it, null for one that only the terminal can show.
 export function questions(form) {
   if (!form || !form.metadata || form.metadata.kind !== 'question' || !Array.isArray(form.fields)) return null
@@ -561,10 +577,7 @@ function adapter(context) {
   function endEvents(id, name, state, at, agent) {
     const files = state.metadata && state.metadata.files
     if (name !== 'patch' || !Array.isArray(files) || !files.length || !files.every(f => typeof f.file === 'string')) return [resultEvent(id, 'done', state)]
-    // OpenCode has each piece of a patch up to the file as the whole patch left it: where it left one,
-    // the first piece that does not delete the file has all that came after.
-    const once = files.filter((f, i) => files.findLast(o => o.file === f.file).status === 'deleted' || !files.slice(0, i).some(o => o.file === f.file && o.status !== 'deleted'))
-    return once.flatMap((f, i) => {
+    return files.filter((_, i) => !within(files, i)).flatMap((f, i) => {
       // In front, where an id that is too long is not cut.
       const own = i === 0 ? id : `${i}.${id}`
       return [tool({ id: own, name: 'Edit', input: { file_path: f.file }, state: 'running', at, agent }), resultEvent(own, 'done', { metadata: { files: [f] } })]
