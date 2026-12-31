@@ -6,6 +6,7 @@ package resources
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -22,14 +23,17 @@ import (
 // given their paths, so only the terminal's owner may name any, as only they may put files there:
 // a guest who may type gets no way to hand the agent a file. The paths are kept to those two
 // places, each a file reached through no link, so that a page names only what it sent or what the
-// terminal's folder holds. None of it keeps anything from the owner, whose agent may read their
-// files anyway.
+// terminal's folder holds. A page that reads one session by its key may name what the folder that
+// session's agent works in holds too: in a pane of a multiplexer that is another folder than the
+// terminal's, which is where a file dropped on the page still goes. None of it keeps anything from
+// the owner, whose agent may read their files anyway.
 
 // How long the holder has to say where the terminal works.
 const attachWait = 5 * time.Second
 
-// attachments checks, for each action of the page on lease l, the files it names.
-func (m *Manager) attachments(l lease, ref protocol.Ref) agent.Attach {
+// attachments checks, for each action of the page on lease l that reads the session of key, "" for
+// what the terminal shows, the files it names.
+func (m *Manager) attachments(l lease, ref protocol.Ref, key string) agent.Attach {
 	return func(paths []string) string {
 		ctx, cancel := context.WithTimeout(context.Background(), attachWait)
 		defer cancel()
@@ -46,8 +50,16 @@ func (m *Manager) attachments(l lease, ref protocol.Ref) agent.Attach {
 		if err != nil {
 			return "failed"
 		}
+		folders := []string{folder}
+		if key != "" {
+			if in, pid, ok := m.agents.Where(key); ok && in != ref.ID {
+				if folder, ok := folderOfProcess(pid); ok {
+					folders = append(folders, folder)
+				}
+			}
+		}
 		for _, p := range paths {
-			if !attachable(p, folder, home) {
+			if !slices.ContainsFunc(folders, func(folder string) bool { return attachable(p, folder, home) }) {
 				return "invalid"
 			}
 		}

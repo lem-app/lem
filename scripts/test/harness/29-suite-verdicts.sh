@@ -96,6 +96,7 @@ sv_gate_needs() { # everything planned and green, on a pull request
 }
 SVG_NEEDS="$(sv_gate_needs)"
 SVG_QUEUE="$(jq -c 'map_values({result: "skipped", outputs: {}}) + {static: .static, build: {result: "success", outputs: {}}}' <<<"$SVG_NEEDS")"
+SVG_DRAFT="$(sv_plan --draft --all | jq -r '"(.static.outputs = \(tojson)) as $d | $d | reduce ($d.static.outputs | to_entries[] | select(.value == \"[]\") | .key | gsub(\"_\"; \"-\")) as $j (.; .[$j] = {result: \"skipped\", outputs: {}})"')"
 sv_gate() { # the step's script, a jq edit of the needs, [event], [the needs]
   NEEDS="$(jq -c "$2" <<<"${4:-$SVG_NEEDS}")" EVENT="${3:-pull_request}" PATH=/usr/bin:/bin bash -eo pipefail "$1" >/tmp/sv-said 2>&1
 }
@@ -129,6 +130,11 @@ sv_gate_ok() ( # the step's script; a shell of its own, whose children are the s
   # The plan itself, whole.
   sv_red "$1" "static red" '.static.result = "failure"' || return 1
   sv_red "$1" "no plan_ok" 'del(.static.outputs.plan_ok)' || return 1
+  # A draft's part: green on what it asked for, in a pull request's run alone.
+  sv_gate "$1" "$SVG_DRAFT" || { echo "gate red on a draft's quick set" >&2; return 1; }
+  sv_red "$1" "a draft's lane it did not ask for" "$SVG_DRAFT | .bundle = {result: \"success\", outputs: {}}" || return 1
+  sv_red "$1" "a queue run of a draft's part" '.static.outputs.quick = "true"' merge_group "$SVG_QUEUE" || return 1
+  sv_red "$1" "no word on whether it is a draft's part" 'del(.static.outputs.quick)' || return 1
   for j in dashboard macos burn-in; do sv_red "$1" "$j failed" ".[\"$j\"].result = \"failure\"" || return 1; done
   for j in dashboard lock-net go runtime e2e bundle installer macos macos-installer burn-in; do
     k="${j//-/_}"
@@ -167,6 +173,7 @@ check "suite results: a gate that does not hold the plan to a list fails" svgmut
 check "suite results: a gate that leaves one suite out fails" svgmut 's/^for j in dashboard lock-net go runtime e2e bundle /for j in dashboard lock-net go runtime bundle /'
 check "suite results: a gate that lets a skipped race pass by fails" svgmut 's/ || want=skipped$/ || continue/;s/^    \[ "\${r#\*=}" = "\$want" \]/      [[ "${r#*=}" = "$want" || "${r#*=}" = skipped ]]/'
 check "suite results: a gate that does not ask for the queue's build fails" svgmut 's/^  merge_group:true) want=success ;;/  merge_group:true) want="$(result build)" ;;/'
+check "suite results: a gate that takes a draft's part in the queue fails" svgmut 's/^  \*) no "static: quick=.*/  *) ;;/'
 check "suite results: a gate that takes a red plan fails" svgmut 's/^\[ "\$(result static)" = success \] || .*/:/'
 check "suite results: a gate that takes a plan cut short fails" svgmut 's/^\[ "\$(out plan_ok)" = true \] || .*/:/'
 check "suite results: the gate is told the event as it is" grep -qxF '          EVENT: ${{ github.event_name }}' <(sed -n '/^  gate:$/,$p' .github/workflows/gate.yml)

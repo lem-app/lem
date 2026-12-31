@@ -618,7 +618,9 @@ shows them; the person carries them to the other. `rid` names the meeting point 
   E[32] ‖ str16 "" ‖ u32 0, a machine not enrolled yet; sealed = `{hostname}`; mac =
   HMAC-SHA-256(k_mac, `lem-link-v1 responder` ‖ rid ‖ str16 "machine" ‖ keys ‖ SHA-256(sealed)).
   The CP learns E, the platform and nothing of the name.
-- The browser checks mac and shows the hostname as a name the person can change. Nothing more happens
+- The browser checks mac and shows the hostname as a name the person can change, and a short code.
+  The machine's terminal shows the same code while it waits: base32(SHA-256(E)), its first 8 characters
+  in two groups, so a person sees a machine that is not theirs. Nothing more happens
   until they press Add. `link.claim.request` then has the CP file the enrollment under its
   account and fix the machine id. **Browser → machine** (`link.reply.request`, read with
   `enrollment.reply.request`): sealed = `{name, enrol}`, enrol = `{machine_id, key_version, owner,
@@ -796,7 +798,7 @@ never where it points. A name that is not UTF-8 or has a control or format chara
 and counted in unnamed. At most 2000 names and 512 KiB in all: past either, more is true. The engine sends
 a DAT only while the connection holds under 128 KiB not yet sent, as for a read.
 
-SYN `{"type":"agent","resource":<trm_ id>,"v":1[,"from":{"epoch","seq"}]}`, no other member, reads the
+SYN `{"type":"agent","resource":<trm_ id>,"v":1[,"session"][,"from":{"epoch","seq"}]}`, no other member, reads the
 coding agent that runs in the terminal, for a permit to type in it, the owner's or a guest's, and
 only where the terminal's SYN reply said `"agent":true`, which it says whether or not one runs. A
 guest's opens only while they are attached to type and ends with the last such attachment; a fifth
@@ -805,7 +807,7 @@ JSON objects of at most 1024 KiB each on a line of its own, and a DAT may end an
 
 | `kind` | Members | |
 |---|---|---|
-| start | epoch (16 hexadecimal digits), resumed, cut, can, session | first, and again whenever the session changes: unless resumed, all that came before is void. session is `{agent,version,id,cwd}`, or null while no agent runs; can names the actions it takes; cut says older items are missing |
+| start | epoch (16 hexadecimal digits), resumed, cut, can, session | first, and again whenever the session changes: unless resumed, all that came before is void. session is `{agent,version,id,cwd,key?}`, or null while no agent runs, key for the terminal's owner alone (below); can names the actions it takes; cut says older items are missing |
 | ready | | all there was has been sent |
 | message | seq, id, at, role, text, done, source?, agent?, cut? | a whole message: role `user`, `assistant`, `thinking`, or `summary`, the agent's own of what it no longer holds; not done, deltas follow; source, of a user's, `terminal`, `lem` or `other`; agent, the id of the tool whose subagent it is of, or of that subagent where the tool is not known |
 | delta | seq, id, text | more of message id |
@@ -828,6 +830,15 @@ at most 256 bytes and a command's description 1 KiB, and a list is refused whole
 the engine keeps 8192 KiB and 4000 items, in memory only. A page with more than 4096 KiB waiting for it is reset
 `unavailable`. Everything in an event is the agent's own text, to be drawn as text. An engine whose
 owner's account has no agent view resets `not_found`, an open stream too.
+
+key is the session's in the list of sessions (below, `session`). Without `session` a reading is of what
+the terminal shows: with a multiplexer Lem follows (herdr) in front, the session of its focused pane,
+and a new start comes as the focus moves. `session` names one by its key, for the terminal's owner
+alone: that one is read whatever pane has the focus, through /clear and /resume and a link that broke,
+and once it has ended the start has a null session. It must be this terminal's own, or one that a list
+of every pane has under this terminal. Any other key, a guest's use of one included, resets
+`not_found`, and one that is no key `invalid_argument`, as `session` itself does at an engine of before
+it. An epoch is the session's, so `from` counts in either reading of it.
 
 The page's DATs are one run of bytes the same way, each line an action of at most 256 KiB with
 exactly these members. id is the page's own, 1 to 64 of `A-Z a-z 0-9 _ - . :`, with at least 64 random
@@ -862,11 +873,12 @@ for its lock, docs/protocol/lock.md) sealed to the browser (RFC 8291), under a t
 files, only where can names `attach`, are 1 to 16 absolute paths of at most 4 KiB each, files the page
 put on the machine first over the file stream; with files, text may be empty. Only the owner's
 permit may name any, and each must be a regular file in the paste folder under a name Lem gave it,
-or under the folder the terminal works in, reached through no link: else the outcome is
+or under the folder the terminal works in, or, in a reading by `session`, the one that session's
+agent works in, reached through no link: else the outcome is
 `invalid`, `unsupported` for anyone but the owner or a terminal that is gone, `failed` when the
 terminal service does not say in time where the terminal works or that folder's name cannot be
 typed, and nothing is sent. The check keeps guests from handing the agent files and keeps the
-paths to what Lem wrote or the terminal's folder holds; it keeps nothing from the owner, whose
+paths to what Lem wrote or those folders hold; it keeps nothing from the owner, whose
 agent may read their files anyway. can names `attach` to the owner's page alone. The agent is
 given the paths after the message's text, each one word as a shell reads it, as a terminal types a
 file dropped on it; a path that would begin the message is quoted, as a message that begins with `/`
@@ -902,17 +914,25 @@ A permit with act `sessions.list` opens this stream and no other, one at a time:
 terminal's ID here, is reset `not_found`, and one beside an open stream `busy`. The engine takes at
 most 16 such connections, of the 64 it has open or pending.
 
-SYN `{"type":"sessions","resource":<trm_ id, or the machine's>,"v":1}`, whichever the permit names, no
-other member. The engine answers `{"v":1}`; its
+SYN `{"type":"sessions","resource":<trm_ id, or the machine's>,"v":1[,"panes"]}`, whichever the permit
+names, no other member. `panes` is `focused`, as it is without it, or `every`: in a terminal
+multiplexer Lem follows (herdr), the session of its focused pane alone or that of each pane. Any other
+value resets `invalid_argument`, as `panes` itself does at an engine of before it, before any answer:
+the page asks once more without it. The engine answers `{"v":1}`; its
 DATs are then one run of bytes, JSON objects of at most 64 KiB each on a line of its own, and a DAT may
 end anywhere in one. Each is the whole list and takes the place of the one before: the first comes at
 once, another when it changed, at most two a second. The page sends nothing: a DAT resets
 `invalid_argument`. A FIN means the terminal asked through has ended, not that there are no sessions;
 asked through the machine, the list outlives every terminal.
 
-`{"sessions":[{"terminal","title","folder","state","since"}],"more"[,"agents"]}`
+`{"sessions":[{["session",]"terminal",["terminals",]"title","folder","state","since"}],"more"[,"agents"]}`
 
-- `terminal` is the trm_ id of the terminal that shows the session, once in a list.
+- `terminal` is the trm_ id of the terminal that shows the session, once in a list without `every`.
+- `session` and `terminals` are there with `every` alone, which has each session once. `session` is its
+  key: 16 hexadecimal digits the engine made at random for the agent's process, the same until that
+  ends, whatever conversation it has, and new after the engine starts again. `terminals` are the 1 to 8
+  terminals that show it, the one made first first, which is `terminal`: for a pane, those whose
+  multiplexer has it, in focus or not. One that no terminal shows is not listed.
 - `title` is what the agent calls the session, at most 120 bytes; until it has one, or where that
   cannot be told, the folder's own name.
 - `folder` is the folder the session began in, at most 512 bytes: a longer one is its end, after `…`.
