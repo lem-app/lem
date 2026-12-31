@@ -12,6 +12,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ### Fixed
 
+- An app that is slow to load says so from the moment it is connected, on the page's own background. Its pane
+  was white and empty for up to 8 seconds.
 - A browser whose connection a machine refuses, or that ends while it opens, gives its place on the relay
   back. It could keep one of a person's 16 for up to 10 minutes.
 

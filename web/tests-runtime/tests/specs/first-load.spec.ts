@@ -7,6 +7,7 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { D, HOST_API, RES, cpState, open, resourceFrame, setGlobalHooks, signIn, since, tab, workspace } from '../lib/rt.ts';
+import { coloursIn } from '../lib/screen.ts';
 
 async function relayOnly(page: Page): Promise<void> {
   await page.route(`${D}/v1/connections`, async (route) => {
@@ -57,6 +58,29 @@ test('a first visit whose worker claims late, to an app with an image that never
   await expect(hint(page), 'no hint over an app whose document has committed').toBeHidden();
   await expect(tab(page, RES.a1)).toHaveAttribute('data-status', 'open');
 });
+
+for (const colorScheme of ['light', 'dark'] as const)
+  test(`an app still to come, ${colorScheme}: the pane says so on the page's own background, and the app gets a browser's white`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    await setGlobalHooks(['sw-late-claim']);
+    await signIn(page);
+    await open(page, RES.a1);
+    const el = await (await resourceFrame(page, RES.a1)).frameElement();
+    const colours = async () => {
+      const box = await el.boundingBox();
+      if (box === null) return [];
+      // Below the pane's words and the test app's few lines, which paint no background.
+      const part = { x: 8, y: box.height / 2, width: box.width - 16, height: box.height / 4 };
+      return (await coloursIn(page, box, { part })).part;
+    };
+    const loading = workspace(page).getByRole('status').filter({ hasText: `Loading ${RES.a1.label}…` });
+    await expect(loading).toBeVisible();
+    expect(await colours(), 'before the app').toEqual(['#fcfbf7']);
+    expect(await appShown(page), 'the app came before its pane was looked at').toBe('');
+    await expect.poll(() => appShown(page), { timeout: 20_000 }).toBe(RES.a1.id);
+    await expect(loading).toBeHidden();
+    expect(await colours(), 'the app').toEqual(['#ffffff']);
+  });
 
 test('a label worker that does not come up: the pane says so at once, and Reload loads the frame again', async ({ page }) => {
   await setGlobalHooks(['sw-missing']);

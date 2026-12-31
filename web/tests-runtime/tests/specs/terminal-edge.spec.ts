@@ -8,7 +8,7 @@ import type { Frame, Page } from '@playwright/test';
 import { STORY, agent, layoutButton, state, view } from '../lib/agent.ts';
 import { expect, test } from '../lib/fixtures.ts';
 import { RES, activateFrame, go, hostPrint, open, paneItem, resourceFrame, safariKeyboard, setTheme, signIn } from '../lib/rt.ts';
-import { ROWS_ON, shown } from '../lib/screen.ts';
+import { ROWS_ON, coloursIn, shown, type Box, type Colours } from '../lib/screen.ts';
 import { taken } from '../lib/toolbar.ts';
 import { Finger } from '../lib/touch.ts';
 import { openAsViewer } from '../lib/viewer.ts';
@@ -21,33 +21,6 @@ const sgr = (hex: string) => `\x1b[48;2;${[1, 3, 5].map((i) => parseInt(hex.slic
 const paint = (rows: number, bg: string, bar = bg) => `${sgr(bg)}\x1b[2J${sgr(bar)}\x1b[${rows};1H\x1b[2K\x1b[H`;
 const NO_CURSOR = '\x1b[?25l';
 const ALTERNATE = '\x1b[?1049h';
-
-type Colours = Record<string, string[]>;
-type Box = { x: number; y: number; width: number; height: number };
-
-/** The colours on the screen in each part of clip, which are CSS pixels from its top left; an edge
- * between two device pixels takes the one outside the grid. */
-async function coloursIn(page: Page, clip: Box, parts: Record<string, Box>): Promise<Colours> {
-  const png = (await page.screenshot({ clip, scale: 'device' })).toString('base64');
-  return page.evaluate(
-    async ({ png, parts, width }) => {
-      const img = await createImageBitmap(new Blob([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))]));
-      const at = new OffscreenCanvas(img.width, img.height).getContext('2d') as OffscreenCanvasRenderingContext2D;
-      at.drawImage(img, 0, 0);
-      const k = img.width / width;
-      const out: Record<string, string[]> = {};
-      for (const [name, b] of Object.entries(parts)) {
-        const x = Math.ceil(b.x * k), y = Math.ceil(b.y * k);
-        const d = at.getImageData(x, y, Math.floor((b.x + b.width) * k) - x, Math.floor((b.y + b.height) * k) - y).data;
-        const seen = new Set<string>();
-        for (let i = 0; i < d.length; i += 4) seen.add(`#${[0, 1, 2].map((j) => (d[i + j] as number).toString(16).padStart(2, '0')).join('')}`);
-        out[name] = [...seen].sort();
-      }
-      return out;
-    },
-    { png, parts, width: clip.width },
-  );
-}
 
 /** The terminal's frame on the page, once it is laid out: one drawn anew has no width at first. */
 async function paneOf(f: Frame): Promise<Box> {

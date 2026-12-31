@@ -46,16 +46,24 @@ afterEach(() => {
 });
 
 describe('StillLoading', () => {
-  it('not while connecting, and the wait starts again from open', () => {
+  it('says Loading from open until the app has loaded, and offers Reload only once that is late', () => {
     const f = fakeConn({ status: 'connecting' });
     render(<StillLoading conn={f.conn} label="grafana" />);
     act(() => vi.advanceTimersByTime(STILL_LOADING_MS * 2));
-    expect(screen.queryByTestId('still-loading')).toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
+    const says = (words: string, buttons: number) => {
+      expect(screen.queryByRole('status')?.textContent).toBe(words);
+      expect(screen.queryAllByRole('button')).toHaveLength(buttons);
+    };
     f.set({ status: 'open' });
+    says('Loading grafana…', 0);
+    f.set({ content: 'loading' });
     act(() => vi.advanceTimersByTime(STILL_LOADING_MS - 1));
-    expect(screen.queryByTestId('still-loading')).toBeNull();
+    says('Loading grafana…', 0);
     act(() => vi.advanceTimersByTime(1));
-    expect(screen.queryByTestId('still-loading')).not.toBeNull();
+    says('Still loading grafana…', 1);
+    f.set({ content: 'loaded' });
+    expect(screen.queryByRole('status')).toBeNull();
   });
 
   it('Reload only on a click: the hint flapping presses nothing', () => {

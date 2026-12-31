@@ -33,40 +33,42 @@ export function StillLoading({
   );
   const waiting = s.status === 'open' && s.content !== 'loaded';
   const late = useHeld(waiting, STILL_LOADING_MS);
-  const shown = waiting && (late || s.content === 'failed');
+  const stuck = waiting && (late || s.content === 'failed');
   // Reset at every appearance (a flapping word keeps Reload unarmed), before paint, so no press
   // lands on a Reload drawn with the old time.
   const since = useRef(0);
   useLayoutEffect(() => {
-    if (shown) since.current = Date.now();
-  }, [shown]);
-  if (!shown) return null;
+    if (stuck) since.current = Date.now();
+  }, [stuck]);
+  if (!waiting) return null;
   return (
     <div
       className={cn('pointer-events-none flex flex-col items-center gap-2 p-4', className)}
       style={style}
-      data-testid="still-loading"
+      data-testid={stuck ? 'still-loading' : 'app-loading'}
     >
       <p
         role="status"
         className="flex h-fit items-center gap-2 rounded-full border border-border bg-surface/95 px-3.5 py-1.5 text-sm shadow-sm"
       >
         <CircleNotchIcon className="size-4 animate-spin text-muted-foreground" aria-hidden="true" />
-        {`Still loading ${label}…`}
+        {stuck ? `Still loading ${label}…` : `Loading ${label}…`}
       </p>
-      <div className="pointer-events-auto">
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => {
-            if (Date.now() - since.current < ARM_MS) return;
-            void conn.reloadFrame();
-          }}
-          disabled={s.reconnectsLeft === 0}
-        >
-          Reload
-        </Button>
-      </div>
+      {stuck && (
+        <div className="pointer-events-auto">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              if (Date.now() - since.current < ARM_MS) return;
+              void conn.reloadFrame();
+            }}
+            disabled={s.reconnectsLeft === 0}
+          >
+            Reload
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

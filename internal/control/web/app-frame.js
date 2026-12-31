@@ -167,6 +167,7 @@ function main() {
     const say = (s) => {
         if (s === said) return;
         said = s;
+        if (s === 'loaded') content.el.classList.add('shown');
         frame.post({ v: 1, t: 'content', s });
     };
     let workerFailed = false;

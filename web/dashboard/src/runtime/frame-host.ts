@@ -518,7 +518,7 @@ export class FrameHost implements FrameHostLike {
     // frame
     // taking them.
     el.tabIndex = -1;
-    el.className = 'h-full w-full border-0 bg-white';
+    el.className = 'h-full w-full border-0 bg-background';
     // A property, not style text. Until the frame draws, its element's colour is what shows: the
     // look's, so a terminal opens in it.
     this.tint(el);
