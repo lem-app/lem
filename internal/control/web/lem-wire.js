@@ -227,7 +227,7 @@ const OPEN_URL = FRAME_CONTRACT.types.open_url;
 
 // Where a sign-in sends the browser once it is done, as wire.OpenReturnOf reads it: null for one that
 // names no port of the machine's own, or not in this one plain way.
-const RETURN = /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):([1-9]\d{0,4})((?:\/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*\/?)$/;
+const RETURN = /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):([1-9]\d{0,4})(?:\/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*\/?$/;
 function openReturn(u) {
     if (u.protocol !== 'https:') return null;
     const given = u.search.slice(1).split('&').filter((p) => p.startsWith('redirect_uri='));
@@ -236,7 +236,7 @@ function openReturn(u) {
     try { to = decodeURIComponent(given[0].slice('redirect_uri='.length)); } catch { return null; }
     const m = RETURN.exec(to);
     if (m === null || Number(m[1]) > 65535) return null;
-    return m[2] === '' ? `${to}/` : to;
+    return new URL(to).href;
 }
 
 // The address a sign-in that returns to the machine ended on, from what the user pasted: null for one

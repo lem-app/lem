@@ -1035,11 +1035,12 @@ anywhere in one.
   `localhost`, `127.0.0.1` or `[::1]` with a port, and has no query. It is asked about only while that
   port is the helper's own process's or one's above it in the terminal, by the kernel's word. The
   person's browser ends on an address that is nothing on their device; they paste it into the
-  question, and the page sends it as `return`. It is taken when it is the `redirect_uri` with nothing
-  but a query added. The engine then makes one GET of it, on the machine, to the same process at the
-  same port, follows nothing, and says only whether the answer's status was below 400. Once an ask,
-  and within the ask's ten minutes. Such an ask outlives its stream: on a new one of that terminal
-  the page may still send its `return`, or `closed`, until another ask takes its place.
+  question, and the page sends it as `return`. It is taken when it is the `redirect_uri`, as a browser
+  writes it, so without port 80, with nothing but a query added. The engine then makes one GET of it,
+  on the machine, to the same process at the same port, follows nothing, and says only whether the
+  answer's status was below 400. Once an ask, and within the ask's ten minutes. Such an ask outlives
+  its stream: on a new one of that terminal the page may still send its `return`, or `closed`, until
+  those are over or another ask takes its place.
 - The terminal is the one the helper, or else the nearest process above it, runs in, by the kernel's
   word and the terminal service's. Nothing a program prints makes an ask.
 - One page is asked: the one, of the owner's attached to type, that was typed in last. When that page

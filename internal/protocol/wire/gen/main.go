@@ -621,6 +621,8 @@ func openVectors() ([]byte, error) {
 		signIn("no-path", "http%3A%2F%2Flocalhost%3A1", "http://localhost:1/"),
 		signIn("a-file", "http://localhost:65535/a/b.html", "http://localhost:65535/a/b.html"),
 		{"in-the-fragment-too", "https://id.example/?redirect_uri=" + cb + "#redirect_uri=http://localhost:1/", cb},
+		signIn("port-80", "http://localhost:80/callback", "http://localhost/callback"),
+		signIn("port-80-by-ipv6", "http://[::1]:80", "http://[::1]/"),
 		signIn("no-port", "http://localhost/callback", ""),
 		signIn("port-0", "http://localhost:0/callback", ""),
 		signIn("port-01", "http://localhost:01/callback", ""),
@@ -662,6 +664,9 @@ func openVectors() ([]byte, error) {
 		r, ok := wire.OpenReturnOf(c.URL)
 		if ok != (c.At != "") || ok && r.String() != c.At {
 			return nil, fmt.Errorf("open return %s: %s, %v, not by wire.OpenReturnOf", c.ID, r, ok)
+		}
+		if ok && !r.Takes(c.At+"?code=a") {
+			return nil, fmt.Errorf("open return %s: does not take its own", c.ID)
 		}
 	}
 	type backCase struct {

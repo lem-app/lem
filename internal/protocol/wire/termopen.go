@@ -107,7 +107,11 @@ func OpenReturnOf(address string) (r OpenReturn, ok bool) {
 	return OpenReturn{Host: m[1], Port: uint16(port), Path: cmp.Or(m[3], "/")}, true
 }
 
+// String is r as a browser writes it, which names no port 80.
 func (r OpenReturn) String() string {
+	if r.Port == 80 {
+		return "http://" + r.Host + r.Path
+	}
 	return "http://" + r.Host + ":" + strconv.Itoa(int(r.Port)) + r.Path
 }
 

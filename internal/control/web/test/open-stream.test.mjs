@@ -81,7 +81,10 @@ test('openAddress: the machine itself over http is its own, and no other form of
 
 test('openAddress: where a sign-in returns to on the machine, by the shared cases', () => {
     assert.ok(returns.length > 20 && backs.length > 10);
-    for (const c of returns) assert.equal(openAddress(c.url)?.back ?? '', c.at, c.id);
+    for (const c of returns) {
+        assert.equal(openAddress(c.url)?.back ?? '', c.at, c.id);
+        if (c.at !== '') assert.equal(returnedAddress(c.at, `${c.at}?code=a`), `${c.at}?code=a`, c.id);
+    }
     for (const c of backs) assert.equal(returnedAddress(returns[0].at, c.url), c.ok ? c.url : null, c.id);
     for (const v of [undefined, null, 7, {}, [returns[0].at]]) assert.equal(returnedAddress(returns[0].at, v), null);
 });

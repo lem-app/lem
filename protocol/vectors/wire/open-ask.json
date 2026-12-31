@@ -423,6 +423,16 @@
       "at": "http://localhost:54545/callback"
     },
     {
+      "id": "port-80",
+      "url": "https://id.example/authorize?client_id=a&redirect_uri=http://localhost:80/callback&state=b",
+      "at": "http://localhost/callback"
+    },
+    {
+      "id": "port-80-by-ipv6",
+      "url": "https://id.example/authorize?client_id=a&redirect_uri=http://[::1]:80&state=b",
+      "at": "http://[::1]/"
+    },
+    {
       "id": "no-port",
       "url": "https://id.example/authorize?client_id=a&redirect_uri=http://localhost/callback&state=b",
       "at": ""
