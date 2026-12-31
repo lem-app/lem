@@ -7,5 +7,8 @@ package resources
 
 const searchFlags = dirFlags
 
+// folderOfProcess is asked of an agent in a pane of a multiplexer, which is followed on Linux alone.
+func folderOfProcess(int) (string, bool) { return "", false }
+
 // openNoLinks opens path one folder at a time, none of them a link.
 func openNoLinks(path string) (int, error) { return walkFolder(path) }

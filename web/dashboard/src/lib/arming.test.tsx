@@ -293,10 +293,10 @@ describe('the one field a person fills in and then presses', () => {
     });
     const at = (re: RegExp) => Object.entries(files).flatMap(([f, s]) => Array.from(s.matchAll(re), () => f));
     expect(at(/<(?:Input|input|Textarea|textarea)\b(?:(?!\/>).)*?data-arm=/gs)).toEqual([
-      '/src/components/AddPage.tsx',
+      '/src/components/AddForm.tsx',
     ]);
     expect(at(/useArming\((?:[^()]|\([^()]*\))*,(?:[^(),]|\([^()]*\))*,\s*[^\s)]/g)).toEqual([
-      '/src/components/AddPage.tsx',
+      '/src/components/AddForm.tsx',
     ]);
   });
 });

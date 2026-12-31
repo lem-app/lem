@@ -86,13 +86,14 @@ func (h *Hub) connectList(w http.ResponseWriter, r *http.Request, p auth.Princip
 	// Asked again as it is counted, for the others minted since: what is refused here or before
 	// counts in no limit.
 	now := h.now()
+	c := &conn{cid: issued.CID, jti: issued.PermitID, machineID: req.MachineID,
+		permit: issued.Permit, transport: req.Transport, ice: ice, created: time.Now(), resource: req.MachineID,
+		holder: &person{identity: identity{userID: p.User.ID, sid: p.Session.SID}}}
 	h.mu.Lock()
 	if wait = h.listWait(p.User.ID, req.MachineID, relayed, now); wait == 0 {
 		h.listsUser.Add(p.User.ID, now)
 		h.listsMachine.Add(p.User.ID+"/"+req.MachineID, now)
-		h.conns[issued.CID] = &conn{cid: issued.CID, jti: issued.PermitID, machineID: req.MachineID,
-			permit: issued.Permit, transport: req.Transport, ice: ice, created: time.Now(), resource: req.MachineID,
-			holder: &person{identity: identity{userID: p.User.ID, sid: p.Session.SID}}}
+		h.conns[issued.CID] = c
 	}
 	h.mu.Unlock()
 	if wait > 0 {
@@ -103,6 +104,13 @@ func (h *Hub) connectList(w http.ResponseWriter, r *http.Request, p auth.Princip
 		h.forget(issued.CID)
 		h.revokePermits(req.MachineID, []string{issued.PermitID})
 		httpx.Problem(w, "unauthenticated")
+		return
+	}
+	// A removal that scanned before the record was stored is seen here.
+	if !c.holder.allowed(ctx, h, c, a) {
+		h.forget(issued.CID)
+		h.revokePermits(req.MachineID, []string{issued.PermitID})
+		httpx.NotFound(w)
 		return
 	}
 	httpx.Reply(w, r, http.StatusCreated, "connection.create.response", wire.ConnectionCreateResponse{

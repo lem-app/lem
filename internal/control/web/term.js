@@ -2386,6 +2386,7 @@ export class EarlyHooks {
             onAgentSession: hold('onAgentSession'),
             onSessionsAsk: hold('onSessionsAsk'),
             onOpenAnswer: (...args) => this.real?.onOpenAnswer?.(...args),
+            onOpenReturn: (...args) => this.real?.onOpenReturn?.(...args),
             onAgentPush: hold('onAgentPush'),
             onScreen: hold('onScreen'),
             onScreenOff: hold('onScreenOff'),
@@ -6481,6 +6482,9 @@ function terminal(frame, trip, early) {
         },
         onOpenAnswer(id, state) {
             opens?.answer(id, state);
+        },
+        onOpenReturn(id, url) {
+            opens?.giveBack(id, url);
         },
         onTimings(reset) {
             if (reset) trip.reset();

@@ -8,6 +8,7 @@ import {
   encodeBase64Url,
   encodeStr16,
   humanFingerprint,
+  shortCode,
 } from '@lem/runtime/lem-protocol.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError } from '@/api/client';
@@ -268,7 +269,7 @@ describe('EnrolFlow', () => {
   const problem = (status: number, code: 'not_found' | 'conflict' | 'reauth_required') =>
     new ProblemError({ type: 'about:blank', title: code, status, code });
 
-  it('an install line: it carries the token, and the machine that runs it is claimed and answered', async () => {
+  it('an install line: it carries the token, and the machine that runs it is claimed and answered at the press', async () => {
     const h = harness(await tokenHello(keys));
     const shown: string[] = [];
     h.flow.subscribe(() => {
@@ -276,6 +277,9 @@ describe('EnrolFlow', () => {
       if (v.s === 'waiting') shown.push(v.command);
     });
     await h.flow.start('curl -fsSL https://lem.gg/install.sh | sh');
+    await h.settled('confirm');
+    expect(h.calls).toEqual(['open', 'hello']);
+    await h.flow.add();
     await h.settled('added');
     expect(shown).toEqual([`curl -fsSL https://lem.gg/install.sh | sh -s -- ${L.token}`]);
     expect(h.opened).toEqual([encodeBase64Url(rid)]);
@@ -283,7 +287,6 @@ describe('EnrolFlow', () => {
       s: 'added',
       hostname: L.hostname,
       name: L.hostname,
-      fingerprint: await humanFingerprint(keys.slice(0, 32)),
       machineId: NEW,
       up: 'online',
     });
@@ -338,7 +341,7 @@ describe('EnrolFlow', () => {
     expect(h.flow.snapshot).toEqual({
       s: 'confirm',
       hostname: L.hostname,
-      fingerprint: await humanFingerprint(keys.slice(0, 32)),
+      code: await shortCode(keys.slice(0, 32)),
     });
     expect(h.calls).toEqual(['hello']);
     await h.flow.add();
@@ -522,10 +525,12 @@ describe('EnrolFlow', () => {
         for (const press of ['add', 'retry'] as const) {
           const pressed = h.flow[press]();
           await vi.advanceTimersByTimeAsync(STARTING_MS / 2);
-          expect(h.flow.snapshot.s).toBe('adding');
+          expect(h.flow.snapshot).toMatchObject(
+            press === 'add' ? { s: 'adding' } : { s: 'unsure', asked: 'checking' },
+          );
           await vi.advanceTimersByTimeAsync(STARTING_MS);
           await pressed;
-          expect(h.flow.snapshot.s).toBe('unsure');
+          expect(h.flow.snapshot).toMatchObject({ s: 'unsure', asked: press === 'add' ? 'once' : 'again' });
         }
       } finally {
         vi.useRealTimers();
@@ -581,7 +586,104 @@ describe('EnrolFlow', () => {
       cp.machines.set('mch_1', await LockedMachine.make('mch_1'));
       const h = await asked({ lock, machines: listed(true) });
       await waited(h.flow);
-      expect(h.flow.snapshot.s).toBe('unsure');
+      expect(named(h.flow)).toEqual([['mch_1', 'changed']]);
+    });
+
+    const named = (flow: EnrolFlow) => {
+      const now = flow.snapshot;
+      return now.s === 'unsure' ? now.unheard.map((u) => [u.machine.machine_id, u.why]) : now.s;
+    };
+
+    it('names every machine where none is online, the one seen last first, and none that was removed', async () => {
+      const off = (machine_id: string, last_seen?: number, status: 'active' | 'revoked' = 'active') =>
+        listedAs(machine_id, { online: false, status, ...(last_seen === undefined ? {} : { last_seen }) });
+      const machines = [off('never'), off('old', 1_000), off('gone', 3_000, 'revoked'), off('new', 2_000)];
+      const lock = fakeLock({ offered: true });
+      lock.answer('look', async () => 'silent');
+      const h = await asked({ lock, machines });
+      await waited(h.flow);
+      expect(h.flow.snapshot).toMatchObject({ s: 'unsure', noneOnline: true });
+      expect(named(h.flow)).toEqual([
+        ['new', 'offline'],
+        ['old', 'offline'],
+        ['never', 'offline'],
+      ]);
+    });
+
+    it('blames no machine where there were too many requests', async () => {
+      const lock = fakeLock({ offered: true });
+      lock.answer('look', async () => {
+        throw new LockStop('busy');
+      });
+      const h = await asked({ lock, machines: listed(false) });
+      await h.flow.add();
+      expect(h.flow.snapshot).toMatchObject({ s: 'unsure', unheard: [], noneOnline: false });
+    });
+
+    it('names a machine that is called too old, and one that says nothing', async () => {
+      const { cp } = await beside();
+      cp.refuse = () => 'engine_outdated';
+      const ask = async () => {
+        const lock = lockPage(cp, { store: new MemoryLockStore(), clock });
+        const h = await asked({ lock, machines: [...both(true), listedAs('away', { online: false })] });
+        await waited(h.flow);
+        return named(h.flow);
+      };
+      expect(await ask()).toEqual([
+        ['mch_1', 'old'],
+        ['mch_2', 'old'],
+      ]);
+      cp.refuse = () => null;
+      cp.drop = (q) => q.machine_id === 'mch_1';
+      expect(await ask()).toEqual([['mch_1', 'silent']]);
+    });
+
+    it('with the last one that could not say removed, asks who is left before it goes on', async () => {
+      const machines = [...listed(false), listedAs('mch_2', { online: false })];
+      const lock = fakeLock({ offered: true });
+      lock.answer('look', async (list: MachineSummary[]) => (list.length === 0 ? 'none' : 'silent'));
+      const h = await asked({ lock, machines });
+      await waited(h.flow);
+      machines.splice(0, 1);
+      await h.flow.removed('mch_1');
+      expect(named(h.flow)).toEqual([['mch_2', 'offline']]);
+      expect(h.calls).toEqual(['hello']);
+      machines.splice(0, 1);
+      const asks = lock.calls.filter((c) => c.what === 'look').length;
+      await h.flow.removed('mch_2');
+      expect(h.flow.snapshot.s).toBe('added');
+      expect(lock.calls.filter((c) => c.what === 'look').length).toBe(asks + 1);
+    });
+
+    it('finds a lock that was turned on after the card opened', async () => {
+      const m = await LockedMachine.make('mch_1');
+      const cp = new FakeControlPlane([m], clock);
+      const page = () => {
+        vi.stubGlobal('localStorage', memoryStorage());
+        return lockPage(cp, { store: new MemoryLockStore(), clock });
+      };
+      const here = page();
+      expect(await here.look(listed(true))).toBe('none');
+      const h = await asked({ lock: here, machines: listed(true) });
+      await page().turnOn(new FakeAuthenticator(), 'Lem', listed(true), (again) => again());
+      expect(m.state).toBe('on');
+      await h.flow.add();
+      expect(h.flow.snapshot.s).toBe('unlock');
+      expect(h.calls).toEqual(['hello']);
+    });
+
+    it('waits for no machine to start where the card was open for as long already', async () => {
+      const lock = fakeLock({ offered: true });
+      lock.answer('look', async () => 'silent');
+      const h = await asked({ lock, machines: listed(false) });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+      try {
+        vi.setSystemTime(Date.now() + STARTING_MS);
+        await h.flow.add();
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(named(h.flow)).toEqual([['mch_1', 'offline']]);
     });
 
     it.each([
@@ -596,7 +698,7 @@ describe('EnrolFlow', () => {
         await lock.look(both(false));
         const h = await asked({ lock, machines: both(false) });
         await waited(h.flow);
-        expect(h.flow.snapshot.s).toBe('unsure');
+        expect(h.flow.snapshot).toMatchObject({ s: 'unsure', noneOnline: false });
         expect(h.calls).toEqual(['hello']);
       },
     );

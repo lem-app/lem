@@ -4,8 +4,11 @@
 package resources
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
+	"hash/fnv"
 	"runtime"
 	"slices"
 	"strconv"
@@ -34,7 +37,24 @@ type fakeHerdr struct {
 	// The clients in front that are given another answer: a server of their own with its pane, or
 	// none, from the server they are attached to.
 	apart map[int]place
+	// The server that began the panes, where client is one that took its place as herdr updated.
+	began herdr.Server
+	// The shells the servers of clients in front say have the focus, whoever has them.
+	says map[int]herdr.Shell
+	// The server that has gone, and what a pane's shell is told by the one that took its place.
+	gone   herdr.Server
+	paneOf func() (herdr.Server, herdr.Shell, bool)
+	asked  int // how often that was asked
 }
+
+// shellIn is the shell of a pane, by the server that began it.
+func shellIn(srv herdr.Server, pane string) herdr.Shell {
+	h := fnv.New32a()
+	fmt.Fprint(h, srv, pane)
+	return herdr.Shell{PID: 1<<20 + int(h.Sum32()>>12), Start: srv.Start}
+}
+
+func keyIn(srv herdr.Server, pane string) string { return paneKey(shellIn(srv, pane)) }
 
 type place struct {
 	srv  herdr.Server
@@ -53,24 +73,48 @@ func (h *fakeHerdr) set(f func(h *fakeHerdr)) {
 	}
 }
 
+// end closes what a follower is told on, once. The caller holds h.mu.
+func (h *fakeHerdr) end(ch chan struct{}) {
+	if _, there := h.told[ch]; there {
+		delete(h.told, ch)
+		close(ch)
+	}
+}
+
 func useFakeHerdr(t *testing.T, h *fakeHerdr) {
 	t.Helper()
-	wasFocus, wasChanges := focusOf, changesOf
-	t.Cleanup(func() { focusOf, changesOf = wasFocus, wasChanges })
+	wasFocus, wasChanges, wasRuns, wasPane := focusOf, changesOf, stillRuns, paneOfProcess
+	t.Cleanup(func() { focusOf, changesOf, stillRuns, paneOfProcess = wasFocus, wasChanges, wasRuns, wasPane })
+	stillRuns = func(pid int, start uint64) bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return herdr.Server{PID: pid, Start: start} != h.gone
+	}
+	paneOfProcess = func(context.Context, int) (herdr.Server, herdr.Shell, bool) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.asked++; h.paneOf == nil {
+			return herdr.Server{}, herdr.Shell{}, false
+		}
+		return h.paneOf()
+	}
 	h.told = map[chan struct{}]struct{}{}
-	focusOf = func(ctx context.Context, front int, _ string) (herdr.Server, string, bool) {
+	focusOf = func(ctx context.Context, front int, _ string) (herdr.Server, herdr.Shell, bool) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		if front == h.slow {
 			h.mu.Unlock()
 			<-ctx.Done()
 			h.mu.Lock()
-			return herdr.Server{}, "", false
+			return herdr.Server{}, herdr.Shell{}, false
+		}
+		if shell, ok := h.says[front]; ok {
+			return h.apart[front].srv, shell, true
 		}
 		if p, ok := h.apart[front]; ok {
-			return p.srv, p.pane, p.pane != ""
+			return p.srv, shellIn(p.srv, p.pane), p.pane != ""
 		}
-		return h.focusAt, h.pane, h.pane != ""
+		return h.focusAt, shellIn(cmp.Or(h.began, h.focusAt), h.pane), h.pane != ""
 	}
 	changesOf = func(ctx context.Context, front int, _ string) (herdr.Server, <-chan struct{}, bool) {
 		h.mu.Lock()
@@ -80,8 +124,7 @@ func useFakeHerdr(t *testing.T, h *fakeHerdr) {
 		context.AfterFunc(ctx, func() {
 			h.mu.Lock()
 			defer h.mu.Unlock()
-			delete(h.told, ch)
-			close(ch)
+			h.end(ch)
 		})
 		if p := h.apart[front]; p.pane != "" {
 			return p.srv, ch, true
@@ -123,16 +166,16 @@ func TestTerminalFollowsHerdrsFocus(t *testing.T) {
 	t.Cleanup(func() { e.m.terminals = was })
 
 	_, stop := e.m.followFocus(id)
-	e.follows(t, id, paneKey(srv, "w1:p1"))
+	e.follows(t, id, keyIn(srv, "w1:p1"))
 	h.set(func(h *fakeHerdr) { h.pane = "w1:p2" })
-	e.follows(t, id, paneKey(srv, "w1:p2"))
+	e.follows(t, id, keyIn(srv, "w1:p2"))
 	stop()
 	e.follows(t, id, "none")
 }
 
-// The pane of an agent is named with its server, by the process the kernel says listens: an agent
-// in a pane of one server is never shown in a terminal whose herdr is another's, under the same
-// pane name. Planted: a herdr in front whose server says the focus is on a pane of that name.
+// The pane of an agent is named by its shell: an agent in a pane of one server is never shown in a
+// terminal whose herdr is another's, under the same pane name. Planted: a herdr in front whose
+// server says the focus is on a pane of that name.
 func TestPaneOfAnotherServerIsNotFollowed(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux only")
@@ -143,10 +186,15 @@ func TestPaneOfAnotherServerIsNotFollowed(t *testing.T) {
 	other := herdr.Server{PID: 5151, Start: 9}
 	wasPane := paneOfProcess
 	t.Cleanup(func() { paneOfProcess = wasPane })
-	paneOfProcess = func(context.Context, int) (herdr.Server, string, bool) { return real, "w1:p1", true }
+	paneOfProcess = func(context.Context, int) (herdr.Server, herdr.Shell, bool) {
+		return real, shellIn(real, "w1:p1"), true
+	}
 	agentKey, err := e.m.paneOf(context.Background(), 99)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if srv, linked, _ := e.m.serverOf(agentKey); !linked || srv != real {
+		t.Fatalf("the server of a pane an agent linked in: %v, %v", srv, linked)
 	}
 
 	h := &fakeHerdr{client: other, focusAt: other, pane: "w1:p1"}
@@ -156,7 +204,7 @@ func TestPaneOfAnotherServerIsNotFollowed(t *testing.T) {
 	t.Cleanup(func() { e.m.terminals = was })
 	_, stop := e.m.followFocus(id)
 	defer stop()
-	e.follows(t, id, paneKey(other, "w1:p1"))
+	e.follows(t, id, keyIn(other, "w1:p1"))
 	if e.followed(id) == agentKey {
 		t.Fatal("a pane of another server was taken for the agent's")
 	}
@@ -165,17 +213,128 @@ func TestPaneOfAnotherServerIsNotFollowed(t *testing.T) {
 	e.follows(t, id, "")
 	// The same process, begun at another time, is another server: its pid was used again.
 	h.set(func(h *fakeHerdr) { h.focusAt = other })
-	e.follows(t, id, paneKey(other, "w1:p1"))
+	e.follows(t, id, keyIn(other, "w1:p1"))
 	h.set(func(h *fakeHerdr) { h.focusAt = herdr.Server{PID: other.PID, Start: other.Start + 1} })
 	e.follows(t, id, "")
-	if paneKey(other, "w1:p1") == paneKey(herdr.Server{PID: other.PID, Start: other.Start + 1}, "w1:p1") {
+	if paneKey(herdr.Shell{PID: 7, Start: 1}) == paneKey(herdr.Shell{PID: 7, Start: 2}) {
 		t.Fatal("two starts of one pid name a pane alike")
 	}
 	// No herdr says where: no agent.
-	paneOfProcess = func(context.Context, int) (herdr.Server, string, bool) { return herdr.Server{}, "", false }
+	paneOfProcess = func(context.Context, int) (herdr.Server, herdr.Shell, bool) {
+		return herdr.Server{}, herdr.Shell{}, false
+	}
 	if _, err := e.m.paneOf(context.Background(), 99); err != agent.ErrNoTerminal {
 		t.Fatalf("a process herdr does not place: %v", err)
 	}
+}
+
+// Planted: the herdr in front of one terminal is a program that says the focus is on the shell of a
+// pane another server has, where an agent is: before that agent links and after, and once the server
+// that has it has updated in place. That terminal is never shown the agent, and the pane's own is.
+func TestAServerNamesOnlyItsOwnPanes(t *testing.T) {
+	liar := herdr.Server{PID: 5151, Start: 9}
+	theirs := shellIn(oneHerdr, "w1:p1")
+	h := &fakeHerdr{client: oneHerdr, focusAt: oneHerdr, pane: "w1:p1",
+		apart: map[int]place{4244: {liar, "w1:p1"}}, says: map[int]herdr.Shell{4244: theirs}}
+	e, ids, p := paned(t, h, "one", "liar")
+	_, stop := e.m.followFocus(ids[1])
+	t.Cleanup(stop)
+	e.follows(t, ids[1], paneKey(theirs))
+	e.agentInPane(oneHerdr, "w1:p1", "s1")
+	if got := e.followed(ids[1]); got != "" {
+		t.Fatalf("linked where the liar said: follows %q", got)
+	}
+	if slices.ContainsFunc(e.m.agents.Live(), func(s agent.Live) bool { return s.Terminal == ids[1] }) {
+		t.Fatal("linked where the liar said: its terminal still shows the agent")
+	}
+	p.has(t, "linked", "s1 in "+ids[0])
+	h.set(func(h *fakeHerdr) { h.says = nil })
+	e.follows(t, ids[1], keyIn(liar, "w1:p1"))
+	h.set(func(h *fakeHerdr) { h.says = map[int]herdr.Shell{4244: theirs} })
+	e.follows(t, ids[1], "")
+	p.stays(t, "said again", "s1 in "+ids[0])
+	// The agent links between the liar's answer and what is made of it.
+	e.m.followMu.Lock()
+	f := e.m.follows[ids[1]]
+	e.m.followMu.Unlock()
+	if e.m.setFollowed(f, ids[1], liar, paneKey(theirs), time.Now()) || e.followed(ids[1]) != "" {
+		t.Fatal("what was asked before the agent linked is believed after")
+	}
+	next := herdr.Server{PID: 6000, Start: 12}
+	h.set(func(h *fakeHerdr) {
+		h.client, h.focusAt, h.began, h.gone = next, next, oneHerdr, oneHerdr
+		h.paneOf = func() (herdr.Server, herdr.Shell, bool) { return next, theirs, true }
+		for ch := range h.told {
+			h.end(ch)
+		}
+	})
+	p.has(t, "updated in place", "")
+	p.has(t, "attached again", "s1 in "+ids[0])
+	p.stays(t, "said after the update", "s1 in "+ids[0])
+	if got := e.followed(ids[1]); got != "" {
+		t.Fatalf("the liar's terminal follows %q", got)
+	}
+}
+
+// A pane is kept until its shell ends.
+func TestPanesOfEndedShellsAreForgotten(t *testing.T) {
+	e := newEnv(t)
+	was := stillRuns
+	t.Cleanup(func() { stillRuns = was })
+	ended := shellIn(oneHerdr, "w1:p1")
+	stillRuns = func(pid int, start uint64) bool { return herdr.Shell{PID: pid, Start: start} != ended }
+	e.m.keepPane(ended, oneHerdr)
+	e.m.keepPane(shellIn(oneHerdr, "w1:p2"), oneHerdr)
+	e.m.keepPane(shellIn(oneHerdr, "w1:p3"), oneHerdr)
+	if _, there := e.m.panes[paneKey(ended)]; there || len(e.m.panes) != 2 {
+		t.Fatalf("kept %v", e.m.panes)
+	}
+}
+
+// herdr updates in place: another process has the panes, with the shells and the agents in them as
+// they were. The link made under the one before is shown again, in the list and to a page.
+func TestAServerReplacedKeepsItsPanes(t *testing.T) {
+	h := &fakeHerdr{client: oneHerdr, focusAt: oneHerdr, pane: "w1:p1"}
+	e, ids, p := paned(t, h, "one")
+	id := ids[0]
+	e.agentInPane(oneHerdr, "w1:p1", "s1")
+	e.agentInPane(oneHerdr, "w1:p2", "s2")
+	p.has(t, "before", "s1 in "+id)
+	a, err := e.m.openAgent(e.lease(trm(id), protocol.ActTerminalAttach), trm(id), "", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	starts := make(chan string, 16)
+	go a.starts(func(session string) { starts <- session })
+	shows := func(want string) {
+		t.Helper()
+		for late := time.After(10 * time.Second); ; {
+			select {
+			case got := <-starts:
+				if got == want {
+					return
+				}
+			case <-late:
+				t.Fatalf("the page is never shown %q", want)
+			}
+		}
+	}
+	shows("s1")
+	h.set(func(h *fakeHerdr) {
+		h.began, h.gone, h.client = oneHerdr, oneHerdr, herdr.Server{PID: 6000, Start: 12}
+		h.focusAt = h.client
+		h.paneOf = func() (herdr.Server, herdr.Shell, bool) { return h.client, shellIn(oneHerdr, h.pane), true }
+		for ch := range h.told {
+			h.end(ch)
+		}
+	})
+	shows("")
+	shows("s1")
+	p.stays(t, "after", "s1 in "+id)
+	h.set(func(h *fakeHerdr) { h.pane = "w1:p2" })
+	shows("s2")
+	p.has(t, "the focus moved after", "s2 in "+id)
 }
 
 // With the shell in front, nothing is followed, and herdr is not asked.
@@ -215,7 +374,7 @@ func TestFocusIsAskedAtMostSoOften(t *testing.T) {
 	useFakeHerdr(t, h)
 	fake := focusOf
 	var asked atomic.Int64
-	focusOf = func(ctx context.Context, front int, home string) (herdr.Server, string, bool) {
+	focusOf = func(ctx context.Context, front int, home string) (herdr.Server, herdr.Shell, bool) {
 		asked.Add(1)
 		return fake(ctx, front, home)
 	}
@@ -224,7 +383,7 @@ func TestFocusIsAskedAtMostSoOften(t *testing.T) {
 	t.Cleanup(func() { e.m.terminals = was })
 	_, stop := e.m.followFocus(id)
 	defer stop()
-	e.follows(t, id, paneKey(srv, "w1:p1"))
+	e.follows(t, id, keyIn(srv, "w1:p1"))
 	n := 0
 	began := time.Now()
 	for time.Since(began) < time.Second {
@@ -251,6 +410,18 @@ func (p *fronts) FolderInFront(_ context.Context, id string) (string, string, in
 	return "/", "/", pid, nil
 }
 
+// inFolder has every terminal work in one folder, and says nothing of what is in front.
+type inFolder struct {
+	provider.TerminalProvider
+	folder string
+}
+
+func (p *inFolder) TakesFolders(context.Context) bool { return true }
+
+func (p *inFolder) Folder(context.Context, string) (string, string, error) {
+	return p.folder, "/", nil
+}
+
 // paned is an env whose terminals named have a client of herdr h in front, and a list being read.
 func paned(t *testing.T, h *fakeHerdr, names ...string) (e *env, ids []string, p *SessionsPage) {
 	t.Helper()
@@ -272,9 +443,11 @@ func paned(t *testing.T, h *fakeHerdr, names ...string) (e *env, ids []string, p
 	return e, ids, e.sessions(e.createTerminal("read"))
 }
 
-func (e *env) sessions(id string) *SessionsPage {
+func (e *env) sessions(id string) *SessionsPage { return e.sessionsOf(id, false) }
+
+func (e *env) sessionsOf(id string, every bool) *SessionsPage {
 	e.t.Helper()
-	p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id))
+	p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id), every)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -298,7 +471,11 @@ func (e *env) agentLive(in, id string) (say func(lines ...string), end func()) {
 func rowsOf(l sessionList) string {
 	rows := []string{}
 	for _, s := range l.Sessions {
-		rows = append(rows, s.Title+" in "+s.Terminal)
+		in := s.Terminal
+		if s.Session != "" {
+			in = strings.Join(s.Terminals, "+")
+		}
+		rows = append(rows, s.Title+" in "+in)
 	}
 	slices.Sort(rows)
 	return strings.Join(rows, ", ")
@@ -323,6 +500,13 @@ func (p *SessionsPage) stays(t *testing.T, what, want string) {
 	}
 }
 
+// agentInPane is agentLive for an agent in a pane, linked as paneOf had said where it is.
+func (e *env) agentInPane(srv herdr.Server, pane, id string) (say func(lines ...string), end func()) {
+	e.t.Helper()
+	e.m.keepPane(shellIn(srv, pane), srv)
+	return e.agentLive(keyIn(srv, pane), id)
+}
+
 var oneHerdr = herdr.Server{PID: 4242, Start: 7}
 
 // An agent in a pane of herdr is in the list, from the first one on, though no page ever read its
@@ -332,13 +516,13 @@ func TestAPanesSessionIsListedWithNoPageOnIt(t *testing.T) {
 	h := &fakeHerdr{client: oneHerdr, focusAt: oneHerdr, pane: "w1:p1"}
 	e, ids, p := paned(t, h, "one")
 	id := ids[0]
-	_, end := e.agentLive(paneKey(oneHerdr, "w1:p1"), "s1")
+	_, end := e.agentLive(keyIn(oneHerdr, "w1:p1"), "s1")
 	row := "s1 in " + id
 	if l, err := p.list(t); err != nil || rowsOf(l) != row {
 		t.Fatalf("the first list: %q, %v", rowsOf(l), err)
 	}
 	p.stays(t, "with no page on it", row)
-	a, err := e.m.openAgent(e.lease(trm(id), protocol.ActTerminalAttach), trm(id), "", 0)
+	a, err := e.m.openAgent(e.lease(trm(id), protocol.ActTerminalAttach), trm(id), "", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,8 +544,8 @@ func TestASessionInTwoTerminalsIsListedOnce(t *testing.T) {
 	for _, slow := range []int{4243, 4244} {
 		h := &fakeHerdr{client: oneHerdr, focusAt: oneHerdr, pane: "w1:p1"}
 		e, ids, p := paned(t, h, "one", "two")
-		e.agentLive(paneKey(oneHerdr, "w1:p1"), "s1")
-		e.agentLive(paneKey(oneHerdr, "w1:p2"), "s2")
+		e.agentLive(keyIn(oneHerdr, "w1:p1"), "s1")
+		e.agentLive(keyIn(oneHerdr, "w1:p2"), "s2")
 		first, second := "s1 in "+ids[0], "s2 in "+ids[0]
 		if l, err := p.list(t); err != nil || rowsOf(l) != first {
 			t.Fatalf("the first list: %q, %v", rowsOf(l), err)
@@ -406,7 +590,7 @@ func TestPanesAreFollowedOnlyForAReader(t *testing.T) {
 	if n := following(); n != 0 {
 		t.Fatalf("%d terminals followed with no agent in a pane", n)
 	}
-	key := paneKey(oneHerdr, "w1:p1")
+	key := keyIn(oneHerdr, "w1:p1")
 	_, end := e.agentLive(key, "s1")
 	p.has(t, "one in a pane", "s1 in "+ids[0])
 	if n := following(); n != 3 {
@@ -462,10 +646,10 @@ func TestAServersFocusMovesItsOwnTerminalsAlone(t *testing.T) {
 		apart: map[int]place{4244: {other, "w1:p1"}, 4245: {again, "w1:p1"}}}
 	e, ids, p := paned(t, h, "one", "other", "again")
 	guests, shell := ids[1], p.ref.ID
-	e.agentLive(paneKey(oneHerdr, "w1:p1"), "s1")
-	e.agentLive(paneKey(oneHerdr, "w1:p2"), "s2")
-	e.agentLive(paneKey(other, "w1:p1"), "theirs")
-	e.agentLive(paneKey(again, "w1:p1"), "later")
+	e.agentLive(keyIn(oneHerdr, "w1:p1"), "s1")
+	e.agentLive(keyIn(oneHerdr, "w1:p2"), "s2")
+	e.agentLive(keyIn(other, "w1:p1"), "theirs")
+	e.agentLive(keyIn(again, "w1:p1"), "later")
 	f := e.m.terminals.(*fronts)
 	e.m.terminals = f.TerminalProvider
 	if o := e.grantShare(shrA, guests, guest.Subject, protocol.RoleTerminalTypist, time.Hour, "Grace"); o.State != resource.OpSucceeded {
@@ -481,7 +665,7 @@ func TestAServersFocusMovesItsOwnTerminalsAlone(t *testing.T) {
 		ids[2]: e.lease(trm(ids[2]), protocol.ActTerminalAttach),
 		shell:  e.lease(trm(shell), protocol.ActTerminalAttach),
 	} {
-		a, err := e.m.openAgent(l, trm(id), "", 0)
+		a, err := e.m.openAgent(l, trm(id), "", "", 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -500,7 +684,7 @@ func TestAServersFocusMovesItsOwnTerminalsAlone(t *testing.T) {
 	for i := range 6 {
 		pane := []string{"w1:p2", "w1:p1"}[i%2]
 		h.set(func(h *fakeHerdr) { h.pane = pane })
-		e.follows(t, ids[0], paneKey(oneHerdr, pane))
+		e.follows(t, ids[0], keyIn(oneHerdr, pane))
 	}
 	p.stays(t, "each its own after the moves", "later in "+ids[2]+", s1 in "+ids[0]+rest)
 	mu.Lock()
@@ -521,12 +705,12 @@ func TestATerminalToldNoPaneIsNotMoved(t *testing.T) {
 	for _, id := range ids {
 		_, stop := e.m.followFocus(id)
 		defer stop()
-		e.follows(t, id, paneKey(oneHerdr, "w1:p1"))
+		e.follows(t, id, keyIn(oneHerdr, "w1:p1"))
 	}
 	h.set(func(h *fakeHerdr) { h.apart = map[int]place{4244: {}} })
 	e.follows(t, ids[1], "")
 	h.set(func(h *fakeHerdr) { h.pane = "w1:p2" })
-	e.follows(t, ids[0], paneKey(oneHerdr, "w1:p2"))
+	e.follows(t, ids[0], keyIn(oneHerdr, "w1:p2"))
 	if key := e.followed(ids[1]); key != "" {
 		t.Fatalf("a terminal told no pane follows %q", key)
 	}
@@ -545,11 +729,11 @@ func TestAStoppedFollowerMovesNothing(t *testing.T) {
 	for _, id := range ids {
 		_, stop := e.m.followFocus(id)
 		defer stop()
-		e.follows(t, id, paneKey(oneHerdr, "w1:p1"))
+		e.follows(t, id, keyIn(oneHerdr, "w1:p1"))
 	}
-	e.m.setFollowed(stopped, ids[0], oneHerdr, paneKey(oneHerdr, "w1:p2"), time.Now().Add(time.Minute))
+	e.m.setFollowed(stopped, ids[0], oneHerdr, keyIn(oneHerdr, "w1:p2"), time.Now().Add(time.Minute))
 	for _, id := range ids {
-		if key := e.followed(id); key != paneKey(oneHerdr, "w1:p1") {
+		if key := e.followed(id); key != keyIn(oneHerdr, "w1:p1") {
 			t.Fatalf("a stopped follower had a terminal follow %q", key)
 		}
 	}
@@ -575,7 +759,7 @@ func TestTwoFollowersMoveATerminalAtMostSoOften(t *testing.T) {
 	for _, id := range ids {
 		_, stop := e.m.followFocus(id)
 		defer stop()
-		e.follows(t, id, paneKey(oneHerdr, "w1:p1"))
+		e.follows(t, id, keyIn(oneHerdr, "w1:p1"))
 		e.m.followMu.Lock()
 		by = append(by, e.m.follows[id])
 		e.m.followMu.Unlock()
@@ -594,11 +778,11 @@ func TestTwoFollowersMoveATerminalAtMostSoOften(t *testing.T) {
 		{0, "w1:p2", focusFloor - 1, true, "w1:p2"},
 		{0, "w1:p3", focusFloor, true, "w1:p3"},
 	} {
-		if moved := e.m.setFollowed(by[c.by], ids[c.by], oneHerdr, paneKey(oneHerdr, c.pane), asked.Add(c.after)); moved != c.moved {
+		if moved := e.m.setFollowed(by[c.by], ids[c.by], oneHerdr, keyIn(oneHerdr, c.pane), asked.Add(c.after)); moved != c.moved {
 			t.Fatalf("%s after %v: moved %v", c.pane, c.after, moved)
 		}
 		for _, id := range ids {
-			if key := e.followed(id); key != paneKey(oneHerdr, c.follows) {
+			if key := e.followed(id); key != keyIn(oneHerdr, c.follows) {
 				t.Fatalf("%s after %v: follows %q, not %q", c.pane, c.after, key, c.follows)
 			}
 		}
@@ -613,13 +797,13 @@ func TestARefusedFollowerStillAsksWhatIsInFront(t *testing.T) {
 	id := ids[0]
 	fake := focusOf
 	var asked atomic.Int64
-	focusOf = func(ctx context.Context, front int, home string) (herdr.Server, string, bool) {
+	focusOf = func(ctx context.Context, front int, home string) (herdr.Server, herdr.Shell, bool) {
 		asked.Add(1)
 		return fake(ctx, front, home)
 	}
 	_, stop := e.m.followFocus(id)
 	defer stop()
-	e.follows(t, id, paneKey(oneHerdr, "w1:p1"))
+	e.follows(t, id, keyIn(oneHerdr, "w1:p1"))
 	e.m.followMu.Lock()
 	e.m.follows[id].moved = time.Now().Add(time.Hour)
 	e.m.followMu.Unlock()
@@ -629,7 +813,7 @@ func TestARefusedFollowerStillAsksWhatIsInFront(t *testing.T) {
 	if !eventually(10*time.Second, func() bool { return asked.Load() >= before+2 }) {
 		t.Fatal("a refused follower does not ask again")
 	}
-	if key := e.followed(id); key != paneKey(oneHerdr, "w1:p1") {
+	if key := e.followed(id); key != keyIn(oneHerdr, "w1:p1") {
 		t.Fatalf("the answer was not refused: follows %q", key)
 	}
 	e.m.terminals.(*fronts).of.Store(id, 0)

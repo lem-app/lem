@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import { encodeBase64Url, encodeStr16, humanFingerprint } from '@lem/runtime/lem-protocol.js';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { encodeBase64Url, encodeStr16, shortCode } from '@lem/runtime/lem-protocol.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError, type Api } from '@/api/client';
 import type { LinkHello } from '@/api/types';
 import { ascii, concat, sha256 } from '@/machine/codec';
-import { ANSWER_MS, ENROL_TEXT, linkKeys, POLL_MS, seal } from '@/machine/link';
+import { ANSWER_MS, ENROL_TEXT, linkKeys, POLL_MS, seal, STARTING_MS } from '@/machine/link';
 import { LockStop } from '@/lock/keeper';
 import { fakeLock, type FakeLock } from '@/test-lock';
 import { at, known } from '@/test-lock-screens';
@@ -15,7 +15,7 @@ import { fromHex, must, sealedVectors } from '@/test-machine';
 import { ARM_MS } from '@/lib/arming';
 import { fakeWorkspace, machine, renderSignedIn } from '@/test-utils';
 import { ASK_AGAIN_MS, NEW_TEXT, NewLocked, SLOW_MS } from '@/components/dialogs/AddMachineDialog';
-import { UNTOLD } from '@/components/lock/standing';
+import { UNSURE_TITLE } from '@/components/UnsureCard';
 import { AddPage, ADD_TEXT } from './AddPage';
 
 const L = sealedVectors.link;
@@ -41,8 +41,8 @@ const press = (el: HTMLElement) => {
 };
 const ASKED = 'Add this machine?';
 const field = () => screen.findByLabelText<HTMLInputElement>('Name');
-async function helloFrom(hostname: string): Promise<LinkHello> {
-  const [rid, secret, keys] = [fromHex(L.rid_hex), fromHex(L.secret_hex), fromHex(L.keys_hex)];
+async function helloFrom(hostname: string, keys = fromHex(L.keys_hex)): Promise<LinkHello> {
+  const [rid, secret] = [fromHex(L.rid_hex), fromHex(L.secret_hex)];
   const k = await linkKeys(rid, secret, true);
   const sealed = await seal(k, 'responder', rid, new TextEncoder().encode(JSON.stringify({ hostname })));
   const said = [ascii('lem-link-v1 responder'), rid, encodeStr16('machine'), keys, await sha256(sealed)];
@@ -56,7 +56,7 @@ async function helloFrom(hostname: string): Promise<LinkHello> {
 }
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true });
   vi.spyOn(document, 'hasFocus').mockReturnValue(true);
 });
 afterEach(() => {
@@ -88,12 +88,17 @@ function page(
     if (opts.reply !== undefined) throw opts.reply;
   });
   const linkHello = vi.fn(async () => opts.hello ?? HELLO);
+  const revokeMachine = vi.fn(async (id: string) => {
+    const at = (opts.machines ?? []).findIndex((m) => m.machine_id === id);
+    opts.machines?.splice(at, 1);
+  });
   const api: Partial<Api> = {
     machines: vi.fn(async () => {
       const joined = replyLink.mock.calls.length > 0 ? (opts.joins?.() ?? [machine(NEW, 'build-box')]) : [];
       return { machines: [...(opts.machines ?? []), ...joined] };
     }),
     linkHello,
+    revokeMachine,
     claimLink,
     replyLink,
   };
@@ -109,7 +114,7 @@ function page(
       },
     } as never,
   });
-  return { claimLink, replyLink, linkHello };
+  return { claimLink, replyLink, linkHello, revokeMachine };
 }
 
 const problem = (status: number, code: 'conflict' | 'not_found') =>
@@ -131,7 +136,6 @@ describe('AddPage', () => {
     expect(p.claimLink).toHaveBeenCalledWith(expect.any(String), 't_1', 'build-box');
     expect(p.replyLink).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('button', { name: 'Open machine' })).toBeTruthy();
-    expect(screen.queryByTestId('add-fingerprint')).toBeNull();
     // Used: the tab keeps no secret.
     await waitFor(() => expect(sessionStorage.getItem('lem.add')).toBeNull());
   });
@@ -190,11 +194,13 @@ describe('AddPage', () => {
     });
     const p = page({ lock, machines: [machine('m_a', 'alpha')] });
     await pressAdd();
-    expect(await screen.findByText(UNTOLD)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText(UNSURE_TITLE)).toBeTruthy();
+    expect(screen.getByText('Not all of your machines could say.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
     lock.answer('look', async () => 'locked');
     await waitFor(() => expect(lock.calls.filter((c) => c.what === 'look')).toHaveLength(2));
-    const without = await screen.findByRole('button', { name: 'Add without Lock' });
+    expect(await screen.findByText('Still no answer.')).toBeTruthy();
+    const without = screen.getByRole('button', { name: 'Add without Lock' });
     // A press that was meant for the button in this place before.
     press(without);
     await act(() => new Promise((r) => setTimeout(r, 50)));
@@ -202,6 +208,94 @@ describe('AddPage', () => {
     await waitFor(() => expect(without.getAttribute('aria-disabled')).toBe('false'), { timeout: 2 * ARM_MS });
     press(without);
     expect(await screen.findByRole('heading', { name: 'Added build-box' })).toBeTruthy();
+  });
+
+  it('names the machines that could not say, and goes on by itself once the last of them is removed there', async () => {
+    const day = 86_400_000;
+    const off = (id: string, name: string, days: number) =>
+      machine(id, name, { online: false, last_seen: Date.now() - days * day });
+    const machines = [off('m_a', 'old-box', 90), off('m_b', 'atlas', 12)];
+    const lock = fakeLock({ offered: true });
+    lock.answer('look', async (list) => (list.length === 0 ? 'none' : 'silent'));
+    const p = page({ lock, machines });
+    await screen.findByRole('button', { name: 'Add' });
+    vi.setSystemTime(Date.now() + STARTING_MS);
+    await pressAdd();
+    expect(await screen.findByText('None of your machines is online to say.')).toBeTruthy();
+    expect(screen.getByText(/^If Lock is on,/).textContent).toBe(
+      'If Lock is on, start one of them first. Added without Lock, this machine opens in any browser signed in to your account.',
+    );
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'atlaslast seen 12 d agoRemove',
+      'old-boxlast seen 90 d agoRemove',
+    ]);
+    for (const name of ['old-box', 'atlas']) {
+      expect(p.claimLink).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: `Remove ${name}` }));
+      const dialog = await screen.findByRole('alertdialog', { name: `Remove ${name}?` });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    }
+    expect(p.revokeMachine.mock.calls.map(([id]) => id)).toEqual(['m_a', 'm_b']);
+    expect(await screen.findByRole('heading', { name: 'Added build-box' })).toBeTruthy();
+  });
+
+  it('Add without Lock takes no press begun as the answer comes in, however long the question stood', async () => {
+    const lock = fakeLock({ offered: true });
+    let answer = () => {};
+    lock.answer('look', async () => {
+      throw new LockStop('busy');
+    });
+    const p = page({ lock });
+    await pressAdd();
+    const again = await screen.findByRole('button', { name: 'Check again' });
+    lock.answer('look', async () => {
+      await new Promise<void>((r) => (answer = r));
+      throw new LockStop('busy');
+    });
+    press(again);
+    await screen.findByRole('button', { name: 'Checking…' });
+    await act(() => vi.advanceTimersByTimeAsync(2 * ARM_MS));
+    answer();
+    await screen.findByText('Still no answer.');
+    press(screen.getByRole('button', { name: 'Add without Lock' }));
+    await act(() => new Promise((r) => setTimeout(r, 50))); // wait-ok: proves an absence: nothing is claimed
+    expect(p.claimLink).not.toHaveBeenCalled();
+  });
+
+  it('a machine whose key changed is verified there, and then the machines are asked again', async () => {
+    const lock = fakeLock({ offered: true, machines: known({ m_a: at('changed') }).machines });
+    lock.answer('look', async () => 'silent');
+    lock.answer('trust', async () => true);
+    page({ lock, machines: [machine('m_a', 'atlas')] });
+    await screen.findByRole('button', { name: 'Add' });
+    vi.setSystemTime(Date.now() + STARTING_MS);
+    await pressAdd();
+    fireEvent.click(await screen.findByRole('button', { name: 'Verify atlas' }));
+    const dialog = screen.getByRole('dialog', { name: 'Verify machine' });
+    fireEvent.change(within(dialog).getByLabelText('Machine key'), { target: { value: 'K7QM' } });
+    lock.answer('look', async () => 'none');
+    const looks = () => lock.calls.filter((c) => c.what === 'look').length;
+    const before = looks();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Verify' }));
+    expect(await screen.findByRole('heading', { name: 'Added build-box' })).toBeTruthy();
+    expect(looks()).toBe(before + 1);
+    expect(lock.calls.find((c) => c.what === 'trust')?.args).toEqual(['m_a', 'K7QM']);
+  });
+
+  it('says of a machine that is online why it could not say', async () => {
+    const lock = fakeLock({ offered: true, machines: known({ m_b: at('changed') }).machines });
+    lock.answer('look', async () => 'silent');
+    page({ lock, machines: [machine('m_a', 'atlas'), machine('m_b', 'forge')] });
+    await screen.findByRole('button', { name: 'Add' });
+    vi.setSystemTime(Date.now() + STARTING_MS);
+    await pressAdd();
+    await screen.findByText(UNSURE_TITLE);
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'atlas did not answer.',
+      'forgeMachine key changedVerify',
+    ]);
+    expect(screen.queryByRole('button', { name: /^Remove/ })).toBeNull();
   });
 
   it('with Lock off nothing is said of it', async () => {
@@ -241,14 +335,26 @@ describe('AddPage', () => {
     });
   }
 
-  it('a machine named as one the account has: the next free name, and its key fingerprint', async () => {
+  it('a machine named as one the account has: the next free name', async () => {
     const p = page({ machines: [machine('m_01JY0000000000000000000000', 'BUILD-BOX')] });
-    const fp = await screen.findByTestId('add-fingerprint');
-    expect(fp.textContent).toBe(await humanFingerprint(fromHex(L.keys_hex).slice(0, 32)));
     expect((await field()).value).toBe('build-box 2');
     await pressAdd();
     expect(await screen.findByRole('heading', { name: 'Added build-box 2' })).toBeTruthy();
     expect(p.claimLink).toHaveBeenCalledWith(expect.any(String), 't_1', 'build-box 2');
+  });
+
+  it("shows the code of the machine's key, so that one swapped in under the same name and secret has another", async () => {
+    const mine = fromHex(L.keys_hex);
+    const swapped = mine.map((b, i) => (i === 0 ? b ^ 1 : b));
+    const shown: (string | null)[] = [];
+    for (const keys of [mine, swapped]) {
+      page({ hello: await helloFrom('build-box', keys) });
+      const { textContent } = await screen.findByTestId('add-code');
+      expect(textContent).toBe(await shortCode(keys.slice(0, 32)));
+      shown.push(textContent);
+      cleanup();
+    }
+    expect(shown[0]).not.toBe(shown[1]);
   });
 
   it('a machine that was removed holds its name no longer', async () => {
@@ -258,7 +364,6 @@ describe('AddPage', () => {
     expect(await screen.findByText('You already have a machine named atlas.')).toBeTruthy();
     fireEvent.change(await field(), { target: { value: 'build-box' } });
     expect(screen.queryByText(/You already have/)).toBeNull();
-    expect(screen.queryByTestId('add-fingerprint')).toBeNull();
   });
 
   it('adds it by the name the person gave it', async () => {
