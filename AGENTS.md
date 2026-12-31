@@ -1,5 +1,7 @@
 # Working on Lem
 
+For coding agents and people.
+
 ## What Lem is
 
 A private network for your own machines, built on identity and the browser.
@@ -49,12 +51,12 @@ files and services, which on your machine are the real ones. The head of each sc
 - `scripts/gate.sh --quick` is the inner loop. `--dry-run` says what the change has to pass
   and names the files an independent review reads first.
 - `scripts/queue.sh N@COMMIT` lands a pull request, at the commit its review read.
-- Each agent has its own worktree and scratch folder. `scripts/e2e-clean.sh --mine --yes`
+- Each agent has a worktree and a scratch folder of its own. `scripts/e2e-clean.sh --mine --yes`
   in the worktree before it goes.
 
 ## The interface
 
-See `web/design-system/README.md`. Calm. A control carries its label and no helper text. A status
-does not look like an action, and a lone dot has no pill around it. A bar is one row on a phone. The
-words are for a public product, never invite-only, and the tabbed view is "Workspaces". A change of
-layout or copy brings one test and the pictures `scripts/preview.sh` takes.
+Calm. A control carries its label and no helper text. A status does not look like an action, and a
+lone dot has no pill around it. A bar is one row on a phone. The words are for a public product,
+never invite-only, and the tabbed view is "Workspaces". A change of layout or copy brings one test
+and the pictures `scripts/preview.sh` takes.
