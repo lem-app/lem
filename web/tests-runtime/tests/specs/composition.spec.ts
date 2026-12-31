@@ -261,6 +261,7 @@ test("the bar's ctrl in the middle of a phrase is for the next key, not for its 
 
 for (const [who, paste] of [['the page puts in', puts], ['the user pastes', pastes]] as const) {
   test(`text ${who} in the middle of a phrase, then another phrase: each once`, async ({ page, browserName }) => {
+    test.skip(paste === pastes && browserName === 'firefox', 'Firefox ignores clipboardData on a synthetic paste event');
     const { f, composes, commits } = await start(page, browserName);
     const t0 = Date.now();
     await composes('n', 'ni');
