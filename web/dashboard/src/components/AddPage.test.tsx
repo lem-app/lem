@@ -275,8 +275,11 @@ describe('AddPage', () => {
     const dialog = screen.getByRole('dialog', { name: 'Verify machine' });
     fireEvent.change(within(dialog).getByLabelText('Machine key'), { target: { value: 'K7QM' } });
     lock.answer('look', async () => 'none');
+    const looks = () => lock.calls.filter((c) => c.what === 'look').length;
+    const before = looks();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Verify' }));
     expect(await screen.findByRole('heading', { name: 'Added build-box' })).toBeTruthy();
+    expect(looks()).toBe(before + 1);
     expect(lock.calls.find((c) => c.what === 'trust')?.args).toEqual(['m_a', 'K7QM']);
   });
 

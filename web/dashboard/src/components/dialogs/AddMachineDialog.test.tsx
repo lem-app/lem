@@ -260,6 +260,43 @@ describe('AddMachineDialog', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
+  it('a click beside the dialog leaves the unlock card, and its line, there', async () => {
+    const lock = fakeLock({ state: 'locked' });
+    lock.forNew = () => {
+      throw new LockStop('unlock');
+    };
+    const t = setup({ lock });
+    const line = (await screen.findByText(/lem1_/)).textContent ?? '';
+    t.answer((await machineHello(line, NOT_ENROLLED)).hello);
+    await pressAdd();
+    await screen.findByTestId('unlock-card');
+    beside(screen.getByRole('dialog'));
+    expect(screen.getByTestId('unlock-card')).toBeTruthy();
+  });
+
+  it('a new line after a press that came back too late takes neither the press nor the removal', async () => {
+    let over = true;
+    const lock = fakeLock({ offered: true });
+    lock.answer('look', async () => {
+      throw new LockStop('old');
+    });
+    const line = { rid: new Uint8Array(16), secret: new Uint8Array(16) };
+    const back: AfterLine = { press: 'goes-on', name: 'studio', remove: 'm_a', line };
+    const listed = [machine('m_a', 'atlas', { online: false })];
+    const t = setup({ back, lock, listed, over: () => over });
+    await screen.findByText('This line expired.');
+    over = false;
+    fireEvent.click(screen.getByRole('button', { name: 'New line' }));
+    const shown = (await screen.findByText(/lem1_/)).textContent ?? '';
+    t.answer((await machineHello(shown, NOT_ENROLLED)).hello);
+    await field();
+    await act(() => new Promise((r) => setTimeout(r, 50))); // wait-ok: proves an absence: nothing goes on by itself
+    expect(lock.calls.filter((c) => c.what === 'look')).toHaveLength(0);
+    await pressAdd();
+    await screen.findByRole('heading', { name: UNSURE_TITLE });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
   it('a new line offers the next machine by its own name, not by the one typed for the last', async () => {
     const t = setup();
     const lineOf = async () => (await screen.findByText(/lem1_/)).textContent ?? '';

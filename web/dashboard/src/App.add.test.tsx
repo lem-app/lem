@@ -12,7 +12,7 @@ import { navigate } from './lib/router';
 import { leavePage } from './lib/sharing';
 import { ascii, concat, sha256 } from './machine/codec';
 import { ENROL_TEXT, linkKeys, seal, STARTING_MS } from './machine/link';
-import { pressAdd } from './session/add-press';
+import { pressAdd, pressOnLine } from './session/add-press';
 import { SESSION_CHANNEL } from './session/signout';
 import type { Trip } from './session/step-up';
 import { FakeIdb } from './test-idb';
@@ -155,7 +155,10 @@ function keepLink(address = LINK) {
   captureAddLink(location, history, sessionStorage);
 }
 function load(address: string) {
+  // A page that is left is not taken down first, as cleanup() does: what the tab keeps stays.
+  const kept = Object.entries({ ...sessionStorage });
   cleanup();
+  for (const [k, v] of kept) sessionStorage.setItem(k, v as string);
   keepLink(address);
   render(<App cfg={CFG} />);
 }
@@ -540,6 +543,13 @@ describe('a press on Add adds nothing', () => {
     expect(left).toHaveLength(0);
   });
 
+  it('on a line, of a session the control plane gives no id', () => {
+    const line = { rid: new Uint8Array(16), secret: new Uint8Array(16) };
+    expect(pressOnLine(sessionStorage, {}, '/machines', line, 'build-box', OTHER.machine_id)).toBe(false);
+    expect(sessionStorage.getItem('lem.step-up.v1')).toBeNull();
+    expect(left).toHaveLength(0);
+  });
+
   it('for another link opened in this tab meanwhile', async () => {
     const s = await press();
     const trip = returnTo();
@@ -614,19 +624,33 @@ describe('a press on Remove, on the question about Lock, in a sign-in too old fo
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true });
   });
 
+  async function addAgain() {
+    await button('Add');
+    vi.setSystemTime(Date.now() + STARTING_MS);
+    await pressButton('Add');
+    await question();
+  }
   async function nameAndAdd() {
     fireEvent.change(await screen.findByLabelText('Name', undefined, { timeout: 4000 }), {
       target: { value: 'Studio' },
     });
-    vi.setSystemTime(Date.now() + STARTING_MS);
-    await pressButton('Add');
-    await question();
+    await addAgain();
   }
   async function pressRemove() {
     fireEvent.click(await button('Remove old-box'));
     fireEvent.click(within(await asksToRemove()).getByRole('button', { name: 'Remove' }));
   }
   const withLock = () => Object.assign(server({ fresh: true, lock: true }), { machines: [AWAY] });
+
+  async function onLink() {
+    const s = withLock();
+    load(LINK);
+    await nameAndAdd();
+    s.fresh = false;
+    await pressRemove();
+    await waitFor(() => expect(left).toHaveLength(1));
+    return s;
+  }
 
   // The dialog's line, run on a machine.
   async function onLine() {
@@ -675,12 +699,7 @@ describe('a press on Remove, on the question about Lock, in a sign-in too old fo
   }
 
   it("on a machine's own link: back on the same question, asked again to remove it, and then the machine is added", async () => {
-    const s = withLock();
-    load(LINK);
-    await nameAndAdd();
-    s.fresh = false;
-    await pressRemove();
-    await waitFor(() => expect(left).toHaveLength(1));
+    const s = await onLink();
     s.fresh = true;
     load(returnTo());
     await removesAndAdds(s);
@@ -716,8 +735,61 @@ describe('a press on Remove, on the question about Lock, in a sign-in too old fo
       expect(kept()).not.toContain(secret);
       expect(s.lines).toEqual([rid]);
       expect(s.claims).toBe(0);
+      s.fresh = true;
+      await addAgain();
+      expect(screen.queryByRole('alertdialog')).toBeNull();
     },
   );
+
+  it("on a machine's own link, the page brought back as it was: the question is there, and the press is forgotten", async () => {
+    await onLink();
+    expect(sessionStorage.getItem('lem.step-up.v1')).not.toBeNull();
+    act(() => void window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+    await question();
+    expect(sessionStorage.getItem('lem.step-up.v1')).toBeNull();
+  });
+
+  it("on a machine's own link, where the add is then refused: the next one asks for no removal", async () => {
+    const s = await onLink();
+    Object.assign(s, { fresh: true, machines: [] });
+    const all = globalThis.fetch;
+    vi.stubGlobal('fetch', async (i: RequestInfo | URL, init?: RequestInit) =>
+      String(i).endsWith('/claim') ? problem(401, 'reauth_required') : all(i, init),
+    );
+    load(returnTo());
+    await screen.findByText(ENROL_TEXT.failed);
+    s.machines = [AWAY];
+    await addAgain();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  // The page did not leave: the person stopped it, and gave the removal up.
+  async function stopped() {
+    const it = await onLine();
+    fireEvent.click(within(await asksToRemove()).getByRole('button', { name: 'Cancel' }));
+    expect(kept()).toContain(it.secret);
+    return it;
+  }
+
+  it('in the dialog, the sign-in stopped and the dialog closed: the tab keeps no secret', async () => {
+    const { secret } = await stopped();
+    fireEvent.click(await button('Close'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(kept()).not.toContain(secret);
+  });
+
+  it('in the dialog, the sign-in stopped and a new line made: the tab keeps no secret of the old one', async () => {
+    const { s, secret } = await stopped();
+    s.fresh = true;
+    const all = globalThis.fetch;
+    vi.stubGlobal('fetch', async (i: RequestInfo | URL, init?: RequestInit) =>
+      String(i).endsWith('/claim') ? problem(500, 'internal') : all(i, init),
+    );
+    await pressButton('Add without Lock');
+    fireEvent.click(await button('New line'));
+    await waitFor(() => expect(s.lines).toHaveLength(2));
+    expect(kept()).not.toContain(secret);
+  });
 
   it('in the dialog, the page brought back as it was: the question is there, and the tab keeps no secret', async () => {
     const { secret } = await onLine();

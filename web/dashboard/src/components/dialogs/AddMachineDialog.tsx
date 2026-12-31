@@ -152,6 +152,8 @@ export function AddMachineDialog({ request: { back }, close }: DialogProps<'add-
     window.addEventListener('pageshow', shown);
     return () => window.removeEventListener('pageshow', shown);
   }, []);
+  // A press whose sign-in was stopped on its way holds the line: it goes with it.
+  useEffect(() => () => forget(tabStorage(), 'trip'), [round]);
   const retryable =
     state.s === 'expired' || state.s === 'bad' || state.s === 'failed' || state.s === 'claimed';
 

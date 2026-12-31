@@ -2192,6 +2192,16 @@
       }
     },
     {
+      "id": "unsure-verified-is-no-lock",
+      "file": "components/UnsureCard.tsx",
+      "find": "onVerified={() => void flow?.retry()}",
+      "put": "onVerified={() => void flow?.withoutLock()}",
+      "test": {
+        "file": "components/AddPage.test.tsx",
+        "name": "AddPage > a machine whose key changed is verified there, and then the machines are asked again"
+      }
+    },
+    {
       "id": "part-too-many",
       "file": "lock/handover.ts",
       "find": " || changes.length === MAX_PART_CHANGES",

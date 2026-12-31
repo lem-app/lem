@@ -968,6 +968,96 @@
       }
     },
     {
+      "id": "line-press-of-no-session",
+      "file": "session/add-press.ts",
+      "find": "  if (session.session_id === undefined) return false;\n  const [rid",
+      "put": "  const [rid",
+      "test": {
+        "file": "App.add.test.tsx",
+        "name": "a press on Add adds nothing > on a line, of a session the control plane gives no id"
+      }
+    },
+    {
+      "id": "line-kept-past-the-dialog",
+      "file": "components/dialogs/AddMachineDialog.tsx",
+      "find": "useEffect(() => () => forget(tabStorage(), 'trip'), [round]);",
+      "put": "useEffect(() => forget(tabStorage(), 'trip'), [round]);",
+      "test": {
+        "file": "App.add.test.tsx",
+        "name": "a press on Remove, on the question about Lock, in a sign-in too old for it > in the dialog, the sign-in stopped and the dialog closed: the tab keeps no secret"
+      }
+    },
+    {
+      "id": "line-kept-past-a-new-one",
+      "file": "components/dialogs/AddMachineDialog.tsx",
+      "find": "forget(tabStorage(), 'trip'), [round]);",
+      "put": "forget(tabStorage(), 'trip'), []);",
+      "test": {
+        "file": "App.add.test.tsx",
+        "name": "a press on Remove, on the question about Lock, in a sign-in too old for it > in the dialog, the sign-in stopped and a new line made: the tab keeps no secret of the old one"
+      }
+    },
+    {
+      "id": "remove-press-kept-with-the-page-brought-back",
+      "file": "components/AddPage.tsx",
+      "find": "    else forget(tabStorage(), 'trip');\n",
+      "put": "",
+      "test": {
+        "file": "App.add.test.tsx",
+        "name": "a press on Remove, on the question about Lock, in a sign-in too old for it > on a machine's own link, the page brought back as it was: the question is there, and the press is forgotten"
+      }
+    },
+    {
+      "id": "remove-press-though-given-up",
+      "file": "session/add-press.ts",
+      "find": "press === 'goes-on' ? (trip.add.remove ?? null) : null",
+      "put": "trip.add.remove ?? null",
+      "test": {
+        "file": "App.add.test.tsx",
+        "name": "a press on Remove, on the question about Lock, in a sign-in too old for it > in the dialog, given up at the provider, back by Back: the line and the name are still there"
+      }
+    },
+    {
+      "id": "remove-press-past-a-refusal",
+      "file": "components/AddPage.tsx",
+      "find": "    setRemoving(null);\n    setNotice(why);",
+      "put": "    setNotice(why);",
+      "test": {
+        "file": "App.add.test.tsx",
+        "name": "a press on Remove, on the question about Lock, in a sign-in too old for it > on a machine's own link, where the add is then refused: the next one asks for no removal"
+      }
+    },
+    {
+      "id": "remove-press-on-a-new-line",
+      "file": "components/dialogs/AddMachineDialog.tsx",
+      "find": "    setRemoving(null);\n    named",
+      "put": "    named",
+      "test": {
+        "file": "components/dialogs/AddMachineDialog.test.tsx",
+        "name": "AddMachineDialog > a new line after a press that came back too late takes neither the press nor the removal"
+      }
+    },
+    {
+      "id": "add-press-on-a-new-line",
+      "file": "components/dialogs/AddMachineDialog.tsx",
+      "find": "    setGoing(false);\n    setRemoving",
+      "put": "    setRemoving",
+      "test": {
+        "file": "components/dialogs/AddMachineDialog.test.tsx",
+        "name": "AddMachineDialog > a new line after a press that came back too late takes neither the press nor the removal"
+      }
+    },
+    {
+      "id": "click-beside-loses-the-unlock-card",
+      "file": "components/dialogs/AddMachineDialog.tsx",
+      "find": " && state.s !== 'unlock'",
+      "put": "",
+      "test": {
+        "file": "components/dialogs/AddMachineDialog.test.tsx",
+        "name": "AddMachineDialog > a click beside the dialog leaves the unlock card, and its line, there"
+      }
+    },
+    {
       "id": "add-press-kept-past-its-use",
       "file": "session/step-up.ts",
       "find": "const kept = take(tab, 'trip');",
@@ -1040,8 +1130,8 @@
     {
       "id": "add-press-of-something-else",
       "file": "session/add-press.ts",
-      "find": "    trip.add === undefined ||\n    trip.add.session !== session.session_id ||\n    trip.add.rid !== rid ||\n    age < 0 ||\n    age >= LINK_MS\n  )\n    return null;\n  return { press: back && session.step_up_fresh ? 'goes-on' : 'gave-up', name: trip.add.name };",
-      "put": "    (trip.add && (trip.add.session !== session.session_id || trip.add.rid !== rid)) ||\n    age < 0 ||\n    age >= LINK_MS\n  )\n    return null;\n  return { press: back && session.step_up_fresh ? 'goes-on' : 'gave-up', name: trip.add?.name ?? 'x' };",
+      "find": "    trip.add === undefined ||\n    trip.add.session !== session.session_id ||\n    trip.add.rid !== rid ||\n    age < 0 ||\n    age >= LINK_MS\n  )\n    return null;\n  const press = back && session.step_up_fresh ? 'goes-on' : 'gave-up';\n  return { press, name: trip.add.name, remove: press === 'goes-on' ? (trip.add.remove ?? null) : null };",
+      "put": "    (trip.add && (trip.add.session !== session.session_id || trip.add.rid !== rid)) ||\n    age < 0 ||\n    age >= LINK_MS\n  )\n    return null;\n  const press = back && session.step_up_fresh ? 'goes-on' : 'gave-up';\n  return { press, name: trip.add?.name ?? 'x', remove: null };",
       "test": {
         "file": "App.add.test.tsx",
         "name": "a press on Add adds nothing > that was a press for something else"
@@ -1060,8 +1150,8 @@
     {
       "id": "add-press-of-no-session",
       "file": "session/add-press.ts",
-      "find": "if (session.session_id === undefined) return false;",
-      "put": "",
+      "find": "  if (session.session_id === undefined) return false;\n  return stepUpFrom(",
+      "put": "  return stepUpFrom(",
       "test": {
         "file": "App.add.test.tsx",
         "name": "a press on Add adds nothing > of a session the control plane gives no id"
@@ -1100,8 +1190,8 @@
     {
       "id": "add-press-over-as-the-page-is-shown",
       "file": "components/AddPage.tsx",
-      "find": "e.persisted && going === 'leaving'",
-      "put": "going === 'leaving'",
+      "find": "    if (!e.persisted) return;\n",
+      "put": "",
       "test": {
         "file": "App.add.test.tsx",
         "name": "one press on Add > goes on signing in while the page is only shown for the first time"
@@ -1110,8 +1200,8 @@
     {
       "id": "add-given-up-with-no-press",
       "file": "components/AddPage.tsx",
-      "find": "e.persisted && going === 'leaving'",
-      "put": "e.persisted",
+      "find": "    if (going === 'leaving') backToCard(ADD_TEXT.gaveUp);\n    else forget(tabStorage(), 'trip');\n",
+      "put": "    backToCard(ADD_TEXT.gaveUp);\n",
       "test": {
         "file": "App.add.test.tsx",
         "name": "one press on Add > a card brought back as it was, with no press on it, says nothing"
@@ -1200,8 +1290,8 @@
     {
       "id": "add-name-untrimmed-on-the-way",
       "file": "components/AddPage.tsx",
-      "find": "rid, name.trim())",
-      "put": "rid, name)",
+      "find": "rid, name.trim(), remove",
+      "put": "rid, name, remove",
       "test": {
         "file": "App.add.test.tsx",
         "name": "one press on Add > keeps the name the person gave it, whether they signed in or gave up"

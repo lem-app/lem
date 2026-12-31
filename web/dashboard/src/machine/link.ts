@@ -2,8 +2,8 @@
 // Copyright (c) 2025 Lem
 
 // Adding a machine: this page shows a one-time install line, or the machine shows a link, and the
-// two meet through the control plane. Half the line is a secret that never leaves this tab and that
-// terminal, and both messages are authenticated and sealed with keys made from it, so a relay that
+// two meet through the control plane. Half the line is a secret that this page sends to no
+// server, and both messages are authenticated and sealed with keys made from it, so a relay that
 // is not the control plane can drop a message and nothing else.
 
 import { parseStrictJSON } from '@lem/runtime/lem-wire.js';
@@ -392,8 +392,8 @@ export class EnrolFlow {
     this.stop();
   }
 
-  // The install line: this page makes the secret, and keeps it in memory only, but across a sign-in
-  // (session/add-press.ts).
+  // The install line: this page makes the secret, and keeps it in memory. Only a removal that needs a
+  // sign-in writes it to this tab's storage, until the dialog closes or the tab loads again, at the latest.
   async start(installCommand: string | null): Promise<void> {
     if (this.started) return;
     this.started = true;
