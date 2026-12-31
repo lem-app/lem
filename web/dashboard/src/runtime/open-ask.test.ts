@@ -64,7 +64,11 @@ describe('A sign-in that returns to the machine', () => {
 
   it('ended on port 80, which a browser leaves out', () => {
     const at = openPage('https://id.example/authorize?redirect_uri=http://localhost:80/callback')?.back ?? '';
-    for (const pasted of ['http://localhost/callback?code=a', 'localhost/callback?code=a', 'http://localhost:80/callback?code=a'])
+    for (const pasted of [
+      'http://localhost/callback?code=a',
+      'localhost/callback?code=a',
+      'http://localhost:80/callback?code=a',
+    ])
       expect(pastedReturn(at, pasted), pasted).toBe('http://localhost/callback?code=a');
     expect(pastedReturn(at, 'http://localhost:8080/callback?code=a')).toBeNull();
   });
