@@ -69,7 +69,7 @@ func TestAGuestCannotKeepTheOwnersOtherTerminalsWaiting(t *testing.T) {
 	}
 	full := e.hold.info(id).Output + uint64(size[0]/2)*3*uint64(size[1])*uint64(len(strings.ReplaceAll(pair, `\033`, "\033")))
 	_, _ = g.Write([]byte("\r"))
-	// The guest's tab goes, and one comes back once the screen is full. What a guest is sent of a
+	// The guest's tab goes, and comes back once the screen is full. What a guest is sent of a
 	// busy screen is rationed by how long it took to make, minutes on a loaded machine, so it
 	// does not say when the screen is full.
 	_ = g.Close()
@@ -85,6 +85,7 @@ func TestAGuestCannotKeepTheOwnersOtherTerminalsWaiting(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = first.Close() })
 	first.Pieces()
+	_ = first.SetReadDeadline(time.Now().Add(2 * time.Minute))
 	if ev, err := first.Next(); err != nil || ev.Kind != ptyholder.EventSnapshot {
 		t.Fatalf("the shared terminal's snapshot: %v %v", ev.Kind, err)
 	}
@@ -93,7 +94,32 @@ func TestAGuestCannotKeepTheOwnersOtherTerminalsWaiting(t *testing.T) {
 	for range 7 {
 		e.attachAt(id, provider.AttachView, 80, 24)
 	}
-	e.guestAttach(id, shrB, typist, provider.AttachView)
+	// The guest can type and has the terminal's own size, so the snapshot stays the one there is.
+	guest := func() *TermStream {
+		s, err := e.m.openTerminal(context.Background(), e.guestLease(typist, shrB, trm(id), protocol.ActTerminalAttach), trm(id), provider.AttachControl, size[0], size[1])
+		if err != nil {
+			t.Fatalf("guest attach: %v", err)
+		}
+		t.Cleanup(func() { _ = s.Close() })
+		return s
+	}
+	held := func() int64 {
+		st, err := e.hold.c.Stats(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.Snapshots
+	}
+	// A guest that goes gives back the room its snapshot took. One comes again, and stays.
+	owners := held()
+	_ = guest().Close()
+	if !eventually(10*time.Second, func() bool { return held() == owners }) {
+		t.Fatalf("the holder counts %d bytes of snapshots once the guest has gone, %d before it came", held(), owners)
+	}
+	guest()
+	if held() <= owners {
+		t.Fatal("the guest that stays holds no snapshot: the test shows nothing")
+	}
 	time.Sleep(time.Second)
 	began := time.Now()
 	c := collect(e.attachAt(other, provider.AttachControl, 80, 24))
