@@ -56,7 +56,5 @@ files and services, which on your machine are the real ones. The head of each sc
 
 ## The interface
 
-Calm. A control carries its label and no helper text. A status does not look like an action, and a
-lone dot has no pill around it. A bar is one row on a phone. The words are for a public product,
-never invite-only, and the tabbed view is "Workspaces". A change of layout or copy brings one test
-and the pictures `scripts/preview.sh` takes.
+Lem's look and its shared components live in `web/design-system/`. Read its README before changing
+anything people see.
