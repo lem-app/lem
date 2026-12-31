@@ -24,7 +24,12 @@ import { useRemoveMachine, whyNotRemoved } from './remove';
 // Back from a step-up the dialog asked for: the machine's page opens it again, for one more click.
 export const REMOVE_MACHINE_RESUME = 'remove=machine';
 
-export function RemoveMachineDialog({ request, close }: DialogProps<'remove-machine'>) {
+export function RemoveMachineDialog({
+  request,
+  close,
+  onRemoved,
+  signIn = () => leavePage.to(stepUpUrl(`${machinePath(request.machineId)}?${REMOVE_MACHINE_RESUME}`)),
+}: DialogProps<'remove-machine'> & { onRemoved?: () => void; signIn?: () => void }) {
   const removeMachine = useRemoveMachine();
   const inv = useInventory();
   const [busy, setBusy] = useState(false);
@@ -52,12 +57,13 @@ export function RemoveMachineDialog({ request, close }: DialogProps<'remove-mach
     try {
       await removeMachine(machineId);
       close();
+      onRemoved?.();
       void reload();
       if (location.pathname === machinePath(machineId)) navigate('/machines');
     } catch (e) {
       setBusy(false);
       if (problemCode(e) === 'reauth_required') {
-        leavePage.to(stepUpUrl(`${machinePath(machineId)}?${REMOVE_MACHINE_RESUME}`));
+        signIn();
         return;
       }
       setError(whyNotRemoved(e));

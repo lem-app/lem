@@ -167,13 +167,15 @@ export function Dialog({
       )}
       data-keyboard={up ? '' : undefined}
       style={kb !== null ? aboveKeyboard(kb) : undefined}
+      // React brings a dialog's cancel and close to the dialog around it too.
       onCancel={(e) => {
+        if (e.target !== e.currentTarget) return;
         e.preventDefault();
         onOpenChange(false);
       }}
-      onClose={() => {
+      onClose={(e) => {
         // Closed by the browser itself (Escape pressed twice).
-        if (!open) return;
+        if (!open || e.target !== e.currentTarget) return;
         onOpenChange(false);
         // A caller that keeps it open has it shown again.
         setBrowserCloses((n) => n + 1);

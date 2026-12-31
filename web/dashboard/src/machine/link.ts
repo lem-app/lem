@@ -2,17 +2,12 @@
 // Copyright (c) 2025 Lem
 
 // Adding a machine: this page shows a one-time install line, or the machine shows a link, and the
-// two meet through the control plane. Half the line is a secret that never leaves this page and that
-// terminal, and both messages are authenticated and sealed with keys made from it, so a relay that
+// two meet through the control plane. Half the line is a secret that this page sends to no
+// server, and both messages are authenticated and sealed with keys made from it, so a relay that
 // is not the control plane can drop a message and nothing else.
 
 import { parseStrictJSON } from '@lem/runtime/lem-wire.js';
-import {
-  decodeBase64Url,
-  encodeBase64Url,
-  encodeStr16,
-  humanFingerprint,
-} from '@lem/runtime/lem-protocol.js';
+import { decodeBase64Url, encodeBase64Url, encodeStr16, shortCode } from '@lem/runtime/lem-protocol.js';
 import { ProblemError } from '@/api/client';
 import type { LinkClaim, LinkHello, MachineSummary } from '@/api/types';
 import { LABEL_MAX_BYTES, plainName } from '@/lib/names';
@@ -244,28 +239,49 @@ export const LINK_TEXT = {
 // key version, owner and tenant under the secret, so the machine confirms exactly the enrollment
 // this browser asked for.
 
+export interface Line {
+  rid: Uint8Array;
+  secret: Uint8Array;
+}
+
 export interface EnrolApi extends LinkApi {
   machines(): Promise<{ machines: MachineSummary[] }>;
   claimLink(rid: string, tenantId: string, alias: string): Promise<LinkClaim>;
+}
+
+// A machine that did not settle whether there is a lock. changed: it answered under another key than its own.
+export interface Unheard {
+  machine: MachineSummary;
+  why: 'offline' | 'silent' | 'old' | 'changed';
+}
+
+export interface Unsure {
+  s: 'unsure';
+  hostname: string;
+  code: string;
+  // Empty: it was not down to any one of them.
+  unheard: readonly Unheard[];
+  noneOnline: boolean;
+  // again: asked once more, with no better answer.
+  asked: 'once' | 'checking' | 'again';
 }
 
 export type EnrolState =
   | { s: 'opening' }
   | { s: 'reauth' }
   | { s: 'waiting'; command: string; token: string }
-  // fingerprint: the machine key's, shown beside a name another machine has too.
-  | { s: 'confirm'; hostname: string; fingerprint: string }
+  // code: of the machine's key, which its terminal shows too.
+  | { s: 'confirm'; hostname: string; code: string }
   // This browser needs a touch before it may name the lock: resume() goes on.
-  | { s: 'unlock'; hostname: string; fingerprint: string }
-  // No machine said whether there is a lock: retry() asks again, withoutLock() goes on.
-  | { s: 'unsure'; hostname: string; fingerprint: string }
-  | { s: 'adding'; hostname: string; fingerprint: string }
+  | { s: 'unlock'; hostname: string; code: string }
+  // What the machines said leaves open whether there is a lock: retry() asks again, withoutLock() goes on.
+  | Unsure
+  | { s: 'adding'; hostname: string; code: string }
   // name: the one the control plane saved, with a number where another machine had it first.
   | {
       s: 'added';
       hostname: string;
       name: string;
-      fingerprint: string;
       machineId: string;
       // null: it was, and the account's list cannot be read any more.
       up: 'connecting' | 'online' | 'offline' | null;
@@ -316,7 +332,7 @@ interface Pending {
   rid: Uint8Array;
   ridText: string;
   hello: CheckedHello;
-  fingerprint: string;
+  code: string;
   alias: string;
 }
 
@@ -328,6 +344,10 @@ export class EnrolFlow {
   private stopped = false;
   private started = false;
   private pending: Pending | null = null;
+  // When the question about Lock began, whose first try waits STARTING_MS for a machine to come online.
+  private asking = 0;
+  // The install line's, for a sign-in to bring back.
+  line: Line | null = null;
 
   // owner and tenant: the session's, which the reply names and the machine confirms.
   constructor(
@@ -372,12 +392,14 @@ export class EnrolFlow {
     this.stop();
   }
 
-  // The install line: this page makes the secret, and keeps it in memory only.
+  // The install line: this page makes the secret, and keeps it in memory. Only a removal that needs a
+  // sign-in writes it to this tab's storage, until the dialog closes or the tab loads again, at the latest.
   async start(installCommand: string | null): Promise<void> {
     if (this.started) return;
     this.started = true;
     const rid = this.random(16);
     const secret = this.random(16);
+    this.line = { rid, secret };
     const k = await linkKeys(rid, secret);
     const ridText = encodeBase64Url(rid);
     try {
@@ -400,6 +422,14 @@ export class EnrolFlow {
     this.started = true;
     const k = await linkKeys(rid, secret, true);
     this.wait(k, rid, encodeBase64Url(rid));
+  }
+
+  // The install line of before a sign-in.
+  async reopen(line: Line): Promise<void> {
+    if (this.started) return;
+    this.started = true;
+    this.line = line;
+    this.wait(await linkKeys(line.rid, line.secret), line.rid, encodeBase64Url(line.rid));
   }
 
   // Until the machine says who it is. Nothing is added until add().
@@ -431,17 +461,19 @@ export class EnrolFlow {
         return;
       }
       this.clearTimers();
-      const fingerprint = await humanFingerprint(ok.machine.pub);
+      const code = await shortCode(ok.machine.pub);
       if (this.stopped) return;
-      this.pending = { k, rid, ridText, hello: ok, fingerprint, alias: aliasOf(ok.hostname) };
-      this.set({ s: 'confirm', hostname: ok.hostname, fingerprint });
+      this.pending = { k, rid, ridText, hello: ok, code, alias: aliasOf(ok.hostname) };
+      this.asking = Date.now();
+      this.set({ s: 'confirm', hostname: ok.hostname, code });
     };
     void poll();
   }
 
-  // The person said add, by this name.
-  async add(name?: string): Promise<void> {
+  // The person said add, by this name. waited: before a sign-in, for a machine that may be starting.
+  async add(name?: string, waited = false): Promise<void> {
     if (this.state.s !== 'confirm' || this.pending === null) return;
+    if (waited) this.asking = 0;
     if (name !== undefined) this.pending.alias = name;
     await this.enrol();
   }
@@ -453,7 +485,18 @@ export class EnrolFlow {
   }
 
   async retry(): Promise<void> {
-    if (this.state.s === 'unsure') await this.enrol();
+    if (this.state.s !== 'unsure' || this.state.asked === 'checking') return;
+    this.asking = Date.now();
+    this.set({ ...this.state, asked: 'checking' });
+    await this.enrol();
+  }
+
+  // The person removed one that could not say. With none left there is nobody to wait for.
+  async removed(machineId: string): Promise<void> {
+    if (this.state.s !== 'unsure') return;
+    const unheard = this.state.unheard.filter((u) => u.machine.machine_id !== machineId);
+    this.set({ ...this.state, unheard });
+    if (unheard.length === 0) await this.retry();
   }
 
   // The person said to add it though Lock could not be checked.
@@ -461,30 +504,46 @@ export class EnrolFlow {
     if (this.state.s === 'unsure') await this.enrol(true);
   }
 
-  // A browser that knows no lock asks the machines, as before turning one on. True: what they said leaves it
-  // open whether there is one.
-  private async unsure(): Promise<boolean> {
+  // A browser that knows no lock asks the machines, as before turning one on. Null: there is none.
+  private async unsure(): Promise<Pick<Unsure, 'unheard' | 'noneOnline'> | null> {
     const { offered, kept } = this.lock.view;
-    if (!offered && kept === 'none') return false;
-    const until = Date.now() + STARTING_MS;
+    if (!offered && kept === 'none') return null;
+    const nobody = { unheard: [], noneOnline: false };
+    const until = this.asking + STARTING_MS;
+    let machines: MachineSummary[] = [];
     try {
       for (;;) {
         const list = await this.api.machines().catch(() => null);
-        if (list === null) return true;
+        if (list === null) return nobody;
+        machines = list.machines.filter((m) => m.status === 'active');
         // One that is there and says nothing may be locked, whatever the others say.
-        const said = await this.lock.look(
-          list.machines.filter((m) => m.status === 'active'),
-          true,
-        );
+        const said = await this.lock.look(machines, true);
         // One says there is no lock, and this browser knew one: another that has it may be away.
-        if (said !== 'silent') return said === 'locked' || this.lock.view.mayRetire;
-        if (this.stopped || Date.now() >= until) return true;
+        if (said === 'none' && !this.lock.view.mayRetire) return null;
+        if (said !== 'silent' || this.stopped || Date.now() >= until) return this.unheard(machines);
         await new Promise((r) => setTimeout(r, AGAIN_MS));
       }
     } catch (e) {
-      if (e instanceof LockStop && (e.what === 'old' || e.what === 'busy')) return true;
+      if (e instanceof LockStop && e.what === 'busy') return nobody;
+      if (e instanceof LockStop && e.what === 'old') return this.unheard(machines);
       throw e;
     }
+  }
+
+  // Those that are online and did not say; where there is none, those that are not online.
+  private unheard(machines: readonly MachineSummary[]): Pick<Unsure, 'unheard' | 'noneOnline'> {
+    const online = machines.filter((m) => m.online);
+    const silent = online.flatMap((machine): Unheard[] => {
+      const v = this.lock.view.machines.get(machine.machine_id);
+      if (v === undefined || v.stands === 'offline') return [{ machine, why: 'silent' }];
+      if (v.stands === 'changed') return [{ machine, why: 'changed' }];
+      return v.stands === 'unlocked' && !v.off ? [{ machine, why: 'old' }] : [];
+    });
+    const offline = machines
+      .filter((m) => !m.online)
+      .sort((a, b) => (b.last_seen ?? 0) - (a.last_seen ?? 0))
+      .map((machine): Unheard => ({ machine, why: 'offline' }));
+    return { unheard: silent.length > 0 ? silent : offline, noneOnline: online.length === 0 };
   }
 
   private unsay(machineId: string): void {
@@ -496,28 +555,31 @@ export class EnrolFlow {
     if (p === null || this.stopped) return;
     this.pending = null;
     const { hostname } = p.hello;
-    const { fingerprint } = p;
-    this.set({ s: 'adding', hostname, fingerprint });
+    const { code } = p;
+    const { state } = this;
+    const again = state.s === 'unsure' && state.asked === 'checking';
+    if (!again) this.set({ s: 'adding', hostname, code });
     let known: ReturnType<Lock['forNew']>;
     try {
       known = this.lock.forNew();
       if (known === null && !without) {
         const unsure = await this.unsure();
         known = this.lock.forNew();
-        if (known === null && unsure) {
+        if (known === null && unsure !== null) {
           this.pending = p;
-          this.set({ s: 'unsure', hostname, fingerprint });
+          this.set({ s: 'unsure', hostname, code, ...unsure, asked: again ? 'again' : 'once' });
           return;
         }
       }
     } catch (e) {
       if (e instanceof LockStop && e.what === 'unlock') {
         this.pending = p;
-        this.set({ s: 'unlock', hostname, fingerprint });
+        this.set({ s: 'unlock', hostname, code });
       } else this.end({ s: 'failed', text: e instanceof LockStop ? e.message : ENROL_TEXT.failed });
       return;
     }
     if (this.stopped) return;
+    if (again) this.set({ s: 'adding', hostname, code });
     let claim: LinkClaim;
     try {
       claim = await this.api.claimLink(p.ridText, this.owner.tenant, p.alias);
@@ -585,11 +647,11 @@ export class EnrolFlow {
         return;
       }
     }
-    await this.follow({ hostname, name: claim.alias, fingerprint, machineId: claim.machine_id });
+    await this.follow({ hostname, name: claim.alias, machineId: claim.machine_id });
   }
 
   // The account lists a machine once it has confirmed, and only then is it added.
-  private async follow(m: { hostname: string; name: string; fingerprint: string; machineId: string }) {
+  private async follow(m: { hostname: string; name: string; machineId: string }) {
     let since = Date.now();
     do {
       const hidden = Date.now();

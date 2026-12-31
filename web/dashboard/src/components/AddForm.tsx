@@ -59,6 +59,19 @@ export function NameField({ name, wrong, setName, ready }: NewName & { ready: bo
   );
 }
 
+export function CodeLine({ code }: { code: string }) {
+  return (
+    <div className="flex flex-col gap-1.5 text-sm">
+      <span className="text-[13px] font-medium leading-none text-secondary-foreground">
+        Code in its terminal
+      </span>
+      <span className="font-mono" data-testid="add-code">
+        {code}
+      </span>
+    </div>
+  );
+}
+
 // ready: it can be pressed. Until then the machine is being added.
 export function AddButton({
   name,

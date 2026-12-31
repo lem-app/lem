@@ -10,6 +10,7 @@
 import { decodeBase64Url } from '@lem/runtime/lem-protocol.js';
 
 export const ADD_PATH = '/add';
+export const GAVE_UP = 'You did not sign in. Nothing was added.';
 const KEY = 'lem.add';
 const VALUE_RE = /^[A-Za-z0-9_-]{43}$/;
 

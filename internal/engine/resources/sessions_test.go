@@ -73,19 +73,21 @@ func TestSessionsAreTheOwnersAlone(t *testing.T) {
 		"the list of another machine": {e.lease(otherMachine, protocol.ActSessionsList), otherMachine},
 		"another machine's list":      {listElsewhere, machine},
 	} {
-		if p, err := e.m.openSessions(c.l, c.ref); p != nil || resource.CodeOf(err) != resource.ErrNotFound {
-			t.Errorf("%s: %v", name, err)
+		for _, every := range []bool{false, true} {
+			if p, err := e.m.openSessions(c.l, c.ref, every); p != nil || resource.CodeOf(err) != resource.ErrNotFound {
+				t.Errorf("%s, every pane %v: %v", name, every, err)
+			}
 		}
 	}
 	on.Store(false)
-	if p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id)); p != nil || resource.CodeOf(err) != resource.ErrNotFound {
+	if p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id), false); p != nil || resource.CodeOf(err) != resource.ErrNotFound {
 		t.Errorf("switched off: %v", err)
 	}
 	on.Store(true)
-	if _, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id)); err != nil {
+	if _, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id), false); err != nil {
 		t.Errorf("the owner: %v", err)
 	}
-	if _, err := e.m.openSessions(e.lease(machine, protocol.ActSessionsList), machine); err != nil {
+	if _, err := e.m.openSessions(e.lease(machine, protocol.ActSessionsList), machine, false); err != nil {
 		t.Errorf("the owner, of the machine: %v", err)
 	}
 }
@@ -104,7 +106,7 @@ func TestTheListsPermitDoesNothingElse(t *testing.T) {
 		_, file := e.m.openFile(context.Background(), l, trm(id), IntoPaste, "", "a.txt", 1)
 		_, read := e.m.openRead(context.Background(), l, trm(id), "a.txt", false)
 		_, list := e.m.listFolder(context.Background(), l, trm(id), "/")
-		_, conversation := e.m.openAgent(l, trm(id), "", 0)
+		_, conversation := e.m.openAgent(l, trm(id), "", "", 0)
 		for name, err := range map[string]error{
 			"a terminal": openTerm(e, l, trm(id)), "an app": openApp(e, l, protocol.Ref{Kind: protocol.KindApp, ID: app}),
 			"its folder": folder, "a file into it": file, "a file of it": read, "a folder of it": list, "its agent": conversation,
@@ -247,7 +249,7 @@ func TestSessionsFollowed(t *testing.T) {
 			t.Fatal("no session")
 		}
 	}
-	p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id))
+	p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +311,7 @@ func TestATitleGoesWithItsFile(t *testing.T) {
 	file := e.claudeSays("s1", "Fix the login")
 	say := e.agentHere(id)
 	say(agentBegins("s1", "/home/u/shop")...)
-	p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id))
+	p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -384,19 +386,22 @@ func TestSessionsOfAPaneNotShown(t *testing.T) {
 	e := newEnv(t)
 	e.m.cfg.AgentView = func() bool { return true }
 	id := e.createTerminal("one")
-	e.agentHere("herdr:1.2/p")(agentBegins("hidden", "/w")...)
+	e.agentHere("herdr:1.2")(agentBegins("hidden", "/w")...)
 	e.agentHere(id)(agentBegins("s1", "/w")...)
 	for end := time.Now().Add(10 * time.Second); len(e.m.agents.Live()) != 2; time.Sleep(time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("no sessions")
 		}
 	}
-	p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id))
+	p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id), false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if l, err := p.list(t); err != nil || len(l.Sessions) != 1 || l.Sessions[0].Terminal != id {
 		t.Fatalf("%+v, %v", l, err)
+	}
+	if l, err := e.sessionsOf(id, true).list(t); err != nil || rowsOf(l) != "w in "+id {
+		t.Fatalf("of every pane: %+v, %v", l, err)
 	}
 }
 
@@ -405,7 +410,7 @@ func TestSessionsOfAPaneNotShown(t *testing.T) {
 func TestAFollowedPanesRowHasItsOwnTitle(t *testing.T) {
 	h := &fakeHerdr{client: oneHerdr, focusAt: oneHerdr, pane: "w1:p2"}
 	e, ids, p := paned(t, h, "one")
-	id, pane := ids[0], paneKey(oneHerdr, "w1:p1")
+	id, pane := ids[0], keyIn(oneHerdr, "w1:p1")
 	e.agentHere(id)(append([]string{agentBegins("own", "/own")[0], `{"t":"title","title":"The terminal's own"}`}, `{"t":"live"}`)...)
 	say := e.agentHere(pane)
 	say(agentBegins("paned", "/barn")...)
@@ -468,7 +473,7 @@ func TestSessionsEndWithTheirPermit(t *testing.T) {
 		leases := []*fakeLease{e.lease(trm(id), protocol.ActTerminalAttach), e.lease(machine, protocol.ActSessionsList)}
 		pages := make([]*SessionsPage, len(leases))
 		for i, l := range leases {
-			p, err := e.m.openSessions(l, l.g.Scopes[0].Resource)
+			p, err := e.m.openSessions(l, l.g.Scopes[0].Resource, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -489,7 +494,7 @@ func TestSessionsEndWithTheirPermit(t *testing.T) {
 		}
 	}
 	on.Store(true)
-	p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id))
+	p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -580,7 +585,7 @@ func TestATitleIsThePluginsFirst(t *testing.T) {
 	id := e.createTerminal("one")
 	e.claudeSays("s1", "Claude's own")
 	say := e.agentHere(id)
-	p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id))
+	p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id), false)
 	if err != nil {
 		t.Fatal(err)
 	}
