@@ -623,6 +623,8 @@ func openVectors() ([]byte, error) {
 		{"in-the-fragment-too", "https://id.example/?redirect_uri=" + cb + "#redirect_uri=http://localhost:1/", cb},
 		signIn("port-80", "http://localhost:80/callback", "http://localhost/callback"),
 		signIn("port-80-by-ipv6", "http://[::1]:80", "http://[::1]/"),
+		signIn("port-443", "http://localhost:443/callback", "http://localhost:443/callback"),
+		signIn("port-8080", "http://localhost:8080/callback", "http://localhost:8080/callback"),
 		signIn("no-port", "http://localhost/callback", ""),
 		signIn("port-0", "http://localhost:0/callback", ""),
 		signIn("port-01", "http://localhost:01/callback", ""),
