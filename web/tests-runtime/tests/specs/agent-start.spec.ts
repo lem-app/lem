@@ -483,6 +483,18 @@ test('the words of an input method are all that is typed', async ({ page, browse
   await expect(startClaude(m.f)).toBeHidden();
 });
 
+test('the words of an input method sent as the field loses the keys are the user typing', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'compositions are driven through the DevTools protocol');
+  const m = await atField(page);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.imeSetComposition', { text: 'rm -rf ', selectionStart: 7, selectionEnd: 7 });
+  await m.f.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await expect.poll(() => typed(m.res)).toBe('rm -rf ');
+  await promptComes(m);
+  await expect(startClaude(m.f)).toBeHidden();
+  expect(await typed(m.res)).toBe('rm -rf ');
+});
+
 test('a composition begun as another is given up is an open one', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'compositions are driven through the DevTools protocol');
   const m = await atField(page);

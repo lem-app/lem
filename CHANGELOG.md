@@ -14,6 +14,10 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 - A browser whose connection a machine refuses, or that ends while it opens, gives its place on the relay
   back. It could keep one of a person's 16 for up to 10 minutes.
+- Words still being composed in a terminal, by an Android keyboard, voice typing or an input method, are no
+  longer lost, typed twice or typed after what followed them, when a key of the bar is pressed, a file's path
+  is put in or the terminal loses the keys before they are done. If the connection was lost first, a note says
+  that they were not typed.
 - The Agent view's Changes list has the files that OpenCode changes with its patch tool, as GPT models do:
   each file that a patch adds, changes, moves or deletes. Update the machine with `lem update`, then
   restart OpenCode.

@@ -14,6 +14,7 @@
 import { ResourceFrame, selectedPath } from './lem-frame.js';
 import { BUILD, CP_ORIGIN, ORIGIN_PORT, ORIGIN_SUFFIX, OWN_TAB } from './lem-config.js';
 import { FLAG_DAT, FLAG_FIN, FLAG_SYN, SWSP_CHUNK_SIZE } from './connection.js';
+import { mountCompositions } from './composition.js';
 import { isIos, mountDictation } from './dictation.js';
 import { ctrlByte, mountKeyBar } from './keybar.js';
 import { appHashError, appPathError, LOOPBACK, sanitizeText } from './lem-wire.js';
@@ -3200,7 +3201,7 @@ function terminal(frame, trip, early) {
     // meant for the field never reaches the shell.
     const keybar = mountKeyBar({
         term, el, enabled: keyBarAllowed, onFind: () => findOpen(), find: searcher !== null,
-        held: () => document.activeElement === findInput,
+        held: () => document.activeElement === findInput, onMod: () => compositions?.settle(),
     });
 
     // Whether what is typed now is sent: not without a stream, nor where a key would only bring the
@@ -3229,9 +3230,24 @@ function terminal(frame, trip, early) {
             return { width: (grid?.clientWidth ?? 0) / term.cols, height: (grid?.clientHeight ?? 0) / term.rows };
         },
     });
+    let phrase = false;
+    const compositions = dictation !== null ? null : mountCompositions({
+        term, el, ready: typingGoes,
+        type: ({ text, paste }) => {
+            phrase = true;
+            try {
+                if (paste) term.paste(text);
+                else term.input(text);
+            } finally {
+                phrase = false;
+            }
+        },
+        lost: () => say('The last words were not typed.'),
+    });
     // A session that ended takes no more: the next one here is another shell.
-    const dictationOver = () => {
+    const wordsOver = () => {
         if (dictation?.drop()) say('The session ended before the dictated words were typed.');
+        if (compositions?.drop()) say('The session ended before the last words were typed.');
     };
 
     const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
@@ -3462,8 +3478,8 @@ function terminal(frame, trip, early) {
     // What the terminal says of itself, which a program waits for and no person typed. Told by
     // where it is made, never by its bytes: xterm answers a query while it parses the output that
     // asked, and reports its focus inside that very event of its field.
-    // Words dictated are the person's even there: the field losing the focus is what sends them.
-    const ownReport = () => !dictated && (parseWatch.parsing
+    // Words dictated or composed are the person's even there: the field losing the focus is what sends them.
+    const ownReport = () => !dictated && !phrase && (parseWatch.parsing
         || ((window.event?.type === 'focus' || window.event?.type === 'blur') && window.event.target === term.textarea));
     // The one gate every DAT passes: whatever is typed, pasted, dropped, pressed on the key bar or
     // pointed at ends here, and none of it goes while the agent view holds the keys. A view sends history requests only, whatever asked, and a
@@ -6287,7 +6303,7 @@ function terminal(frame, trip, early) {
             stream = null;
             lastScreen.ended();
             ended('\r\n[session ended]\r\n');
-            dictationOver();
+            wordsOver();
         }
     };
     // A later connection may be offered the other mode, so each undoes the other.
@@ -6674,7 +6690,7 @@ function terminal(frame, trip, early) {
                 stream = null;
                 lastScreen.ended();
                 ended('\r\n[session ended]\r\n');
-                dictationOver();
+                wordsOver();
             }
         },
         onSessionEnd() {
