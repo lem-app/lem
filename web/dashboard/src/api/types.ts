@@ -847,6 +847,7 @@ export type FrameInit =
       upstream: { port: number; family: Family };
       path?: string;
       hash?: string;
+      page_key?: string;
     };
 
 // How this browser draws terminals (schema type term_look).
@@ -899,6 +900,7 @@ export type FrameOut =
   | { v: 1; t: 'agent_start'; do: AgentStart; agent?: AgentId; again?: true; text?: string }
   | { v: 1; t: 'sessions_ask'; on: boolean }
   | { v: 1; t: 'open_answer'; id: string; state: OpenState }
+  | { v: 1; t: 'open_return'; id: string; url: string }
   | { v: 1; t: 'screen'; key: string; saved?: SavedScreen }
   | { v: 1; t: 'screen_off' }
   | { v: 1; t: 'agent_push'; endpoint: string; p256dh: string; auth: string; key: string }

@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppPage, ShareItem } from '@/api/types';
 import type { DashboardConfig } from '@/lib/config';
 import { L, apane, app, machine, pid, row, shareId, wid } from '@/test-layout';
-import { keepPage, pageKey } from './app-pages';
+import { pageKeyAt } from './app-pages';
 import type { FrameHost } from './frame-host';
 import type { Layout } from './layout/model';
 import { Workspaces, type InventoryState } from './workspace';
@@ -82,53 +82,58 @@ async function load(): Promise<Workspaces> {
   return ws;
 }
 const tabOf = (ws: Workspaces, n: number) => ws.snapshot.tabs.find((t) => t.id === pid(n));
-const firstPage = (ws: Workspaces, n: number): AppPage => {
-  const { path, hash } = (tabOf(ws, n)?.conn as unknown as { d: AppPage }).d;
-  return hash === undefined ? { path } : { path, hash };
-};
-const says = (ws: Workspaces, n: number, page: AppPage) => (tabOf(ws, n)?.host as FrameHost).onAt?.(page);
-const NONE = { path: undefined };
+const depsOf = (ws: Workspaces, id: string) =>
+  (ws.snapshot.tabs.find((t) => t.id === id)?.conn as unknown as { d: AppPage & { pageKey?: string } }).d;
+const keys = (ws: Workspaces) => [1, 2, 3].map((n) => depsOf(ws, pid(n)).pageKey);
+const stored = () => Object.keys(sessionStorage).sort();
+const at = (pane: number, ref: number) => pageKeyAt(USER, pid(pane), app(ref));
 
 beforeEach(() => {
   sessionStorage.clear();
   localStorage.clear();
 });
 
-describe('an app pane after a refresh', () => {
-  it('is on the page it was last on, each pane its own, a guest’s too, and the stored layout says nothing of it', async () => {
+describe('the key an app pane’s page is kept under', () => {
+  it('is the pane’s own, a guest’s too, the same after a refresh, and never in the stored layout', async () => {
     const before = await load();
-    expect([1, 2, 3].map((n) => firstPage(before, n))).toEqual([NONE, NONE, NONE]);
-    says(before, 1, { path: '/one' });
-    says(before, 1, { path: '/one?token=secret', hash: '#a' });
-    says(before, 3, { path: '/three' });
-    expect(JSON.stringify([before.toLayout(), before.toDoc()])).not.toMatch(/one|three|secret/);
-    expect(JSON.stringify({ ...localStorage })).not.toMatch(/one|three|secret/);
-
-    const after = await load();
-    expect(firstPage(after, 1)).toEqual({ path: '/one?token=secret', hash: '#a' });
-    expect(firstPage(after, 2)).toEqual(NONE);
-    expect(firstPage(after, 3)).toEqual({ path: '/three' });
+    const made = keys(before);
+    expect(new Set(made).size).toBe(3);
+    for (const k of made) {
+      expect(k).toMatch(/^[A-Za-z0-9_-]{22}$/);
+      expect(JSON.stringify([before.toLayout(), before.toDoc(), { ...localStorage }])).not.toContain(k);
+    }
+    expect(keys(await load())).toEqual(made);
   });
 
-  it('is on the start page where what is kept is no page of the app, or is another user’s', async () => {
-    keepPage(sessionStorage, pageKey(USER, pid(1), app(1)), { path: 'https://evil.test/' });
-    keepPage(sessionStorage, pageKey(USER, pid(3), app(2)), { path: '//evil.test/' });
-    keepPage(sessionStorage, pageKey('u_2', pid(2), app(1)), { path: '/theirs' });
+  it('the dashboard takes no word of the page from the frame', async () => {
     const ws = await load();
-    expect([1, 2, 3].map((n) => firstPage(ws, n))).toEqual([NONE, NONE, NONE]);
+    for (const n of [1, 2, 3]) expect((tabOf(ws, n)?.host as FrameHost).onAt).toBeNull();
   });
 
-  it('is on the start page once the pane was closed, and a frame of a page signed out keeps nothing', async () => {
+  it('a page the user chose goes along with it, for the frame to put first', async () => {
     const ws = await load();
-    for (const n of [1, 2, 3]) says(ws, n, { path: `/${n}` });
+    const item = tabOf(ws, 1)?.item;
+    if (item == null) throw new Error('no item');
+    const id = await ws.beside(pid(1), machine(1), 'nas', item, { path: '/chosen', hash: '#a' });
+    expect(depsOf(ws, id)).toMatchObject({ path: '/chosen', hash: '#a' });
+    expect(depsOf(ws, id).pageKey).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(keys(ws)).not.toContain(depsOf(ws, id).pageKey);
+  });
+
+  it('is forgotten as the pane closes, and as a layout without it is adopted', async () => {
+    const ws = await load();
+    expect(stored()).toEqual([at(1, 1), at(2, 1), at(3, 2)].sort());
     ws.close(pid(1));
-    expect(Object.keys(sessionStorage).sort()).toEqual(
-      [pageKey(USER, pid(2), app(1)), pageKey(USER, pid(3), app(2))].sort(),
-    );
-    const { onAt } = tabOf(ws, 2)?.host as FrameHost;
-    ws.closeAll();
-    sessionStorage.clear();
-    onAt?.({ path: '/late' });
-    expect(Object.keys(sessionStorage)).toEqual([]);
+    expect(stored()).toEqual([at(2, 1), at(3, 2)].sort());
+    ws.adoptLayout({ workspaces: [{ id: wid(0), root: L(3) }], panes: LAYOUT.panes.slice(2) });
+    expect(stored()).toEqual([at(3, 2)]);
+  });
+
+  it('is forgotten as the pane closes without the panes mode', async () => {
+    const ws = new Workspaces(CFG, {} as never, {} as never, USER, null, { panes: false });
+    const id = await ws.openShared(SHARE, { label: 'wiki', machine: 'nas', owner: 'Owner' });
+    expect(stored()).toEqual([pageKeyAt(USER, id, app(2))]);
+    ws.close(id);
+    expect(stored()).toEqual([]);
   });
 });

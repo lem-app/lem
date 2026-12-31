@@ -1,6 +1,8 @@
 // The signaling socket and the decision to reconnect are the dashboard's: a frame never reconnects
 // on its own.
 
+import { appFirstPath, appTarget } from './lem-wire.js';
+
 export const FLAG_SYN = 0x0001;
 export const FLAG_FIN = 0x0004;
 export const FLAG_DAT = 0x0000;
@@ -1192,4 +1194,28 @@ export class ContentFrame {
     }
 
     open(path = '/') { this.el.src = path; }
+}
+
+// The page an app is on in one pane of the dashboard, for its next frame in the same browser tab: in
+// this origin's own sessionStorage, by a key the dashboard names. The dashboard is never told the
+// page. App script can write it, so it is held to the first path's rule as it is read.
+const PAGE = '__lem.page.';
+
+export function keepPage(key, target) {
+    if (key === undefined) return;
+    try { sessionStorage.setItem(PAGE + key, target); } catch { /* the next frame opens / */ }
+}
+
+function keptPage(key, origin) {
+    if (key === undefined) return null;
+    let kept = null;
+    try { kept = sessionStorage.getItem(PAGE + key); } catch { /* storage refused */ }
+    if (kept === null) return null;
+    const at = kept.indexOf('#');
+    return at < 0 ? appTarget(kept, undefined, origin) : appTarget(kept.slice(0, at), kept.slice(at), origin);
+}
+
+// A page the user has just chosen comes before the one that was kept.
+export function firstPage({ path, hash, page_key: key }, origin) {
+    return (path === undefined ? keptPage(key, origin) : null) ?? appFirstPath(path, origin, hash);
 }

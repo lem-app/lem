@@ -150,7 +150,7 @@ export const FRAME_CONTRACT = Object.freeze({
           "optional": [
             "hash"
           ],
-          "when": "an app's: where the content frame is now, its path and query and its fragment, read from its location on each load and in-page navigation, and sent when it changes. Nothing when the location does not fit app_path and app_hash, or is the frame's own start page. The shell writes it into its own address's fragment (#at=, with history.replaceState, never a new entry) and into its sessionStorage, so that a reload in the same tab opens the app there again without asking; an #at this tab did not write asks first. D keeps it in its own sessionStorage by user, pane and app, so that a reload of that browser tab opens the pane there again, and forgets it when the pane closes and at sign-out; it is never in the stored workspace nor in any request. App script can forge it: it names only a page of the same app, which the app can open itself, and nothing else is taken from it. It grants nothing"
+          "when": "an app's, only to a tab's own shell, never to D: where the content frame is now, its path and query and its fragment, read from its location on each load and in-page navigation, and sent when it changes. Nothing when the location does not fit app_path and app_hash, or is the frame's own start page. The shell writes it into its own address's fragment (#at=, with history.replaceState, never a new entry) and into its sessionStorage, so that a reload in the same tab opens the app there again without asking; an #at this tab did not write asks first. App script can forge it: it names only a page of the same app, which the app can open itself, and the shell takes nothing else from it. It grants nothing"
         },
         "bell": {
           "dir": "frame→D",
@@ -314,6 +314,7 @@ export const FRAME_CONTRACT = Object.freeze({
                 "kind": {
                   "const": "app"
                 },
+                "page_key": "id16",
                 "path": "app_path",
                 "resource_id": "app_id",
                 "upstream": {
@@ -326,11 +327,12 @@ export const FRAME_CONTRACT = Object.freeze({
               },
               "optional": [
                 "path",
-                "hash"
+                "hash",
+                "page_key"
               ]
             }
           ],
-          "when": "once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only. scroll (a terminal's): whether the machine's engine takes touch scroll (terminal DAT tag 5) by its version, absent when the version cannot tell; it only chooses between sending scrolls and showing a note. copy (a terminal's): whether this browser allows programs on the machine to copy to its clipboard (OSC 52); absent is not allowed. copy_off (a terminal's): true when this browser has program copy Off for the machine, so the frame's terminal SYN says \"copy\":false and the engine starts no watch for it; absent is not Off. look (a terminal's): the appearance this browser draws terminals in (term_look); absent, the page's own. rows (a terminal's): true when this browser has the new terminal renderer on, so the frame asks the engine for frames of the screen and draws them itself, and takes the byte stream where the engine has none; absent is off. path (an app's): the content frame's first path and query, sent only after the user chose it, or for the page the same browser tab was last on: by a tab's shell (its question about a link, or its own address restored on a reload in the same tab), or by D after the user's click on its question about a link pressed in a terminal, or as it starts a pane again (at); absent is /. hash (an app's, only with path): that page's fragment (app_hash); the frame takes path and hash from the origin it accepted init from, holds them to app_path and app_hash again, and opens the content frame there only when the browser's URL parser gives back exactly them at its own origin, else at /. It starts with / and not //, is printable ASCII without #, \\ or whitespace, at most 2048 bytes; a % is always %XX, never %2e, %2f or %5c; no . or .. segment; its first segment never begins __bb, __bi or __lem in any case, nor with a % that could spell one"
+          "when": "once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only. scroll (a terminal's): whether the machine's engine takes touch scroll (terminal DAT tag 5) by its version, absent when the version cannot tell; it only chooses between sending scrolls and showing a note. copy (a terminal's): whether this browser allows programs on the machine to copy to its clipboard (OSC 52); absent is not allowed. copy_off (a terminal's): true when this browser has program copy Off for the machine, so the frame's terminal SYN says \"copy\":false and the engine starts no watch for it; absent is not Off. look (a terminal's): the appearance this browser draws terminals in (term_look); absent, the page's own. rows (a terminal's): true when this browser has the new terminal renderer on, so the frame asks the engine for frames of the screen and draws them itself, and takes the byte stream where the engine has none; absent is off. path (an app's): the content frame's first path and query, sent only after the user chose it: by a tab's shell (its question about a link, or its own address restored on a reload in the same tab), or by D after the user's click on its question about a link pressed in a terminal; absent is /. hash (an app's, only with path): that page's fragment (app_hash); the frame takes path and hash from the origin it accepted init from, holds them to app_path and app_hash again, and opens the content frame there only when the browser's URL parser gives back exactly them at its own origin, else at /. It starts with / and not //, is printable ASCII without #, \\ or whitespace, at most 2048 bytes; a % is always %XX, never %2e, %2f or %5c; no . or .. segment; its first segment never begins __bb, __bi or __lem in any case, nor with a % that could spell one. page_key (an app's, from D alone): 16 random bytes D made for this pane in this browser tab and keeps in its own sessionStorage, no ID of anything. The frame keeps the page its content frame is on in its own origin's sessionStorage under it, and opens that page first where init has no path, held to the same check as path; D is never told the page. D forgets the key when the pane closes, at sign-out and at another user's sign-in, and the page can then not be opened again. Absent, nothing is kept and the first page is path or /"
         },
         "kept": {
           "dir": "frame→D",
@@ -418,6 +420,24 @@ export const FRAME_CONTRACT = Object.freeze({
             "id": "open_id"
           },
           "when": "a terminal's: the engine withdrew an open_ask the frame had posted, as the program that asked no longer waits. D takes the question down unless another ask is on it, and answers nothing"
+        },
+        "open_return": {
+          "dir": "D→frame",
+          "fields": {
+            "id": "open_id",
+            "url": "open_url"
+          },
+          "when": "a terminal's: the address a sign-in ended on, which the user pasted into D's own question about that open_ask and sent by their press. D sends it only where the ask's address names one redirect_uri at localhost, 127.0.0.1 or [::1] with a port, and url is that one with nothing but a query added. The frame holds it to the same, and passes it on to the engine only for an ask it posted and D has not ended; anything else is dropped. It holds a secret: neither keeps, logs or sends it anywhere else"
+        },
+        "open_returned": {
+          "dir": "frame→D",
+          "fields": {
+            "id": "open_id",
+            "ok": {
+              "type": "boolean"
+            }
+          },
+          "when": "a terminal's: what became of an open_return, by the ask's id. ok: the program on the machine took it; otherwise it did not, or no longer waits. D takes it only for a sign-in it sent one for, and shows fixed words. It carries nothing the program said, and grants nothing"
         },
         "overhang": {
           "dir": "D→frame",

@@ -4,9 +4,9 @@
 /**
  * An app's connection frame: https://a<core>.<suffix>/__bb/start, framed by
  * the dashboard or, where own tabs are on, by its tab shell. Either may name the content frame's
- * first page (init path and hash), after the user chose it in its own chrome or on a reload of the
- * browser tab that was on it; the dashboard may move it later (go), only after the user chose the
- * page. Either is told where it is (at). It holds this connection's certificate and
+ * first page (init path and hash), the dashboard may move it later (go), each only after the
+ * user chose that page in its own chrome; a tab's shell alone is told where it is (at), and for a pane of the
+ * dashboard this frame keeps it in its own origin (keepPage). It holds this connection's certificate and
  * RTCPeerConnection, registers the label worker, carries the worker's HTTP
  * requests and the app's WebSockets over SWSP, and frames the app's
  * documents (the content frame) in this same origin. It tells the dashboard,
@@ -35,8 +35,8 @@
 
 import { ResourceFrame } from './lem-frame.js';
 import { BUILD, CP_ORIGIN, ORIGIN_PORT, ORIGIN_SUFFIX, OWN_TAB } from './lem-config.js';
-import { appFirstPath, appTarget } from './lem-wire.js';
-import { ContentFrame, ProxyRequests, SocketBridge, startLabelWorker, waitForController } from './connection.js';
+import { appTarget } from './lem-wire.js';
+import { ContentFrame, ProxyRequests, SocketBridge, firstPage, keepPage, startLabelWorker, waitForController } from './connection.js';
 
 const START_PATH = '/__bb/start';
 const ALIVE_EVERY_MS = 60 * 1000;
@@ -111,7 +111,7 @@ function documentIds(win, out = []) {
 
 // How often the content frame is looked at until its document has committed.
 const COMMIT_POLL_MS = 250;
-// How often the content frame's location is looked at while the browser tab is shown, where no
+// How often a tab's content frame's location is looked at while the tab is shown, where no
 // event says it changed (history.pushState fires none without the Navigation API).
 const AT_POLL_MS = 1000;
 
@@ -225,9 +225,10 @@ function main() {
             el.src = firstPath;
         }
     };
-    // Kept in that browser tab alone, by a tab's shell in its own address and by the dashboard in its
-    // sessionStorage, so a reload opens the same page. Sent only when it changes. App script can
-    // forge it: it names a page of this app only, which the app can open itself.
+    // A tab's shell keeps the content frame's location in its own address, so a reload in that tab
+    // opens the same page. Only to a tab's shell (viaTab), never to the dashboard, and only when it
+    // changes. App script can forge it: it names a page of this app only, which the app can open
+    // itself. In a pane of the dashboard the page stays in this origin, by the key init named.
     let atSaid = null;
     const tellAt = () => {
         const at = contentAt(content.el);
@@ -235,11 +236,13 @@ function main() {
         const key = at.path + (at.hash ?? '');
         if (key === atSaid) return;
         atSaid = key;
-        frame.post({ v: 1, t: 'at', ...at });
+        if (frame.viaTab) frame.post({ v: 1, t: 'at', ...at });
+        else keepPage(frame.init?.page_key, key);
     };
     let atPoll = null;
     const atWatched = new WeakSet();
     const watchAt = () => {
+        if (!frame.viaTab && frame.init?.page_key === undefined) return;
         tellAt();
         // Each document of the content frame has a window of its own, whose events are watched
         // anew: by its document, since the frame's window proxy stays the same object.
@@ -396,7 +399,7 @@ function main() {
                     return;
                 }
                 await waitForController(askClaim);
-                firstPath = goFirst ?? appFirstPath(frame.init?.path, location.origin, frame.init?.hash);
+                firstPath = goFirst ?? firstPage(frame.init ?? {}, location.origin);
                 goFirst = null;
                 opened = true;
                 content.el.addEventListener('load', () => void onContentLoad());

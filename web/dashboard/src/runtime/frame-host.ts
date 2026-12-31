@@ -4,7 +4,7 @@
 // Messages are taken only from exactly this iframe's window and origin, with no ports, in the
 // schema,
 // frame-to-D types only; sends name the exact target origin. The frame's title, icon and location
-// are never read: an app's frame says itself which page it is on (onAt).
+// are never read.
 
 import { acceptFrameEvent, WireError } from '@lem/runtime/lem-wire.js';
 import type {
@@ -240,8 +240,10 @@ export class FrameHost implements FrameHostLike {
   // A web page a program in the user's own terminal wants opened; whether the question is up.
   onOpen: ((m: { id: string; url: string }) => boolean) | null = null;
   onOpenGone: ((id: string) => void) | null = null;
-  // Where an app's content frame is, for a reload in the same tab: a tab's shell keeps it in its own
-  // address, a pane in the tab's sessionStorage (app-pages.ts). App script can forge it.
+  // Whether the program took the address its sign-in ended on.
+  onOpenReturned: ((id: string, ok: boolean) => void) | null = null;
+  // Where an app's content frame is: set by a tab's shell alone, which keeps it in its own address.
+  // The frame sends it to a tab's shell only, and app script can forge it.
   onAt: ((page: AppPage) => void) | null = null;
   // A terminal's answer to timings_ask; whoever asked decides whether it waits for one.
   onTimings: ((t: TerminalTimings) => void) | null = null;
@@ -338,7 +340,12 @@ export class FrameHost implements FrameHostLike {
         if (this.own && this.inited) this.onOpenGone?.((e.data as { id: string }).id);
         return;
       }
-      // From app frames only.
+      if (t === 'open_returned') {
+        const { id, ok } = e.data as { id: string; ok: boolean };
+        if (this.own && this.inited) this.onOpenReturned?.(id, ok);
+        return;
+      }
+      // From app frames only, and taken only where onAt is set: a tab's shell.
       if (t === 'at') {
         if (this.kind === 'app' && this.inited) {
           const { path, hash } = e.data as AppPage;
@@ -440,6 +447,10 @@ export class FrameHost implements FrameHostLike {
 
   openAnswer(id: string, state: OpenState): void {
     if (this.own && this.inited) this.post({ v: 1, t: 'open_answer', id, state });
+  }
+
+  openReturn(id: string, url: string): void {
+    if (this.own && this.inited) this.post({ v: 1, t: 'open_return', id, url });
   }
 
   // Starts a coding agent in this terminal, just made for it, once its frame has its init. Never a

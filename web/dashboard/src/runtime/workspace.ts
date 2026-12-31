@@ -27,7 +27,7 @@ import { isAppShare, isPending, ownerName, ownersMachine, resourceName, tabStora
 import { stamp } from '@/lib/stamp';
 import { markFramed, recordOrigin } from '@/session/origins';
 import { FRAMES_LOCK, unpend } from '@/session/signout';
-import { keepPage, pageKey, prunePages, readPage } from './app-pages';
+import { pageKey, prunePageKeys } from './app-pages';
 import { FrameHost } from './frame-host';
 import {
   MAX_WORKSPACES,
@@ -810,7 +810,7 @@ export class Workspaces {
     }
     const full = this.view.full !== null && keep.has(this.view.full) ? this.view.full : null;
     const notice = gone.length > 0 && this.view.notice === FULL_NOTICE ? null : this.view.notice;
-    prunePages(this.tabStore, this.userId, keep);
+    prunePageKeys(this.tabStore, this.userId, keep);
     this.update({ tabs: this.view.tabs.filter((t) => keep.has(t.id)), full, notice });
     if (gone.length > 0 && !this.hasFrames()) this.dropLock();
     return null;
@@ -1308,14 +1308,6 @@ export class Workspaces {
       // browser's push subscription. It rests on every machine that is not a guest's being this
       // user's own: an account with more than one member must compare the machine's owner too.
       const host = new FrameHost(kind, origin, FrameHost.title(kind, resource.label), guest === undefined);
-      let first = page;
-      if (kind === 'app') {
-        const key = pageKey(this.userId, tabId, resource.ref.id);
-        first ??= readPage(this.tabStore, key, origin);
-        host.onAt = (at) => {
-          if (!this.signal.aborted) keepPage(this.tabStore, key, at);
-        };
-      }
       const engineVersion = guest === undefined ? this.engineOf?.(machineId) : undefined;
       const conn = new ResourceConnection({
         cpOrigin: this.cfg.cpOrigin,
@@ -1340,7 +1332,10 @@ export class Workspaces {
         ...(kind === 'terminal' && guest === undefined && this.screens !== undefined
           ? { screen: this.screens.of(machineId, resource.ref.id) }
           : {}),
-        ...(kind === 'app' ? first : {}),
+        ...(page === undefined || resource.ref.kind !== 'app' || guest !== undefined
+          ? {}
+          : { path: page.path, ...(page.hash === undefined ? {} : { hash: page.hash }) }),
+        ...(kind === 'app' ? { pageKey: pageKey(this.tabStore, this.userId, tabId, resource.ref.id) } : {}),
       });
       return { conn, host };
     } finally {
@@ -1524,7 +1519,7 @@ export class Workspaces {
     tab.conn?.close(reason);
     if (tab.elsewhere === true && reason === 'user') writeElsewhere(this.store, this.userId, tabId, false);
     const tabs = this.view.tabs.filter((t) => t.id !== tabId);
-    if (reason === 'user') prunePages(this.tabStore, this.userId, new Set(tabs.map((t) => t.id)));
+    if (reason === 'user') prunePageKeys(this.tabStore, this.userId, new Set(tabs.map((t) => t.id)));
     const panes = this.view.panes.map((p) => (p === tabId ? null : p)) as [string | null, string | null];
     const notice = this.view.notice === FULL_NOTICE ? null : this.view.notice;
     this.update({ tabs, panes, full: this.view.full === tabId ? null : this.view.full, notice });
@@ -1858,7 +1853,7 @@ export class Workspaces {
     const gone = this.view.tabs.filter((t) => !kept.has(t));
     const ids = new Set(tabs.map((t) => t.id));
     pruneElsewhere(this.store, this.userId, ids);
-    prunePages(this.tabStore, this.userId, ids);
+    prunePageKeys(this.tabStore, this.userId, ids);
     const isGuest = (id: string | null) => id !== null && guests.some((t) => t.id === id && kept.has(t));
     const here = this.view.panes;
     const panes: [string | null, string | null] = [

@@ -2,56 +2,51 @@
 // Copyright (c) 2025 Lem
 
 import { beforeEach, describe, expect, it } from 'vitest';
-import { forgetPages, keepPage, pageKey, prunePages, readPage } from './app-pages';
+import { forgetPageKeys, pageKey, pageKeyAt, prunePageKeys } from './app-pages';
 
-const ORIGIN = `https://a${'g'.repeat(20)}.u.lem.test`;
-const KEY = pageKey('u_1', 'pane1', 'app_1');
-const read = (raw: string) => {
-  sessionStorage.setItem(KEY, raw);
-  return readPage(sessionStorage, KEY, ORIGIN);
-};
-const keys = () => Object.keys(sessionStorage).sort();
+const KEY = /^[A-Za-z0-9_-]{22}$/;
+const of = (user = 'u_1', pane = 'pane1', app = 'app_1') => pageKey(sessionStorage, user, pane, app);
+const kept = () => Object.keys(sessionStorage).sort();
 
 beforeEach(() => sessionStorage.clear());
 
-describe('the page an app pane was last on', () => {
-  it('comes back as it was kept', () => {
-    for (const page of [{ path: '/a?b=1' }, { path: '/a?b=1', hash: '#c#d' }]) {
-      keepPage(sessionStorage, KEY, page);
-      expect(readPage(sessionStorage, KEY, ORIGIN)).toEqual(page);
-    }
-    expect(readPage(sessionStorage, pageKey('u_1', 'pane2', 'app_1'), ORIGIN)).toBeUndefined();
-    expect(readPage(sessionStorage, pageKey('u_1', 'pane1', 'app_2'), ORIGIN)).toBeUndefined();
+describe('the key an app pane’s page is kept under', () => {
+  it('is the same for one pane, and made at random for each, not from what it is of', () => {
+    const keys = [of(), of('u_2'), of('u_1', 'pane2'), of('u_1', 'pane1', 'app_2')];
+    expect(of()).toBe(keys[0]);
+    for (const k of keys) expect(k).toMatch(KEY);
+    expect(new Set(keys).size).toBe(4);
+    sessionStorage.clear();
+    expect(of()).not.toBe(keys[0]);
   });
 
-  it.each([
-    'https://evil.test/',
-    '//evil.test/',
-    '/\\evil.test/',
-    'javascript:alert(1)',
-    '',
-    'a',
-    '#c',
-    '/a/../b',
-    '/a b',
-    '/%zz',
-    '/__bb/start',
-    `/${'a'.repeat(2048)}`,
-    `/a#${'c'.repeat(512)}`,
-  ])('is none where what is kept is no page of the app: %s', (raw) => {
-    expect(read(raw)).toBeUndefined();
+  it('is made anew where what is stored is no key, and is none where storage is refused', () => {
+    for (const bad of ['', '/setup?token=1', 'A'.repeat(4096)]) {
+      sessionStorage.setItem(pageKeyAt('u_1', 'pane1', 'app_1'), bad);
+      expect(of()).toMatch(KEY);
+    }
+    const refuses = {
+      getItem: () => null,
+      setItem: () => {
+        throw new DOMException('full', 'QuotaExceededError');
+      },
+    } as unknown as Storage;
+    expect(pageKey(refuses, 'u_1', 'pane1', 'app_1')).toBeUndefined();
+    expect(pageKey(null, 'u_1', 'pane1', 'app_1')).toBeUndefined();
   });
 
   it('goes with its pane, and at a sign-in with every other user', () => {
-    const other = pageKey('u_1', 'pane2', 'app_1');
-    const theirs = pageKey('u_2', 'pane1', 'app_1');
-    for (const k of [KEY, other, theirs]) keepPage(sessionStorage, k, { path: '/a' });
-    sessionStorage.setItem('lem.add', 'x');
-    prunePages(sessionStorage, 'u_1', new Set(['pane2']));
-    expect(keys()).toEqual([other, theirs, 'lem.add'].sort());
-    forgetPages(sessionStorage, 'u_1');
-    expect(keys()).toEqual([other, 'lem.add'].sort());
-    forgetPages(sessionStorage);
-    expect(keys()).toEqual(['lem.add']);
+    const [mine, other, theirs] = [
+      pageKeyAt('u_1', 'pane1', 'app_1'),
+      pageKeyAt('u_1', 'pane2', 'app_1'),
+      pageKeyAt('u_2', 'pane1', 'app_1'),
+    ];
+    for (const k of [mine, other, theirs, 'lem.add']) sessionStorage.setItem(k, 'x');
+    prunePageKeys(sessionStorage, 'u_1', new Set(['pane2']));
+    expect(kept()).toEqual([other, theirs, 'lem.add'].sort());
+    forgetPageKeys(sessionStorage, 'u_1');
+    expect(kept()).toEqual([other, 'lem.add'].sort());
+    forgetPageKeys(sessionStorage);
+    expect(kept()).toEqual(['lem.add']);
   });
 });

@@ -1371,6 +1371,7 @@ type FrameInit struct {
 	Look       *TermLook      `json:"look,omitempty"`
 	Path       string         `json:"path,omitempty"`
 	Hash       string         `json:"hash,omitempty"`
+	PageKey    string         `json:"page_key,omitempty"`
 }
 
 // TermLook is how this browser draws a terminal (schema type term_look).
@@ -1491,6 +1492,19 @@ type FrameOpenAnswer struct {
 	FrameEnvelope
 	ID    string `json:"id"`
 	State string `json:"state"`
+}
+
+// FrameOpenReturn is the address a sign-in ended on, for the program that asked for it.
+type FrameOpenReturn struct {
+	FrameEnvelope
+	ID  string `json:"id"`
+	URL string `json:"url"`
+}
+
+type FrameOpenReturned struct {
+	FrameEnvelope
+	ID string `json:"id"`
+	OK bool   `json:"ok"`
 }
 
 type FramePing struct{ FrameEnvelope }

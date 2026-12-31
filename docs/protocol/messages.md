@@ -20,9 +20,9 @@ terminal bytes, HTTP content or secrets other than the CP's own (TURN credential
 | [control](#control) | 41 | 256 KiB | `v: 1` in every message |
 | [signaling](#signaling) | 18 | 96 KiB | `v: 1` in every message |
 | [http](#http) | 71 | 256 KiB | `/v1/` in the path |
-| [frame](#frame) | 54 | 80 KiB | `v: 1` in every message |
+| [frame](#frame) | 56 | 80 KiB | `v: 1` in every message |
 | [operation](#operation) | 16 | 8188 B | the carrying channel's |
-| **total** | **200** | | |
+| **total** | **202** | | |
 
 ## control
 
@@ -189,7 +189,7 @@ Envelope: `t` (the message name), `v` `1`, beside the message's own members.
 
 | Name | Direction | When | Fields | Cap |
 |---|---|---|---|---|
-| `init` | D→frame | once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only. scroll (a terminal's): whether the machine's engine takes touch scroll (terminal DAT tag 5) by its version, absent when the version cannot tell; it only chooses between sending scrolls and showing a note. copy (a terminal's): whether this browser allows programs on the machine to copy to its clipboard (OSC 52); absent is not allowed. copy_off (a terminal's): true when this browser has program copy Off for the machine, so the frame's terminal SYN says "copy":false and the engine starts no watch for it; absent is not Off. look (a terminal's): the appearance this browser draws terminals in (term_look); absent, the page's own. rows (a terminal's): true when this browser has the new terminal renderer on, so the frame asks the engine for frames of the screen and draws them itself, and takes the byte stream where the engine has none; absent is off. path (an app's): the content frame's first path and query, sent only after the user chose it, or for the page the same browser tab was last on: by a tab's shell (its question about a link, or its own address restored on a reload in the same tab), or by D after the user's click on its question about a link pressed in a terminal, or as it starts a pane again (at); absent is /. hash (an app's, only with path): that page's fragment (app_hash); the frame takes path and hash from the origin it accepted init from, holds them to app_path and app_hash again, and opens the content frame there only when the browser's URL parser gives back exactly them at its own origin, else at /. It starts with / and not //, is printable ASCII without #, \ or whitespace, at most 2048 bytes; a % is always %XX, never %2e, %2f or %5c; no . or .. segment; its first segment never begins __bb, __bi or __lem in any case, nor with a % that could spell one | `user_id` `str16`; `machine_id` `str16`; and exactly one of {`kind` `"terminal"`; `resource_id` `terminal_id`; `scroll?` boolean; `copy?` boolean; `copy_off?` boolean; `rows?` boolean; `look?` `term_look`} \| {`kind` `"app"`; `resource_id` `app_id`; `upstream` {port: `port`, family: `family`}; `path?` `app_path`; `hash?` `app_hash`} | — |
+| `init` | D→frame | once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only. scroll (a terminal's): whether the machine's engine takes touch scroll (terminal DAT tag 5) by its version, absent when the version cannot tell; it only chooses between sending scrolls and showing a note. copy (a terminal's): whether this browser allows programs on the machine to copy to its clipboard (OSC 52); absent is not allowed. copy_off (a terminal's): true when this browser has program copy Off for the machine, so the frame's terminal SYN says "copy":false and the engine starts no watch for it; absent is not Off. look (a terminal's): the appearance this browser draws terminals in (term_look); absent, the page's own. rows (a terminal's): true when this browser has the new terminal renderer on, so the frame asks the engine for frames of the screen and draws them itself, and takes the byte stream where the engine has none; absent is off. path (an app's): the content frame's first path and query, sent only after the user chose it: by a tab's shell (its question about a link, or its own address restored on a reload in the same tab), or by D after the user's click on its question about a link pressed in a terminal; absent is /. hash (an app's, only with path): that page's fragment (app_hash); the frame takes path and hash from the origin it accepted init from, holds them to app_path and app_hash again, and opens the content frame there only when the browser's URL parser gives back exactly them at its own origin, else at /. It starts with / and not //, is printable ASCII without #, \ or whitespace, at most 2048 bytes; a % is always %XX, never %2e, %2f or %5c; no . or .. segment; its first segment never begins __bb, __bi or __lem in any case, nor with a % that could spell one. page_key (an app's, from D alone): 16 random bytes D made for this pane in this browser tab and keeps in its own sessionStorage, no ID of anything. The frame keeps the page its content frame is on in its own origin's sessionStorage under it, and opens that page first where init has no path, held to the same check as path; D is never told the page. D forgets the key when the pane closes, at sign-out and at another user's sign-in, and the page can then not be opened again. Absent, nothing is kept and the first page is path or / | `user_id` `str16`; `machine_id` `str16`; and exactly one of {`kind` `"terminal"`; `resource_id` `terminal_id`; `scroll?` boolean; `copy?` boolean; `copy_off?` boolean; `rows?` boolean; `look?` `term_look`} \| {`kind` `"app"`; `resource_id` `app_id`; `upstream` {port: `port`, family: `family`}; `path?` `app_path`; `hash?` `app_hash`; `page_key?` `id16`} | — |
 | `prepare` | D→frame | D decided to connect; the frame makes a fresh certificate and reports fp | none | — |
 | `offer` | D→frame | only after D verified HP. mode (a terminal's): view when the connection's permit only views (connection.create.response's mode is view, a guest's Can view share); absent, the connection controls (the owner's, or a guest's control permit). With view the frame opens its terminal stream as a view stream for this connection: it draws at the size the engine gives (SYN reply, terminal tag 7), scaled to fit, and sends nothing but history requests (tag 6), and on a snapshot stream nothing at all; no typing, paste, resize, scroll or program copy. Any other value is no offer; an app frame given mode makes no connection | `cid` `id16`; `sdp` `sdp`; `ice_servers` `ice_servers`; `transport` `transport`; `mode?` `"view"` | — |
 | `ice` | both | trickled candidates; at most 100 per cid, counted again from each restart | `cid` `id16`; `candidate` `candidate` | — |
@@ -213,6 +213,7 @@ Envelope: `t` (the message name), `v` `1`, beside the message's own members.
 | `agent_push` | D→frame | a terminal's: this browser's push subscription, for the machine to tell this browser by a push notification, with Lem closed, that an agent's session waits or has finished, or that the machine's lock changed. D sends it only into a terminal frame of the user's own machine that the user opened as its owner: never a guest's, never an app's (an app frame makes nothing of it). Sent after each init while the user has push notifications on, and when they turn them on. The frame keeps it and gives it to the machine as the agent stream's push action each time that stream opens, inside the terminal's connection: the control plane never has it. endpoint is the push service's address for this browser (web.push.apple.com and no other host, no query, fragment or user, at most 512 bytes), p256dh the browser's public key, auth its 16-byte secret, each as the browser gave them; key is the private key D made in this browser for this subscription and subscribed with (RFC 8292), with which the machine signs what it sends: it is of use for this one subscription and nothing else. It grants nothing: the engine takes the action from the terminal's owner alone | `endpoint` `push_endpoint`; `p256dh` `p256_pub`; `auth` `push_auth`; `key` `b64_32` | — |
 | `agent_unpush` | D→frame | a terminal's: the user turned push notifications off, or signs out: the frame forgets the subscription it was given and tells the machine to forget it (the agent stream's unpush action), now if that stream is open, else never: the browser has ended the subscription itself, and the push service tells the machine so. Sent only where agent_push is. It grants nothing | `endpoint` `push_endpoint` | — |
 | `open_answer` | D→frame | a terminal's: what became of an open_ask, by its id. shown: the question is in D's own chrome; refused: it will not be; closed: it is gone, opened or not, which D does not say. The frame passes it on to the engine only for an ask it posted and D has not ended, on the stream that brought it; anything else is dropped | `id` `open_id`; `state` `"shown"` \| `"refused"` \| `"closed"` | — |
+| `open_return` | D→frame | a terminal's: the address a sign-in ended on, which the user pasted into D's own question about that open_ask and sent by their press. D sends it only where the ask's address names one redirect_uri at localhost, 127.0.0.1 or [::1] with a port, and url is that one with nothing but a query added. The frame holds it to the same, and passes it on to the engine only for an ask it posted and D has not ended; anything else is dropped. It holds a secret: neither keeps, logs or sends it anywhere else | `id` `open_id`; `url` `open_url` | — |
 | `go` | D→frame | an app's, open in a pane of D: the user clicked Open on D's question about a link to this app's port pressed in a terminal, and the content frame goes to path and hash. D sends it only after that click, never on its own and never from a tab's shell. The frame takes it only from the origin it accepted init from, after init, through the same check as init's path (app_path and app_hash again; the browser's URL parser must give back exactly them at the frame's own origin), and only while the label worker controls the frame, so the navigation is the worker's and never reaches the control plane; anything else is dropped. Nothing of it is sent anywhere else | `path` `app_path`; `hash?` `app_hash` | — |
 | `screen_keep` | frame→D | a terminal's: the screen its connection shows now, sealed with the key D gave in screen, for D to keep in this browser in place of the one before; without sealed, D keeps none (the session ended, or the screen is too large). Only the cells in sight and the cursor's place are in it. D takes it only from a frame it gave a key, asks again whether the browser may keep it as it writes, and never opens it, logs it or sends it anywhere | `at` `unix_ms`; `sealed?` `sealed_screen` | — |
 | `ready` | frame→D | the frame loaded; on a build mismatch D reloads it once | `build` `build` | — |
@@ -222,6 +223,7 @@ Envelope: `t` (the message name), `v` `1`, beside the message's own members.
 | `copy_ask` | frame→D | a terminal's: a program tried to copy (OSC 52) right after the user's input there, and the machine is not allowed. It carries no text and grants nothing: D only shows its question in its own chrome | none | — |
 | `open_ask` | frame→D | a terminal's: a program on the machine asks to open a web page, by the engine's open stream, never by anything it prints. Posted by the owner's typing frame in D alone, never in a view or a resource's own tab. It opens nothing and grants nothing: D holds the address to the same rules again, answers open_answer, and only the user's press on D's own question, which shows the whole address, opens it. url is the address as the frame's URL parser wrote it. D takes it only from a frame of the user's own terminal, one question a terminal at a time and a bounded number of them, and keeps it in the page's memory only | `id` `open_id`; `url` `open_url` | — |
 | `open_gone` | frame→D | a terminal's: the engine withdrew an open_ask the frame had posted, as the program that asked no longer waits. D takes the question down unless another ask is on it, and answers nothing | `id` `open_id` | — |
+| `open_returned` | frame→D | a terminal's: what became of an open_return, by the ask's id. ok: the program on the machine took it; otherwise it did not, or no longer waits. D takes it only for a sign-in it sent one for, and shows fixed words. It carries nothing the program said, and grants nothing | `id` `open_id`; `ok` boolean | — |
 | `view_size` | frame→D | a terminal's view stream (offer mode view): the size the frame draws the owner's window at, sent on the view SYN reply and on each terminal tag 7. Display only: D may say the view is sized to the owner's window. Numbers only, each 2..1000; the frame sends none for a size outside them | `cid` `id16`; `cols` integer 2..1000; `rows` integer 2..1000 | — |
 | `stream_end` | frame→D | a terminal's view stream ended: refused, the engine reset it before its SYN reply (an engine from before sharing, a version-1 session, a permit that does not view); ended, the engine ended it after (a FIN or a reset: the view guard, the owner, the terminal gone). Sent once per stream. Display only, and carries none of the engine's words: what the engine printed is in the terminal | `cid` `id16`; `reason` `"refused"` \| `"ended"` | — |
 | `keys` | frame→D | a terminal's: its window took the keys (has true) or lost them (has false). On true D answers with focus only if this is the frame it gave the keys to, still shown and still holding them (a return to the browser window); a terminal sends nothing to its shell until a give or a press in it. On false D reads where the keys went at once. It grants nothing | `has` boolean | — |
@@ -233,7 +235,7 @@ Envelope: `t` (the message name), `v` `1`, beside the message's own members.
 | `agent_setup` | frame→D | a terminal's: whether its engine answers about the Claude Code plugin and Claude Code is on that machine; D then shows Agent view in the pane's menu, or no longer. Sent when it changes. It grants nothing and says nothing else | `on` boolean | — |
 | `title` | frame→D | a terminal's: the title its program set (OSC 0 or 2, as tmux passes it: its set-titles), for the terminal's tab, sent when it changes, at most 4 a second (the frame keeps the last). Display text from another machine: the frame drops every character the text format refuses and cuts it to 120 bytes; D takes it only from a terminal frame, at most 4 a second per frame (the newest kept), cleans it again for its chrome, and shows it on a tab (or, with panes, a pane's header) of the user's own machine only, never a shared one: last, after its own label, the machine's name and its marks, in a style of its own, giving way before either loses a character (docs/protocol/terminal-status.md, accepted 2026-12-10). Empty: no title. It grants nothing | `s` string text 0..120 B | — |
 | `link` | frame→D | a terminal's: the user pressed a link to this machine itself (http with the host localhost, 127.x.x.x, [::1] or 0.0.0.0, or the bare localhost:PORT or 127.0.0.1:PORT many tools print): Ctrl+click (Cmd+click on a Mac) on it, or Open on the frame's own question after a tap, or a click or Enter on one in a document the frame's viewer shows. The frame sends it only for a trusted event within a second of a trusted press in its own window, or when a trusted Enter, pressed with no modifier on the document's link that has the focus, is let go there (an app that opens takes the keys, so none may be down), never in a view (offer mode view), and only port and path: no host, scheme or other text of the link. port is the link's, 80 when it names none; path its path and query when not / and only when it fits app_path, else absent; hash its fragment when it has one and it fits app_hash, else absent. D takes it only from a terminal frame of the user's own machine (never a guest's), only while that frame's iframe is D's activeElement and document.hasFocus() is true, at most one a second per frame. With neither path nor hash, an app of that machine with that port opens beside the terminal at /, or comes forward if it is open. With either, D always asks first in its own chrome, showing the whole address, armed, even with the app open: only the user's click on its Open sends path and hash on, in the app's first init or, with its pane open, in go. With no app on that port, D asks in its own chrome before it makes one with its app.create, and the app then opens at path. path and hash go into the app's frame alone: never into app.create, a permit request, the stored layout, a log or an error report. It grants nothing by itself | `port` `port`; `path?` `app_path`; `hash?` `app_hash` | — |
-| `at` | frame→D | an app's: where the content frame is now, its path and query and its fragment, read from its location on each load and in-page navigation, and sent when it changes. Nothing when the location does not fit app_path and app_hash, or is the frame's own start page. The shell writes it into its own address's fragment (#at=, with history.replaceState, never a new entry) and into its sessionStorage, so that a reload in the same tab opens the app there again without asking; an #at this tab did not write asks first. D keeps it in its own sessionStorage by user, pane and app, so that a reload of that browser tab opens the pane there again, and forgets it when the pane closes and at sign-out; it is never in the stored workspace nor in any request. App script can forge it: it names only a page of the same app, which the app can open itself, and nothing else is taken from it. It grants nothing | `path` `app_path`; `hash?` `app_hash` | — |
+| `at` | frame→D | an app's, only to a tab's own shell, never to D: where the content frame is now, its path and query and its fragment, read from its location on each load and in-page navigation, and sent when it changes. Nothing when the location does not fit app_path and app_hash, or is the frame's own start page. The shell writes it into its own address's fragment (#at=, with history.replaceState, never a new entry) and into its sessionStorage, so that a reload in the same tab opens the app there again without asking; an #at this tab did not write asks first. App script can forge it: it names only a page of the same app, which the app can open itself, and the shell takes nothing else from it. It grants nothing | `path` `app_path`; `hash?` `app_hash` | — |
 | `sessions` | frame→D | answer to sessions_ask on, and again whenever it changes, at most 4 a second (the frame keeps the last): the machine's live agent sessions. s list: the whole list, in place of the one before; more, there are others. cannot: the machine gives no list on this connection (an engine without the stream, or one that refuses it, before it answered or after), which is not that it has no sessions. ended: the terminal the connection was opened through has ended, so the list has to be asked for through another. Display text from another machine: title is what the agent calls its session and folder where it began, at most 120 and 512 bytes, from which the frame drops every character the text format refuses; D takes the message only from a frame it asked, of the user's own machine, at most 4 a second per frame (the newest kept), cleans both again for its chrome, shows them as text only, and shows a row only by a terminal that machine has. They may tell what a conversation is about: D keeps them in memory alone, never as a terminal's name, in a stored layout, an address, a log or a request. Nothing the agent asked or said is in it. since is the machine's clock. agents are those set up there, of the ones the frame knows; without it there is none, or the machine cannot say. It grants nothing | and exactly one of {`s` `"list"`; `sessions` array of {terminal: `terminal_id`, title: string text 0..120 B, folder: string text 0..512 B, state: `"idle"` \| `"working"` \| `"blocked"`, since: `unix_ms`} (0..64); `more` boolean; `agents?` array of `coding_agent` (1..16)} \| {`s` `"cannot"` \| `"ended"`} | — |
 | `bell` | frame→D | a terminal's: its program rang the bell (BEL), at most one a second. D takes it only from a terminal frame, at most 4 a second per frame: a mark on the terminal's tab while the terminal is not the one being looked at, and, with the user's own Notifications on and the page hidden, a notification in D's fixed words. It carries nothing and grants nothing | none | — |
 | `status` | frame→D | a terminal's: its program's state, from OSC 7501's root record (docs/protocol/terminal-status.md); none when there is none (cleared, or the terminal reset). While a coding agent's session in the terminal says its state, that one instead: working, blocked while it waits for an answer this page may give (never in a guest's page), done when a turn this page saw at work has ended, idle before. Sent when it changes, at most 4 a second (the frame keeps the last). D takes it only from a terminal frame, at most 4 a second per frame, and shows its own fixed word for it on the terminal's tab; nothing of the program's text (msg, title, app) is carried. It grants nothing | `s` `"none"` \| `"idle"` \| `"working"` \| `"blocked"` \| `"done"` \| `"error"` | — |
@@ -616,7 +618,9 @@ shows them; the person carries them to the other. `rid` names the meeting point 
   E[32] ‖ str16 "" ‖ u32 0, a machine not enrolled yet; sealed = `{hostname}`; mac =
   HMAC-SHA-256(k_mac, `lem-link-v1 responder` ‖ rid ‖ str16 "machine" ‖ keys ‖ SHA-256(sealed)).
   The CP learns E, the platform and nothing of the name.
-- The browser checks mac and shows the hostname as a name the person can change. Nothing more happens
+- The browser checks mac and shows the hostname as a name the person can change, and a short code.
+  The machine's terminal shows the same code while it waits: base32(SHA-256(E)), its first 8 characters
+  in two groups, so a person sees a machine that is not theirs. Nothing more happens
   until they press Add. `link.claim.request` then has the CP file the enrollment under its
   account and fix the machine id. **Browser → machine** (`link.reply.request`, read with
   `enrollment.reply.request`): sealed = `{name, enrol}`, enrol = `{machine_id, key_version, owner,
@@ -794,7 +798,7 @@ never where it points. A name that is not UTF-8 or has a control or format chara
 and counted in unnamed. At most 2000 names and 512 KiB in all: past either, more is true. The engine sends
 a DAT only while the connection holds under 128 KiB not yet sent, as for a read.
 
-SYN `{"type":"agent","resource":<trm_ id>,"v":1[,"from":{"epoch","seq"}]}`, no other member, reads the
+SYN `{"type":"agent","resource":<trm_ id>,"v":1[,"session"][,"from":{"epoch","seq"}]}`, no other member, reads the
 coding agent that runs in the terminal, for a permit to type in it, the owner's or a guest's, and
 only where the terminal's SYN reply said `"agent":true`, which it says whether or not one runs. A
 guest's opens only while they are attached to type and ends with the last such attachment; a fifth
@@ -803,7 +807,7 @@ JSON objects of at most 1024 KiB each on a line of its own, and a DAT may end an
 
 | `kind` | Members | |
 |---|---|---|
-| start | epoch (16 hexadecimal digits), resumed, cut, can, session | first, and again whenever the session changes: unless resumed, all that came before is void. session is `{agent,version,id,cwd}`, or null while no agent runs; can names the actions it takes; cut says older items are missing |
+| start | epoch (16 hexadecimal digits), resumed, cut, can, session | first, and again whenever the session changes: unless resumed, all that came before is void. session is `{agent,version,id,cwd,key?}`, or null while no agent runs, key for the terminal's owner alone (below); can names the actions it takes; cut says older items are missing |
 | ready | | all there was has been sent |
 | message | seq, id, at, role, text, done, source?, agent?, cut? | a whole message: role `user`, `assistant`, `thinking`, or `summary`, the agent's own of what it no longer holds; not done, deltas follow; source, of a user's, `terminal`, `lem` or `other`; agent, the id of the tool whose subagent it is of, or of that subagent where the tool is not known |
 | delta | seq, id, text | more of message id |
@@ -826,6 +830,15 @@ at most 256 bytes and a command's description 1 KiB, and a list is refused whole
 the engine keeps 8192 KiB and 4000 items, in memory only. A page with more than 4096 KiB waiting for it is reset
 `unavailable`. Everything in an event is the agent's own text, to be drawn as text. An engine whose
 owner's account has no agent view resets `not_found`, an open stream too.
+
+key is the session's in the list of sessions (below, `session`). Without `session` a reading is of what
+the terminal shows: with a multiplexer Lem follows (herdr) in front, the session of its focused pane,
+and a new start comes as the focus moves. `session` names one by its key, for the terminal's owner
+alone: that one is read whatever pane has the focus, through /clear and /resume and a link that broke,
+and once it has ended the start has a null session. It must be this terminal's own, or one that a list
+of every pane has under this terminal. Any other key, a guest's use of one included, resets
+`not_found`, and one that is no key `invalid_argument`, as `session` itself does at an engine of before
+it. An epoch is the session's, so `from` counts in either reading of it.
 
 The page's DATs are one run of bytes the same way, each line an action of at most 256 KiB with
 exactly these members. id is the page's own, 1 to 64 of `A-Z a-z 0-9 _ - . :`, with at least 64 random
@@ -860,11 +873,12 @@ for its lock, docs/protocol/lock.md) sealed to the browser (RFC 8291), under a t
 files, only where can names `attach`, are 1 to 16 absolute paths of at most 4 KiB each, files the page
 put on the machine first over the file stream; with files, text may be empty. Only the owner's
 permit may name any, and each must be a regular file in the paste folder under a name Lem gave it,
-or under the folder the terminal works in, reached through no link: else the outcome is
+or under the folder the terminal works in, or, in a reading by `session`, the one that session's
+agent works in, reached through no link: else the outcome is
 `invalid`, `unsupported` for anyone but the owner or a terminal that is gone, `failed` when the
 terminal service does not say in time where the terminal works or that folder's name cannot be
 typed, and nothing is sent. The check keeps guests from handing the agent files and keeps the
-paths to what Lem wrote or the terminal's folder holds; it keeps nothing from the owner, whose
+paths to what Lem wrote or those folders hold; it keeps nothing from the owner, whose
 agent may read their files anyway. can names `attach` to the owner's page alone. The agent is
 given the paths after the message's text, each one word as a shell reads it, as a terminal types a
 file dropped on it; a path that would begin the message is quoted, as a message that begins with `/`
@@ -900,17 +914,25 @@ A permit with act `sessions.list` opens this stream and no other, one at a time:
 terminal's ID here, is reset `not_found`, and one beside an open stream `busy`. The engine takes at
 most 16 such connections, of the 64 it has open or pending.
 
-SYN `{"type":"sessions","resource":<trm_ id, or the machine's>,"v":1}`, whichever the permit names, no
-other member. The engine answers `{"v":1}`; its
+SYN `{"type":"sessions","resource":<trm_ id, or the machine's>,"v":1[,"panes"]}`, whichever the permit
+names, no other member. `panes` is `focused`, as it is without it, or `every`: in a terminal
+multiplexer Lem follows (herdr), the session of its focused pane alone or that of each pane. Any other
+value resets `invalid_argument`, as `panes` itself does at an engine of before it, before any answer:
+the page asks once more without it. The engine answers `{"v":1}`; its
 DATs are then one run of bytes, JSON objects of at most 64 KiB each on a line of its own, and a DAT may
 end anywhere in one. Each is the whole list and takes the place of the one before: the first comes at
 once, another when it changed, at most two a second. The page sends nothing: a DAT resets
 `invalid_argument`. A FIN means the terminal asked through has ended, not that there are no sessions;
 asked through the machine, the list outlives every terminal.
 
-`{"sessions":[{"terminal","title","folder","state","since"}],"more"[,"agents"]}`
+`{"sessions":[{["session",]"terminal",["terminals",]"title","folder","state","since"}],"more"[,"agents"]}`
 
-- `terminal` is the trm_ id of the terminal that shows the session, once in a list.
+- `terminal` is the trm_ id of the terminal that shows the session, once in a list without `every`.
+- `session` and `terminals` are there with `every` alone, which has each session once. `session` is its
+  key: 16 hexadecimal digits the engine made at random for the agent's process, the same until that
+  ends, whatever conversation it has, and new after the engine starts again. `terminals` are the 1 to 8
+  terminals that show it, the one made first first, which is `terminal`: for a pane, those whose
+  multiplexer has it, in focus or not. One that no terminal shows is not listed.
 - `title` is what the agent calls the session, at most 120 bytes; until it has one, or where that
   cannot be told, the folder's own name.
 - `folder` is the folder the session began in, at most 512 bytes: a longer one is its end, after `…`.
@@ -1019,14 +1041,29 @@ anywhere in one.
 | Direction | Line | |
 |---|---|---|
 | engine→frame | `{"id","url"}` | an ask: `id` is 32 hexadecimal digits, `url` the address as the program gave it; with `url` empty, ask `id` is withdrawn, and its question goes |
-| frame→engine | `{"id","state"}` | `shown`, the question is there; `refused`, it will not be; `closed`, it is gone, whatever came of it. At most 256 bytes; a line that is none of these resets `invalid_argument`, and one about an ask that is over is ignored |
+| engine→frame | `{"id","returned"}` | what became of the page's `return`: `true`, the program took it |
+| frame→engine | `{"id","state"}` | `shown`, the question is there; `refused`, it will not be; `closed`, it is gone, whatever came of it |
+| frame→engine | `{"id","return"}` | the address the sign-in of ask `id` ended on |
 
+- A line of the frame's is at most 8448 bytes, its end included. One that is neither of these resets
+  `invalid_argument`, and one about an ask that is over is ignored.
 - The address is http or https with no user name or password and no control character, and with a host
   as a browser writes it itself but for capitals: a name in ASCII with no dot at its end, an IPv4
   address in four decimal parts or an IPv6 address in its short form. So of the machine's own the page
   is left `localhost`, names under it, `127.0.0.0/8`, `0.0.0.0` and `[::1]` to tell from others. At most
   8 KiB; frame and dashboard check it again. Vectors: `protocol/vectors/wire/open-ask.json`. One that
-  carries a loopback address to return to in its query or fragment is not asked about.
+  carries a loopback address to return to in its query or fragment is not asked about, but for a
+  sign-in as below.
+- A sign-in that returns to the machine: an https address with one `redirect_uri` that is http, at
+  `localhost`, `127.0.0.1` or `[::1]` with a port, and has no query. It is asked about only while that
+  port is the helper's own process's or one's above it in the terminal, by the kernel's word. The
+  person's browser ends on an address that is nothing on their device; they paste it into the
+  question, and the page sends it as `return`. It is taken when it is the `redirect_uri`, as a browser
+  writes it, so without port 80, with nothing but a query added. The engine then makes one GET of it,
+  on the machine, to the same process at the same port, follows nothing, and says only whether the
+  answer's status was below 400. Once an ask, and within the ask's ten minutes. Such an ask outlives
+  its stream: on a new one of that terminal the page may still send its `return`, or `closed`, until
+  those are over or another ask takes its place.
 - The terminal is the one the helper, or else the nearest process above it, runs in, by the kernel's
   word and the terminal service's. Nothing a program prints makes an ask.
 - One page is asked: the one, of the owner's attached to type, that was typed in last. When that page
@@ -1038,7 +1075,7 @@ anywhere in one.
 - A terminal has one ask open at a time, until `closed`, the stream's end or ten minutes: the same
   address again in that page counts as shown, and any other ask is refused. A terminal's asks are at
   most three at once and then one every 20 seconds, the machine's ten in ten minutes.
-- The address may hold a secret: it is in this stream alone, in no log or file of the engine's and
+- Either address may hold a secret: it is in this stream alone, in no log or file of the engine's and
   nothing the control plane is sent.
 
 ### Terminal stream: a snapshot stream

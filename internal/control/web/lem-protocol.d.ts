@@ -25,6 +25,7 @@ export declare function encodeHostProof(m: {
 export declare function verifyEd25519(pub: Uint8Array, msg: Uint8Array, sig: Uint8Array): Promise<boolean>;
 export declare function isStrictPoint(b: Uint8Array): boolean;
 export declare function humanFingerprint(pub: Uint8Array): Promise<string>;
+export declare function shortCode(pub: Uint8Array): Promise<string>;
 
 export interface OfferCheck {
     cpOrigin: string;

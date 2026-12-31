@@ -24,7 +24,7 @@ check "event: no workflow takes a label or an edit (pull_request_target neither)
 check "gate.yml: the plan runs on every attempt (no condition)" \
   bash -c '! sed -n "/^  static:\$/,/^    steps:\$/p" "$1" | grep -q "^    if:"' _ "$GY"
 
-# A fake gh for pr-now.sh: the pull request's base and title.
+# A fake gh for pr-now.sh: the pull request's base, its title, and whether it is a draft.
 GA=/tmp/ga
 GABIN=/tmp/ga-bin
 mkdir -p "$GABIN"
@@ -33,16 +33,22 @@ cat >"$GABIN/gh" <<'EOF2'
 S="$GA"; shift; p="$1"; shift; jqx=.; [ "${1:-}" = --jq ] && jqx="$2"
 f="$(cat "$S/fail" 2>/dev/null || echo 0)"; [ "$f" = 0 ] || { echo $((f - 1)) >"$S/fail"; exit 1; }
 [ "$p" = repos/o/r/pulls/7 ] || { echo "fake gh: $p" >&2; exit 1; }
-j="$(jq -n --arg b "$(cat "$S/base")" --arg t "$(cat "$S/title")" '{base: {ref: $b}, title: $t}')"
+j="$(jq -n --arg b "$(cat "$S/base")" --arg t "$(cat "$S/title")" --argjson d "$(cat "$S/draft")" '{base: {ref: $b}, title: $t, draft: $d}')"
 jq -r "$jqx" <<<"$j"
 EOF2
 printf '#!/bin/sh\nexit 0\n' >"$GABIN/sleep"
 chmod +x "$GABIN/gh" "$GABIN/sleep"
-mkdir -p "$GA" && echo main >"$GA/base" && echo "engine: a fix" >"$GA/title"
+mkdir -p "$GA" && echo main >"$GA/base" && echo "engine: a fix" >"$GA/title" && echo false >"$GA/draft"
 
 # pr-now.sh (gate.yml's plan): the title and the base as they are now.
 pn() { GA="$GA" PATH="$GABIN:$PATH" REPO=o/r PR=7 EVENT_BASE="$1" bash scripts/pr-now.sh >"$GA/out" 2>"$GA/err"; }
 check "pr-now: the base the run began with and a plain title: passes" pn main
+check "pr-now: ... and says it is no draft" eval '[ "$(cat "$GA/out")" = draft=false ]'
+echo true >"$GA/draft"
+check "pr-now: a draft: says so" eval 'pn main && [ "$(cat "$GA/out")" = draft=true ]'
+echo null >"$GA/draft"
+check "pr-now: no word on whether it is a draft: fails, no plan" not pn main
+echo false >"$GA/draft"
 check "pr-now: the base changed since the event: fails, no plan" not pn release
 check "pr-now: on a runner, a changed base fails with an error annotation" \
   eval '! GITHUB_ACTIONS=true pn release && cat "$GA/out" "$GA/err" | grep "^::error title=The base changed since this run began::" >/dev/null'
@@ -64,10 +70,13 @@ pr_now_step() { # its lines, as the plan's job has them, before the plan
   sed -n '/^      - name: The title and the base/,/^$/p' "$1" >/tmp/ga-step
   grep -qxF "        if: github.event_name == 'pull_request'" /tmp/ga-step &&
     grep -qxF '          EVENT_BASE: ${{ github.event.pull_request.base.ref }}' /tmp/ga-step &&
-    grep -qxF '        run: scripts/pr-now.sh' /tmp/ga-step &&
-    [ "$(grep -n 'run: scripts/pr-now.sh$' "$1" | cut -d: -f1)" -lt "$(grep -n '^        id: plan$' "$1" | cut -d: -f1)" ]
+    grep -qxF '        id: now' /tmp/ga-step && grep -qxF '          DRAFT: ${{ steps.now.outputs.draft }}' "$1" && ! grep -q 'event\.pull_request\.draft' "$1" &&
+    grep -qxF '        run: scripts/pr-now.sh >>"$GITHUB_OUTPUT"' /tmp/ga-step &&
+    [ "$(grep -n 'run: scripts/pr-now.sh >>' "$1" | cut -d: -f1)" -lt "$(grep -n '^        id: plan$' "$1" | cut -d: -f1)" ]
 }
 check "gate.yml: the plan reads the title and base now (pr-now.sh), before it plans" pr_now_step "$GY"
+sed 's/steps.now.outputs.draft/github.event.pull_request.draft/' "$GY" >/tmp/ga-gate.yml
+check "gate.yml guard: whether it is a draft read from the event (a re-run would keep it) fails" eval '! cmp -s "$GY" /tmp/ga-gate.yml && not pr_now_step /tmp/ga-gate.yml'
 
 # The queue checks the message main gets: a title edited after the pull
 # request's run, into one that skips CI, is refused there.
@@ -222,6 +231,9 @@ check "queue-entries: ... that lane skipped: refused" not qe_lock '/(lock:2/s/su
 check "queue-entries: ... failed: refused" not qe_lock '/(lock:2/s/success/failure/'
 check "queue-entries: ... of a run that ran nothing: refused" not qe_lock d
 qe_lock; echo 3 >"$QE/fail.jobs"
+QE_WHOLE="$QE_JOBS" QE_JOBS="$(bash scripts/ci-paths.sh --draft --jobs --files "$QE/files")"
+check "queue-entries: ... with only what a draft runs: refused" not qe_lock
+QE_JOBS="$QE_WHOLE"
 check "queue-entries: ... whose jobs cannot be read: refused" not qe_run
 sed 's/^  \[ -z "\$lacks" \] || no .*/  :/' scripts/queue-entries.sh >scripts/qe-mutant.sh
 qe_mutant() { ! cmp -s scripts/queue-entries.sh scripts/qe-mutant.sh && qe_lock '/(lock:2/d' || (cd "$QE/w" && PATH="$QEBIN:/usr/bin:/bin" REPO=o/r BASE_REF=refs/heads/main bash "$REPO_ROOT_QE/scripts/qe-mutant.sh" >/dev/null 2>&1); }

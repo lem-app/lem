@@ -120,6 +120,32 @@ test('#at with any other member is wiped whole: the front page, no question', as
   expect(await paths(t0)).not.toContain(PAGE);
 });
 
+test('an app in a pane of the dashboard never tells the dashboard where it is', async ({ page }) => {
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    const seen: unknown[] = [];
+    (window as unknown as { __rtAt: unknown[] }).__rtAt = seen;
+    window.addEventListener('message', (e) => {
+      if ((e.data as { t?: unknown } | null)?.t === 'at') seen.push(e.data);
+    }, true);
+  });
+  await signIn(page);
+  await open(page, RES.a1);
+  const origin = await originOf(RES.a1);
+  const conn = page.frames().find((f) => f.url() === `${origin}/__bb/start`);
+  if (conn === undefined) throw new Error('no app frame');
+  await expect.poll(() => conn.childFrames().length, { timeout: 20_000 }).toBeGreaterThan(0);
+  const c = conn.childFrames()[0];
+  if (c === undefined) throw new Error('no content frame');
+  await expect(c.locator('#app')).toHaveText(RES.a1.id);
+  await goTo(c, PAGE + HASH);
+  await expect.poll(() => where(c)).toBe(PAGE + HASH);
+  await c.evaluate(() => history.pushState(null, '', '/pushed'));
+  // A tab's frame says where it is at once on a load, and within its 1 s poll for a pushState.
+  await page.waitForTimeout(2500); // wait-ok: no event marks a message that was never sent; this outlasts the frame's poll
+  expect(await page.evaluate(() => (window as unknown as { __rtAt: unknown[] }).__rtAt)).toEqual([]);
+});
+
 const LONG_AT = `/setup/workspaces/acme-production-cluster/dashboards/latency-by-region?token=${'k9'.repeat(40)}&from=now-6h&to=now&refresh=30s#panel-${'z'.repeat(60)}`;
 
 // The question's address is read whole on a phone: wrapped, never scrolled sideways or cut.
