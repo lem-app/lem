@@ -11,11 +11,13 @@
 #   scripts/ci-paths.sh --files <file>  # one path a line
 #   scripts/ci-paths.sh --all           # every suite of a pull request, whatever changed
 #   scripts/ci-paths.sh --jobs ...      # the names of the jobs, for any of the above
+#   scripts/ci-paths.sh --draft ...     # what a draft runs of it, for any of the above
 #   scripts/ci-paths.sh --classify <file>  # "<word> <path>" for each path, one a line
 #
 # Prints name=value lines for $GITHUB_OUTPUT, plan_ok=true last: `classes` and
-# `suites`, `build` (false where nothing is to be built), and for each workflow
-# the jobs asked of it as a JSON list, a matrix's by what tells them apart.
+# `suites`, `build` (false where nothing is to be built), `quick` (true for a
+# draft's part of the plan), and for each workflow the jobs asked of it as a JSON
+# list, a matrix's by what tells them apart.
 #
 # --classify sorts paths by what a failure there costs, for queue.sh: docs,
 # tests, code, reviewed (what an independent review reads first) or ci.
@@ -33,7 +35,7 @@ BURN_IN_SPEC='^web/tests-runtime/tests/specs/.+\.spec\.ts$' # scripts/burn-in.sh
 
 bad() { echo "ci-paths: $*" >&2; exit 2; }
 job_suite=() job_name=() class_name=() class_kind=() class_suites=() class_re=()
-known=" " browsers=""
+known=" " browsers="" quick=""
 while read -r kind a b c d; do
   case "$kind" in
     '' | '#'*) ;;
@@ -45,6 +47,9 @@ while read -r kind a b c d; do
     browsers-before-merge)
       [[ -z "$browsers" && "$a" =~ ^(yes|no)$ && -z "$b" ]] || bad "$TABLE: browsers-before-merge is yes or no, once: $a $b"
       browsers="$a" ;;
+    draft)
+      [[ -z "$quick" && -n "$a" && -z "$b" ]] || bad "$TABLE: draft names its suites, once: $a $b"
+      quick=" ${a//,/ } " ;;
     class)
       [ -n "$browsers" ] || bad "$TABLE: no browsers-before-merge before its classes"
       [[ "$b" =~ ^(open|review|security)$ && -n "$d" ]] || bad "$TABLE: not a class: $a $b $c $d"
@@ -66,6 +71,8 @@ while read -r kind a b c d; do
   esac
 done <"$TABLE"
 [ "${#job_name[@]}" -gt 0 ] && [ "${#class_name[@]}" -gt 0 ] || bad "$TABLE holds no job or no class"
+[ -n "$quick" ] || bad "$TABLE does not say what a draft runs"
+for s in $quick; do [[ "$known" == *" $s "* ]] || bad "$TABLE: a draft runs $s, which is no suite of a pull request"; done
 
 class_of() { # PATH, sets K
   for K in "${!class_re[@]}"; do [[ $1 =~ ${class_re[K]} ]] && return 0; done
@@ -78,8 +85,15 @@ class_of() { # PATH, sets K
 # both of its paths, so that nothing leaves a class unseen.
 changed() { git diff -z --name-only --no-renames "$@" | tr '\n\0' '?\n'; } # <base> [<head>]
 
-jobs=0 all=0
-if [ "${1:-}" = --jobs ]; then jobs=1; shift; fi
+jobs=0 all=0 draft=false
+while :; do
+  case "${1:-}" in
+    --jobs) jobs=1 ;;
+    --draft) draft=true ;;
+    *) break ;;
+  esac
+  shift
+done
 case "${1:-}" in
   --classify | --files) [ $# = 2 ] || bad "$1 <file>"; files="$(cat "$2")" ;;
   --all) [ $# = 1 ] || bad "--all takes nothing more"; all=1 files="" ;;
@@ -121,6 +135,7 @@ done <<<"$files"
 if [ "$all" = 1 ]; then suites=" $(printf '%s\n' "${job_suite[@]}" | sort -u | grep -vxE 'static|burn-in' | paste -sd' ') "; fi
 # A spec that is gone has nothing to repeat.
 [ "$spec" = 1 ] || suites="${suites/ burn-in / }"
+if [ "$draft" = true ]; then suites=" $(for s in $suites; do [[ "$quick" != *" $s "* ]] || printf '%s ' "$s"; done)"; fi
 # The Chromium lanes hold every spec the smoke lane does.
 [[ "$suites" != *" e2e "* ]] || suites="${suites/ smoke / }"
 
@@ -134,6 +149,7 @@ fi
 classes="${classes# }" suites="${suites# }"
 echo "classes=${classes% }"
 echo "suites=${suites% }"
+echo "quick=$draft"
 echo "build=$([ -n "$names" ] && echo true || echo false)"
 for c in $CALLERS; do
   list="$(sed -n "s#^$c / ##p" <<<"$names" | case "$c" in runtime | e2e) sed -E 's/^[a-z0-9-]+ \((.*)\)$/\1/' ;; *) cat ;; esac | jq -Rnc '[inputs | select(. != "")]')"

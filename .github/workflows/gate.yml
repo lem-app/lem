@@ -10,6 +10,11 @@
 # job its change needs (scripts/queue-entries.sh). Every suite runs on main
 # after it (full.yml), and a release takes only a commit all of them passed on.
 #
+# A draft runs only what the table's `draft` line names of that. Its verdict has
+# a name of its own, so the `gate` that main requires is not there until the pull
+# request is ready, which starts a run of all of it. The rest on a draft, by hand:
+# gh workflow run runtime-e2e.yml (or e2e.yml, or full.yml for all) --ref <branch>.
+#
 # `gate` holds each job to the plan: one asked for must have passed, one not
 # asked for must have been skipped, and a missing or malformed plan fails it.
 #
@@ -61,6 +66,7 @@ jobs:
       macos: ${{ steps.plan.outputs.macos }}
       macos_installer: ${{ steps.plan.outputs.macos_installer }}
       burn_in: ${{ steps.plan.outputs.burn_in }}
+      quick: ${{ steps.plan.outputs.quick }}
       plan_ok: ${{ steps.plan.outputs.plan_ok }}
       retried_pass: ${{ steps.retried.outputs.retried_pass }}
     steps:
@@ -80,24 +86,27 @@ jobs:
           persist-credentials: false
 
       - name: The title and the base, as they are now (scripts/pr-now.sh)
+        id: now
         if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           EVENT_BASE: ${{ github.event.pull_request.base.ref }}
-        run: scripts/pr-now.sh
+        run: scripts/pr-now.sh >>"$GITHUB_OUTPUT"
 
       - name: What this change needs (scripts/ci-paths.sh)
         id: plan
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
+          DRAFT: ${{ steps.now.outputs.draft }}
           QUEUE_BASE_REF: ${{ github.event.merge_group.base_ref }}
           QUEUE_HEAD: ${{ github.event.merge_group.head_sha }}
         run: |
           set -euo pipefail
-          base=HEAD^1
+          base=HEAD^1 part=()
+          if [ "$EVENT:$DRAFT" = pull_request:true ]; then part=(--draft); fi
           if [ "$EVENT" = merge_group ]; then
             # The merge base with the base branch, not the event's base_sha
             # (the previous entry's head): every earlier entry included.
@@ -108,7 +117,7 @@ jobs:
             git fetch --no-tags origin "+refs/heads/$b:refs/remotes/origin/$b"
             base="$(git merge-base HEAD "refs/remotes/origin/$b")"
           fi
-          scripts/ci-paths.sh "$base" HEAD | tee -a "$GITHUB_OUTPUT"
+          scripts/ci-paths.sh "${part[@]}" "$base" HEAD | tee -a "$GITHUB_OUTPUT"
 
       - name: Main is open (scripts/main-open.sh)
         if: github.event_name == 'merge_group'
@@ -279,7 +288,7 @@ jobs:
   # `always()`, not `!cancelled()`: a skipped required check counts as
   # passed, and a cancelled run's gate must see its cancelled jobs.
   gate:
-    name: gate
+    name: ${{ needs.static.outputs.quick == 'true' && 'gate (draft, quick set only)' || 'gate' }}
     if: always()
     needs: [static, build, dashboard, lock-net, go, runtime, e2e, bundle, installer, macos, macos-installer, burn-in]
     runs-on: ubuntu-24.04
@@ -304,6 +313,11 @@ jobs:
           out() { echo "${is["static.$1"]:-missing}"; }
           [ "$(result static)" = success ] || no "static: $(result static)"
           [ "$(out plan_ok)" = true ] || no "static: no plan_ok=true (an empty or cut-short plan)"
+          case "$EVENT:$(out quick)" in
+            pull_request:true) echo "gate: a draft: the rest runs once it is ready" ;;
+            pull_request:false | merge_group:false) ;;
+            *) no "static: quick=$(out quick) in a $EVENT run" ;;
+          esac
           case "$EVENT:$(out build)" in
             merge_group:true) want=success ;;
             merge_group:false | pull_request:true | pull_request:false) want=skipped ;;

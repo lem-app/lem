@@ -22,11 +22,18 @@
 #     Whether a class's Firefox and WebKit suites (page-ffwk, ffwk) run on the
 #     pull request too. `no`: on main alone, but for a class of `every`.
 #
+#   draft <suites>
+#     What a draft runs of those (`static` always): quick, and what finds the most
+#     for its minutes. The rest runs once the pull request is ready, before it can
+#     be queued.
+#
 # A release takes only a commit on which every job of full.yml here is green, so
 # taking a job out, or a security path to another class, loosens a control: that
 # waits for the maintainer's yes.
 
 browsers-before-merge yes
+
+draft web,go,race-cp,race-engine,race-holder,harness,smoke
 
 job both static      static / license-headers
 job both web         dashboard / dashboard
