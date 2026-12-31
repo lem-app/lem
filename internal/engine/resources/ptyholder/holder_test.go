@@ -34,6 +34,9 @@ import (
 // The tests run a real holder: this test binary, started again as one.
 const holderEnv = "LEM_PTYHOLDER_TEST_CONFIG"
 
+// The end of a pipe that a holder closes once its emulator is compiled: the first of ExtraFiles.
+const compiledFD = 3
+
 type testConfig struct {
 	Socket   string
 	Home     string
@@ -95,6 +98,8 @@ func holderMain(js string) int {
 	}
 	var newScreen NewScreen
 	if tc.Real {
+		// Every pool of the process has what one compiled.
+		screen.NewPool(tc.Screens).Warm()
 		emulator, done := Emulator(tc.Screens)
 		defer done()
 		if newScreen = emulator; !tc.Bare {
@@ -111,6 +116,7 @@ func holderMain(js string) int {
 			return &standIn{cols: cols, rows: rows, hash: fnvInit, groundHash: fnvInit, pad: tc.SnapshotPad}, nil
 		}
 	}
+	_ = os.NewFile(compiledFD, "compiled").Close()
 	if tc.Limits.Lag == 0 {
 		tc.Limits.Lag = testLag
 	}
@@ -251,6 +257,8 @@ type holderProc struct {
 	log  string
 	c    *Client
 	done chan struct{}
+	// Ends when the holder has compiled its emulator, or is gone.
+	compiled *os.File
 }
 
 // newRoot is a directory with a short path: a Unix socket's is limited to about a hundred bytes.
@@ -288,6 +296,13 @@ func launch(t *testing.T, root string, tc testConfig) *holderProc {
 		"PATH=" + os.Getenv("PATH"), "PS1=$ ", "ENV="}, tc.Env...)
 	h.cmd.Dir = root
 	h.cmd.Stdout, h.cmd.Stderr = logf, logf
+	compiled, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	t.Cleanup(func() { _ = compiled.Close() })
+	h.compiled, h.cmd.ExtraFiles = compiled, []*os.File{w}
 	if err := h.cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -327,8 +342,12 @@ func startHolder(t *testing.T, mod func(*testConfig)) *holderProc {
 	return h
 }
 
+// waitUp returns once the holder answers and a create waits for no compiling, which takes
+// seconds of processor time under the race detector: on a busy machine, more than a request's
+// whole deadline.
 func (h *holderProc) waitUp() {
 	h.t.Helper()
+	_, _ = h.compiled.Read(make([]byte, 1))
 	waitFor(h.t, "the holder to answer", func() bool {
 		select {
 		case <-h.done:
