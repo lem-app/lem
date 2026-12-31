@@ -12,11 +12,21 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ### Added
 
+- The Agent view sets OpenCode's mode, Build or Plan, beside the model. The machine needs
+  this release; from an older one the mode is only shown, as before.
+
+### Fixed
+
+- A browser whose connection a machine refuses, or that ends while it opens, gives its place on the relay
+  back. It could keep one of a person's 16 for up to 10 minutes.
+
+## [0.3.3] - 2026-12-30
+
+### Added
+
 - After a refresh, a terminal shows its last screen at once, until the live one is there. In a browser you
   trust, the last screens of your own terminals are kept for an hour, encrypted, and go when you sign out.
   You can turn this off under Settings, Security. Self-hosters: needs the control plane of this release.
-- The Agent view sets OpenCode's mode, Build or Plan, beside the model. The machine needs
-  this release; from an older one the mode is only shown, as before.
 
 ### Changed
 
@@ -32,11 +42,6 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   again after 30 seconds, and after twice as long each time another is lost, up to 5 minutes. One that has
   held for 5 minutes starts this over. A machine that has moved to another network offers its new addresses
   when a connection is restored.
-
-### Fixed
-
-- A browser whose connection a machine refuses, or that ends while it opens, gives its place on the relay
-  back. It could keep one of a person's 16 for up to 10 minutes.
 
 ### Security
 
