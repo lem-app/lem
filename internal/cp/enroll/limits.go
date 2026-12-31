@@ -11,6 +11,7 @@ import (
 
 	"github.com/lem-app/lem/internal/cp/audit"
 	"github.com/lem-app/lem/internal/cp/ratelimit"
+	"github.com/lem-app/lem/internal/cp/store"
 )
 
 // Only the per-source limits refuse. The global limit alerts and slows down, so one actor
@@ -34,6 +35,8 @@ var DefaultLimits = Limits{
 type Options struct {
 	Limits *Limits
 	Sleep  func(ctx context.Context, d time.Duration)
+	// Called once the machine is stored, before it is answered.
+	OnEnrolled func(context.Context, store.Machine)
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) {

@@ -109,6 +109,10 @@ func (d *DB) AddLockPart(ctx context.Context, machineID, rpID string, p LockPart
 	if p.size() > MaxLockCopy {
 		return ErrLockFull
 	}
+	return d.inLockTurn(ctx, machineID, func(owner string) error { return d.addLockPart(ctx, owner, machineID, rpID, p) })
+}
+
+func (d *DB) inLockTurn(ctx context.Context, machineID string, add func(owner string) error) error {
 	m, err := d.MachineByID(ctx, machineID)
 	if err != nil {
 		return err
@@ -121,7 +125,7 @@ func (d *DB) AddLockPart(ctx context.Context, machineID, rpID string, p LockPart
 	}
 	defer done()
 	for {
-		err := d.addLockPart(ctx, m.OwnerUserID, machineID, rpID, p)
+		err := add(m.OwnerUserID)
 		// The copy was deleted meanwhile, so this one is judged again.
 		if !errors.Is(err, ErrConflict) {
 			return err
@@ -135,7 +139,7 @@ func (d *DB) addLockPart(ctx context.Context, owner, machineID, rpID string, p L
 	if err != nil {
 		return err
 	}
-	next, seq, err := have.with(owner, rpID, p)
+	next, seq, state, err := have.with(owner, rpID, p)
 	if err != nil {
 		return err
 	}
@@ -154,6 +158,11 @@ func (d *DB) addLockPart(ctx context.Context, owner, machineID, rpID string, p L
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO lock_statements (owner_user_id, lock_id, seq, genesis, signed, head, locked)
 				VALUES (?, ?, ?, ?, ?, ?, ?)`, owner, p.LockID[:], i+1, genesis, s.raw, s.head[:], s.locked); err != nil {
+				return err
+			}
+		}
+		if len(next.statements) > len(have.statements) {
+			if err := rejudgeRoster(ctx, tx, owner, p.LockID, state); err != nil {
 				return err
 			}
 		}
@@ -328,36 +337,36 @@ func (c lockCopy) size() int {
 }
 
 // with is the copy with what p adds, verified from its first statement on, and the sequence number of
-// the state p ends at.
-func (c lockCopy) with(owner, rpID string, p LockPart) (next lockCopy, seq int, err error) {
+// the state p ends at. state is the copy's newest where p adds something.
+func (c lockCopy) with(owner, rpID string, p LockPart) (next lockCopy, seq int, state lock.State, err error) {
 	next = lockCopy{genesis: c.genesis, statements: slices.Clone(c.statements)}
 	if p.First == nil && len(c.statements) == 0 {
-		return lockCopy{}, 0, lock.ErrNoState
+		return lockCopy{}, 0, lock.State{}, lock.ErrNoState
 	}
 	if p.First != nil {
 		signed, err := lock.DecodeSigned(p.First)
 		if err != nil {
-			return lockCopy{}, 0, err
+			return lockCopy{}, 0, lock.State{}, err
 		}
 		if len(c.statements) == 0 {
 			next.genesis, next.statements = p.Genesis, []lockStatement{{raw: p.First, signed: signed, locked: true}}
 		} else if !bytes.Equal(signed.Statement, c.statements[0].signed.Statement) {
-			return lockCopy{}, 0, ErrLockFork
+			return lockCopy{}, 0, lock.State{}, ErrLockFork
 		}
 	}
 	for _, raw := range p.Changes {
 		signed, err := lock.DecodeSigned(raw)
 		if err != nil {
-			return lockCopy{}, 0, err
+			return lockCopy{}, 0, lock.State{}, err
 		}
 		change, err := changeOf(signed)
 		if err != nil {
-			return lockCopy{}, 0, err
+			return lockCopy{}, 0, lock.State{}, err
 		}
 		n := len(next.statements)
 		if seq := int(change.Seq); seq <= n {
 			if !bytes.Equal(signed.Statement, next.statements[seq-1].signed.Statement) {
-				return lockCopy{}, 0, ErrLockFork
+				return lockCopy{}, 0, lock.State{}, ErrLockFork
 			}
 			continue
 		}
@@ -368,33 +377,34 @@ func (c lockCopy) with(owner, rpID string, p LockPart) (next lockCopy, seq int, 
 	if n == len(c.statements) {
 		i := slices.IndexFunc(c.statements, func(s lockStatement) bool { return s.head == p.Head })
 		if i < 0 {
-			return lockCopy{}, 0, lock.ErrHead
+			return lockCopy{}, 0, lock.State{}, lock.ErrHead
 		}
-		return c, i + 1, nil
+		return c, i + 1, lock.State{}, nil
 	}
 	if next.size() > MaxLockCopy {
-		return lockCopy{}, 0, ErrLockFull
+		return lockCopy{}, 0, lock.State{}, ErrLockFull
 	}
 	next.statements[n-1].head = p.Head
-	return next, n, next.verify(owner, rpID, p)
+	state, err = next.verify(owner, rpID, p.LockID)
+	return next, n, state, err
 }
 
-func (c lockCopy) verify(owner, rpID string, p LockPart) error {
+func (c lockCopy) verify(owner, rpID string, lockID [32]byte) (lock.State, error) {
 	run := make([]lock.Signed, 0, len(c.statements)-1)
 	for _, s := range c.statements[1:] {
 		run = append(run, s.signed)
 	}
-	state, err := lock.Start(p.LockID, c.statements[0].signed, c.genesis, run, p.Head)
+	state, err := lock.Start(lockID, c.statements[0].signed, c.genesis, run, c.statements[len(c.statements)-1].head)
 	if err != nil {
-		return err
+		return lock.State{}, err
 	}
 	switch t := state.Trust(); {
 	case t.AccountID != owner:
-		return lock.ErrOtherAccount
+		return lock.State{}, lock.ErrOtherAccount
 	case t.RPID != rpID:
-		return lock.ErrRPID
+		return lock.State{}, lock.ErrRPID
 	}
-	return nil
+	return state, nil
 }
 
 func changeOf(s lock.Signed) (lock.Change, error) {

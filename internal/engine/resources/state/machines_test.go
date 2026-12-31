@@ -34,6 +34,14 @@ func TestTheAccessBetweenMachinesOnDisk(t *testing.T) {
 		}
 		return b
 	}
+	toAll, listed := grant, link
+	toAll.ID, toAll.Grantee = id(4), MachineGrantee{Kind: GranteeNetwork}
+	listed.ID, listed.Host = id(5), PinnedMachine{Machine: "m_1"}
+	network := st.Clone()
+	network.MachineGrants, network.Links = append(network.MachineGrants, toAll), append(network.Links, listed)
+	if got, bad, err := Decode(encode(network)); err != nil || len(bad) != 0 || got.MachineGrants[1] != toAll || !got.Links[1].Same(listed) {
+		t.Fatalf("the network's: %+v %v %v", got, bad, err)
+	}
 	whole := encode(st)
 	got, bad, err := Decode(whole)
 	if err != nil || len(bad) != 0 || len(got.Resources) != 1 || got.MachineGrants[0] != grant || !got.Links[0].Same(link) || got.Links[0].ID != link.ID {
@@ -62,7 +70,9 @@ func TestTheAccessBetweenMachinesOnDisk(t *testing.T) {
 		"an ID twice":              func(*MachineGrant) {},
 		"a share's ID":             func(g *MachineGrant) { g.ID = "shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1" },
 		"a terminal":               func(g *MachineGrant) { g.ID, g.Resource = id(3), "trm_01JDX5Q0Z8K3M4N5P6R7S8T9S1" },
-		"another kind of grantee":  func(g *MachineGrant) { g.ID, g.Grantee.Kind = id(3), "network" },
+		"another kind of grantee":  func(g *MachineGrant) { g.ID, g.Grantee.Kind = id(3), "group" },
+		"the network and one":      func(g *MachineGrant) { g.ID, g.Grantee.Kind = id(3), GranteeNetwork },
+		"a machine with no key":    func(g *MachineGrant) { g.ID, g.Grantee.PinnedMachine = id(3), PinnedMachine{Machine: "m_1"} },
 		"no end":                   func(g *MachineGrant) { g.ID, g.NotAfter = id(3), time.Time{} },
 		"a label not implemented":  func(g *MachineGrant) { g.ID, g.Grantee.Alg = id(3), "ML-DSA-65" },
 		"a key ID that is not one": func(g *MachineGrant) { g.ID, g.Grantee.KeyID = id(3), "AAAA" },
@@ -77,6 +87,8 @@ func TestTheAccessBetweenMachinesOnDisk(t *testing.T) {
 	for what, bend := range map[string]func(*Link){
 		"a grant's ID":        func(l *Link) { l.ID = grant.ID },
 		"a name with a slash": func(l *Link) { l.ID, l.Name = id(3), "a/b" },
+		"no machine":          func(l *Link) { l.ID, l.Host = id(3), PinnedMachine{} },
+		"half a key":          func(l *Link) { l.ID, l.Host.KeyID = id(3), "" },
 		"a low port":          func(l *Link) { l.ID, l.Listen = id(3), &Listen{Port: 80, Kind: "tcp"} },
 	} {
 		s, l := st.Clone(), link

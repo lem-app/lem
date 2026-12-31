@@ -501,6 +501,9 @@ func TestRelayAllowanceFollowsEntitlement(t *testing.T) {
 		t.Fatalf("usage with the own pool unlimited: %+v", u)
 	}
 	w.h.MustAdmin("entitle", alice, "relay_shared=unlimited", "--note", "test: unlimited")
+	if r := w.b.Do(http.MethodGet, "/v1/relay/usage?machines=1", nil); r.Status != http.StatusOK {
+		t.Fatalf("usage of one limited between machines alone: %d %s", r.Status, r.Body)
+	}
 	if r := w.b.Do(http.MethodGet, "/v1/relay/usage", nil); r.Error() != "not_found" {
 		t.Fatalf("usage of an unlimited user: %d %s", r.Status, r.Body)
 	}
