@@ -319,11 +319,19 @@ func TestLockStatusListsTheNetwork(t *testing.T) {
 		"\n  your network:   list number 3, signed with passkey " + by + "\n" +
 			"  machine:        m_b, key ID " + lock.ShortHash([32]byte{2}) + ", ML-DSA-65, which this version cannot check\n" +
 			"  machine:        m_test, key ID " + own + "\n",
-		"\n  key ID:         " + own + ", this machine's in the list above\n",
+		"\n  key ID:         " + own + ", this machine's, to compare with the list above\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("not %q in\n%s", want, out)
 		}
+	}
+
+	without := h.lock.Roster(h.passkey, 4, lock.RosterMachine{ID: "m_b", KeyVersion: 1, KeyAlg: "Ed25519", KeyID: protocol.KeyID{2}})
+	if refused := h.gate.TakeRoster(locktest.Text(h.passkey.SignAt(other, without.Statement))); refused != "" {
+		t.Fatal(refused)
+	}
+	if _, out = lockStatus(t); strings.Count(out, own) != 1 || !strings.Contains(out, "\n  key ID:         "+own+", this machine's, to compare with the list above\n") {
+		t.Errorf("a list that does not name this machine:\n%s", out)
 	}
 
 	h.change(t, func(t *lock.Trust) { t.Origins = []string{locktest.Origin} })

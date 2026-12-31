@@ -124,6 +124,7 @@ func init() {
 		{"secret.request", SecretRequestMsg{}}, {"secret.result", SecretResult{}},
 		{"lock.request", LockRequestMsg{}}, {"lock.result", LockResult{}},
 		{"lock.place", LockPlace{}}, {"lock.ask", LockAsk{}}, {"lock.changes", LockChanges{}},
+		{"lock.roster", LockRoster{}}, {"network.roster", NetworkRoster{}},
 		{"policy.revoke", PolicyRevoke{}}, {"lease.extend", LeaseExtend{}},
 		{"connection.request", ConnectionRequest{}}, {"connection.offer", ConnectionOffer{}},
 		{"connection.answer", ConnectionAnswer{}}, {"connection.ice", ConnectionICE{}},

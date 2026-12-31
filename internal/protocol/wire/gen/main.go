@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/lock"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -1086,6 +1087,7 @@ var (
 var (
 	serviceRef = wire.Ref{Kind: "service", ID: serviceID}
 	laptop     = wire.PinnedMachine{Machine: "m_01JDX5Q0Z8K3M4N5P6R7S8T9MB", KeyVersion: 1, Alg: protocol.KeyAlgEd25519, KeyID: b32("laptop key")}
+	laptopJSON = `{"machine":"` + laptop.Machine + `","key_version":1,"alg":"Ed25519","key_id":"` + laptop.KeyID + `"}`
 	peerSig    = &wire.PeerSignature{Alg: protocol.KeyAlgEd25519, Key: b32("laptop pub"), Sig: b64sig("peer")}
 )
 
@@ -1664,9 +1666,17 @@ func examples() map[string][]example {
 			exV(wire.VersionLockCopy, "off", wire.LockPlace{Envelope: env(), State: wire.LockOff, LockID: b32("lock id"), Head: b32("head"), Seq: 4}),
 			exV(wire.VersionLockCopy, "joining", wire.LockPlace{Envelope: env(), State: wire.LockJoining, LockID: b32("lock id"), Head: b32("head")}),
 			exV(wire.VersionLockCopy, "none", wire.LockPlace{Envelope: env(), State: wire.LockNone}),
-			exV(wire.VersionLockCopy, "unknown", wire.LockPlace{Envelope: env(), State: wire.LockUnknown})},
+			exV(wire.VersionLockCopy, "unknown", wire.LockPlace{Envelope: env(), State: wire.LockUnknown}),
+			exV(wire.VersionMachines, "on-roster", wire.LockPlace{Envelope: env(), State: wire.LockOn, LockID: b32("lock id"), Head: b32("head"), Seq: 3, Roster: &wire.RosterPlace{Seq: 2, Head: b32("roster head")}}),
+			exV(wire.VersionMachines, "off-roster", wire.LockPlace{Envelope: env(), State: wire.LockOff, LockID: b32("lock id"), Head: b32("head"), Seq: 4, Roster: &wire.RosterPlace{}}),
+			exV(wire.VersionMachines, "joining-roster", wire.LockPlace{Envelope: env(), State: wire.LockJoining, LockID: b32("lock id"), Head: b32("head"), Roster: &wire.RosterPlace{}}),
+			exV(wire.VersionMachines, "none-roster", wire.LockPlace{Envelope: env(), State: wire.LockNone, Roster: &wire.RosterPlace{}})},
 		"control/lock.ask": {exV(wire.VersionLockCopy, "after", wire.LockAsk{Envelope: env(), LockID: b32("lock id"), Seq: 2, Head: b32("head")}),
-			exV(wire.VersionLockCopy, "from-the-first", wire.LockAsk{Envelope: env(), LockID: b32("lock id")})},
+			exV(wire.VersionLockCopy, "from-the-first", wire.LockAsk{Envelope: env(), LockID: b32("lock id")}),
+			exV(wire.VersionMachines, "roster", wire.LockAsk{Envelope: env(), LockID: b32("lock id"), Seq: 2, Head: b32("head"), Roster: &wire.RosterPlace{Seq: 2, Head: b32("roster head")}})},
+		"control/lock.roster": {exV(wire.VersionMachines, "ok", wire.LockRoster{Envelope: env(), Roster: lockSigned})},
+		"control/network.roster": {exV(wire.VersionMachines, "ok", wire.NetworkRoster{Envelope: env(), Seq: 1, Machines: []wire.PinnedMachine{laptop}}),
+			exV(wire.VersionMachines, "full", wire.NetworkRoster{Envelope: env(), Seq: 2, Machines: slices.Repeat([]wire.PinnedMachine{laptop}, lock.MaxRosterMachines)})},
 		"control/lock.changes": {exV(wire.VersionLockCopy, "ok", wire.LockChanges{Envelope: env(), LockID: b32("lock id"), Head: b32("head"), Changes: []string{lockSigned}}),
 			exV(wire.VersionLockCopy, "full", wire.LockChanges{Envelope: env(), LockID: b32("lock id"), Head: b32("head"), Changes: slices.Repeat([]string{lockSigned}, 64)}),
 			exV(wire.VersionLockCopy, "from-the-first", wire.LockChanges{Envelope: env(), LockID: b32("lock id"), Head: b32("head"), First: lockSigned, Genesis: b64(bytesOf("genesis", 129)), Changes: []string{}})},
@@ -1851,6 +1861,7 @@ func examples() map[string][]example {
 		"http/operation.create.response": {ex("ok", wire.OperationCreateResponse{Key: "opkey-1"})},
 		"http/secret.create.request":     {ex("ok", wire.SecretCreateRequest{MachineID: machineID, Key: "seckey-1", EPK: b64(append([]byte{4}, bytesOf("epk", 64)...))})},
 		"http/lock.create.request": {ex("ok", wire.LockCreateRequest{MachineID: machineID, Key: "lockkey-1", Request: lockAsk}),
+			ex("roster", wire.LockCreateRequest{MachineID: machineID, Key: "lockkey-1", Request: lockAsk, Roster: &wire.RosterPlace{Seq: 3, Head: b32("roster head")}}),
 			ex("names", wire.LockCreateRequest{MachineID: machineID, Key: "lockkey-1", Request: lockAsk, Names: true})},
 		"http/lock.create.response":   {ex("ok", wire.LockCreateResponse{Key: "lockkey-1", HostKey: hostKey})},
 		"http/secret.create.response": {ex("ok", wire.SecretCreateResponse{Key: "seckey-1", HostKey: hostKey})},
@@ -2200,6 +2211,12 @@ func handRejects(channel string) []Case {
 			rj("lock-place-off-without-a-head", "lock.place", `{"type":"lock.place","v":16,"id":"`+msgID+`","state":"off"}`, "a lock that was turned off is named: only none names nothing"),
 			rj("lock-place-unknown-with-a-head", "lock.place", `{"type":"lock.place","v":16,"id":"`+msgID+`","state":"unknown","lock_id":"`+b32("lock id")+`","head":"`+b32("head")+`"}`, "a machine that cannot read its lock says nothing of it"),
 			rj("lock-place-unreadable", "lock.place", `{"type":"lock.place","v":16,"id":"`+msgID+`","state":"unreadable"}`, ""),
+			rj("lock-place-roster-at-v16", "lock.place", `{"type":"lock.place","v":16,"id":"`+msgID+`","state":"none","roster":{"seq":0}}`, "a list of machines is version 17"),
+			rj("lock-place-unknown-with-a-roster", "lock.place", `{"type":"lock.place","v":17,"id":"`+msgID+`","state":"unknown","roster":{"seq":0}}`, "a machine that cannot read its lock does not say that it has no list"),
+			rj("lock-ask-roster-at-v16", "lock.ask", `{"type":"lock.ask","v":16,"id":"`+msgID+`","lock_id":"`+b32("lock id")+`","roster":{"seq":0}}`, "a list of machines is version 17"),
+			rj("lock-roster-at-v16", "lock.roster", `{"type":"lock.roster","v":16,"id":"`+msgID+`","roster":"`+lockSigned+`"}`, "lock.roster is version 17"),
+			rj("network-roster-at-v16", "network.roster", `{"type":"network.roster","v":16,"id":"`+msgID+`","seq":1,"machines":[]}`, "network.roster is version 17"),
+			rj("network-roster-129", "network.roster", `{"type":"network.roster","v":17,"id":"`+msgID+`","seq":1,"machines":[`+strings.Repeat(laptopJSON+",", lock.MaxRosterMachines)+laptopJSON+`]}`, "at most 128"),
 			rj("lock-ask-head-without-seq", "lock.ask", `{"type":"lock.ask","v":16,"id":"`+msgID+`","lock_id":"`+b32("lock id")+`","head":"`+b32("head")+`"}`, ""),
 			rj("lock-changes-names-key", "lock.changes", `{"type":"lock.changes","v":16,"id":"`+msgID+`","lock_id":"`+b32("lock id")+`","head":"`+b32("head")+`","changes":["`+lockSigned+`"],"names_key":"`+b32("names key")+`"}`, "the CP reads this message, and never the key to the names"),
 			rj("lock-changes-without-a-lock-id", "lock.changes", `{"type":"lock.changes","v":16,"id":"`+msgID+`","head":"`+b32("head")+`","changes":["`+lockSigned+`"]}`, "a machine takes them by their lock ID"),

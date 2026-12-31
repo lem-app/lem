@@ -775,6 +775,26 @@ INSERT OR IGNORE INTO entitlement_overrides (user_id, key, value, set_at, note)
 	SELECT user_id, 'relay_machines', value, set_at, 'migration 25, from relay: ' || note
 	FROM entitlement_overrides WHERE key = 'relay';
 `, "fbf16c3b9a508b86b704d5764ace9cd494d4ff4c256f57b79a9a31a115989952"},
+	{26, "the owner's list of the machines in their network", `
+-- The newest list of the machines in the owner's network for a lock, as a
+-- passkey signed it and a machine took it. It gives nobody access: each machine
+-- checks the signature itself. state_seq is the statement of the copy whose
+-- state it was found good in, so the list goes with the copy. lapsed: a later
+-- statement took away the origin it was signed at. It counts for nothing then,
+-- but no list with a lower number takes its place.
+CREATE TABLE lock_rosters (
+	owner_user_id TEXT NOT NULL,
+	lock_id       BLOB NOT NULL,
+	state_seq     INTEGER NOT NULL,
+	seq           INTEGER NOT NULL CHECK (seq BETWEEN 1 AND 4294967295),
+	head          BLOB NOT NULL CHECK (length(head) = 32),
+	signed        BLOB NOT NULL,
+	lapsed        INTEGER NOT NULL CHECK (lapsed IN (0, 1)),
+	PRIMARY KEY (owner_user_id, lock_id),
+	FOREIGN KEY (owner_user_id, lock_id, state_seq)
+		REFERENCES lock_statements (owner_user_id, lock_id, seq) ON DELETE CASCADE
+) STRICT;
+`, "cbce28e3db9e7747a6446d2dc4326877dd3265b81e8f21edd26c18140ecb2a31"},
 }
 
 // Steps whose old values must not stay in the file's free pages either. Each can run twice.

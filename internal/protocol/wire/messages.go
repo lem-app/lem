@@ -563,17 +563,30 @@ const (
 
 type LockPlace struct {
 	Envelope
-	State  string `json:"state"`
-	LockID string `json:"lock_id,omitempty"`
-	Head   string `json:"head,omitempty"`
-	Seq    int    `json:"seq,omitempty"`
+	State  string       `json:"state"`
+	LockID string       `json:"lock_id,omitempty"`
+	Head   string       `json:"head,omitempty"`
+	Seq    int          `json:"seq,omitempty"`
+	Roster *RosterPlace `json:"roster,omitempty"`
 }
 
 type LockAsk struct {
 	Envelope
-	LockID string `json:"lock_id"`
-	Seq    int    `json:"seq,omitempty"`
-	Head   string `json:"head,omitempty"`
+	LockID string       `json:"lock_id"`
+	Seq    int          `json:"seq,omitempty"`
+	Head   string       `json:"head,omitempty"`
+	Roster *RosterPlace `json:"roster,omitempty"`
+}
+
+type LockRoster struct {
+	Envelope
+	Roster string `json:"roster"`
+}
+
+type NetworkRoster struct {
+	Envelope
+	Seq      uint64          `json:"seq"`
+	Machines []PinnedMachine `json:"machines"`
 }
 
 // The control plane reads it, so it is not a LockTake, which may have the key to the names.
@@ -1064,6 +1077,8 @@ type LockCreateRequest struct {
 	Key       string `json:"key"`
 	Request   string `json:"request"`
 	Names     bool   `json:"names,omitempty"`
+	// Which roster the browser holds.
+	Roster *RosterPlace `json:"roster,omitempty"`
 }
 
 type LockCreateResponse struct {

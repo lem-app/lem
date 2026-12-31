@@ -97,7 +97,7 @@ func runLockStatus(stdout, stderr io.Writer) int {
 		if fp, err := protocol.HumanFingerprint(pub[:]); err == nil {
 			sayTo(stdout, "  machine key:    %s\n", fp)
 			if own, err := protocol.ParseMachineKey(protocol.KeyAlgEd25519, pub[:]); err == nil && st.Roster != nil {
-				sayTo(stdout, "  key ID:         %s, this machine's in the list above\n", lock.ShortHash(own.ID()))
+				sayTo(stdout, "  key ID:         %s, this machine's, to compare with the list above\n", lock.ShortHash(own.ID()))
 			}
 		}
 	}

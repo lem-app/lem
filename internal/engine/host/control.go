@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/devstate"
 	"github.com/lem-app/lem/internal/engine/tlstrust"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/lock"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -379,9 +381,19 @@ func (c *ctrl) dispatch(v any) error {
 			part.Envelope = env()
 			a.sendOn(c, part)
 		}
+		if r := a.gate.RosterAfter(m); r != nil {
+			r.Envelope = env()
+			a.sendOn(c, r)
+		}
 	case *wire.LockChanges:
 		// Here and not beside the reader: a removal is then in force for every connection arranged after it.
 		a.lockTaken("lock.changes "+m.ID, a.gate.TakeCopy(m))
+	case *wire.LockRoster:
+		refused := a.gate.TakeRoster(m.Roster)
+		a.lockMoved()
+		a.rosterTaken("lock.roster "+m.ID, refused)
+	case *wire.NetworkRoster:
+		return c.takeNetwork(m)
 	case *wire.OperationRequestMsg:
 		select {
 		case a.opSlots <- struct{}{}:
@@ -504,7 +516,10 @@ func (c *ctrl) sendPlace() {
 	c.placeMu.Lock()
 	defer c.placeMu.Unlock()
 	at := c.a.gate.Place()
-	if at == c.placed {
+	if c.version() < wire.VersionMachines {
+		at.Roster = nil
+	}
+	if reflect.DeepEqual(at, c.placed) {
 		return
 	}
 	m := at
@@ -514,6 +529,27 @@ func (c *ctrl) sendPlace() {
 		return
 	}
 	c.placed = at
+}
+
+// takeNetwork takes the list of the account's machines. One that came while it counts for nothing is
+// sent again once this machine says that its Lock is off, so what it said last is forgotten.
+func (c *ctrl) takeNetwork(m *wire.NetworkRoster) error {
+	ms := make([]lock.RosterMachine, 0, len(m.Machines))
+	for _, p := range m.Machines {
+		id, err := protocol.DecodeBase64URL(p.KeyID)
+		if err != nil {
+			return violation("network.roster: a key ID")
+		}
+		ms = append(ms, lock.RosterMachine{ID: p.Machine, KeyVersion: p.KeyVersion, KeyAlg: p.Alg, KeyID: protocol.KeyID(id)})
+	}
+	taken := c.a.gate.TakeNetwork(ms)
+	if !taken {
+		c.placeMu.Lock()
+		c.placed = wire.LockPlace{}
+		c.placeMu.Unlock()
+	}
+	c.a.logf("network.roster %s: list %d of %d machines taken: %t", m.ID, m.Seq, len(ms), taken)
+	return nil
 }
 
 // No delay here: Changed is already debounced, and a second delay pushed presence past its 2 s bound.

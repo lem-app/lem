@@ -40,6 +40,14 @@ func rosterIn(s string, state lock.State) (*heldRoster, error) {
 	return h, nil
 }
 
+// good is the roster where it names anybody now, and else nil.
+func (h *heldRoster) good() *heldRoster {
+	if h == nil || h.lapsed != nil {
+		return nil
+	}
+	return h
+}
+
 func (h *heldRoster) place() wire.RosterPlace {
 	if h == nil {
 		return wire.RosterPlace{}
@@ -47,15 +55,46 @@ func (h *heldRoster) place() wire.RosterPlace {
 	return wire.RosterPlace{Seq: h.list.Seq, Head: protocol.EncodeBase64URL(h.head[:])}
 }
 
-// InNetwork is the machines that the owner's roster names, and none while it counts for nothing.
+// InNetwork is the machines that the owner's roster names, and none while it counts for nothing. With Lock
+// off nobody signs one, and it is the control plane's list.
 func (g *Gate) InNetwork() []lock.RosterMachine {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.sync()
-	if h := g.built.roster; g.shut() == nil && h != nil && h.lapsed == nil {
+	switch h := g.built.roster.good(); {
+	case g.shut() != nil:
+		return nil
+	case !g.on:
+		return slices.Clone(g.network)
+	case h != nil:
 		return slices.Clone(h.list.Machines)
 	}
 	return nil
+}
+
+// TakeNetwork puts the control plane's list of the account's machines in the place of the one before, and says
+// whether it did: where Lock is on, or cannot be read, that list is worth nothing.
+func (g *Gate) TakeNetwork(ms []lock.RosterMachine) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.off() {
+		return false
+	}
+	g.network = slices.Clone(ms)
+	return true
+}
+
+// RosterAfter is this machine's roster for a control plane whose copy has the one m names, or nil where that
+// is not an older one of the same lock.
+func (g *Gate) RosterAfter(m *wire.LockAsk) *wire.LockRoster {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.sync()
+	h := g.built.roster.good()
+	if m.Roster == nil || g.shut() != nil || h == nil || g.content.Chain.LockID != m.LockID || h.list.Seq <= m.Roster.Seq {
+		return nil
+	}
+	return &wire.LockRoster{Roster: g.content.Roster}
 }
 
 // RosterAnswer is what a report says of the roster.

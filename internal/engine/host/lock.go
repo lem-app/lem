@@ -117,6 +117,10 @@ func (a *Engine) lockTaken(from, refused string) {
 	a.logf("%s: changes taken: %t %s", from, refused == "", refused)
 }
 
+func (a *Engine) rosterTaken(from, refused string) {
+	a.logf("%s: list of machines taken: %t %s", from, refused == "", refused)
+}
+
 // A refusal of the gate's, signed by nobody: the browser takes it for a hint of what to do before
 // it asks again. One that sent no lock would not know the member.
 func (a *Engine) refuseLocked(m *wire.OperationRequestMsg, err error) {
@@ -414,7 +418,7 @@ func (a *Engine) onLockRequest(m *wire.LockRequestMsg, version int) {
 		}
 		a.lockTaken("lock request "+m.ID, refused)
 		if t.Roster != "" && refused == "" {
-			a.logf("lock request %s: list of machines taken: %t %s", m.ID, roster.Refused == "", roster.Refused)
+			a.rosterTaken("lock request "+m.ID, roster.Refused)
 		}
 	}
 	var machines *gate.MachineAccess

@@ -401,8 +401,8 @@
   {
     "ID": "roster-lapsed-names-machines",
     "File": "roster.go",
-    "Find": "h != nil && h.lapsed == nil",
-    "Put": "h != nil",
+    "Find": "switch h := g.built.roster.good(); {",
+    "Put": "switch h := g.built.roster; {",
     "Test": "TestARosterLapsesWithWhatItWasSignedUnder"
   },
   {
@@ -432,5 +432,54 @@
     "Find": "\treturn \"\", g.TakeRoster(t.Roster)",
     "Put": "\treturn g.TakeRoster(t.Roster), \"\"",
     "Test": "TestARosterComesWithItsChange"
+  },
+  {
+    "ID": "lapsed-roster-said-to-the-copy",
+    "File": "chain.go",
+    "Find": "roster := g.built.roster.good().place()",
+    "Put": "roster := g.built.roster.place()",
+    "Test": "TestARosterThatLapsedIsSaidToTheCopyAsNone"
+  },
+  {
+    "ID": "lapsed-roster-handed-over",
+    "File": "roster.go",
+    "Find": "\th := g.built.roster.good()\n\tif m.Roster == nil",
+    "Put": "\th := g.built.roster\n\tif m.Roster == nil",
+    "Test": "TestARosterThatLapsedIsSaidToTheCopyAsNone"
+  },
+  {
+    "ID": "roster-to-a-copy-that-knows-none",
+    "File": "roster.go",
+    "Find": "if m.Roster == nil || g.shut() != nil || h == nil",
+    "Put": "if m.Roster == nil { m.Roster = &wire.RosterPlace{} }\n\tif g.shut() != nil || h == nil",
+    "Test": "TestOnlyARosterThisMachineTookIsHandedOver"
+  },
+  {
+    "ID": "roster-of-another-lock-handed-over",
+    "File": "roster.go",
+    "Find": "g.content.Chain.LockID != m.LockID || ",
+    "Put": "",
+    "Test": "TestOnlyARosterThisMachineTookIsHandedOver"
+  },
+  {
+    "ID": "hosts-list-taken-with-lock-on",
+    "File": "roster.go",
+    "Find": "\tif !g.off() {\n\t\treturn false\n\t}\n\tg.network",
+    "Put": "\tg.network",
+    "Test": "TestTheHostsListCountsOnlyWhileLockIsOff"
+  },
+  {
+    "ID": "hosts-list-outlives-a-lock",
+    "File": "gate.go",
+    "Find": "\t\tg.network = nil\n",
+    "Put": "",
+    "Test": "TestTheHostsListCountsOnlyWhileLockIsOff"
+  },
+  {
+    "ID": "hosts-list-counts-while-unreadable",
+    "File": "roster.go",
+    "Find": "\tcase g.shut() != nil:\n\t\treturn nil\n",
+    "Put": "",
+    "Test": "TestTheHostsListCountsOnlyWhileLockIsOff"
   }
 ]

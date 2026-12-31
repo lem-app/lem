@@ -336,6 +336,9 @@ func (h *Hub) BeforeReplace(f func(cid string)) { h.beforeReplace.Store(&f) }
 // Between hello_ack and attach, where a slow database write or a descheduled handler would hold it.
 func (h *Hub) BeforeAttach(f func()) { h.beforeAttach.Store(&f) }
 
+// Between the read of a list of machines, or of who has one, and its sending.
+func (h *Hub) BeforeListed(f func()) { h.beforeListed.Store(&f) }
+
 // Every socket has a message half written, as on a full send buffer, until it is closed.
 func (h *Hub) StallWritesUntilClosed() {
 	h.mu.Lock()

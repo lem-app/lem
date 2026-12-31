@@ -634,6 +634,17 @@ A `lock.request` with `roster` says which one the browser holds. The report then
 `roster_head`, 0 and no head for none, and the signed roster itself in its last part where the browser's head is
 another. It has neither where the machine cannot read its lock.
 
+From control version 17 a roster also comes from [the control plane's copy](#the-control-planes-copy) as
+`lock.roster`, to a machine that was off when it was made. The machine checks it as it checks a browser's, before
+it reads the next message. So the control plane can hold a roster back, and can do nothing else to one: it cannot
+make, change or reorder it. The owner sees what was held back in the report, which the machine signs and which has
+the number and head of the roster it goes by. That none came tells the machine nothing.
+
+**With Lock off** nobody signs the list. The control plane sends the account's machines in `network.roster`, each
+with its key ID, and the machine goes by that as it goes by the control plane's word for everything else then. It
+holds the list in memory, over control sessions, until another comes. It drops it in the moment that Lock is on,
+and takes none while Lock is on, while it waits for the lock it was added with, or with a lock it cannot read.
+
 ### The report
 
 `lock.request` holds a one-time P-256 key, the last sequence number the browser holds as `u32`, and
@@ -821,6 +832,11 @@ machine that was off gets a Change it missed as it connects, with no browser ope
 - **It keeps what verifies**, by the code a machine checks with: what follows the newest state it has, for that
   account and RP ID. There is one history for a lock. Of two branches it keeps the one that reached it first,
   sends a machine on the other nothing, and repairs nothing.
+- **From version 17 it keeps the newest [roster](#the-machines-in-your-network) of a lock**, one and not those
+  before it, after the check a machine makes. The machine says in `lock.place` which roster it goes by. One with an
+  older roster, or none, is sent the newest after the Changes it lacks. One with a newer roster is asked for it in
+  `lock.ask`. The roster goes with its epoch, and with the lock. One that has lapsed is sent to nobody. An engine
+  that names no roster in `lock.place` is sent none and asked for none.
 - **It compares heads.** A machine is sent what follows its own before the control plane counts it as online. A
   machine that has not said where it stands within 5 seconds is online without.
 - **It decides nothing.** What it sends counts by the signatures in it, at the machine.
@@ -837,6 +853,8 @@ machine that was off gets a Change it missed as it connects, with no browser ope
   the copy ends at. Otherwise it sends nothing. An answer is one `lock.changes` of at most 64 Changes and 128 KiB
   as sent. It holds as many as fit, and the control plane asks for the rest. One that is larger ends the session, so
   a machine that packs by count alone would be asked the same as it reconnects and never stay online.
+- It hands over the roster it has taken when a `lock.ask` names an older one or none, and never one it refused or
+  one that has lapsed.
 - It takes a `lock.changes` only for the lock it is on or was added with, by `lock_id`. With Lock off or no lock
   it takes nothing and keeps nothing: unlike a browser's, such a message never begins a lock on offer.
 - A machine that joins starts only from a chain that has the head it was added with. It holds the parts before
@@ -855,7 +873,9 @@ machine that was off gets a Change it missed as it connects, with no browser ope
   beside that, and the authenticator's data: that the person was present and verified, whether the passkey can be
   synced and is backed up, its count of signatures, and what extensions answered;
 - of each pass that came with a statement, the browser's public key, and when the pass starts and ends;
-- the genesis: a public key that was used once, and its signature.
+- the genesis: a public key that was used once, and its signature;
+- of the roster, its number and its machines, each with its ID, key version and key ID: which of the account's
+  machines, all of which the control plane knows already, the owner put in their network.
 
 Beside the copy it keeps, for each machine, the lock it is on and the number of the last statement it is known to
 have, so whoever has the database or a backup can see which machine may still accept a removed passkey.

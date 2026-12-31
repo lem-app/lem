@@ -607,3 +607,142 @@ func TestATakeIsReadAtTheVersionOfItsSession(t *testing.T) {
 		t.Errorf("at its version: %v", err)
 	}
 }
+
+// placeOf is a machine on r's lock with this roster.
+func (r *rig) placeOf(s lock.Signed) wire.LockPlace {
+	r.t.Helper()
+	list, err := lock.DecodeRoster(s.Statement)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	at := placeIn(wire.LockOn, r.lock)
+	at.Roster = &wire.RosterPlace{Seq: list.Seq, Head: rosterHead(r.t, s)}
+	return at
+}
+
+// What the control plane is told is what it asks for and gives by. The signed report goes on telling the owner
+// of one that lapsed.
+func TestARosterThatLapsedIsSaidToTheCopyAsNone(t *testing.T) {
+	const other = "https://lem.app.lem.test"
+	origins := func(o ...string) func(*lock.Trust) { return func(t *lock.Trust) { t.Origins = o } }
+	r := newRig(t)
+	r.turnOn()
+	r.take(r.lock, "", r.lock.Change(r.passkey, origins(locktest.Origin, other)))
+	four := r.other.SignAt(other, r.lock.Roster(r.other, 4, machines("m_a")...).Statement)
+	if refused := r.bring(four); refused != "" {
+		t.Fatal(refused)
+	}
+	r.at("with one", r.placeOf(four))
+	r.take(r.lock, "", r.lock.Change(r.passkey, origins(locktest.Origin)))
+	r.at("lapsed", placeIn(wire.LockOn, r.lock))
+	if rep := r.rosterReport(1, wire.RosterPlace{}); rep.RosterSeq == nil || *rep.RosterSeq != 4 {
+		t.Errorf("reported %+v", rep)
+	}
+	ask := &wire.LockAsk{LockID: text(r.lock.ID), Roster: &wire.RosterPlace{}}
+	if m := r.g.RosterAfter(ask); m != nil {
+		t.Errorf("one that lapsed was handed over: %+v", m)
+	}
+	again := r.passkey.Sign(four.Statement)
+	if refused := r.g.TakeRoster(locktest.Text(again)); refused != "" {
+		t.Fatal(refused)
+	}
+	r.at("signed again", r.placeOf(four))
+	if m := r.g.RosterAfter(ask); m == nil || m.Roster != locktest.Text(again) {
+		t.Errorf("signed again it was not handed over: %+v", m)
+	}
+}
+
+func TestOnlyARosterThisMachineTookIsHandedOver(t *testing.T) {
+	r := newRig(t)
+	ask := func(id [32]byte, held *wire.RosterPlace) *wire.LockRoster {
+		return r.g.RosterAfter(&wire.LockAsk{LockID: text(id), Roster: held})
+	}
+	none := &wire.RosterPlace{}
+	r.turnOn()
+	if refused := r.bring(r.lock.Roster(locktest.NewPasskey(), 3, machines("m_x")...)); refused != refusedBad {
+		t.Fatal(refused)
+	}
+	if m := ask(r.lock.ID, none); m != nil {
+		t.Errorf("one it refused was handed over: %+v", m)
+	}
+	two := r.lock.Roster(r.passkey, 2, machines("m_a")...)
+	if refused := r.bring(two); refused != "" {
+		t.Fatal(refused)
+	}
+	if m := ask(r.lock.ID, none); m == nil || m.Roster != locktest.Text(two) {
+		t.Fatalf("to a copy that has none: %+v", m)
+	}
+	if m := ask(r.lock.ID, &wire.RosterPlace{Seq: 1, Head: rosterHead(t, two)}); m == nil {
+		t.Error("to a copy that has an older one: nothing")
+	}
+	for what, m := range map[string]*wire.LockRoster{
+		"that does not know of any": ask(r.lock.ID, nil),
+		"of another lock":           ask([32]byte{1}, none),
+		"that has it":               ask(r.lock.ID, &wire.RosterPlace{Seq: 2, Head: rosterHead(t, two)}),
+		"that has a later one":      ask(r.lock.ID, &wire.RosterPlace{Seq: 3, Head: rosterHead(t, two)}),
+	} {
+		if m != nil {
+			t.Errorf("to a control plane %s: %+v", what, m)
+		}
+	}
+	id := r.lock.ID
+	if err := Forget(r.dir); err != nil {
+		t.Fatal(err)
+	}
+	if m := ask(id, none); m != nil {
+		t.Errorf("with Lock off: %+v", m)
+	}
+}
+
+// With Lock off the control plane says who may do what as it is, and nowhere else.
+func TestTheHostsListCountsOnlyWhileLockIsOff(t *testing.T) {
+	theirs := machines("m_a", "m_liar")
+	counts := func(r *rig, what string) {
+		r.t.Helper()
+		if !r.g.TakeNetwork(theirs) || !slices.Equal(r.g.InNetwork(), theirs) {
+			r.t.Fatalf("%s: in the network %+v", what, r.g.InNetwork())
+		}
+	}
+	ignored := func(r *rig, what string) {
+		r.t.Helper()
+		if r.g.TakeNetwork(theirs) || r.g.InNetwork() != nil {
+			r.t.Errorf("%s: in the network %+v", what, r.g.InNetwork())
+		}
+	}
+	t.Run("turned on", func(t *testing.T) {
+		r := newRig(t)
+		if r.g.InNetwork() != nil {
+			t.Error("a machine that was told nothing knows somebody")
+		}
+		counts(r, "never on")
+		r.turnOn()
+		if got := r.g.InNetwork(); got != nil {
+			t.Errorf("the moment Lock is on: %+v", got)
+		}
+		ignored(r, "on")
+		if refused := r.bring(r.lock.Roster(r.passkey, 1, machines("m_a")...)); refused != "" {
+			t.Fatal(refused)
+		}
+		if r.g.TakeNetwork(theirs) || !slices.Equal(r.g.InNetwork(), machines("m_a")) {
+			t.Errorf("beside a signed one: %+v", r.g.InNetwork())
+		}
+		r.take(r.lock, "", r.lock.Change(r.passkey, locktest.TurnOff))
+		if got := r.g.InNetwork(); got != nil {
+			t.Errorf("a list from before Lock was on, once it is off: %+v", got)
+		}
+		counts(r, "off again")
+	})
+	t.Run("joining", func(t *testing.T) {
+		r := newRig(t)
+		r.join(r.newLock())
+		ignored(r, "joining")
+	})
+	t.Run("unreadable", func(t *testing.T) {
+		r := newRig(t)
+		counts(r, "before it")
+		if err := r.dir.WriteFile(File, []byte("{")); err != nil {
+			t.Fatal(err)
+		}
+		ignored(r, "unreadable")
+	})
+}

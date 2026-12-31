@@ -630,7 +630,8 @@ func (g *Gate) ShareGood(id string) bool {
 }
 
 // Place is how far this machine has got with its lock, for the control plane's copy. A lock it cannot
-// read or write is never none: the copy may be deleted on that word.
+// read or write is never none: the copy may be deleted on that word. A roster that has lapsed is said to be
+// none, so that whoever has the same one signed anew gives it, and is given it.
 func (g *Gate) Place() wire.LockPlace {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -640,11 +641,12 @@ func (g *Gate) Place() wire.LockPlace {
 	case g.broken != nil:
 		return wire.LockPlace{State: wire.LockUnknown}
 	case c.Joining != nil:
-		return wire.LockPlace{State: wire.LockJoining, LockID: c.Joining.LockID, Head: c.Joining.Head}
+		return wire.LockPlace{State: wire.LockJoining, LockID: c.Joining.LockID, Head: c.Joining.Head, Roster: &wire.RosterPlace{}}
 	case c.Chain == nil:
-		return wire.LockPlace{State: wire.LockNone}
+		return wire.LockPlace{State: wire.LockNone, Roster: &wire.RosterPlace{}}
 	}
-	at := wire.LockPlace{State: wire.LockOff, LockID: c.Chain.LockID, Head: c.Chain.Head, Seq: len(g.built.heads)}
+	roster := g.built.roster.good().place()
+	at := wire.LockPlace{State: wire.LockOff, LockID: c.Chain.LockID, Head: c.Chain.Head, Seq: len(g.built.heads), Roster: &roster}
 	if g.on {
 		at.State = wire.LockOn
 	}

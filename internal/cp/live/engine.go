@@ -328,7 +328,7 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSess
 	h.mu.Lock()
 	h.signedIn[a] = true
 	h.mu.Unlock()
-	if !h.keepsLock(a) {
+	if !h.awaitsPlace(a) {
 		h.goOnline(ctx, a)
 	}
 	return a, nil
@@ -456,7 +456,7 @@ func (h *Hub) serveEngine(ctx context.Context, a *engineSession) {
 		case <-p.done:
 		}
 	}(a.p)
-	if h.keepsLock(a) {
+	if h.awaitsPlace(a) {
 		late := time.AfterFunc(h.t.LockPlace, func() { h.goOnline(ctx, a) })
 		defer late.Stop()
 	}
@@ -513,6 +513,8 @@ func (h *Hub) engineMessage(ctx context.Context, a *engineSession, v any) bool {
 		h.lockPlaced(ctx, a, m)
 	case *wire.LockChanges:
 		h.lockHanded(ctx, a, m)
+	case *wire.LockRoster:
+		h.rosterHanded(ctx, a, m)
 	case *wire.ConnectionOffer:
 		if c, tell := h.ownConn(a, m.CID); tell != nil && h.take(&c.offers, MaxSDPPerCID) {
 			tell(&wire.ConnectionOffer{Envelope: env(), CID: m.CID, SDP: m.SDP, HP: m.HP})

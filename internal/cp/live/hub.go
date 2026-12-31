@@ -214,6 +214,7 @@ type Hub struct {
 	beforeOpSend      atomic.Pointer[func(*engineSession)]
 	afterUpgrade      atomic.Pointer[func()]
 	beforeAttach      atomic.Pointer[func()]
+	beforeListed      atomic.Pointer[func()]
 	beforeConfirm     atomic.Pointer[func(shareID string)]
 	beforeEnd         atomic.Pointer[func(shareID string)]
 	beforeActivate    atomic.Pointer[func(ctx context.Context, shareID string) context.Context]
@@ -747,6 +748,10 @@ func (h *Hub) MachineChanged(ctx context.Context, machineID string) {
 			a.setEpoch(m.PolicyEpoch)
 			a.p.send(&wire.PolicyRevoke{Envelope: env(), Epoch: m.PolicyEpoch, PermitIDs: []string{}})
 		}
+	}
+	// Last: a machine that does not read may hold this up, and no close waits for that.
+	if err == nil {
+		h.networkChanged(ctx, m.TenantID)
 	}
 }
 
