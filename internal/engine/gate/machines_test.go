@@ -141,7 +141,7 @@ func TestAReportOfTheMachinesAccessSaysWhatItCut(t *testing.T) {
 	}
 	report := func(m *MachineAccess) (rep wire.LockReport) {
 		t.Helper()
-		b, err := r.g.Report(1, "", []wire.LockShare{}, false, m)
+		b, err := r.g.Report(1, "", []wire.LockShare{}, false, m, RosterAnswer{})
 		if err != nil || json.Unmarshal(b, &rep) != nil {
 			t.Fatalf("%s %v", b, err)
 		}

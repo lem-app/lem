@@ -30,9 +30,11 @@ const (
 
 	// FileSchema is what the installer compares before it goes back to an older engine, which
 	// would know nothing of Lock and admit anybody. NamesSchema holds the names of a lock's passkeys,
-	// and a lock is written in it from its first one on.
-	FileSchema  = 1
-	NamesSchema = 2
+	// and a lock is written in it from its first one on. RosterSchema holds the list of the machines in
+	// the owner's network.
+	FileSchema   = 1
+	NamesSchema  = 2
+	RosterSchema = 3
 
 	maxFile = 64 << 20
 )
@@ -65,11 +67,16 @@ type content struct {
 	// What the passkeys' names are sealed under, only while Lock is on: with it off, whoever the
 	// control plane sends is given the operation secret, and this with it.
 	NamesKey string `json:"names_key,omitempty"`
+	// As the passkey signed it. Its sequence is the highest seen in the epoch in force.
+	Roster string `json:"roster,omitempty"`
 }
 
-// The first that can hold it, so that a machine whose lock has no names can go back to an engine
-// from before them.
+// The first that can hold it, so that a machine whose lock has no names, or that has no roster, can go
+// back to an engine from before them.
 func (c content) schema() int {
+	if c.Roster != "" {
+		return RosterSchema
+	}
 	if c.NamesKey != "" || c.Chain != nil && c.Chain.named() {
 		return NamesSchema
 	}
@@ -144,8 +151,8 @@ func unseal[T sealable](b []byte) (T, error) {
 	if err := strictJSON(b, &f); err != nil {
 		return none, err
 	}
-	if f.Schema < FileSchema || f.Schema > NamesSchema {
-		return none, fmt.Errorf("written in format %d, and this engine reads %d", f.Schema, NamesSchema)
+	if f.Schema < FileSchema || f.Schema > RosterSchema {
+		return none, fmt.Errorf("written in format %d, and this engine reads %d", f.Schema, RosterSchema)
 	}
 	if err := strictJSON(f.Content, &v); err != nil {
 		return none, err
@@ -189,7 +196,8 @@ func signedOf(s string) (lock.Signed, error) {
 type built struct {
 	state lock.State
 	// Of every state so far, by sequence number less one.
-	heads [][32]byte
+	heads  [][32]byte
+	roster *heldRoster
 }
 
 func (b built) head() [32]byte { return b.heads[len(b.heads)-1] }
@@ -239,8 +247,9 @@ func changed(s lock.Signed) (lock.Trust, error) {
 	return c.Trust, err
 }
 
-// endShares goes with a new secret, once SecretEpoch is its epoch.
-func (c *content) endShares() { c.Shares, c.SharesFrom = nil, c.SecretEpoch }
+// endShares goes with a new secret, once SecretEpoch is its epoch. The roster goes with them, its sequence
+// too: a stolen passkey may have signed the highest there is, and its removal must undo that.
+func (c *content) endShares() { c.Shares, c.SharesFrom, c.Roster = nil, c.SecretEpoch, "" }
 
 func (c *content) end(id string) {
 	if !slices.Contains(c.Ended, id) {
@@ -286,6 +295,9 @@ func read(d *devstate.Dir, account string) (c content, b built, marked bool, err
 	}
 	if b.state.Trust().AccountID != account {
 		return content{}, built{}, marked, errors.New("it is another account's")
+	}
+	if b.roster, err = rosterIn(c.Roster, b.state); err != nil {
+		return content{}, built{}, marked, fmt.Errorf("its list of machines: %w", err)
 	}
 	return c, b, marked, nil
 }

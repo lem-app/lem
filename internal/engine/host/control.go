@@ -365,9 +365,10 @@ func (c *ctrl) dispatch(v any) error {
 	case *wire.LockRequestMsg:
 		select {
 		case a.opSlots <- struct{}{}:
+			version := c.version()
 			go func() {
 				defer func() { <-a.opSlots }()
-				a.onLockRequest(m)
+				a.onLockRequest(m, version)
 			}()
 		default:
 			// Unanswered: the browser asks again.

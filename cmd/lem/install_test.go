@@ -307,7 +307,7 @@ func TestVersion(t *testing.T) {
 	_, formats, _ := lem(t, "version", "--formats")
 	// state stays 1, what every engine writes and the consent compares;
 	// statereads is 4 (the access between machines), what the rollback floor reads.
-	if formats != "format enrollment 1\nformat install 1\nformat lock 1\nformat lockreads 2\nformat state 1\nformat statereads 4\n" {
+	if formats != "format enrollment 1\nformat install 1\nformat lock 1\nformat lockreads 3\nformat state 1\nformat statereads 4\n" {
 		t.Fatalf("--formats %q", formats)
 	}
 	m, err := release.ParseManifest([]byte("lem-release v2\nversion 0.1.0\ncommit " + strings.Repeat("a", 40) + "\ndate 2026-11-28\n" + formats +
@@ -321,7 +321,7 @@ func TestVersion(t *testing.T) {
 	if n, _ := m.Reads("state"); n != 4 {
 		t.Fatalf("reads state %d", n)
 	}
-	if n, _ := m.Reads("lock"); n != 2 {
+	if n, _ := m.Reads("lock"); n != 3 {
 		t.Fatalf("reads lock %d", n)
 	}
 	if code, _, _ := lem(t, "version", "--bogus"); code != 2 {

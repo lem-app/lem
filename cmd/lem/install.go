@@ -438,7 +438,7 @@ func formats() []release.Format {
 		{Kind: "enrollment", Schema: devstate.EnrollmentSchema},
 		{Kind: "install", Schema: install.RecordSchema},
 		{Kind: "lock", Schema: gate.FileSchema},
-		{Kind: "lock" + release.ReadsSuffix, Schema: gate.NamesSchema},
+		{Kind: "lock" + release.ReadsSuffix, Schema: gate.RosterSchema},
 		{Kind: "state", Schema: state.ReleaseSchema},
 		{Kind: "state" + release.ReadsSuffix, Schema: state.SchemaVersion},
 	}

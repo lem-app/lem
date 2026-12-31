@@ -533,6 +533,8 @@ type LockRequestMsg struct {
 	Names   bool   `json:"names,omitempty"`
 	// From v17: for the lists of other machines' access here and of this one's to others.
 	Machines bool `json:"machines,omitempty"`
+	// From v17: which roster the browser holds, for the machine's.
+	Roster *RosterPlace `json:"roster,omitempty"`
 }
 
 type LockResult struct {
@@ -610,6 +612,14 @@ type LockTake struct {
 	Genesis  string   `json:"genesis,omitempty"`
 	Changes  []string `json:"changes"`
 	NamesKey string   `json:"names_key,omitempty"`
+	Roster   string   `json:"roster,omitempty"`
+}
+
+// How far one end has got with the list of the machines in the owner's network: none is sequence 0 and
+// no head.
+type RosterPlace struct {
+	Seq  uint32 `json:"seq"`
+	Head string `json:"head,omitempty"`
 }
 
 // The plaintext of a lock.result.
@@ -635,6 +645,12 @@ type LockReport struct {
 	MachineGrantsCut bool               `json:"machine_grants_cut,omitempty"`
 	Links            []LockMachineLink  `json:"links,omitzero"`
 	LinksCut         bool               `json:"links_cut,omitempty"`
+	// Why the roster handed over was not taken.
+	RosterRefused string `json:"roster_refused,omitempty"`
+	// Only for a browser that says which roster it holds, and the roster itself where that is another.
+	RosterSeq  *uint32 `json:"roster_seq,omitempty"`
+	RosterHead string  `json:"roster_head,omitempty"`
+	Roster     string  `json:"roster,omitempty"`
 }
 
 type LockMachineGrant struct {

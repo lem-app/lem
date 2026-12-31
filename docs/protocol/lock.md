@@ -586,6 +586,54 @@ no record of another machine's service is made under it before the entry has end
 The report has both lists for a browser that asks for them, each row whole but for its names, which are
 sealed as a machine's other names are.
 
+### The machines in your network
+
+No page or control plane offers this yet.
+
+The owner's list of the machines in their network is a statement that a passkey signs, a roster. It opens
+nothing by itself and changes nothing about who may sign.
+
+| Statement | Tag                 | Fields after the tag                                                                              |
+| --------- | ------------------- | ------------------------------------------------------------------------------------------------- |
+| Roster    | `lem-net-roster-v1` | lock ID, `text` account ID, `hash` epoch, `u32` sequence, `u8` count and that many machines        |
+
+A machine is `text` machine ID, `u32` key version, `text` the key's algorithm and `hash` its ID, the RFC 7638
+thumbprint. There are 1 to 128, in ascending order of machine ID and no ID twice. The algorithm is 1 to 32
+characters of `A-Z a-z 0-9 -`. One that the engine does not implement is no reason to refuse the roster: that
+machine alone cannot be verified there. The head of a roster is the SHA-256 of `lem-net-roster-head-v1`, a zero
+byte and the statement. The cases are in `rosters` in the corpus.
+
+A machine takes a roster, whoever brings it, when:
+
+- Lock is on there and the machine has its chain,
+- the lock ID, the account and the epoch are its state's,
+- a passkey of the current set signed it, by the rules of [an assertion](#a-passkeys-assertion), and
+- its sequence is higher than that of the one it holds.
+
+The clock has no part in it. The same statement again changes nothing, whichever passkey signed it, unless the
+one held has lapsed (below). Another with the same sequence is refused as `fork`, and the machine keeps its own.
+Each roster is whole, so a machine that was away takes the newest without those between.
+
+**The sequence belongs to the epoch.** It starts at 1 and only rises. Whoever holds a passkey of the set can sign
+the highest there is, and no roster can follow that one. The passkey's removal takes a new epoch, and the
+machine drops its roster, sequence included, in the write that ends the shares. Turning Lock off drops it too. A
+roster of another epoch is refused, so nothing older comes back, and one for a new epoch is refused until the
+machine has the Change that made it.
+
+A Change can take away the origin a roster was signed at and keep the epoch. The roster then counts for
+nothing and names no machine, as a pass from there opens nothing, but its sequence still counts. It has lapsed.
+The same statement signed again, by a passkey and at an origin that are good now, takes its place and mends it.
+
+A `lock_take` with `roster` brings one. It is taken after the Changes, and not looked at where they were
+refused. `refused` in the report says what happened to the Changes alone. `roster_refused` says why the roster was
+not taken: `fork`, `refused`, `gap` where the machine has no chain, or `unreadable` or `unwritable`. So a good
+Change is taken with a roster that is not, and with neither member both were taken. On a session below version 17
+the whole take is refused, its Changes too: a browser that brings a roster there broke the protocol.
+
+A `lock.request` with `roster` says which one the browser holds. The report then has `roster_seq` and
+`roster_head`, 0 and no head for none, and the signed roster itself in its last part where the browser's head is
+another. It has neither where the machine cannot read its lock.
+
 ### The report
 
 `lock.request` holds a one-time P-256 key, the last sequence number the browser holds as `u32`, and
@@ -737,13 +785,14 @@ Turning Lock off ends nothing and keeps the chain, for the owner's other machine
 
 | File             | Holds                                                                                               |
 | ---------------- | --------------------------------------------------------------------------------------------------- |
-| `lock.json`      | the lock ID, First, Changes, head and when it came on; every lock ID turned off; the least epoch of the secret; the lock a machine was added with; the shares and the access between machines in force, and for a day the shares that ended; the names key |
+| `lock.json`      | the lock ID, First, Changes, head and when it came on; every lock ID turned off; the least epoch of the secret; the lock a machine was added with; the shares and the access between machines in force, and for a day the shares that ended; the names key; the signed list of the machines in the network |
 | `lock.exists`    | nothing: it is there once `lock.json` was, so that a file gone missing admits nobody                |
 | `lock-used.json` | the key of each operation that ran, until 30 seconds past its end, and the latest end it has forgotten |
 | `lock-told.json` | the lock ID and the head up to which the owner was told what changed. How far each start since then told it, three at most. Without it, the news begins with the next Change |
 
-`lock.json` is in format 2 from the first statement with names on, and in format 1 before. An engine from
-before names reads only the first, so a lock that has none can still go back to one.
+`lock.json` is in format 3 while it holds a list of the machines in the network. Otherwise it is in format 2
+from the first statement with names on, and in format 1 before. An engine from before either reads only the
+formats it knows, so a machine that has no such list, or a lock without names, can still go back to one.
 
 `lock.json` and `lock-used.json` hold a SHA-256 of their content and are written whole, with `fsync`, before
 anything acts on them. The state is made anew from the passkeys' signatures each time `lock.json` is read.
@@ -751,7 +800,9 @@ The new secret's epoch is written with the Change that calls for it, so a crash 
 replaced is made good at the next start. When `lock-used.json` is lost the machine makes a new
 secret, which opens none of the operations sealed before.
 
-`lem lock status` reads the file and changes nothing. `lem lock off` asks at a terminal, turns Lock off for
+`lem lock status` reads the file and changes nothing. It lists the machines in the network by ID and by the
+first 100 bits of the key's ID, with the passkey that signed the list, and gives this machine's own key ID to
+compare. The machine key it also shows is a hash of another kind. `lem lock off` asks at a terminal, turns Lock off for
 this machine alone, drops the chain and makes a new secret. Its lock ID does not start there again, unless the
 machine is added again with that lock.
 `lem uninstall` leaves the files with the rest of the state, and `--purge-state` sets all of it

@@ -32,7 +32,10 @@ const MaxDiscovered = 200
 // Leaves room in the one reply size for the rest of the reply.
 const MaxDiscoveryBytes = 28 << 10
 
-func ValidateType(name string, raw []byte) error {
+func ValidateType(name string, raw []byte) error { return ValidateTypeAt(name, MaxVersion, raw) }
+
+// ValidateTypeAt is for a plaintext the other end sealed: only the session it came in has a version.
+func ValidateTypeAt(name string, version int, raw []byte) error {
 	sp, ok := theSchema.types[name]
 	if !ok {
 		return errAt(name, "unknown type")
@@ -40,7 +43,7 @@ func ValidateType(name string, raw []byte) error {
 	if _, err := protocol.ParseStrictObject(raw); err != nil {
 		return errAt(name, "%v", err)
 	}
-	return theSchema.validate(sp, raw, name, MaxVersion)
+	return theSchema.validate(sp, raw, name, version)
 }
 
 func marshalDiscovery(d AppDiscovery) ([]byte, error) {
