@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -33,6 +34,10 @@ type walledNet struct {
 	outward atomic.Bool  // the wall lets out what it does not let in
 	lag     time.Duration
 	arrived func(b []byte)
+	// Where the browser is behind a NAT too: the one port of the machine it lets through, the
+	// machine's own address behind its NAT.
+	port     atomic.Int32
+	relayLag time.Duration
 }
 
 type walledConn struct {
@@ -57,9 +62,33 @@ func (w *walledNet) ListenUDP(network string, a *net.UDPAddr) (transport.UDPConn
 	return &walledConn{c, w}, nil
 }
 
+func (w *walledNet) passes(at net.Addr) bool {
+	port := w.port.Load()
+	return port == 0 || at.(*net.UDPAddr).Port == int(port)
+}
+
+func (w *walledNet) ListenPacket(network, address string) (net.PacketConn, error) {
+	c, err := w.Net.ListenPacket(network, address)
+	return laggedConn{c, w.relayLag}, err
+}
+
+type laggedConn struct {
+	net.PacketConn
+	lag time.Duration
+}
+
+func (c laggedConn) ReadFrom(b []byte) (int, net.Addr, error) {
+	n, from, err := c.PacketConn.ReadFrom(b)
+	time.Sleep(c.lag)
+	return n, from, err
+}
+
 func (c *walledConn) ReadFrom(b []byte) (int, net.Addr, error) {
 	for {
 		n, from, err := c.UDPConn.ReadFrom(b)
+		if err == nil && !c.wall.passes(from) {
+			continue
+		}
 		time.Sleep(c.wall.lag)
 		if err == nil && isCheck(b[:n]) {
 			c.wall.checks.Add(1)
@@ -74,7 +103,7 @@ func (c *walledConn) ReadFrom(b []byte) (int, net.Addr, error) {
 }
 
 func (c *walledConn) WriteTo(b []byte, to net.Addr) (int, error) {
-	if !c.wall.open.Load() && !c.wall.outward.Load() {
+	if !c.wall.open.Load() && !c.wall.outward.Load() || !c.wall.passes(to) {
 		return len(b), nil
 	}
 	return c.UDPConn.WriteTo(b, to)
@@ -299,8 +328,144 @@ func TestAnOpeningBeginsOnTheRelayAndMovesToADirectPathThatIsLate(t *testing.T) 
 	}
 }
 
-// By round trip and kind the library would leave such a browser on a relay close to it. The
-// planted order of the second: the relay's candidate comes once its address is already in use.
+// stunServer tells who asks the address it asks from.
+func stunServer(t *testing.T) string {
+	t.Helper()
+	c, err := net.ListenPacket("udp4", "0.0.0.0:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	go func() {
+		b := make([]byte, 1500)
+		for {
+			n, from, err := c.ReadFrom(b)
+			if err != nil {
+				return
+			}
+			m := &stun.Message{Raw: b[:n]}
+			if m.Decode() != nil {
+				continue
+			}
+			a := from.(*net.UDPAddr)
+			_, _ = c.WriteTo(stun.MustBuild(m, stun.BindingSuccess, &stun.XORMappedAddress{IP: a.IP, Port: a.Port}, stun.Fingerprint).Raw, from)
+		}
+	}()
+	own, err := listAddresses()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, i := range own {
+		addresses, _ := i.Addrs()
+		for _, a := range addresses {
+			if p, err := netip.ParsePrefix(a.String()); err == nil && p.Addr().Is4() && !p.Addr().IsLoopback() {
+				return fmt.Sprintf("stun:%s:%d", p.Addr(), c.LocalAddr().(*net.UDPAddr).Port)
+			}
+		}
+	}
+	t.Fatal("no address but loopback")
+	return ""
+}
+
+// asReflexive names the browser's own address as a STUN server would have told it.
+func asReflexive(c string) string {
+	f := strings.Fields(c)
+	if candidateType(c) != "host" {
+		return c
+	}
+	f[7] = "srflx"
+	return strings.Join(slices.Insert(f, 8, "raddr", "0.0.0.0", "rport", "0"), " ")
+}
+
+// The library's own weights leave such a connection on its relay. The second relay is one that no
+// round trip would part from. The third browser's NAT lets every port through, so that the machine
+// has more than one direct pair to stay on.
+func TestARelayedConnectionMovesToADirectPathBetweenTwoNATs(t *testing.T) {
+	for _, lag := range []struct {
+		direct, relay time.Duration
+		pair          string
+	}{
+		{40 * time.Millisecond, 50 * time.Millisecond, "pair srflx/srflx"},
+		{150 * time.Millisecond, 0, "pair srflx/srflx"},
+		{40 * time.Millisecond, 50 * time.Millisecond, "pair host/srflx"},
+	} {
+		t.Run(fmt.Sprintf("%s, %v away, the relay %v", lag.pair, lag.direct, lag.relay), func(t *testing.T) {
+			parallel(t)
+			var toRelay atomic.Int32
+			wall := walled(t)
+			wall.lag, wall.relayLag = lag.direct, lag.relay
+			ask := []wire.ICEServer{{URLs: []string{stunServer(t)}}}
+			h := newHarness(t, harnessOpts{cp: restartCP, fakeClock: true, hooks: hooks{onGathered: func(c *webrtc.ICECandidate) {
+				if c.Typ == webrtc.ICECandidateTypeSrflx && lag.pair == "pair srflx/srflx" {
+					wall.port.Store(int32(c.Port))
+				}
+			}}})
+			b := h.establish(browserOpts{res: trmA, net: wall, ice: ask, browserICE: countedRelayServer(t, "udp", &toRelay),
+				mangleAnswer: withoutCandidates, mangleCandidate: asReflexive})
+			if _, reset := b.open(1, terminalSYN(trmA)); reset != nil {
+				t.Fatalf("stream refused: %+v", reset)
+			}
+			keys := 0
+			echo := func() { b.echoes(fmt.Sprint("key", keys)); keys++ }
+			direct := func() bool { echo(); return h.pathOf(b) == lag.pair }
+			through := func(d time.Duration, still func()) {
+				for end := time.Now().Add(d); time.Now().Before(end); {
+					echo()
+					still()
+				}
+			}
+
+			// A direct path that answered once and no more is asked for and not taken. The library
+			// looks every 2 s.
+			checks := wall.checks.Load()
+			wall.open.Store(true)
+			waitFor(t, func() bool { echo(); return wall.checks.Load() > checks }, "a check on the direct path")
+			// wait-ok: the answer is to arrive.
+			time.Sleep(2*lag.direct + 50*time.Millisecond)
+			wall.open.Store(false)
+			through(5*time.Second, func() {
+				if p := h.pathOf(b); !relayed(p) || h.disconnected(b.cid) {
+					t.Fatalf("%s, disconnected %v, by a direct path that stopped answering", p, h.disconnected(b.cid))
+				}
+			})
+
+			wall.open.Store(true)
+			waitFor(t, direct, "the move to the direct path")
+			taken := &h.engine.conn(b.cid).path
+			pair, _ := taken.relayed()
+			// wait-ok: what was under way at the move is to arrive before the count.
+			time.Sleep(500 * time.Millisecond)
+			before := toRelay.Load()
+			through(5*time.Second, func() {
+				if now, _ := taken.relayed(); now != pair {
+					t.Fatalf("on %v, and then on %v", pair, now)
+				}
+			})
+			if n := toRelay.Load() - before; n != 0 {
+				t.Errorf("%d packets to the relay after the move", n)
+			}
+			if established, offers := h.established(b.cid), len(h.offers(b.cid)); established != 1 || offers != 1 {
+				t.Errorf("established %d times after %d offers: the move took a restart", established, offers)
+			}
+
+			wall.open.Store(false)
+			waitFor(t, func() bool { return h.disconnected(b.cid) }, "the loss, as the machine sees it")
+			h.askRestart(b, ask)
+			b.pong(b.ping())
+			waitFor(t, func() bool { return h.established(b.cid) == 2 }, "established after the restart")
+			waitFor(t, func() bool { echo(); return relayed(h.pathOf(b)) }, "the relay again")
+			wall.open.Store(true)
+			h.clock.Advance(directWait)
+			waitFor(t, direct, "the move to the direct path after the wait")
+			if n := h.established(b.cid); n != 2 {
+				t.Errorf("established %d times: the move after the wait took a restart", n)
+			}
+		})
+	}
+}
+
+// Such a browser's address is known only by its checks. The planted order of the second: the
+// relay's candidate comes once its address is already in use.
 func TestARelayedConnectionMovesToABrowserHiddenBehindAnMDNSName(t *testing.T) {
 	for name, browser := range map[string]struct {
 		late time.Duration

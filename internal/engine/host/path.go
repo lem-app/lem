@@ -4,12 +4,14 @@
 package host
 
 import (
+	"math"
 	"net"
 	"net/netip"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/pion/ice/v4"
 	"github.com/pion/stun/v3"
 	"github.com/pion/transport/v5"
 	"github.com/pion/webrtc/v4"
@@ -27,6 +29,8 @@ type path struct {
 	mu     sync.RWMutex
 	pair   pathPair
 	relays map[netip.AddrPort]bool
+	// The pairs over a relay that the browser has checked, by both ends.
+	overRelay map[[2]netip.AddrPort]*ice.CandidatePair
 	// When the pair was taken or, if later, last stopped answering.
 	since time.Duration
 	// The wait that the last loss of a direct path began, and when it is over.
@@ -78,6 +82,36 @@ func (p *path) take(pair pathPair) {
 	}
 	p.forgive()
 	p.pair, p.since = pair, p.now()
+	if !pair.remote.IsValid() {
+		clear(p.overRelay)
+	}
+}
+
+// checked is told of each check that comes from the browser, on the library's own goroutine.
+func (p *path) checked(pair *ice.CandidatePair) {
+	local := addrPort(pair.Local.Address(), uint16(pair.Local.Port()))
+	remote := addrPort(pair.Remote.Address(), uint16(pair.Remote.Port()))
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if pair.Remote.Type() != ice.CandidateTypeRelay && !p.relays[remote] {
+		return
+	}
+	if p.overRelay == nil {
+		p.overRelay = map[[2]netip.AddrPort]*ice.CandidatePair{}
+	}
+	p.overRelay[[2]netip.AddrPort{local, remote}] = pair
+}
+
+// The library weighs a pair by the types of its two ends and by its round trip, so that a relay
+// close by outweighs a direct path between two NATs (github.com/pion/ice/issues/1033). It looks for
+// a better pair right after its check of the one in use: told then that every relay is far away, it
+// takes any direct one that answers.
+func (p *path) relaysAreFar() {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	for _, pair := range p.overRelay {
+		pair.UpdateRoundTripTime(math.MaxInt64)
+	}
 }
 
 // disconnected notes a direct path that died. A restart alone says nothing of the path: signaling
@@ -193,6 +227,7 @@ func (c *pathConn) checksAgain(b []byte, to netip.AddrPort) bool {
 		return true
 	}
 	c.checked.Store(now)
+	c.net.path.relaysAreFar()
 	return false
 }
 

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/pion/ice/v4"
+	"github.com/pion/stun/v4"
 	"github.com/pion/transport/v5"
 	"github.com/pion/transport/v5/stdnet"
 	"github.com/pion/webrtc/v4"
@@ -387,6 +388,10 @@ func (hc *hostConn) newPeerConnection(cert webrtc.Certificate, servers []wire.IC
 		if err := se.SetICERenomination(webrtc.WithRenominationInterval(renominationInterval)); err != nil {
 			return nil, err
 		}
+		se.SetICEBindingRequestHandler(func(_ *stun.Message, _, _ ice.Candidate, pair *ice.CandidatePair) bool {
+			hc.path.checked(pair)
+			return false
+		})
 	}
 	se.SetSrflxAcceptanceMinWait(srflxAcceptanceMinWait)
 	se.SetPrflxAcceptanceMinWait(prflxAcceptanceMinWait)
@@ -444,7 +449,6 @@ func (hc *hostConn) newPeerConnection(cert webrtc.Certificate, servers []wire.IC
 	pc.OnICECandidate(func(c *webrtc.ICECandidate) { hc.onLocalCandidate(pc, c) })
 	pc.SCTP().Transport().ICETransport().OnSelectedCandidatePairChange(func(*webrtc.ICECandidatePair) {
 		hc.path.follow(pc)
-		go hc.nameWhileRelayed()
 	})
 	return pc, nil
 }
@@ -709,43 +713,6 @@ func (hc *hostConn) nameReflexiveOnce(named map[string]bool) bool {
 	if hc.relay || !first || pc == nil {
 		return false
 	}
-	hc.nameLearnt(pc, named)
-	return true
-}
-
-// A relayed connection moves to a direct path however late one works. The library moves at once
-// to a pair of host candidates, but weighs a peer-reflexive one against the relay by round trip
-// and can stay.
-func (hc *hostConn) nameWhileRelayed() {
-	pair, relayed := hc.path.relayed()
-	if hc.relay || !relayed {
-		return
-	}
-	tick := time.NewTicker(renominationInterval)
-	defer tick.Stop()
-	named := map[string]bool{}
-	for {
-		select {
-		case <-hc.done:
-			return
-		case <-tick.C:
-		}
-		if now, _ := hc.path.relayed(); now != pair {
-			return
-		}
-		hc.pcUse.Lock()
-		hc.mu.Lock()
-		pc, ready := hc.pc, hc.remoteDone && !hc.closed
-		hc.mu.Unlock()
-		if ready {
-			hc.nameLearnt(pc, named)
-		}
-		hc.pcUse.Unlock()
-	}
-}
-
-// Under pcUse.
-func (hc *hostConn) nameLearnt(pc *webrtc.PeerConnection, named map[string]bool) {
 	hc.mu.Lock()
 	signalled := maps.Clone(hc.signalled)
 	hc.mu.Unlock()
@@ -761,6 +728,7 @@ func (hc *hostConn) nameLearnt(pc *webrtc.PeerConnection, named map[string]bool)
 			hc.a.logf("connection %s: candidate: %v", hc.cid, err)
 		}
 	}
+	return true
 }
 
 // The browser's peer-reflexive UDP candidates at none of the addresses it signalled.

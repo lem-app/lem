@@ -192,11 +192,11 @@ test('a terminal works over the relay, moves to a direct path that opens later a
   expect(await signalled('connection.open'), 'no new connection was opened').toBe(opened);
 });
 
-for (const [late, wait] of [
-  ['1 to 2 s', 0],
-  ['about 4 s', 2_500],
+for (const [when, wait] of [
+  ['as soon as it is open', 0],
+  ['2.5 s later', 2_500],
 ] as const) {
-  test(`a terminal whose direct path comes ${late} late opens over the relay and moves to it, with no key lost`, async ({ page, browserName }) => {
+  test(`a terminal that opened over the relay, its direct path let through ${when}, moves to it with no key lost`, async ({ page, browserName }) => {
     test.setTimeout(240_000);
     const lists = listRequests(page);
     const { seen } = await tapSignaling(page);
@@ -218,8 +218,8 @@ for (const [late, wait] of [
     await bothWaysThrough(page, await resourceFrame(page, t), async () => {
       await expect(path).toHaveAttribute('data-path', 'direct', { timeout: 15_000 });
     });
-    const answered = (await own('connection.answer'))[0]?.at ?? NaN;
-    console.log(`MEASURE path: ${browserName}: a direct path ${(await opening) - answered} ms late`);
+    const established = (await own('connection.established'))[0]?.at ?? NaN;
+    console.log(`MEASURE path: ${browserName}: a direct path ${(await opening) - established} ms after the terminal opened`);
     const before = await onTheRelay();
     // wait-ok: the assertion is that nothing comes.
     await page.waitForTimeout(5_000);

@@ -110,7 +110,7 @@ func TestARelayedPathIsTakenOnceADirectOneHadItsChance(t *testing.T) {
 		}})
 	d := timeToOpen(t, b)
 	t.Logf("open after %v", d)
-	if early := relayAcceptanceMinWait * 3 / 4; d < early {
+	if early := 400 * time.Millisecond; d < early {
 		t.Errorf("the relay was taken after %v, before a direct path had %v", d, early)
 	}
 	if late := 2 * time.Second; d > late {
