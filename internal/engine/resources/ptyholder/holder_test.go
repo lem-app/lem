@@ -37,6 +37,9 @@ const holderEnv = "LEM_PTYHOLDER_TEST_CONFIG"
 // The end of a pipe that a holder closes once its emulator is compiled: the first of ExtraFiles.
 const compiledFD = 3
 
+// Under the race detector on a loaded machine, a test that passes has taken 36 s.
+const compileWait = 3 * time.Minute
+
 type testConfig struct {
 	Socket   string
 	Home     string
@@ -347,7 +350,10 @@ func startHolder(t *testing.T, mod func(*testConfig)) *holderProc {
 // whole deadline.
 func (h *holderProc) waitUp() {
 	h.t.Helper()
-	_, _ = h.compiled.Read(make([]byte, 1))
+	_ = h.compiled.SetReadDeadline(time.Now().Add(compileWait))
+	if _, err := h.compiled.Read(make([]byte, 1)); errors.Is(err, os.ErrDeadlineExceeded) {
+		h.t.Fatalf("the holder had not compiled its emulator after %v:\n%s", compileWait, h.logText())
+	}
 	waitFor(h.t, "the holder to answer", func() bool {
 		select {
 		case <-h.done:
