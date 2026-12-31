@@ -232,6 +232,34 @@ describe('AddMachineDialog', () => {
     expect(t.order).toEqual(['open']);
   });
 
+  const beside = (dialog: HTMLElement) => {
+    fireEvent.pointerDown(dialog);
+    fireEvent.click(dialog);
+  };
+
+  it('a click beside the dialog closes it until a machine has run the line, and then no more', async () => {
+    const lock = fakeLock({ offered: true });
+    lock.answer('look', async () => {
+      throw new LockStop('old');
+    });
+    const t = setup({ lock, listed: [machine('m_a', 'atlas', { online: false })] });
+    const line = (await screen.findByText(/lem1_/)).textContent ?? '';
+    t.answer((await machineHello(line, NOT_ENROLLED)).hello);
+    await field();
+    beside(screen.getByRole('dialog', { name: 'Add this machine?' }));
+    await pressAdd();
+    await screen.findByRole('heading', { name: UNSURE_TITLE });
+    beside(screen.getByRole('dialog', { name: UNSURE_TITLE }));
+    const asked = screen.getByRole('dialog', { name: UNSURE_TITLE });
+    fireEvent(asked, new Event('cancel', { cancelable: true }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    cleanup();
+    setup();
+    await screen.findByText(/lem1_/);
+    beside(screen.getByRole('dialog', { name: 'Add machine' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
   it('a new line offers the next machine by its own name, not by the one typed for the last', async () => {
     const t = setup();
     const lineOf = async () => (await screen.findByText(/lem1_/)).textContent ?? '';

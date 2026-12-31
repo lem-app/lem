@@ -156,7 +156,12 @@ export function AddMachineDialog({ request: { back }, close }: DialogProps<'add-
     state.s === 'expired' || state.s === 'bad' || state.s === 'failed' || state.s === 'claimed';
 
   return (
-    <Dialog open onOpenChange={(o) => !o && close()}>
+    <Dialog
+      open
+      onOpenChange={(o) => !o && close()}
+      // A machine waits for the answer: a click beside the dialog does not lose its line.
+      dismissOnBackdrop={!asked && state.s !== 'unlock' && state.s !== 'unsure'}
+    >
       <DialogHeader>
         <DialogTitle>
           {state.s === 'unsure' ? UNSURE_TITLE : asked ? 'Add this machine?' : 'Add machine'}
