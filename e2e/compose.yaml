@@ -161,6 +161,19 @@ services:
     volumes: [ "certs:/certs:ro", "logs:/logs:ro" ]
     depends_on: { coturn: { condition: service_started }, edge: { condition: service_started }, control: { condition: service_started } }
 
+  # Run for a moment in coturn's network namespace, to drop the UDP the browsers send it: they share a
+  # network, with no router between.
+  relay-door:
+    image: lem-e2e/nat:${E2E_TAG:?}
+    profiles: [ "run" ]
+    init: true
+    security_opt: [ "no-new-privileges:true" ]
+    cap_add: [ NET_ADMIN ]
+    network_mode: service:coturn
+    cgroup_parent: "${LEM_CGROUP:-}"
+    ulimits: { core: 0 }
+    environment: { <<: *net, LAN: "${E2E_LAN}" }
+
   # alice owns the machines; bob is the grantee of her shares and dave a
   # stranger to them; carol has no allowlist entry; erin claims bob's
   # address unverified, which no invitation bound to it may accept.
@@ -245,7 +258,7 @@ services:
 
   # Machine c is behind NAT and out of the browsers' reach, so every
   # connection to it is relayed. nat and c-route are the only containers
-  # with a capability added, which scripts/e2e.sh checks.
+  # up with a capability added, which scripts/e2e.sh checks.
   nat:
     <<: *common
     build: { <<: *image, target: nat }

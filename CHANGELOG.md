@@ -17,6 +17,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 - The Agent view's Changes list has the files that OpenCode changes with its patch tool, as GPT models do:
   each file that a patch adds, changes, moves or deletes. Update the machine with `lem update`, then
   restart OpenCode.
+- A terminal or app opened in Chrome takes one place on the relay, not three. With six or more open, some
+  did not come back when their direct path was lost.
 
 ## [0.3.3] - 2026-12-30
 

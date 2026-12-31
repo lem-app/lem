@@ -33,7 +33,7 @@ other credential of the same user. The template bounds what they can do together
 
 | Setting | Template | Why |
 |---|---|---|
-| `user-quota` | 16 | Allocations per relay handle (a user has two: their own machines, and what is shared with them). A relay-only connection holds 2, so 8 relay-only tabs, or 5-8 `auto` ones, at once. A hostile app holds at most one handle's 16. |
+| `user-quota` | 16 | Allocations per relay handle (a user has two: their own machines, and what is shared with them). A relay-only connection holds 2, so 8 relay-only tabs at once. An `auto` one holds the browser's alone: 1 where it reaches the relay over UDP, so 16 at once, and up to 3 where it does not. A hostile app holds at most one handle's 16. |
 | `total-quota` | 160 | `user-quota` × the handles active at once (10 here). Keep it at least 6 × `user-quota` (96), so no single person can deny the rest, and under the relay port range (840). The bundle's entrypoint refuses below 48 or above 840, and warns at every start between 48 and 95 (`docker logs lem-turn-coturn-1`). |
 | `max-bps` | 625 000 B/s | Per socket and per direction (5 Mbit/s). Past it coturn drops packets, the ICE checks that keep a connection too, so each end of a relayed connection sends its data at 500 000 B/s at most, a rate fixed in Lem (`RelayRate`). A higher `max-bps` makes a relayed connection no faster; a lower one brings the drops back. |
 | no `bps-capacity` | unset | It would be a second admission limit hidden behind `total-quota`. |

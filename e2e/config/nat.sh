@@ -27,6 +27,10 @@
 #   nat.sh relayed       how many UDP packets passed so far between the
 #                        machine and relayed addresses on coturn: "OUT IN".
 #                        Its questions to coturn's STUN port are none.
+#   nat.sh browsers-udp blocked|open
+#                        run in coturn's network namespace: no UDP from the
+#                        browsers (.30) to it, which they then reach over TCP
+#                        (turns: on 443) only, and UDP again (the default).
 #   nat.sh delay MS      every packet through the router held MS ms each
 #                        way, so the machine's round trip grows by twice
 #                        that, as over a distant relay; 0 takes it away.
@@ -79,6 +83,14 @@ case "${1:-}" in
       *) echo "usage: nat.sh udp blocked|open" >&2; exit 2 ;;
     esac
     echo "nat: UDP from $LAN.0/24 $2"
+    ;;
+  browsers-udp)
+    case "${2:-}" in
+      blocked) iptables -C INPUT -p udp -s "$NET.30" -j DROP 2>/dev/null || iptables -A INPUT -p udp -s "$NET.30" -j DROP ;;
+      open) while iptables -D INPUT -p udp -s "$NET.30" -j DROP 2>/dev/null; do :; done ;;
+      *) echo "usage: nat.sh browsers-udp blocked|open" >&2; exit 2 ;;
+    esac
+    echo "nat: UDP from $NET.30 to coturn $2"
     ;;
   cut)
     # Machine c's media path, cut both ways at its router. Its
@@ -169,7 +181,7 @@ case "${1:-}" in
     echo "nat: ${ms} ms each way"
     ;;
   *)
-    echo "usage: nat.sh router | route | udp blocked|open | cut on|all|off | direct on|off | relayed | delay MS" >&2
+    echo "usage: nat.sh router | route | udp blocked|open | browsers-udp blocked|open | cut on|all|off | direct on|off | relayed | delay MS" >&2
     exit 2
     ;;
 esac

@@ -197,6 +197,33 @@ export function iceServersFor(servers, relay, tier) {
     return tier === 2 ? { servers: tiers[1], tier: 2 } : { servers: tiers[0], tier: 1 };
 }
 
+/**
+ * Whether a STUN server among servers answers over UDP within ms. An auto
+ * connection then asks for the relay over UDP alone, which takes one
+ * allocation where all its URLs take Chromium three. Asked first, since a
+ * PeerConnection keeps what it has gathered; a question allocates nothing.
+ */
+export function udpAnswers(PC, servers, ms = RELAY_FALLBACK_MS) {
+    const urls = servers.flatMap((s) => s.urls).filter((u) => relayUrlTier(u) === 0);
+    if (urls.length === 0) return Promise.resolve(false);
+    const pc = new PC({ iceServers: [{ urls }] });
+    return new Promise((resolve) => {
+        const timer = setTimeout(() => done(false), ms);
+        const done = (answers) => {
+            clearTimeout(timer);
+            pc.onicecandidate = null;
+            pc.close();
+            resolve(answers);
+        };
+        pc.onicecandidate = (e) => {
+            if (!e.candidate) done(false);
+            else if (/ typ srflx( |$)/.test(e.candidate.candidate)) done(true);
+        };
+        pc.createDataChannel('');
+        pc.createOffer().then((o) => pc.setLocalDescription(o)).catch(() => done(false));
+    });
+}
+
 /** A (schema-checked) offer's stream mode: 'view' only when it says so. */
 export function offerMode(msg) {
     return msg !== null && typeof msg === 'object' && msg.mode === 'view' ? 'view' : 'control';
@@ -576,7 +603,7 @@ export class ResourceFrame {
         const all = msg.ice_servers.map((s) => ({ ...s, urls: [...s.urls] }));
         const gather = iceServersFor(all, this.relay, this.tier);
         try {
-            if (!this.relay && relayTiers(all) !== null && await this.udpAnswers(all)) gather.servers = relayTiers(all)[0];
+            if (!this.relay && relayTiers(all) !== null && await udpAnswers(this.rtc.RTCPeerConnection, all, this.relayFallbackMs)) gather.servers = relayTiers(all)[0];
             if (pc !== this.pc) return;
             pc.setConfiguration({
                 ...pc.getConfiguration(),
@@ -696,32 +723,6 @@ export class ResourceFrame {
         const answer = await pc.createAnswer();
         if (pc !== this.pc) return;
         await pc.setLocalDescription(answer);
-    }
-
-    // Whether a STUN server answers over UDP. An auto connection's restart
-    // then asks for the relay over UDP alone: it allocates while the
-    // connection still holds what it had, and coturn's user-quota counts both.
-    // Asked first, since a restart cannot gather twice; a question allocates
-    // nothing.
-    udpAnswers(servers) {
-        const urls = servers.flatMap((s) => s.urls).filter((u) => relayUrlTier(u) === 0);
-        if (urls.length === 0) return Promise.resolve(false);
-        const pc = new this.rtc.RTCPeerConnection({ certificates: [this.cert], iceServers: [{ urls }] });
-        return new Promise((resolve) => {
-            const timer = setTimeout(() => done(false), this.relayFallbackMs);
-            const done = (answers) => {
-                clearTimeout(timer);
-                pc.onicecandidate = null;
-                pc.close();
-                resolve(answers);
-            };
-            pc.onicecandidate = (e) => {
-                if (!e.candidate) done(false);
-                else if (/ typ srflx( |$)/.test(e.candidate.candidate)) done(true);
-            };
-            pc.createDataChannel('');
-            pc.createOffer().then((o) => pc.setLocalDescription(o)).catch(() => done(false));
-        });
     }
 
     // Whether pc gathers a relay candidate within relayFallbackMs: false at

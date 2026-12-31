@@ -48,7 +48,8 @@ class FakePC {
     }
     constructor(cfg) {
         this.cfg = cfg;
-        this.cert = cfg.certificates[0];
+        // As the browser: one made for the connection where none is given.
+        this.cert = cfg.certificates?.[0] ?? { fp: new Uint8Array(32) };
         this.srd = [];
         this.added = [];
         this.closed = false;

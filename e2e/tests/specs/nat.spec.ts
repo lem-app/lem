@@ -15,8 +15,12 @@ import {
   createTerminal,
   machineId,
   machines,
+  permitRequests,
+  relayHandle,
+  relayHeldSince,
   relayIdle,
   relayOnly,
+  relaySessions,
   resourceFrame,
   signIn,
   showPane,
@@ -92,4 +96,32 @@ test('a VM behind NAT with its UDP blocked: a relay-only terminal opens', async 
   console.log(`MEASURE nat: ${browserName}, machine c's UDP blocked: relay only opened ${Date.now() - start} ms after the click`);
   await showPane(page, t);
   await typeIn(page, await resourceFrame(page, t), 'echo relay-only-ok\r', 'relay-only-ok');
+});
+
+// The browser's relay is then the one over TLS, and the machine reaches it over UDP.
+test("the browser's own UDP to the relay dropped: an auto terminal and a relay-only one open over TLS", async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', "only Chromium reaches this run's relay over TLS");
+  test.setTimeout(300_000);
+  await signIn(page);
+  await relayIdle(page);
+  const m = await onlineC(page);
+  const handle = await relayHandle(page);
+  await ask('udp-block browsers');
+  try {
+    for (const only of [false, true]) {
+      const seen = relaySessions(handle).seen;
+      const permits = permitRequests(page);
+      const start = Date.now();
+      const t = await createTerminal(page, m, undefined, { wait: false });
+      if (only) await relayOnly(page, t);
+      await expect(tab(page, t)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
+      await expect(tab(page, t)).toHaveAttribute('data-path', 'relay');
+      if (!only) expect(permits, 'opened at the first try, not by falling back to relay only').toHaveLength(1);
+      console.log(`MEASURE nat: ${browserName}, the browser's UDP dropped: ${only ? 'relay only' : 'auto'} opened after ${Date.now() - start} ms`);
+      await typeIn(page, await resourceFrame(page, t), 'echo over-tls-ok\r', 'over-tls-ok');
+      expect(relayHeldSince(handle, seen), 'precondition: the relay is what carries it').toBeGreaterThan(0);
+    }
+  } finally {
+    await ask('udp-open browsers');
+  }
 });
