@@ -353,7 +353,8 @@ describe('The header row', () => {
   });
 
   it('the title is that of the session whose conversation is on screen, and the terminal’s own with it alone', () => {
-    const [here, there] = [aMachine('1'), aMachine('2')];
+    // The list has the machines in the order of their ids.
+    const [there, here] = [aMachine('1'), aMachine('2')];
     const session = 'a'.repeat(16);
     const of = (m: typeof here, title: string) =>
       [m, listed(aSession(m, 'api', { title, session }))] as const;
