@@ -503,7 +503,7 @@ var (
 		// markdown.js and svg.js: loaded with the first document, and picture, the viewer opens.
 		// The app's typeface, for the Agent view in the app's look: the page takes fonts from its own
 		// origin only.
-		"r": fileSet(append([]string{"term.js", "dictation.js", "keybar.js", "term.css", "rows.js", "draw.js", "draw-cells.js",
+		"r": fileSet(append([]string{"term.js", "composition.js", "dictation.js", "keybar.js", "term.css", "rows.js", "draw.js", "draw-cells.js",
 			"draw-glyphs.js", "draw-gl.js", "draw-2d.js", "draw-dom.js", "draw-text.js", "draw-input.js", "term-rows.js", "edges.js",
 			"agent-view.js", "agent-diff.js", "agent-panel.js", "agent-file.js", "agent-files.js", "folder.js", "saved-screen.js", "paths.js", "agent-stream.js", "agent-box.js", "agent-decide.js", "agent-names.js", "viewer.js", "markdown.js", "svg.js", "agent.css",
 			"agent-ask.js", "agent-ask.css", "agent-start.js", "agent-sessions.js", "open-stream.js", "machine.js", "fonts/InstrumentSans-Regular.woff2", "fonts/InstrumentSans-SemiBold.woff2"},

@@ -47,6 +47,7 @@ func serving(t *testing.T) *cptest.Harness {
 		"label-sw.js":                     "// worker",
 		"app-frame.js":                    "// app frame",
 		"term.js":                         "// terminal",
+		"composition.js":                  "// compositions",
 		"dictation.js":                    "// dictation",
 		"keybar.js":                       "// key bar",
 		"viewer.js":                       "// file viewer",
@@ -363,7 +364,7 @@ func TestLabelHostRules(t *testing.T) {
 	refused("a runtime file on no role's list", get(t, h, app, "/__bitbang__/sw.js", nil))
 	refused("another runtime file as a worker", get(t, h, app, "/__bitbang__/connection.js", http.Header{"Service-Worker": {"script"}}))
 	for host, files := range map[string][]string{
-		term: {"term.js", "dictation.js", "keybar.js", "viewer.js", "agent-box.js", "agent-diff.js", "agent-panel.js", "agent-file.js", "agent-files.js", "folder.js", "saved-screen.js", "edges.js", "paths.js", "connection.js", "lem-frame.js", "vendor/xterm-6.0.0/lib/xterm.js", "vendor/addon-webgl-0.19.0/lib/addon-webgl.js",
+		term: {"term.js", "composition.js", "dictation.js", "keybar.js", "viewer.js", "agent-box.js", "agent-diff.js", "agent-panel.js", "agent-file.js", "agent-files.js", "folder.js", "saved-screen.js", "edges.js", "paths.js", "connection.js", "lem-frame.js", "vendor/xterm-6.0.0/lib/xterm.js", "vendor/addon-webgl-0.19.0/lib/addon-webgl.js",
 			"vendor/addon-search-0.16.0/lib/addon-search.js", "vendor/addon-web-links-0.12.0/lib/addon-web-links.js",
 			"vendor/addon-unicode-graphemes-0.4.0/lib/addon-unicode-graphemes.js"},
 		app: {"app-frame.js", "connection.js", "ws-shim.js", "device-shim.js", "runtime-common.js"},
