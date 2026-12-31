@@ -12,7 +12,7 @@ test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 240_000 });
 
 const OUT = './results/screens/preview';
-const WIDTHS = [320, 1280];
+const WIDTHS = [320, 390, 1280];
 const height = (w: number) => (w < 600 ? 720 : 800);
 
 async function plant(rid: Uint8Array, shown: boolean, hello: { keys: string; mac: string; sealed: string }) {
@@ -31,7 +31,7 @@ for (const w of WIDTHS) {
     await page.setViewportSize({ width: w, height: height(w) });
     await signIn(page, 'u1', '/machines');
     await page.getByRole('button', { name: 'Add machine' }).first().click();
-    const dialog = page.getByRole('dialog', { name: 'Add machine' });
+    const dialog = page.getByRole('dialog', { name: /^Add (this machine\?|machine)$/ });
     const code = dialog.locator('code', { hasText: 'lem1_' });
     await expect(code).toBeVisible();
     await snap(page, `add-dialog-${w}`);
@@ -39,6 +39,10 @@ for (const w of WIDTHS) {
     const { rid, secret } = splitToken(line.slice(line.lastIndexOf('lem1_') + 5));
     const k = await linkKeys(rid, secret, false);
     await plant(rid, false, await machineHello(k, rid, enrollingKeys(), 'build-box'));
+    const add = dialog.getByRole('button', { name: 'Add', exact: true });
+    await expect(add).toBeEnabled();
+    await snap(page, `add-dialog-name-${w}`);
+    await add.click();
     await expect(dialog.getByText('Added to your machines')).toBeVisible();
     await snap(page, `add-dialog-added-${w}`);
     await fetch(`${D}/__rt/links/online?rid=${b64(rid)}`, { method: 'POST' });

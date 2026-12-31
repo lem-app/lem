@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { CheckIcon, CircleNotchIcon, KeyIcon } from '@phosphor-icons/react';
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { CommandBox, Dot } from '@lem/design-system/react/brand';
 import { Button } from '@lem/design-system/react/button';
 import { Alert, Skeleton } from '@lem/design-system/react/card';
@@ -15,6 +15,7 @@ import {
   DialogTitle,
 } from '@lem/design-system/react/dialog';
 import { useLem, useLock } from '@/app-context';
+import { AddButton, NameField, useNewName, type NewName } from '@/components/AddForm';
 import { UnlockCard } from '@/components/lock/UnlockCard';
 import { browserName } from '@/machine/codec';
 import { ENROL_TEXT, EnrolFlow, type EnrolState } from '@/machine/link';
@@ -98,29 +99,56 @@ export function AddMachineDialog({ close }: DialogProps<'add-machine'>) {
   const { flow, state } = useEnrolFlow(round, (f) => f.start(cfg.installCommand));
   const added = state.s === 'added';
   const unsure = state.s === 'unsure';
-  const sameName = useSameName(added ? state.hostname : null, added ? state.machineId : undefined);
+  const asked = state.s === 'confirm' || state.s === 'adding';
+  const form = useId();
+  const sameName = useSameName(added || asked ? state.hostname : null, added ? state.machineId : undefined);
   const up = useNewUp(state);
-  const again = () => setRound((n) => n + 1);
+  const named = useNewName(asked ? state.hostname : null);
+  const { machines, reload } = useInventory();
+  const [notice, setNotice] = useState<string | null>(null);
+  const again = () => {
+    named.setName(null);
+    setNotice(null);
+    setRound((n) => n + 1);
+  };
+  // By that name or not at all: one that cannot be looked up may be another machine's.
+  const add = () => {
+    const known = machines.state === 'ok';
+    setNotice(known ? null : ENROL_TEXT.failed);
+    named.setName(named.name);
+    if (known) void flow?.add(named.name.trim());
+    else void reload();
+  };
   const retryable =
     state.s === 'expired' || state.s === 'bad' || state.s === 'failed' || state.s === 'claimed';
 
   return (
     <Dialog open onOpenChange={(o) => !o && close()}>
       <DialogHeader>
-        <DialogTitle>{unsure ? UNTOLD : 'Add machine'}</DialogTitle>
-        <DialogDescription>
-          {added
-            ? 'Its terminals and apps open from here.'
-            : state.s === 'reauth'
-              ? 'Sign in again to add a machine.'
-              : unsure
-                ? UNSURE_TEXT
-                : 'Run this line in a terminal on the machine. It works once, for 10 minutes.'}
-        </DialogDescription>
+        <DialogTitle>{unsure ? UNTOLD : asked ? 'Add this machine?' : 'Add machine'}</DialogTitle>
+        {!asked && (
+          <DialogDescription>
+            {added
+              ? 'Its terminals and apps open from here.'
+              : state.s === 'reauth'
+                ? 'Sign in again to add a machine.'
+                : unsure
+                  ? UNSURE_TEXT
+                  : 'Run this line in a terminal on the machine. It works once, for 10 minutes.'}
+          </DialogDescription>
+        )}
       </DialogHeader>
       {state.s !== 'reauth' && state.s !== 'unsure' && (
         <DialogBody className="gap-4">
-          <AddMachineBody state={state} sameName={sameName} up={up} onUnlocked={() => void flow?.resume()} />
+          <AddMachineBody
+            state={state}
+            form={form}
+            named={named}
+            notice={notice}
+            sameName={sameName}
+            up={up}
+            onUnlocked={() => void flow?.resume()}
+          />
         </DialogBody>
       )}
       <DialogFooter>
@@ -156,6 +184,15 @@ export function AddMachineDialog({ close }: DialogProps<'add-machine'>) {
             Close
           </Button>
         )}
+        {asked && (
+          <AddButton
+            form={form}
+            name={named.name}
+            wrong={named.wrong}
+            ready={state.s === 'confirm'}
+            onAdd={add}
+          />
+        )}
       </DialogFooter>
     </Dialog>
   );
@@ -163,11 +200,17 @@ export function AddMachineDialog({ close }: DialogProps<'add-machine'>) {
 
 function AddMachineBody({
   state,
+  form,
+  named,
+  notice,
   sameName,
   up,
   onUnlocked,
 }: {
   state: Exclude<EnrolState, { s: 'unsure' }>;
+  form: string;
+  named: NewName;
+  notice: string | null;
   sameName: boolean;
   up: Up;
   onUnlocked: () => void;
@@ -195,9 +238,15 @@ function AddMachineBody({
     case 'confirm':
     case 'adding':
       return (
-        <Pending>
-          Adding <bdi>{state.hostname}</bdi>…
-        </Pending>
+        <form id={form} className="flex flex-col gap-4" onSubmit={(e) => e.preventDefault()}>
+          <NameField {...named} ready={state.s === 'confirm'} />
+          {sameName && (
+            <p className="font-mono text-sm text-muted-foreground" data-testid="add-fingerprint">
+              {state.fingerprint}
+            </p>
+          )}
+          {notice !== null && <Alert>{notice}</Alert>}
+        </form>
       );
     case 'added':
       return (

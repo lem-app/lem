@@ -268,7 +268,7 @@ describe('EnrolFlow', () => {
   const problem = (status: number, code: 'not_found' | 'conflict' | 'reauth_required') =>
     new ProblemError({ type: 'about:blank', title: code, status, code });
 
-  it('an install line: it carries the token, and the machine that runs it is claimed and answered', async () => {
+  it('an install line: it carries the token, and the machine that runs it is claimed and answered at the press', async () => {
     const h = harness(await tokenHello(keys));
     const shown: string[] = [];
     h.flow.subscribe(() => {
@@ -276,6 +276,9 @@ describe('EnrolFlow', () => {
       if (v.s === 'waiting') shown.push(v.command);
     });
     await h.flow.start('curl -fsSL https://lem.gg/install.sh | sh');
+    await h.settled('confirm');
+    expect(h.calls).toEqual(['open', 'hello']);
+    await h.flow.add();
     await h.settled('added');
     expect(shown).toEqual([`curl -fsSL https://lem.gg/install.sh | sh -s -- ${L.token}`]);
     expect(h.opened).toEqual([encodeBase64Url(rid)]);

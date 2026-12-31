@@ -1,27 +1,42 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import {
   decodeBase64Url,
   encodeBase64Url,
   encodeStr16,
   humanFingerprint,
 } from '@lem/runtime/lem-protocol.js';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError, type Api } from '@/api/client';
 import type { LinkHello, MachineSummary } from '@/api/types';
 import { ascii, concat, sha256 } from '@/machine/codec';
-import { linkKeys, seal } from '@/machine/link';
+import { ENROL_TEXT, linkKeys, seal } from '@/machine/link';
 import { machineReadsEnrolReply, must } from '@/test-machine';
+import { ARM_MS } from '@/lib/arming';
 import { leavePage } from '@/lib/sharing';
 import { backFrom, fakeWorkspace, machine, OpenDialog, renderSignedIn } from '@/test-utils';
 import { ADD_MACHINE_RESUME } from './AddMachineDialog';
 
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+});
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+
+async function pressAdd() {
+  const add = await screen.findByRole('button', { name: 'Add' }, { timeout: 4000 });
+  await act(() => vi.advanceTimersByTimeAsync(ARM_MS));
+  fireEvent.pointerDown(add);
+  fireEvent.click(add, { detail: 1 });
+}
+const field = () => screen.findByLabelText<HTMLInputElement>('Name', undefined, { timeout: 4000 });
 
 const INSTALL = 'curl -fsSL https://lem.gg/install.sh | sh -s -- --cp https://app.lem.test';
 const NOT_ENROLLED = Uint8Array.of(0, 0, 0, 0, 0, 0);
@@ -58,7 +73,14 @@ async function machineHello(line: string, tail: Uint8Array, breakMac = false) {
   return { hello, pub, keys, k, rid };
 }
 
-function setup(opts: { listed?: MachineSummary[]; stale?: boolean; joins?: () => MachineSummary } = {}) {
+function setup(
+  opts: {
+    listed?: MachineSummary[];
+    stale?: boolean;
+    fails?: () => boolean;
+    joins?: () => MachineSummary;
+  } = {},
+) {
   let hello: LinkHello | null = null;
   const order: string[] = [];
   const replies: { mac: string; sealed: string }[] = [];
@@ -67,12 +89,15 @@ function setup(opts: { listed?: MachineSummary[]; stale?: boolean; joins?: () =>
     return { machine_id: NEW, key_version: 1, alias };
   });
   const api: Partial<Api> = {
-    machines: vi.fn(async () => ({
-      machines: [
-        ...(opts.listed ?? []),
-        ...(replies.length > 0 ? [opts.joins?.() ?? machine(NEW, 'build-box')] : []),
-      ],
-    })),
+    machines: vi.fn(async () => {
+      if (opts.fails?.() === true) throw new Error('offline');
+      return {
+        machines: [
+          ...(opts.listed ?? []),
+          ...(replies.length > 0 ? [opts.joins?.() ?? machine(NEW, 'build-box')] : []),
+        ],
+      };
+    }),
     openLink: vi.fn(async () => {
       if (opts.stale === true)
         throw new ProblemError({ type: 'about:blank', title: 'x', status: 401, code: 'reauth_required' });
@@ -102,7 +127,7 @@ function setup(opts: { listed?: MachineSummary[]; stale?: boolean; joins?: () =>
 }
 
 describe('AddMachineDialog', () => {
-  it('one line to copy; the machine that runs it is claimed, then sent its enrollment', async () => {
+  it('one line to copy; the machine that runs it is claimed at the press, then sent its enrollment', async () => {
     const writeText = vi.fn(async () => {});
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
     const t = setup();
@@ -118,6 +143,7 @@ describe('AddMachineDialog', () => {
 
     const m = await machineHello(line, NOT_ENROLLED);
     t.answer(m.hello);
+    await pressAdd();
     expect(await screen.findByText('Added to your machines', undefined, { timeout: 4000 })).toBeTruthy();
     expect(screen.getByText('build-box')).toBeTruthy();
     expect(t.order).toEqual(['open', 'claim:t_1:build-box', 'reply']);
@@ -134,11 +160,58 @@ describe('AddMachineDialog', () => {
     expect(screen.queryByTestId('added-fingerprint')).toBeNull();
   });
 
+  it('the machine that ran the line is named here, and nothing is claimed until Add is pressed', async () => {
+    const t = setup();
+    const line = (await screen.findByText(/lem1_/)).textContent ?? '';
+    t.answer((await machineHello(line, NOT_ENROLLED)).hello);
+    expect((await field()).value).toBe('build-box');
+    expect(screen.getByRole('heading', { name: 'Add this machine?' })).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(t.order).toEqual(['open']);
+    fireEvent.change(await field(), { target: { value: ' Studio ☕ ' } });
+    await pressAdd();
+    expect(await screen.findByText('Added to your machines', undefined, { timeout: 4000 })).toBeTruthy();
+    expect(t.order).toEqual(['open', 'claim:t_1:Studio ☕', 'reply']);
+    expect(screen.getByText('Studio ☕')).toBeTruthy();
+  });
+
+  it('a press begun as the machine answered adds nothing, and Enter in the name does once it is ready', async () => {
+    const t = setup();
+    const line = (await screen.findByText(/lem1_/)).textContent ?? '';
+    t.answer((await machineHello(line, NOT_ENROLLED)).hello);
+    const input = await field();
+    const enter = () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+      fireEvent.click(screen.getByRole('button', { name: /^(Add|Not ready yet)$/ }), { detail: 0 });
+    };
+    input.focus();
+    enter();
+    expect(t.order).toEqual(['open']);
+    await act(() => vi.advanceTimersByTimeAsync(ARM_MS));
+    enter();
+    expect(await screen.findByText('Added to your machines', undefined, { timeout: 4000 })).toBeTruthy();
+  });
+
+  it('where the names in use cannot be read: adds nothing, says so, and reads them again', async () => {
+    let down = true;
+    const t = setup({ fails: () => down });
+    const line = (await screen.findByText(/lem1_/)).textContent ?? '';
+    t.answer((await machineHello(line, NOT_ENROLLED)).hello);
+    await field();
+    down = false;
+    await pressAdd();
+    expect(await screen.findByText(ENROL_TEXT.failed)).toBeTruthy();
+    expect(t.order).toEqual(['open']);
+    await pressAdd();
+    expect(await screen.findByText('Added to your machines', undefined, { timeout: 4000 })).toBeTruthy();
+  });
+
   it('says where the added machine stands, as the list behind it does', async () => {
     const online = [false, false, true];
     const t = setup({ joins: () => machine(NEW, 'build-box', { online: online.shift() ?? false }) });
     const line = (await screen.findByText(/lem1_/)).textContent ?? '';
     t.answer((await machineHello(line, NOT_ENROLLED)).hello);
+    await pressAdd();
     const up = await screen.findByTestId('new-up', undefined, { timeout: 4000 });
     expect(up.textContent).toBe('Connecting…');
     // Online as it was asked, and gone again by the time the list was read.
@@ -163,11 +236,12 @@ describe('AddMachineDialog', () => {
     const line = (await screen.findByText(/lem1_/)).textContent ?? '';
     const m = await machineHello(line, NOT_ENROLLED);
     t.answer(m.hello);
+    await pressAdd();
     expect(await screen.findByText('Added to your machines', undefined, { timeout: 4000 })).toBeTruthy();
     const fp = await screen.findByTestId('added-fingerprint');
     expect(fp.textContent).toBe(await humanFingerprint(m.pub));
     // The name is isolated from the text around it.
-    expect(screen.getByText('build-box').tagName).toBe('BDI');
+    expect(screen.getByText('build-box 2').tagName).toBe('BDI');
   });
 
   const refused: [string, (line: string) => ReturnType<typeof machineHello>][] = [

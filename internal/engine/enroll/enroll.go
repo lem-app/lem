@@ -171,7 +171,7 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 	if shown != "" {
 		c.show(shown)
 	} else {
-		fmt.Fprintln(c.Out, "Waiting for the browser that made this line...")
+		fmt.Fprintln(c.Out, "Press Add in the browser that made this line.")
 	}
 	reply, err := c.poll(ctx, start)
 	if err != nil {
