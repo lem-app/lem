@@ -13,10 +13,9 @@ import {
   WarningIcon,
 } from '@phosphor-icons/react';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
-import type { ShareItem, ShareRole } from '@/api/types';
-import { useLem, useLock } from '@/app-context';
-import { Button } from '@/components/ui/button';
-import { Alert, FieldError, Input, Label, Select, Skeleton } from '@/components/ui/card';
+import { Button } from '@lem/design-system/react/button';
+import { Alert, FieldError, Input, Label, Select, Skeleton } from '@lem/design-system/react/card';
+import { cn } from '@lem/design-system/react/cn';
 import {
   Dialog,
   DialogBody,
@@ -24,7 +23,9 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@/components/ui/dialog';
+} from '@lem/design-system/react/dialog';
+import type { ShareItem, ShareRole } from '@/api/types';
+import { useLem, useLock } from '@/app-context';
 import { engineHas, newerEngineNeeded } from '@/lib/engine-features';
 import { useInventory } from '@/lib/inventory';
 import { nameTooLong } from '@/lib/names';
@@ -58,7 +59,6 @@ import {
   TERMINAL_ROLES,
   type TerminalRole,
 } from '@/lib/sharing';
-import { cn } from '@/lib/utils';
 import { stepUp } from '@/session/step-up';
 import type { DialogProps } from '@/components/dialogs/controller';
 import { useLive } from '@/components/dialogs/use-live';

@@ -4,9 +4,9 @@
 // Nothing here reaches the control plane but through the connection's own API.
 
 import { ArrowClockwiseIcon } from '@phosphor-icons/react';
-import type { Transport } from '@/api/types';
-import { Dot } from '@/components/brand';
-import { Button } from '@/components/ui/button';
+import { Dot } from '@lem/design-system/react/brand';
+import { Button } from '@lem/design-system/react/button';
+import { cn } from '@lem/design-system/react/cn';
 import {
   Dialog,
   DialogBody,
@@ -14,7 +14,8 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@/components/ui/dialog';
+} from '@lem/design-system/react/dialog';
+import type { Transport } from '@/api/types';
 import {
   connecting,
   pathWord,
@@ -24,7 +25,6 @@ import {
   type TabSnapshot,
 } from '@/components/workspace/conn';
 import type { Tab } from '@/runtime/workspace';
-import { cn } from '@/lib/utils';
 
 function pathText(s: TabSnapshot): string {
   const p = pathWord(s);

@@ -3,8 +3,8 @@
 
 import { MagnifyingGlassIcon } from '@phosphor-icons/react';
 import { useState } from 'react';
-import { Button } from '@/components/ui/button';
-import { Alert, Input, Select } from '@/components/ui/card';
+import { Button } from '@lem/design-system/react/button';
+import { Alert, Input, Select } from '@lem/design-system/react/card';
 import { useInventory, type InventoryEntry } from '@/lib/inventory';
 import { useDialogs } from '@/components/dialogs/controller';
 import { ResourceList } from './ResourceList';

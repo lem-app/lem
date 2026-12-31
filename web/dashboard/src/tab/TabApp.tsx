@@ -20,16 +20,18 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react';
+import { Dot, LemLogo } from '@lem/design-system/react/brand';
+import { Button } from '@lem/design-system/react/button';
+import { cn } from '@lem/design-system/react/cn';
+import { Popover } from '@lem/design-system/react/popover';
+import { Switch } from '@lem/design-system/react/switch';
+import { Tooltip } from '@lem/design-system/react/tooltip';
+import { useNarrow } from '@lem/design-system/react/viewport';
 import type { PresenceEntry, ShareRole, TabMeResponse, TabShare } from '@/api/types';
-import { Dot, LemLogo } from '@/components/brand';
 import { ConnectionDetails } from '@/components/dialogs/ConnectionDetails';
 import { AppearancePanel } from '@/components/TerminalAppearance';
 import { ROLE_ICON, Text } from '@/components/sharing/bits';
 import { GuestMarker, personName, roleWord } from '@/components/sharing/Presence';
-import { Button } from '@/components/ui/button';
-import { Popover } from '@/components/ui/popover';
-import { Switch } from '@/components/ui/switch';
-import { Tooltip } from '@/components/ui/tooltip';
 import { shownState, showLayout, useAgentBar, useRoomForBoth } from '@/components/workspace/agent-bar';
 import { AgentState, ViewSwitch } from '@/components/workspace/AgentControls';
 import { CopyQuestion, type CopyWords } from '@/components/workspace/CopyAsk';
@@ -47,8 +49,7 @@ import { StillLoading } from '@/components/workspace/StillLoading';
 import { useArming, useSeenToEnd } from '@/lib/arming';
 import { PresenceContext, usePresenceOf } from '@/lib/presence-store';
 import { plain, toastName } from '@/lib/sharing';
-import { cn } from '@/lib/utils';
-import { useKeyboardLayout, useNarrow, useOverhang } from '@/lib/viewport';
+import { useKeyboardLayout, useOverhang } from '@/lib/viewport';
 import { STOP_TEXT } from '@/lock/stop';
 import { guestText, type ConnSnapshot, type ResourceConnection } from '@/runtime/connection';
 import { keysBack } from '@/runtime/focus-guard';

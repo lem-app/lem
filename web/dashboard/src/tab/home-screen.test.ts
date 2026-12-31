@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-const ICON = '/src/assets/brand/apple-touch-icon.png';
+const ICON = '/node_modules/@lem/design-system/brand/apple-touch-icon.png';
 
 function head(file: string): Document {
   const html = readFileSync(resolve(process.cwd(), file), 'utf8');
@@ -27,16 +27,5 @@ describe.each(['index.html', 'tab.html'])('%s, added to the home screen', (file)
     expect(doc.querySelector('meta[name="apple-mobile-web-app-capable"]')).toBeNull();
     expect(doc.querySelector('meta[name="mobile-web-app-capable"]')).toBeNull();
     expect(doc.querySelector('link[rel="manifest"]')).toBeNull();
-  });
-});
-
-describe('the icon', () => {
-  it('is a 180 × 180 PNG with no transparency (iOS draws a transparent one on black)', () => {
-    const png = readFileSync(resolve(process.cwd(), 'src/assets/brand/apple-touch-icon.png'));
-    expect(png.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
-    expect(png.toString('latin1', 12, 16)).toBe('IHDR');
-    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([180, 180]);
-    // Colour type 2 is RGB: no alpha channel at all.
-    expect(png[25]).toBe(2);
   });
 });

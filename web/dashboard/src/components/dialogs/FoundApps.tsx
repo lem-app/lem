@@ -6,12 +6,12 @@
 
 import { ArrowClockwiseIcon, CircleNotchIcon } from '@phosphor-icons/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Button } from '@lem/design-system/react/button';
+import { cn } from '@lem/design-system/react/cn';
 import { discoverApps, type AppDiscovery, type DiscoveredListener } from '@/api/discover';
 import type { MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
-import { Button } from '@/components/ui/button';
 import { newerEngineNeeded } from '@/lib/engine-features';
-import { cn } from '@/lib/utils';
 import { useCompact } from '@/lib/viewport';
 
 type Found =

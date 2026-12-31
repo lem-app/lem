@@ -7,9 +7,9 @@
 
 import { CircleNotchIcon } from '@phosphor-icons/react';
 import { useLayoutEffect, useRef, useSyncExternalStore, type CSSProperties } from 'react';
-import { Button } from '@/components/ui/button';
+import { Button } from '@lem/design-system/react/button';
+import { cn } from '@lem/design-system/react/cn';
 import { useHeld } from '@/lib/use-held';
-import { cn } from '@/lib/utils';
 import type { ResourceConnection } from '@/runtime/connection';
 
 export const STILL_LOADING_MS = 8_000;

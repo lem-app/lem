@@ -21,5 +21,5 @@ THIRD_PARTY_NOTICES.md records every imported and vendored file, the
 upstream commit it came from, and its licence. The licence texts are in
 third_party/.
 
-Dependencies are listed in go.mod and web/dashboard/package.json; their
+Dependencies are listed in go.mod and web/pnpm-lock.yaml; their
 licences are included in their respective packages.

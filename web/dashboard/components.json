@@ -13,8 +13,8 @@
   "iconLibrary": "phosphor",
   "aliases": {
     "components": "@/components",
-    "utils": "@/lib/utils",
-    "ui": "@/components/ui",
+    "utils": "@lem/design-system/react/cn",
+    "ui": "@lem/design-system/react",
     "lib": "@/lib",
     "hooks": "@/hooks"
   }

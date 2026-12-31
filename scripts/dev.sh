@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# The dashboard's inner loop, in the dashboard check's image with no network:
+# The dashboard's and the design system's inner loop, in the dashboard check's image with no network:
 # tsc -b, then eslint, prettier and related vitest on the changed files. Not
 # the dashboard check: scripts/gate.sh runs that.
 #
@@ -22,8 +22,8 @@ if [ "$#" -gt 0 ]; then
 else
   base="$(git merge-base HEAD origin/main)"
   mapfile -t files < <({
-    git diff --name-only --diff-filter=d "$base" -- web/dashboard
-    git ls-files --others --exclude-standard -- web/dashboard
+    git diff --name-only --diff-filter=d "$base" -- web/dashboard web/design-system
+    git ls-files --others --exclude-standard -- web/dashboard web/design-system
   } | sort -u)
 fi
 
@@ -31,11 +31,12 @@ rel=()
 for f in "${files[@]}"; do
   case "$f" in
     web/dashboard/*) [ -e "$f" ] && rel+=("${f#web/dashboard/}") ;;
-    *) echo "dev: $f is not under web/dashboard/; skipped" >&2 ;;
+    web/design-system/*) [ -e "$f" ] && rel+=("../${f#web/}") ;;
+    *) echo "dev: $f is not under web/dashboard/ or web/design-system/; skipped" >&2 ;;
   esac
 done
 if [ "${#rel[@]}" -eq 0 ]; then
-  echo "dev: no dashboard files changed; nothing to check"
+  echo "dev: no dashboard or design system files changed; nothing to check"
   exit 0
 fi
 echo "==> ${#rel[@]} file(s): ${rel[*]}"

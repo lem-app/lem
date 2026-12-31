@@ -4,8 +4,8 @@
 // The network, never the address; no hostname; no code.
 
 import { XIcon } from '@phosphor-icons/react';
-import { Button } from '@/components/ui/button';
-import { Badge, Card, Label, Select } from '@/components/ui/card';
+import { Button } from '@lem/design-system/react/button';
+import { Badge, Card, Label, Select } from '@lem/design-system/react/card';
 import type { EnrollmentRow } from '../api/types';
 import { DataTable, Filters, Pager, type Column } from '../components/DataTable';
 import { Id, MachineRef, PageTop, StatusBadge, Time, UserRef } from '../components/bits';

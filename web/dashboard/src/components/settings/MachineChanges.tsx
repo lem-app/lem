@@ -2,12 +2,12 @@
 // Copyright (c) 2025 Lem
 
 import { useState } from 'react';
+import { Button } from '@lem/design-system/react/button';
+import { Card } from '@lem/design-system/react/card';
 import type { MachineNotice, SessionListResponse } from '@/api/types';
 import type { Loaded } from '@/app-context';
 import { SettingsSection } from '@/components/pages/SettingsSection';
 import { MachineChangeList, NOT_YOU } from '@/components/SecurityLists';
-import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
 import { Loading } from './Loading';
 
 const LATEST = 5;

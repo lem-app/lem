@@ -294,6 +294,7 @@ check "suite verdicts: the table's jobs are the workflows', every shard set whol
 SV_STEP_IFS="$(cat <<'IFS_PINNED'
 Build|'!cancelled()'
 Dashboard rules (scripts/check-rules.mjs)|'!cancelled()'
+Design system (types, lint, format, tests, catalog)|'!cancelled()'
 Each entry's pull request run tested this base, and all its change needs (scripts/queue-entries.sh)|github.event_name == 'merge_group'
 Failed runs to the job summary|${{ failure() && steps.live.outcome != 'failure' }}
 Format (prettier --check)|'!cancelled()'

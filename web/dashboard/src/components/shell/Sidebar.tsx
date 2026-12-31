@@ -14,8 +14,11 @@ import {
   WarningIcon,
 } from '@phosphor-icons/react';
 import { useSyncExternalStore } from 'react';
+import { Eyebrow, LemLogo } from '@lem/design-system/react/brand';
+import { Button } from '@lem/design-system/react/button';
+import { cn } from '@lem/design-system/react/cn';
+import { MenuButton } from '@lem/design-system/react/menu';
 import { useLem } from '@/app-context';
-import { Eyebrow, LemLogo } from '@/components/brand';
 import {
   gb,
   POOL_LABEL,
@@ -26,8 +29,6 @@ import {
   useRelayUsage,
 } from '@/components/RelayUsage';
 import { SidebarSessions } from '@/components/SessionList';
-import { Button } from '@/components/ui/button';
-import { MenuButton } from '@/components/ui/menu';
 import { SUSPENDED_TEXT } from '@/components/workspace/conn';
 import { useViewPrefs } from '@/components/workspace/tiling/view-prefs';
 import { hasSuspended, WorkspaceList, workspaceLabel } from '@/components/workspace/WorkspaceList';
@@ -35,7 +36,6 @@ import { LIST_MOUNT } from '@/components/workspace/workspace-list-mount';
 import { navigate, WORKSPACES_PATH, type Route } from '@/lib/router';
 import { MAX_WORKSPACES } from '@/runtime/layout/model';
 import { sharedBadge, useSharing } from '@/lib/share-store';
-import { cn } from '@/lib/utils';
 import { AccountMenu } from './AccountMenu';
 import { NavLink, NewCount, RailLink, WorkspaceCount } from './nav';
 

@@ -40,14 +40,13 @@ base="$(git rev-parse --verify --quiet "${1:-$(git merge-base origin/main HEAD)}
   { echo "lock-same: $1 is no commit here" >&2; exit 2; }
 SEEDED="${LEM_LOCK_SAME_SEEDED:-40000}" JOURNEYS="${LEM_LOCK_SAME_JOURNEYS:-2000}"
 
-TREE=(web/dashboard internal/control/web internal/protocol/wire/schema.json protocol)
 WRITERS=(web/dashboard/src/lock/same.test.ts web/dashboard/src/test-lock.ts web/dashboard/src/test-lock-table.ts
   web/dashboard/src/test-lock-journeys.ts web/dashboard/src/test-still.ts)
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 mkdir "$WORK/tree"
-git archive "$base" -- "${TREE[@]}" | tar -xf - -C "$WORK/tree"
+git archive "$base" | tar -xf - -C "$WORK/tree"
 tar -cf - "${WRITERS[@]}" | tar -xf - -C "$WORK/tree"
 
 image() { # context, tag

@@ -3,9 +3,8 @@
 
 import { ArrowCircleUpIcon, CircleNotchIcon } from '@phosphor-icons/react';
 import { useState } from 'react';
-import type { MachineSummary } from '@/api/types';
-import { useLem } from '@/app-context';
-import { Button } from '@/components/ui/button';
+import { Button } from '@lem/design-system/react/button';
+import { cn } from '@lem/design-system/react/cn';
 import {
   Dialog,
   DialogBody,
@@ -13,11 +12,12 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@/components/ui/dialog';
+} from '@lem/design-system/react/dialog';
+import type { MachineSummary } from '@/api/types';
+import { useLem } from '@/app-context';
 import { engineVersionText } from '@/lib/engine-version';
 import { useInventory } from '@/lib/inventory';
 import { canUpdate, updates, useMachineUpdate } from '@/lib/machine-update';
-import { cn } from '@/lib/utils';
 
 function UpdateDialog({ m, to, onClose }: { m: MachineSummary; to: string; onClose: () => void }) {
   const { api, signaling, workspace } = useLem();

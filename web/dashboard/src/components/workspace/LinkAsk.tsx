@@ -10,6 +10,8 @@
 
 import { XIcon } from '@phosphor-icons/react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Button } from '@lem/design-system/react/button';
+import { cn } from '@lem/design-system/react/cn';
 import { discoverApps, type DiscoveredListener } from '@/api/discover';
 import { appCreate, type ListenerApproval } from '@/api/operations';
 import type { AppPage, FrameLink, InventoryItem } from '@/api/types';
@@ -18,11 +20,9 @@ import { listenerText } from '@/components/dialogs/AppDialog';
 import { useCreateResource } from '@/components/dialogs/create';
 import { suggestedName } from '@/components/dialogs/FoundApps';
 import { useLive } from '@/components/dialogs/use-live';
-import { Button } from '@/components/ui/button';
 import { useArming, useOnScreen, useSeenToEnd } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import { namesOn, nextName } from '@/lib/names';
-import { cn } from '@/lib/utils';
 import {
   appOnPort,
   hereHref,

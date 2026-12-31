@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# The catalog on http://localhost:6006, live as you edit:
+#
+#   docker compose -f web/design-system/compose.yaml up --build --watch
+
+services:
+  catalog:
+    build:
+      context: ../..
+      dockerfile: web/dashboard/Dockerfile
+      target: src
+      labels:
+        org.lem.harness: dashboard
+    command: pnpm --dir ../design-system/catalog dev --ci --host 0.0.0.0
+    init: true
+    network_mode: bridge
+    ports:
+      - 127.0.0.1:6006:6006
+    develop:
+      watch:
+        - action: sync
+          path: .
+          target: /src/web/design-system
+          ignore:
+            - node_modules/
+            - catalog/node_modules/

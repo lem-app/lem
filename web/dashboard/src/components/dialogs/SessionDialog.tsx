@@ -4,12 +4,14 @@
 import { ArrowUpIcon, CircleNotchIcon } from '@phosphor-icons/react';
 import { useContext, useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { agentNames } from '@lem/runtime/agent-names.js';
+import { Button } from '@lem/design-system/react/button';
+import { Alert, FieldError, Input, Select, Textarea } from '@lem/design-system/react/card';
+import { cn } from '@lem/design-system/react/cn';
+import { Dialog, DialogBody, DialogHeader, DialogTitle } from '@lem/design-system/react/dialog';
+import { coarseNow } from '@lem/design-system/react/viewport';
 import type { AgentId } from '@/api/types';
 import { terminalCreate } from '@/api/operations';
 import { useLem } from '@/app-context';
-import { Button } from '@/components/ui/button';
-import { Alert, FieldError, Input, Select, Textarea } from '@/components/ui/card';
-import { Dialog, DialogBody, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { newerEngineNeeded } from '@/lib/engine-features';
 import { useInventory } from '@/lib/inventory';
 import { TERMINAL_NAME, namesOn, nextName } from '@/lib/names';
@@ -23,8 +25,6 @@ import {
   seenFolders,
 } from '@/lib/new-session';
 import { useToast } from '@/lib/toasts';
-import { cn } from '@/lib/utils';
-import { coarseNow } from '@/lib/viewport';
 import { pageStorage, readAgent, writeAgent } from '@/runtime/persist';
 import { SessionsContext, startSession, useSessions } from '@/runtime/sessions';
 import { FULL_NOTICE } from '@/runtime/workspace';

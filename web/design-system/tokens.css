@@ -1,0 +1,26 @@
+/*
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ * Copyright (c) 2025 Lem
+ */
+
+/* The orange accent is never small text on cream: too little contrast. */
+:root {
+  --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --color-background: #fcfbf7;
+  --color-foreground: #0c0c0c;
+  --color-surface: #ffffff;
+  --color-subtle: #f6f4ee;
+  --color-muted: #eae8e2;
+  --color-muted-foreground: #606060;
+  --color-secondary-foreground: #474543;
+  --color-border: #e4dfd4;
+  --color-input: #cac4b7;
+  --color-primary: #0c0c0c;
+  --color-primary-hover: #2a2826;
+  --color-primary-foreground: #fcfbf7;
+  --color-brand: #ff4900;
+  --color-highlight: #fab82b;
+  --color-ring: #ff4900;
+}

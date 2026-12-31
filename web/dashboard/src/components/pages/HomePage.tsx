@@ -2,14 +2,14 @@
 // Copyright (c) 2025 Lem
 
 import { PlusIcon } from '@phosphor-icons/react';
+import { PageHeader } from '@lem/design-system/react/brand';
+import { Button } from '@lem/design-system/react/button';
 import type { TerminalItem } from '@/api/types';
-import { PageHeader } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { UnlockHere } from '@/components/lock/Reminder';
 import { SplitNotice } from '@/components/lock/SplitNotice';
 import { AddFirstMachine, MachinesSection } from '@/components/MachineList';
 import { HomeSessions } from '@/components/SessionList';
-import { Button } from '@/components/ui/button';
 import { useInventory, type InventoryEntry } from '@/lib/inventory';
 import { machineUp, stopped } from '@/lib/resource-status';
 import { useSessions } from '@/runtime/sessions';

@@ -3,11 +3,9 @@
 
 import { CheckIcon, CircleNotchIcon, KeyIcon } from '@phosphor-icons/react';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { useLem, useLock } from '@/app-context';
-import { CommandBox, Dot } from '@/components/brand';
-import { UnlockCard } from '@/components/lock/UnlockCard';
-import { Button } from '@/components/ui/button';
-import { Alert, Skeleton } from '@/components/ui/card';
+import { CommandBox, Dot } from '@lem/design-system/react/brand';
+import { Button } from '@lem/design-system/react/button';
+import { Alert, Skeleton } from '@lem/design-system/react/card';
 import {
   Dialog,
   DialogBody,
@@ -15,7 +13,9 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@/components/ui/dialog';
+} from '@lem/design-system/react/dialog';
+import { useLem, useLock } from '@/app-context';
+import { UnlockCard } from '@/components/lock/UnlockCard';
 import { browserName } from '@/machine/codec';
 import { ENROL_TEXT, EnrolFlow, type EnrolState } from '@/machine/link';
 import { useArming } from '@/lib/arming';

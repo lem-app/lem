@@ -30,6 +30,9 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
+import { Button } from '@lem/design-system/react/button';
+import { cn } from '@lem/design-system/react/cn';
+import { useMenuShield, type MenuItem } from '@lem/design-system/react/menu';
 import { stepUpUrl } from '@/api/client';
 import { useLem, useLock } from '@/app-context';
 import { useAskAgain } from '@/components/lock/ask-again';
@@ -38,15 +41,12 @@ import { OWN_TAB, useOpenOwnTab } from '@/components/own-tab/OwnTab';
 import { useActiveShares, useStopSharing } from '@/components/sharing/actions';
 import { useSharedByMe } from '@/components/sharing/Presence';
 import { useDialogs } from '@/components/dialogs/controller';
-import { Button } from '@/components/ui/button';
-import { useMenuShield, type MenuItem } from '@/components/ui/menu';
 import { useBackdrop } from '@/components/workspace/agent-bar';
 import { StillLoading } from '@/components/workspace/StillLoading';
 import { useInventory } from '@/lib/inventory';
 import { newerEngineNeeded } from '@/lib/engine-features';
 import { useAppSharing, useSharing } from '@/lib/share-store';
 import { atStart, granteeName, isOver, markPendingOpen, plain, stateText, tabStorage } from '@/lib/sharing';
-import { cn } from '@/lib/utils';
 import { cardStop, STOP_TEXT, stopText, type CardStop } from '@/lock/keeper';
 import { RESTARTED_TEXT } from '@/runtime/connection';
 import type { Side } from '@/runtime/layout/ops';

@@ -27,21 +27,21 @@ import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from 'react';
+import { Dot } from '@lem/design-system/react/brand';
+import { Button } from '@lem/design-system/react/button';
+import { fieldText } from '@lem/design-system/react/card';
+import { cn } from '@lem/design-system/react/cn';
+import { MenuButton, menusSettled, type MenuItem, type Submenu } from '@lem/design-system/react/menu';
 import type { AgentBar, InventoryItem, MachineSummary, ShareItem } from '@/api/types';
 import { useLem } from '@/app-context';
-import { Dot } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { GuestMarker, SharedLine } from '@/components/sharing/Presence';
 import { canOpenShared, openShared } from '@/components/sharing/SharedPage';
 import { matches } from '@/components/dialogs/SearchDialog';
 import { SafariLine } from '@/components/own-tab/OwnTab';
-import { Button } from '@/components/ui/button';
-import { fieldText } from '@/components/ui/card';
-import { MenuButton, menusSettled, type MenuItem, type Submenu } from '@/components/ui/menu';
 import { navigate } from '@/lib/router';
 import { useSharing } from '@/lib/share-store';
 import { isAppShare, ownersMachine, plain, resourceName } from '@/lib/sharing';
-import { cn } from '@/lib/utils';
 import { leaves } from '@/runtime/layout/model';
 import { keyOf, type Side } from '@/runtime/layout/ops';
 import { useSessions } from '@/runtime/sessions';

@@ -2,10 +2,10 @@
 // Copyright (c) 2025 Lem
 
 import { ShieldCheckIcon } from '@phosphor-icons/react';
+import { Card } from '@lem/design-system/react/card';
 import { useLem } from '@/app-context';
 import { SettingsSection } from '@/components/pages/SettingsSection';
 import { initials } from '@/components/shell/AccountMenu';
-import { Card } from '@/components/ui/card';
 
 export function AccountSection({ provider }: { provider: string | null }) {
   const { user } = useLem().session;

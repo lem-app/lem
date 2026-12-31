@@ -18,16 +18,17 @@ import {
   XIcon,
 } from '@phosphor-icons/react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { CommandBox } from '@lem/design-system/react/brand';
+import { Button } from '@lem/design-system/react/button';
+import { Alert, Badge } from '@lem/design-system/react/card';
+import { cn } from '@lem/design-system/react/cn';
+import { DialogBody, DialogFooter } from '@lem/design-system/react/dialog';
+import { MenuButton, type MenuItem } from '@lem/design-system/react/menu';
 import type { MachineSummary, ShareItem } from '@/api/types';
 import { useLem, useLock } from '@/app-context';
-import { CommandBox } from '@/components/brand';
 import { UnlockCard } from '@/components/lock/UnlockCard';
 import { useDialogs } from '@/components/dialogs/controller';
 import { useLive } from '@/components/dialogs/use-live';
-import { Button } from '@/components/ui/button';
-import { Alert, Badge } from '@/components/ui/card';
-import { DialogBody, DialogFooter } from '@/components/ui/dialog';
-import { MenuButton, type MenuItem } from '@/components/ui/menu';
 import { engineHas, engineUpdateWay, newerEngineNeeded } from '@/lib/engine-features';
 import { useInventory } from '@/lib/inventory';
 import { useSharing, useSharingStore } from '@/lib/share-store';
@@ -75,7 +76,6 @@ import {
   resourceName,
   timeLeft,
 } from '@/lib/sharing';
-import { cn } from '@/lib/utils';
 import { stepUp } from '@/session/step-up';
 import { Identity, RoleBadge, stateVariant, stateWord, Text } from './bits';
 

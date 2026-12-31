@@ -14,8 +14,8 @@ import {
   type Icon,
 } from '@phosphor-icons/react';
 import { useSyncExternalStore } from 'react';
+import { coarseNow } from '@lem/design-system/react/viewport';
 import type { AgentBar, AgentLayout } from '@/api/types';
-import { coarseNow } from '@/lib/viewport';
 import type { KeyLike } from '@/runtime/pane-mode';
 import type { ProgramState } from '@/runtime/terminal-signals';
 import { backdropOf, currentLook, onLookChange } from '@/runtime/term-look';

@@ -8,7 +8,13 @@ import {
   TerminalWindowIcon,
   type Icon,
 } from '@phosphor-icons/react';
-import { Dialog, DialogBody, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import {
+  Dialog,
+  DialogBody,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@lem/design-system/react/dialog';
 import { useDialogs, type DialogProps } from './controller';
 
 function Choice({

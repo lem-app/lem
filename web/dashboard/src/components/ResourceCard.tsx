@@ -2,14 +2,14 @@
 // Copyright (c) 2025 Lem
 
 import { AppWindowIcon, DotsThreeIcon, TerminalWindowIcon } from '@phosphor-icons/react';
+import { Dot } from '@lem/design-system/react/brand';
+import { Button } from '@lem/design-system/react/button';
+import { Badge } from '@lem/design-system/react/card';
+import { cn } from '@lem/design-system/react/cn';
 import type { AppItem, InventoryItem, MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
-import { Dot } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
-import { Button } from '@/components/ui/button';
 import { useSharing } from '@/lib/share-store';
-import { cn } from '@/lib/utils';
-import { Badge } from '@/components/ui/card';
 import { canOpen, openInWorkspace } from '@/lib/open-resource';
 import { machineUp, resourceStatus } from '@/lib/resource-status';
 

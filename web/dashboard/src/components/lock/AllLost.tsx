@@ -3,12 +3,12 @@
 
 import { useEffect, useId, useRef } from 'react';
 import { ArrowLeftIcon } from '@phosphor-icons/react';
+import { CommandBox } from '@lem/design-system/react/brand';
+import { Button } from '@lem/design-system/react/button';
+import { Card } from '@lem/design-system/react/card';
+import { cn } from '@lem/design-system/react/cn';
 import { useLock } from '@/app-context';
-import { CommandBox } from '@/components/brand';
-import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
 import { useInventory } from '@/lib/inventory';
-import { cn } from '@/lib/utils';
 import { useAskAgain } from './ask-again';
 import { isOff, lockRows, standingText, untold } from './standing';
 

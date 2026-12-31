@@ -12,9 +12,12 @@ import {
   TrashIcon,
 } from '@phosphor-icons/react';
 import { useEffect, useState, useSyncExternalStore } from 'react';
+import { CommandBox, PageHeader } from '@lem/design-system/react/brand';
+import { Button } from '@lem/design-system/react/button';
+import { Alert } from '@lem/design-system/react/card';
+import { Separator } from '@lem/design-system/react/separator';
 import type { AppItem, InventoryItem, MachineSummary, TerminalItem } from '@/api/types';
 import { useLem } from '@/app-context';
-import { CommandBox, PageHeader } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { useListNotice } from '@/components/dialogs/operate';
 import { REMOVE_MACHINE_RESUME } from '@/components/dialogs/RemoveMachineDialog';
@@ -23,9 +26,6 @@ import { RESTART_TERMINALS_RESUME, RestartTerminals } from '@/components/Restart
 import { UpdateButton, UpdateStatus } from '@/components/UpdateMachine';
 import { CardsLoading, ResourceList } from '@/components/pages/ResourceList';
 import { Section } from '@/components/pages/Section';
-import { Button } from '@/components/ui/button';
-import { Alert } from '@/components/ui/card';
-import { Separator } from '@/components/ui/separator';
 import { engineUpdateWay, type EngineUpdateWay } from '@/lib/engine-features';
 import { engineStanding, engineVersionText } from '@/lib/engine-version';
 import { useInventory } from '@/lib/inventory';

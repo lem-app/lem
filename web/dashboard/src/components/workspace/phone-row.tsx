@@ -6,8 +6,8 @@
 
 import { CheckIcon, HandIcon, PlusIcon, SquaresFourIcon } from '@phosphor-icons/react';
 import { useCallback, useSyncExternalStore, type ReactNode } from 'react';
+import type { MenuItem, Submenu } from '@lem/design-system/react/menu';
 import { useLem } from '@/app-context';
-import type { MenuItem, Submenu } from '@/components/ui/menu';
 import { navigate, WORKSPACES_PATH } from '@/lib/router';
 import { leaves } from '@/runtime/layout/model';
 import { keyOf } from '@/runtime/layout/ops';

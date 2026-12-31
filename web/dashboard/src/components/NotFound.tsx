@@ -6,8 +6,8 @@
 
 import { ArrowRightIcon } from '@phosphor-icons/react';
 import type { ComponentProps, ReactNode } from 'react';
-import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
+import { Button } from '@lem/design-system/react/button';
+import { cn } from '@lem/design-system/react/cn';
 
 export function GlobeMark({ className, ...props }: ComponentProps<'svg'>) {
   return (

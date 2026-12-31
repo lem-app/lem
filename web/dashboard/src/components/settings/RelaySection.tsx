@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
+import { Card } from '@lem/design-system/react/card';
 import { SettingsSection } from '@/components/pages/SettingsSection';
 import { RelayUsage, useRelayUsage } from '@/components/RelayUsage';
-import { Card } from '@/components/ui/card';
 
 export function RelaySection() {
   const relay = useRelayUsage();

@@ -3,8 +3,8 @@
 
 import { CircleNotchIcon, SignInIcon } from '@phosphor-icons/react';
 import { useEffect, useState, type MouseEvent } from 'react';
+import { cn } from '@lem/design-system/react/cn';
 import type { Provider, ProviderMark } from '@/lib/config';
-import { cn } from '@/lib/utils';
 
 // Past this the navigation is taken not to be happening (blocked, or the network gave up), so
 // the buttons work again rather than leave the page stuck.

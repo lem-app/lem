@@ -2,11 +2,11 @@
 // Copyright (c) 2025 Lem
 
 import { useEffect, useRef } from 'react';
+import { Alert, Skeleton } from '@lem/design-system/react/card';
 import type { ShareItem } from '@/api/types';
 import { useLem } from '@/app-context';
 import { Collapsible } from '@/components/Collapsible';
 import { useDialogs } from '@/components/dialogs/controller';
-import { Alert, Skeleton } from '@/components/ui/card';
 import { navigate } from '@/lib/router';
 import { usePoll, useSharing, useSharingStore } from '@/lib/share-store';
 import {

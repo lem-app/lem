@@ -10,6 +10,15 @@ import {
   KeyboardIcon,
 } from '@phosphor-icons/react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Button } from '@lem/design-system/react/button';
+import {
+  Badge,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@lem/design-system/react/card';
 import { ProblemError } from '@/api/client';
 import type { ShareItem, ShareRole, TabResolveResponse } from '@/api/types';
 import { useLem, useLock, type Lem } from '@/app-context';
@@ -17,8 +26,6 @@ import { UnlockCard } from '@/components/lock/UnlockCard';
 import { ownTabCost } from '@/components/own-tab/OwnTab';
 import { Text } from '@/components/sharing/bits';
 import { GuestMarker } from '@/components/sharing/Presence';
-import { Button } from '@/components/ui/button';
-import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import {

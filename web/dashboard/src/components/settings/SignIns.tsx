@@ -3,13 +3,13 @@
 
 import { CircleNotchIcon, SignOutIcon } from '@phosphor-icons/react';
 import { useState } from 'react';
+import { Button } from '@lem/design-system/react/button';
+import { Alert, Badge, Card } from '@lem/design-system/react/card';
 import type { SessionInfo, SessionListResponse } from '@/api/types';
 import { useLem, useLock, type Loaded } from '@/app-context';
 import { SignOutOthersDialog } from '@/components/lock/SignOutOthers';
 import { SettingsSection } from '@/components/pages/SettingsSection';
 import { SessionList } from '@/components/SecurityLists';
-import { Button } from '@/components/ui/button';
-import { Alert, Badge, Card } from '@/components/ui/card';
 import { Loading } from './Loading';
 import { ThisBrowser } from './ThisBrowser';
 

@@ -3,10 +3,10 @@
 
 import { ArrowRightIcon } from '@phosphor-icons/react';
 import { useId, type ReactNode } from 'react';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/card';
+import { Button } from '@lem/design-system/react/button';
+import { Badge } from '@lem/design-system/react/card';
+import { cn } from '@lem/design-system/react/cn';
 import { navigate } from '@/lib/router';
-import { cn } from '@/lib/utils';
 
 export function Section({
   title,

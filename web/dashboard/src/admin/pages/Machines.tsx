@@ -3,8 +3,8 @@
 
 import { XIcon } from '@phosphor-icons/react';
 import { useState } from 'react';
-import { Button } from '@/components/ui/button';
-import { Badge, Card, Label, Select } from '@/components/ui/card';
+import { Button } from '@lem/design-system/react/button';
+import { Badge, Card, Label, Select } from '@lem/design-system/react/card';
 import type { MachineRow } from '../api/types';
 import { AdminHBars } from '../components/AdminBars';
 import { DataTable, Filters, Pager, type Column, type Sort } from '../components/DataTable';

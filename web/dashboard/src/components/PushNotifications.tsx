@@ -5,9 +5,9 @@
 // (Pusher.turnOn). Where the browser has no push for Lem there is no switch.
 
 import { useId, useSyncExternalStore } from 'react';
+import { cn } from '@lem/design-system/react/cn';
+import { Switch } from '@lem/design-system/react/switch';
 import { useLem, useSignInEnd } from '@/app-context';
-import { Switch } from '@/components/ui/switch';
-import { cn } from '@/lib/utils';
 import { pusherFor, type Pusher } from '@/runtime/push';
 
 // An iPhone or iPad in Safari: a site has push there only as a Home Screen app.

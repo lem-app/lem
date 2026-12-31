@@ -3,19 +3,19 @@
 
 import { CircleNotchIcon, PlusIcon } from '@phosphor-icons/react';
 import { useEffect, useState, useSyncExternalStore } from 'react';
+import { Eyebrow } from '@lem/design-system/react/brand';
+import { Button } from '@lem/design-system/react/button';
+import { Skeleton } from '@lem/design-system/react/card';
+import { cn } from '@lem/design-system/react/cn';
 import { useLem } from '@/app-context';
-import { Eyebrow } from '@/components/brand';
 import { Empty, Section } from '@/components/pages/Section';
 import { useDialogs } from '@/components/dialogs/controller';
-import { Button } from '@/components/ui/button';
-import { Skeleton } from '@/components/ui/card';
 import { STATE_ICON, STATE_WORD } from '@/components/workspace/TabSignals';
 import { useInventory } from '@/lib/inventory';
 import { useOpenSession } from '@/lib/open-session';
 import { navigate, useRoute } from '@/lib/router';
 import { firstRows, useSteadyOrder } from '@/lib/session-order';
 import { sessionAge, sessionFolder, sessionNotes, sessionTitle } from '@/lib/session-text';
-import { cn } from '@/lib/utils';
 import { useSessions, type AgentSession, type SessionState } from '@/runtime/sessions';
 
 const HOME_ROWS = 8;

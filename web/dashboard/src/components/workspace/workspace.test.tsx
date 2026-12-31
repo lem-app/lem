@@ -3,9 +3,9 @@
 
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { menusSettled } from '@lem/design-system/react/menu';
 import type { InventoryItem, MachineSummary } from '@/api/types';
 import { useDialogs } from '@/components/dialogs/controller';
-import { menusSettled } from '@/components/ui/menu';
 import { useLem } from '@/app-context';
 import { useChromeAway, WorkspaceView } from '@/components/WorkspaceView';
 import type { DashboardConfig } from '@/lib/config';

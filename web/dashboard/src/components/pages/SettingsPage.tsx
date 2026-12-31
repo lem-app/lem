@@ -3,7 +3,8 @@
 
 import { CaretLeftIcon } from '@phosphor-icons/react';
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentType, type RefObject } from 'react';
-import { PageHeader } from '@/components/brand';
+import { PageHeader } from '@lem/design-system/react/brand';
+import { cn } from '@lem/design-system/react/cn';
 import { AccountPage } from '@/components/settings/AccountPage';
 import { AppearancePage } from '@/components/settings/AppearancePage';
 import { LockPage } from '@/components/settings/LockPage';
@@ -14,7 +15,6 @@ import { SharingPage } from '@/components/settings/SharingPage';
 import { useSettingsPages } from '@/components/settings/use-pages';
 import { backToSettings, settleSettings } from '@/lib/router';
 import { SETTINGS_PATH, type SettingsPageId } from '@/lib/settings-pages';
-import { cn } from '@/lib/utils';
 
 const CONTENT: Record<SettingsPageId, ComponentType> = {
   account: AccountPage,

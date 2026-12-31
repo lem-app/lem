@@ -2,10 +2,10 @@
 // Copyright (c) 2025 Lem
 
 import { useEffect, useState } from 'react';
+import { Alert, Skeleton } from '@lem/design-system/react/card';
 import { useLem, useLock } from '@/app-context';
 import { useDialogs } from '@/components/dialogs/controller';
 import { SettingsSection } from '@/components/pages/SettingsSection';
-import { Alert, Skeleton } from '@/components/ui/card';
 import { useInventory } from '@/lib/inventory';
 import { lockShown } from '@/lib/settings-pages';
 import { STOP_TEXT } from '@/lock/keeper';
