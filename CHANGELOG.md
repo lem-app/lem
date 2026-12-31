@@ -42,8 +42,9 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   restart OpenCode.
 - Removing a machine ends its sessions and its open connections at once, and "unless seen since" counts
   only a machine that is online.
-- A large transfer over the relay no longer loses its connection. Self-hosters: this needs
-  [the patched relay](./docs/operations/coturn.md#the-patched-relay).
+- The relay could drop data that was under its rate limit, which could end a large transfer. Self-hosters:
+  [the patched relay](./docs/operations/coturn.md#the-patched-relay) corrects it. The relay image in the
+  bundle is unchanged.
 - The Agent view and the list of sessions keep an agent in a herdr pane when the pane is moved to another
   workspace, and find it again after herdr updated in place. Until now it went missing.
 

@@ -130,8 +130,9 @@ sudo docker image inspect --format '{{.Id}}' lem-coturn     # sha256:...
 Put that id in the instance's own settings, never in `pins.env`: on the bundle's TURN instance
 `COTURN_IMAGE=sha256:...` in `/etc/lem/lem.env`, which goes before `pins.env`, then
 `sudo /opt/lem/deploy/bin/lem-up`; for a relay outside the bundle, as staging's is, the image its own
-compose file names. coturn restarts, and every relayed tab reconnects once. To go back, take the line
-out (or put the pinned image back) and do the same.
+compose file names. coturn restarts, and every relayed tab reconnects once. At every coturn bump,
+rebuild this image or take the line out: until then the instance stays on the old coturn, without the
+new one's security fixes. To go back, take the line out (or put the pinned image back) and do the same.
 
 ## Checking it
 
