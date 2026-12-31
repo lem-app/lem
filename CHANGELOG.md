@@ -10,6 +10,17 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ## [Unreleased]
 
+### Fixed
+
+- A browser whose connection a machine refuses, or that ends while it opens, gives its place on the relay
+  back. It could keep one of a person's 16 for up to 10 minutes.
+- Words still being composed in a terminal, by an Android keyboard, voice typing or an input method, are no
+  longer lost, typed twice or typed after what followed them, when a key of the bar is pressed, a file's path
+  is put in or the terminal loses the keys before they are done. If the connection was lost first, a note says
+  that they were not typed.
+
+## [0.3.3] - 2026-12-30
+
 ### Added
 
 - After a refresh, a terminal shows its last screen at once, until the live one is there. In a browser you
@@ -30,15 +41,6 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   again after 30 seconds, and after twice as long each time another is lost, up to 5 minutes. One that has
   held for 5 minutes starts this over. A machine that has moved to another network offers its new addresses
   when a connection is restored.
-
-### Fixed
-
-- A browser whose connection a machine refuses, or that ends while it opens, gives its place on the relay
-  back. It could keep one of a person's 16 for up to 10 minutes.
-- Words still being composed in a terminal, by an Android keyboard, voice typing or an input method, are no
-  longer lost, typed twice or typed after what followed them, when a key of the bar is pressed, a file's path
-  is put in or the terminal loses the keys before they are done. If the connection was lost first, a note says
-  that they were not typed.
 
 ### Security
 
