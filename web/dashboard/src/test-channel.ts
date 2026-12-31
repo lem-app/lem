@@ -3,7 +3,7 @@
 
 // For tests only: the panes, the hidden connections and the inventory a MachineChannels goes by.
 
-import { vi } from 'vitest';
+import { onTestFinished, vi } from 'vitest';
 import type { InventoryItem, MachineSummary, TerminalItem } from '@/api/types';
 import type { InventorySnapshot } from '@/lib/inventory';
 import type { Lock } from '@/lock/keeper';
@@ -113,6 +113,8 @@ export function channels(machines: [MachineSummary, InventoryItem[]][], startLat
   };
   const inv = { subscribe: inventory.subscribe, getSnapshot: () => snap };
   const c = new MachineChannels({ workspace, inventory: inv, startLate } as unknown as MachineChannelsDeps);
+  // It listens to the document, which the tests of a file share.
+  onTestFinished(c.close);
   const pane = (link: FakeLink, more: { guest?: unknown; kind?: 'terminal' | 'app' } = {}) => ({
     id: link.terminal,
     idle: null,
