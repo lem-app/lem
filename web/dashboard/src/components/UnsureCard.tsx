@@ -4,20 +4,20 @@
 // Before a machine is added: what the account's machines left open about Lock, by name, and what to do.
 
 import { CircleNotchIcon } from '@phosphor-icons/react';
+import { useState } from 'react';
 import { Button } from '@lem/design-system/react/button';
+import type { MachineSummary } from '@/api/types';
 import { RemoveMachineDialog } from '@/components/dialogs/RemoveMachineDialog';
+import { VerifyDialog } from '@/components/lock/LockMachines';
 import { rowName } from '@/components/lock/standing';
 import { useArming } from '@/lib/arming';
 import { since } from '@/lib/utils';
-import type { EnrolFlow, Unheard, Unsure } from '@/machine/link';
+import { STANDING_TEXT } from '@/lock/keeper';
+import type { EnrolFlow, Unsure } from '@/machine/link';
 
 export const UNSURE_TITLE = 'Is Lock on?';
 
-const ONLINE: Record<Exclude<Unheard['why'], 'offline'>, string> = {
-  silent: 'did not answer.',
-  old: 'needs an update to say.',
-  changed: 'answered with a different key.',
-};
+const SAID = { silent: 'did not answer.', old: 'needs an update to say.' } as const;
 
 // removing: the machine whose removal is asked for. signIn: leaves for a sign-in that brings that back.
 export function UnsureText({
@@ -33,53 +33,71 @@ export function UnsureText({
   setRemoving: (machineId: string | null) => void;
   signIn: (machineId: string) => void;
 }) {
-  const offline = state.unheard.filter((u) => u.why === 'offline');
-  const online = state.unheard.flatMap(({ machine, why }) => (why === 'offline' ? [] : [{ machine, why }]));
+  const [verify, setVerify] = useState<MachineSummary | null>(null);
+  const offline = state.unheard.some((u) => u.why === 'offline');
+  const online = state.unheard.length > 0 && !offline;
+  const said = state.unheard.flatMap(({ machine, why }) =>
+    why === 'silent' || why === 'old' ? [{ machine, why }] : [],
+  );
+  const rows = state.unheard.filter((u) => u.why === 'offline' || u.why === 'changed');
+  const checking = state.asked === 'checking';
   return (
     <div className="flex flex-col gap-4 text-sm">
-      {online.length === 0 ? (
+      {!online && (
         <p>
           {state.noneOnline
             ? 'None of your machines is online to say.'
             : 'Not all of your machines could say.'}
         </p>
-      ) : (
+      )}
+      {said.length > 0 && (
         <ul className="flex flex-col gap-1" aria-label="Machines">
-          {online.map(({ machine, why }) => (
+          {said.map(({ machine, why }) => (
             <li key={machine.machine_id} className="break-words">
-              <bdi className="font-medium">{rowName(machine)}</bdi> {ONLINE[why]}
+              <bdi className="font-medium">{rowName(machine)}</bdi> {SAID[why]}
             </li>
           ))}
         </ul>
       )}
-      {offline.length > 0 && (
+      {rows.length > 0 && (
         <ul className="divide-y divide-border rounded-lg border border-border" aria-label="Machines">
-          {offline.map(({ machine: m }) => (
+          {rows.map(({ machine: m, why }) => (
             <li key={m.machine_id} className="flex items-center gap-3 px-3 py-2">
               <span className="min-w-0 flex-1">
                 <bdi className="block truncate font-medium">{rowName(m)}</bdi>
-                <span className="block text-xs text-muted-foreground">
-                  {m.last_seen !== undefined ? `last seen ${since(m.last_seen)}` : 'never seen'}
-                </span>
+                {why === 'changed' ? (
+                  <span className="block text-xs text-red-700">{STANDING_TEXT.changed}</span>
+                ) : (
+                  <span className="block text-xs text-muted-foreground">
+                    {m.last_seen !== undefined ? `last seen ${since(m.last_seen)}` : 'never seen'}
+                  </span>
+                )}
               </span>
               <Button
                 variant="outline"
                 size="sm"
-                aria-label={`Remove ${rowName(m)}`}
-                disabled={state.asked === 'checking'}
-                onClick={() => setRemoving(m.machine_id)}
+                aria-label={`${why === 'changed' ? 'Verify' : 'Remove'} ${rowName(m)}`}
+                disabled={checking}
+                onClick={() => (why === 'changed' ? setVerify(m) : setRemoving(m.machine_id))}
               >
-                Remove
+                {why === 'changed' ? 'Verify' : 'Remove'}
               </Button>
             </li>
           ))}
         </ul>
       )}
       <p className="text-muted-foreground">
-        {offline.length > 0 && 'If it is on, turn one of them on first. '}
+        {offline && 'If Lock is on, start one of them first. '}
         Added without Lock, this machine opens in any browser signed in to your account.
       </p>
       {state.asked === 'again' && <p role="status">Still no answer.</p>}
+      {verify !== null && (
+        <VerifyDialog
+          row={{ id: verify.machine_id, name: rowName(verify) }}
+          close={() => setVerify(null)}
+          onVerified={() => void flow?.retry()}
+        />
+      )}
       {removing !== null && (
         <RemoveMachineDialog
           request={{ kind: 'remove-machine', machineId: removing }}

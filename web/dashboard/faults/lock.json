@@ -2162,6 +2162,36 @@
       }
     },
     {
+      "id": "unsure-none-online-always",
+      "file": "machine/link.ts",
+      "find": "noneOnline: online.length === 0",
+      "put": "noneOnline: true",
+      "test": {
+        "file": "machine/link.test.ts",
+        "name": "EnrolFlow > a browser that knows no lock > asks where it knew a lock and lost what it kept of it, though a machine says there is none: Lock is offered"
+      }
+    },
+    {
+      "id": "unsure-too-many-blames-a-machine",
+      "file": "machine/link.ts",
+      "find": "if (e instanceof LockStop && e.what === 'busy') return nobody;",
+      "put": "if (e instanceof LockStop && e.what === 'busy') return this.unheard(machines);",
+      "test": {
+        "file": "machine/link.test.ts",
+        "name": "EnrolFlow > a browser that knows no lock > blames no machine where there were too many requests"
+      }
+    },
+    {
+      "id": "unsure-armed-for-the-words-before",
+      "file": "components/UnsureCard.tsx",
+      "find": "useArming(state.asked)",
+      "put": "useArming()",
+      "test": {
+        "file": "components/AddPage.test.tsx",
+        "name": "AddPage > Add without Lock takes no press begun as the answer comes in, however long the question stood"
+      }
+    },
+    {
       "id": "part-too-many",
       "file": "lock/handover.ts",
       "find": " || changes.length === MAX_PART_CHANGES",

@@ -144,7 +144,15 @@ function Row({
 export const WRONG_CODE = 'That is not the code of this machine. If you typed it right, do not go on.';
 
 // The page never says which code it expects: shown here, it would be copied rather than compared.
-function VerifyDialog({ row, close }: { row: LockRow; close: () => void }) {
+export function VerifyDialog({
+  row,
+  close,
+  onVerified,
+}: {
+  row: Pick<LockRow, 'id' | 'name'>;
+  close: () => void;
+  onVerified?: () => void;
+}) {
   const { lock } = useLem();
   const id = useId();
   const [code, setCode] = useState('');
@@ -169,7 +177,11 @@ function VerifyDialog({ row, close }: { row: LockRow; close: () => void }) {
       why = failure(x);
     }
     if (!live.current) return;
-    if (why === null) return close();
+    if (why === null) {
+      close();
+      onVerified?.();
+      return;
+    }
     setBusy(false);
     setFailed(why);
   };

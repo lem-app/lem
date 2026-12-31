@@ -610,6 +610,16 @@ describe('EnrolFlow', () => {
       ]);
     });
 
+    it('blames no machine where there were too many requests', async () => {
+      const lock = fakeLock({ offered: true });
+      lock.answer('look', async () => {
+        throw new LockStop('busy');
+      });
+      const h = await asked({ lock, machines: listed(false) });
+      await h.flow.add();
+      expect(h.flow.snapshot).toMatchObject({ s: 'unsure', unheard: [], noneOnline: false });
+    });
+
     it('names a machine that is called too old, and one that says nothing', async () => {
       const { cp } = await beside();
       cp.refuse = () => 'engine_outdated';
@@ -688,7 +698,7 @@ describe('EnrolFlow', () => {
         await lock.look(both(false));
         const h = await asked({ lock, machines: both(false) });
         await waited(h.flow);
-        expect(h.flow.snapshot.s).toBe('unsure');
+        expect(h.flow.snapshot).toMatchObject({ s: 'unsure', noneOnline: false });
         expect(h.calls).toEqual(['hello']);
       },
     );

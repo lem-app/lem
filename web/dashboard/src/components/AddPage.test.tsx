@@ -195,6 +195,7 @@ describe('AddPage', () => {
     const p = page({ lock, machines: [machine('m_a', 'alpha')] });
     await pressAdd();
     expect(await screen.findByText(UNSURE_TITLE)).toBeTruthy();
+    expect(screen.getByText('Not all of your machines could say.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
     lock.answer('look', async () => 'locked');
     await waitFor(() => expect(lock.calls.filter((c) => c.what === 'look')).toHaveLength(2));
@@ -221,6 +222,9 @@ describe('AddPage', () => {
     vi.setSystemTime(Date.now() + STARTING_MS);
     await pressAdd();
     expect(await screen.findByText('None of your machines is online to say.')).toBeTruthy();
+    expect(screen.getByText(/^If Lock is on,/).textContent).toBe(
+      'If Lock is on, start one of them first. Added without Lock, this machine opens in any browser signed in to your account.',
+    );
     expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual([
       'atlaslast seen 12 d agoRemove',
       'old-boxlast seen 90 d agoRemove',
@@ -236,6 +240,46 @@ describe('AddPage', () => {
     expect(await screen.findByRole('heading', { name: 'Added build-box' })).toBeTruthy();
   });
 
+  it('Add without Lock takes no press begun as the answer comes in, however long the question stood', async () => {
+    const lock = fakeLock({ offered: true });
+    let answer = () => {};
+    lock.answer('look', async () => {
+      throw new LockStop('busy');
+    });
+    const p = page({ lock });
+    await pressAdd();
+    const again = await screen.findByRole('button', { name: 'Check again' });
+    lock.answer('look', async () => {
+      await new Promise<void>((r) => (answer = r));
+      throw new LockStop('busy');
+    });
+    press(again);
+    await screen.findByRole('button', { name: 'Checking…' });
+    await act(() => vi.advanceTimersByTimeAsync(2 * ARM_MS));
+    answer();
+    await screen.findByText('Still no answer.');
+    press(screen.getByRole('button', { name: 'Add without Lock' }));
+    await act(() => new Promise((r) => setTimeout(r, 50))); // wait-ok: proves an absence: nothing is claimed
+    expect(p.claimLink).not.toHaveBeenCalled();
+  });
+
+  it('a machine whose key changed is verified there, and then the machines are asked again', async () => {
+    const lock = fakeLock({ offered: true, machines: known({ m_a: at('changed') }).machines });
+    lock.answer('look', async () => 'silent');
+    lock.answer('trust', async () => true);
+    page({ lock, machines: [machine('m_a', 'atlas')] });
+    await screen.findByRole('button', { name: 'Add' });
+    vi.setSystemTime(Date.now() + STARTING_MS);
+    await pressAdd();
+    fireEvent.click(await screen.findByRole('button', { name: 'Verify atlas' }));
+    const dialog = screen.getByRole('dialog', { name: 'Verify machine' });
+    fireEvent.change(within(dialog).getByLabelText('Machine key'), { target: { value: 'K7QM' } });
+    lock.answer('look', async () => 'none');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Verify' }));
+    expect(await screen.findByRole('heading', { name: 'Added build-box' })).toBeTruthy();
+    expect(lock.calls.find((c) => c.what === 'trust')?.args).toEqual(['m_a', 'K7QM']);
+  });
+
   it('says of a machine that is online why it could not say', async () => {
     const lock = fakeLock({ offered: true, machines: known({ m_b: at('changed') }).machines });
     lock.answer('look', async () => 'silent');
@@ -246,7 +290,7 @@ describe('AddPage', () => {
     await screen.findByText(UNSURE_TITLE);
     expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual([
       'atlas did not answer.',
-      'forge answered with a different key.',
+      'forgeMachine key changedVerify',
     ]);
     expect(screen.queryByRole('button', { name: /^Remove/ })).toBeNull();
   });
