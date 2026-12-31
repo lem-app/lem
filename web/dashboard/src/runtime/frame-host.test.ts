@@ -576,6 +576,22 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     }
   });
 
+  it('on Chromium a frame is given nothing before its init: the keys of one focused as its page comes are lost', () => {
+    const ua = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 Chrome/140.0.0.0');
+    try {
+      const f = frame();
+      const w = f.host.el.contentWindow;
+      if (w === null) throw new Error('no frame window');
+      const wfocus = vi.spyOn(w, 'focus');
+      f.host.focus();
+      expect(wfocus).not.toHaveBeenCalled();
+      f.host.post(INIT);
+      expect(wfocus).toHaveBeenCalledTimes(1);
+    } finally {
+      ua.mockRestore();
+    }
+  });
+
   it('an app is given the keys in its own window, the one in its frame; a terminal in the frame’s', () => {
     for (const kind of ['app', 'terminal'] as const) {
       const f = frame(kind);
