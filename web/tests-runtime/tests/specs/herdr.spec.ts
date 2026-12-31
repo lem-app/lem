@@ -7,7 +7,7 @@
 import type { Page } from '@playwright/test';
 import { agent, herdr, host, layoutButton, says, showBoth, state, user, view } from '../lib/agent.ts';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, cpSaw, cpWire, go, hostEveryPane, hostLog, hostSessions, menusSettled, needle, paneHead, resourceFrame, setHooks, signIn, tab, type HostSession } from '../lib/rt.ts';
+import { D, RES, activateFrame, cpSaw, cpWire, go, hostEveryPane, hostLog, hostSessions, menusSettled, needle, paneHead, resourceFrame, setHooks, signIn, tab, type HostSession } from '../lib/rt.ts';
 
 const NAMES = ['login', 'export', 'linter'] as const;
 type Name = (typeof NAMES)[number];
@@ -54,7 +54,9 @@ async function shows(page: Page, n: Name, layout: 'agent' | 'terminal' | 'both' 
 async function opened(page: Page, n: Name) {
   await onHome(page).filter({ hasText: title[n] }).click();
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
-  return shows(page, n);
+  const f = await shows(page, n);
+  await activateFrame(page, f);
+  return f;
 }
 
 const lit = (page: Page) => inSidebar(page).locator('[aria-current]');
