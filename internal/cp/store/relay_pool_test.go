@@ -106,11 +106,14 @@ func TestMigration18RelayPools(t *testing.T) {
 	rows.Close()
 	wantOv := []ov{
 		{"u_1", "relay", 0, 1500, "abuse report r_1"},
+		{"u_1", "relay_machines", 0, 1500, "migration 25, from relay: abuse report r_1"},
 		{"u_1", "relay_shared", 0, 1500, "migration 18, from relay: abuse report r_1"},
 		{"u_2", "guest_connections", 3, 1700, "other key"},
 		{"u_2", "relay", 100000000000, 1600, "conference demo"},
+		{"u_2", "relay_machines", 100000000000, 1600, "migration 25, from relay: conference demo"},
 		{"u_2", "relay_shared", 5, 1650, "set before the step"}, // an existing row wins
 		{"u_3", "relay", -1, 1800, "trusted"},
+		{"u_3", "relay_machines", -1, 1800, "migration 25, from relay: trusted"},
 		{"u_3", "relay_shared", -1, 1800, "migration 18, from relay: trusted"},
 	}
 	if !reflect.DeepEqual(ovs, wantOv) {

@@ -139,7 +139,7 @@ func (l Link) once(ctx context.Context, q *queue, out io.Writer, n uint64) (fina
 	}
 	defer c.Close()
 	// What it says is done in the agent as the user's own word.
-	if !peer.Ours("agent socket", c.(*net.UnixConn), l.Socket, os.Geteuid(), peer.Of) {
+	if !peer.Ours("agent socket", c.(*net.UnixConn), l.Socket, os.Geteuid(), peer.User) {
 		return false
 	}
 	unhook := context.AfterFunc(ctx, func() { _ = c.Close() })

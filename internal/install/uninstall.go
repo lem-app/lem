@@ -301,10 +301,19 @@ func (s *session) removeAll() (kept int, err error) {
 	// What an engine that was killed left in its own directory, which then would not go.
 	if l.darwin() {
 		if d, err := s.lib.sub(runDir); err == nil {
-			for _, sock := range []string{agentSock, openSock} {
-				if st, ok, _ := d.lstat(sock); ok && st.Mode&unix.S_IFMT == unix.S_IFSOCK {
-					_ = d.unlink(sock)
+			d.dropSockets(agentSock, openSock, connectSock)
+			if services, err := d.sub(servicesDir); err == nil {
+				machines, _ := services.names()
+				for _, machine := range machines {
+					if m, err := services.sub(machine); err == nil {
+						socks, _ := m.names()
+						m.dropSockets(socks...)
+						m.close()
+						_, _ = services.rmdir(machine)
+					}
 				}
+				services.close()
+				_, _ = d.rmdir(servicesDir)
 			}
 			d.close()
 		}

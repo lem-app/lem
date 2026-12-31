@@ -14,6 +14,7 @@ import (
 
 	"github.com/lem-app/lem/internal/engine/resources"
 	"github.com/lem-app/lem/internal/engine/resources/provider"
+	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
@@ -35,6 +36,8 @@ type Resources interface {
 
 	OpenTerminalStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, mode AttachMode, cols, rows uint16, copies, follow bool) (TerminalStream, error)
 	OpenAppStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref) (AppUpstream, error)
+	// A connection to service ref, for the machine whose access l is made under.
+	OpenServiceStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref) (ServiceStream, error)
 	// A file the owner's typing permit puts on the machine through terminal ref (resources.OpenFile);
 	// folder is the one the page showed for a drop, "" for a paste, and session the key of the
 	// session it was dropped on, "" for the terminal.
@@ -126,6 +129,14 @@ type AppUpstream interface {
 	Close() error
 }
 
+// ServiceStream is the connection to a service. CloseWrite tells the service that it has everything; Done is
+// closed once Close has ended both ways.
+type ServiceStream interface {
+	io.ReadWriteCloser
+	CloseWrite() error
+	Done() <-chan struct{}
+}
+
 type HelloInfo struct {
 	StateID      string
 	InventorySeq uint64
@@ -149,6 +160,9 @@ type Inventory struct {
 // MachineKeeper is who holds the access of the owner's machines to each other.
 type MachineKeeper interface {
 	protocol.GrantStore
+	Link(id string) (l state.Link, held bool)
+	Links() []state.Link
+	HasPort(port int) bool
 	MachineAccess(id string) (notAfter, after int64, held bool)
 	AccessRev() string
 	// LookForEnds writes down what has ended by itself, which replaces the rev.
@@ -186,11 +200,14 @@ const (
 	StreamAgentSetup StreamType = "agent-setup"
 	StreamSessions   StreamType = "sessions"
 	StreamOpen       StreamType = "open"
+	StreamTCP        StreamType = "tcp"
 )
 
 func FromManager(m *resources.Manager) Resources { return managerResources{m} }
 
 type managerResources struct{ m *resources.Manager }
+
+var _ MachineKeeper = managerResources{}
 
 func (r managerResources) Hello(ctx context.Context) HelloInfo {
 	h := r.m.Hello(ctx)
@@ -203,9 +220,12 @@ func (r managerResources) Snapshot() (Inventory, bool) {
 		AccessRev: s.AccessRev, MachineGrants: s.MachineGrants, Links: links}, ok
 }
 
-func (r managerResources) MachineGrant(id string) (protocol.MachineGrant, bool) {
-	return r.m.MachineGrant(id)
+func (r managerResources) MachineGrant(id, machine string) (protocol.MachineGrant, bool) {
+	return r.m.MachineGrant(id, machine)
 }
+func (r managerResources) HasPort(port int) bool             { return r.m.HasPort(port) }
+func (r managerResources) Link(id string) (state.Link, bool) { return r.m.Link(id) }
+func (r managerResources) Links() []state.Link               { return r.m.Links() }
 func (r managerResources) MachineAccess(id string) (int64, int64, bool) {
 	return r.m.MachineAccess(id)
 }
@@ -253,6 +273,14 @@ func (r managerResources) OpenAppStream(ctx context.Context, l *protocol.Connect
 		return nil, err
 	}
 	return u, nil
+}
+
+func (r managerResources) OpenServiceStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref) (ServiceStream, error) {
+	s, err := r.m.OpenServiceStream(ctx, l, ref)
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
 }
 
 func (r managerResources) Ran(op protocol.VerifiedOperation) bool { return r.m.Ran(op) }

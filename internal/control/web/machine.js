@@ -20,7 +20,7 @@ export function machineFrame({ win, rtc, config }) {
         // no parent of this page.
         config: { ...config, ownTab: '' },
         hooks: {
-            onSessionsAsk: (on) => sessions.want(on),
+            onSessionsAsk: (on, panes) => sessions.want(on, panes),
             onSession: (s) => sessions.connect(s.swsp),
             onSessionEnd: () => sessions.disconnect(),
             onStreamFrame: (f) => sessions.onFrame(f),

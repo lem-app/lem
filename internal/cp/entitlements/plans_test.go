@@ -93,20 +93,21 @@ func TestPlansRefused(t *testing.T) {
 		plans map[string]map[string]string
 		want  string
 	}{
-		"unknown key":  {with("teleports", "1"), "teleports"},
-		"missing key":  {with("shares", ""), "shares is missing"},
-		"relay":        {with("relay", "7GB"), "turn.allowance"},
-		"relay_shared": {with("relay_shared", "7GB"), "turn.shared_allowance"},
-		"agent_view":   {with("agent_view", "on"), "per user"},
-		"bad count":    {with("shares", "-1"), "shares"},
-		"bad days":     {with("publication_days", "91"), "publication_days"},
-		"days as 30d":  {with("publication_days", "30d"), "publication_days"},
-		"bad switch":   {with("warning_page", "yes"), "warning_page"},
-		"bad bytes":    {with("visitor_relay", "5TB"), "visitor_relay"},
-		"another plan": {map[string]map[string]string{"free": free, "pro": free}, "one plan"},
-		"no free plan": {map[string]map[string]string{"pro": free}, "one plan"},
-		"empty block":  {map[string]map[string]string{}, "must hold"},
-		"empty plan":   {map[string]map[string]string{"free": {}}, "is missing"},
+		"unknown key":    {with("teleports", "1"), "teleports"},
+		"missing key":    {with("shares", ""), "shares is missing"},
+		"relay":          {with("relay", "7GB"), "turn.allowance"},
+		"relay_shared":   {with("relay_shared", "7GB"), "turn.shared_allowance"},
+		"relay_machines": {with("relay_machines", "7GB"), "turn.machines_allowance"},
+		"agent_view":     {with("agent_view", "on"), "per user"},
+		"bad count":      {with("shares", "-1"), "shares"},
+		"bad days":       {with("publication_days", "91"), "publication_days"},
+		"days as 30d":    {with("publication_days", "30d"), "publication_days"},
+		"bad switch":     {with("warning_page", "yes"), "warning_page"},
+		"bad bytes":      {with("visitor_relay", "5TB"), "visitor_relay"},
+		"another plan":   {map[string]map[string]string{"free": free, "pro": free}, "one plan"},
+		"no free plan":   {map[string]map[string]string{"pro": free}, "one plan"},
+		"empty block":    {map[string]map[string]string{}, "must hold"},
+		"empty plan":     {map[string]map[string]string{"free": {}}, "is missing"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {

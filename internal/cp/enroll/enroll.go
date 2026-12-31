@@ -62,6 +62,8 @@ type Handlers struct {
 	limits Limits
 	sleep  func(context.Context, time.Duration)
 
+	onEnrolled func(context.Context, store.Machine)
+
 	startsPerNet     *ratelimit.Window
 	startsPerWideNet *ratelimit.Window
 	startsGlobal     *flood
@@ -80,7 +82,7 @@ func New(cfg *config.Config, db *store.DB, az authz.Authorizer, a *auth.Service,
 		sleep = sleepCtx
 	}
 	h := &Handlers{
-		cfg: cfg, db: db, authz: az, auth: a, signer: signer, links: links, now: now, limits: l, sleep: sleep,
+		cfg: cfg, db: db, authz: az, auth: a, signer: signer, links: links, now: now, limits: l, sleep: sleep, onEnrolled: o.OnEnrolled,
 		startsPerNet:     ratelimit.New(l.StartsPerNet, time.Hour),
 		startsPerWideNet: ratelimit.New(l.StartsPerWideNet, time.Hour),
 		startsGlobal:     newFlood(l.StartsGlobal, time.Hour, audit.EnrollmentStartFlood),
@@ -377,6 +379,9 @@ func (h *Handlers) Confirm(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		httpx.Internal(w, r, err)
 		return
+	}
+	if h.onEnrolled != nil {
+		h.onEnrolled(ctx, m)
 	}
 	u, err := h.db.UserByID(ctx, m.OwnerUserID)
 	if err != nil {
