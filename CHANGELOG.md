@@ -15,6 +15,9 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 - The dashboard can encrypt the names of your machines and workspaces and the layout of your workspaces, so
   that the control plane stores them without being able to read them. Off by default: `sealed_names` in the
   control plane's configuration, or `LEM_SEALED_NAMES=true`. Names stored before stay stored readable.
+- With herdr in a terminal, Sessions has the agent session of every pane, and each opens as a conversation
+  of its own. Settings, Appearance, **herdr sessions** has it follow the focused pane instead. Update the
+  machine with `lem update`.
 - A program in a terminal whose sign-in ends on `localhost`, as a coding agent's own login can, has you asked
   in your browser too. When the sign-in is done, your browser cannot open the page it is sent to: copy that
   page's address, paste it into the question in Lem and press Finish. The machine hands it to the program
