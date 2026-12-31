@@ -594,9 +594,7 @@ export class FrameHost implements FrameHostLike {
     old.replaceWith(fresh);
     for (const fn of [...this.elementWatchers]) fn(fresh, old);
     if (!had) return;
-    // WebKit gives a frame the keys later only if its window was focused now. On Chromium the keys
-    // of one focused now can be lost as its document comes, and focus() then does nothing.
-    if (!chromium(fresh.ownerDocument)) this.focus();
+    this.focus();
     waiting = { host: this, at: performance.now(), kept: true };
   }
 
@@ -620,11 +618,11 @@ export class FrameHost implements FrameHostLike {
   // window's focus(), in the user's act, lets a frame focus itself on Chromium after 5 s idle; the
   // message is for WebKit, where the window's focus() alone moves no keys.
   focus(): void {
-    // Before its init the frame drops every message, so the message waits. Focus the window now, in
-    // the
-    // user's act: on WebKit a frame up seconds later can no longer take the keys by itself.
+    // Before its init the frame drops every message, so the give waits. WebKit gives a frame the keys
+    // later only if its window was focused now, in the user's act. On Chromium the keys of one
+    // focused now can be lost as its document comes, and focus() then does nothing.
     waiting = this.inited ? null : { host: this, at: performance.now(), kept: false };
-    this.give(this.inited);
+    if (this.inited || !chromium(this.el.ownerDocument)) this.give(this.inited);
   }
 
   // A terminal's Files panel, chosen from its pane's menu: the frame takes the keys for it, and

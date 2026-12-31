@@ -717,11 +717,11 @@ whether it goes on from that chain or from the offer.
 ### A machine added while Lock is on
 
 A browser that knows no lock asks the account's machines before it adds one, unless it never knew one and the
-control plane offers no Lock. One that has a lock settles it, and that there is none takes the word of each that
-is online, and of one at least where the list has any. Until it is settled the browser adds nothing, unless the
-person says to add the machine without Lock. One that the control plane calls too old for Lock, or that answers
-under another key than the browser holds it to, has said nothing. One that is offline is not waited for, unless
-the browser knew a lock and lost what it kept of it.
+control plane offers no Lock. One that has a lock settles it, and that there is none takes the word of each on
+the list. Until it is settled the browser adds nothing, unless the person says to add the machine without Lock.
+One that is offline, that the control plane calls too old for Lock, or that answers under another key than the
+browser holds it to, has said nothing. Where the browser knew a lock and lost what it kept of it, no machine's word
+settles that there is none.
 
 The browser that adds a machine names the lock's ID and head in its sealed reply, in `enrol.lock`, and
 only if it checked the chain itself. The machine writes both down before it is enrolled. From its
@@ -955,6 +955,8 @@ until it is written over, and in a backup until that expires.
 - An engine from before Lock knows nothing of it and admits any browser. The installer does not go
   back to one while there is a lock, but an older release's own installer does not know that rule.
 - A browser that has never seen a lock can be told that there is none.
+- The list of a person's machines is the control plane's word. It can leave a locked machine off the list it
+  shows a browser that never knew the lock, and that browser then adds a machine without asking.
 - A browser learns of a Change from the machines that have it. If such a machine is off, or its answer is
   held up on the way, the notice comes later. Until then the browser opens no machine whose passkeys
   changed, except in a tab of a resource's own, which shows no head. A machine whose Lock was turned off

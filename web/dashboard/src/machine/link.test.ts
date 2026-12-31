@@ -456,6 +456,10 @@ describe('EnrolFlow', () => {
     const listed = (online: boolean, status = 'active') =>
       [{ machine_id: 'mch_1', online, status }] as unknown as MachineSummary[];
 
+    const away = listedAs('mch_1', { online: false, last_seen: 1_000 });
+    const added = listedAs('mch_1', { online: false });
+    const there = listedAs('mch_2');
+
     // A machine with Lock on, and a browser that has never been here.
     async function fresh(online = true, list = listed(online)) {
       vi.stubGlobal('localStorage', memoryStorage());
@@ -492,6 +496,14 @@ describe('EnrolFlow', () => {
     }
     const both = (online: boolean) => [...listed(online), { ...must(listed(true)[0]), machine_id: 'mch_2' }];
 
+    // What mch_2 says: it has no lock.
+    function saysNone() {
+      const off = { stands: 'unlocked', off: true } as never;
+      const lock = fakeLock({ offered: true, machines: new Map([['mch_2', off]]) });
+      lock.answer('look', async () => 'none');
+      return lock;
+    }
+
     async function waited(flow: EnrolFlow) {
       vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
       try {
@@ -519,7 +531,7 @@ describe('EnrolFlow', () => {
     });
 
     it('adds nothing while none of them answers, until the person says to go on without', async () => {
-      const h = await fresh(false);
+      const h = await fresh(false, [away]);
       vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
       try {
         for (const press of ['add', 'retry'] as const) {
@@ -696,7 +708,7 @@ describe('EnrolFlow', () => {
         setFlag('u_1', 'on');
         const lock = lockPage(cp, { store: new MemoryLockStore(), clock, offered });
         await lock.look(both(false));
-        const h = await asked({ lock, machines: both(false) });
+        const h = await asked({ lock, machines: both(true).slice(1) });
         await waited(h.flow);
         expect(h.flow.snapshot).toMatchObject({ s: 'unsure', noneOnline: false });
         expect(h.calls).toEqual(['hello']);
@@ -730,15 +742,71 @@ describe('EnrolFlow', () => {
     });
 
     it.each([
-      ['there and says nothing: it asks', true, 'unsure'],
-      ['not there: it goes on, as before turning Lock on', false, 'added'],
-    ] as const)('with one machine that says it has no lock and another %s', async (_, online, state) => {
+      ['there and says nothing', true],
+      ['not there', false],
+    ])(
+      'with one machine that says it has no lock and another %s it adds nothing, until the person says to go on without',
+      async (_, online) => {
+        const { cp } = await beside();
+        cp.drop = (q) => q.machine_id === 'mch_1';
+        const lock = lockPage(cp, { store: new MemoryLockStore(), clock });
+        const h = await asked({ lock, machines: both(online) });
+        await waited(h.flow);
+        expect(h.flow.snapshot.s).toBe('unsure');
+        expect(h.calls).toEqual(['hello']);
+        await h.flow.withoutLock();
+        expect(h.flow.snapshot.s).toBe('added');
+        expect((await readReply(must(h.replies[0])))?.lock).toBeUndefined();
+      },
+    );
+
+    it.each([
+      ['first', [away, there]],
+      ['last', [there, away]],
+      ['before one added a moment ago', [away, there, listedAs('mch_3', { online: false })]],
+    ])(
+      'waits for no machine that is away once another says that it has no lock, and names it: listed %s',
+      async (_, machines) => {
+        const lock = saysNone();
+        const h = await asked({ lock, machines });
+        await waited(h.flow);
+        expect(lock.calls.filter((c) => c.what === 'look')).toHaveLength(1);
+        const off = machines.filter((m) => !m.online);
+        expect(named(h.flow)).toEqual(off.map((m) => [m.machine_id, 'offline']));
+      },
+    );
+
+    it.each([
+      ['connects: it goes on by itself', true],
+      ['does not connect: it asks after the wait', false],
+    ])(
+      'where another says that it has no lock, waits for a machine added a moment ago, which %s',
+      async (_, online) => {
+        const machines = [added, there];
+        const h = await asked({ lock: saysNone(), machines });
+        vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+        try {
+          const pressed = h.flow.add();
+          await vi.advanceTimersByTimeAsync(STARTING_MS / 2);
+          expect(h.flow.snapshot.s).toBe('adding');
+          expect(h.calls).toEqual(['hello']);
+          machines.splice(0, 1, { ...added, online });
+          await vi.advanceTimersByTimeAsync(STARTING_MS);
+          await pressed;
+        } finally {
+          vi.useRealTimers();
+        }
+        expect(named(h.flow)).toEqual(online ? 'added' : [['mch_1', 'offline']]);
+        expect(h.calls).toEqual(online ? ['hello', 'claim', 'reply'] : ['hello']);
+      },
+    );
+
+    it('goes on by itself where each machine that was not removed says that it has no lock', async () => {
       const { cp } = await beside();
-      cp.drop = (q) => q.machine_id === 'mch_1';
       const lock = lockPage(cp, { store: new MemoryLockStore(), clock });
-      const h = await asked({ lock, machines: both(online) });
-      await waited(h.flow);
-      expect(h.flow.snapshot.s).toBe(state);
+      const h = await asked({ lock, machines: [...both(true).slice(1), ...listed(false, 'revoked')] });
+      await h.flow.add();
+      expect(h.flow.snapshot.s).toBe('added');
     });
 
     it('asks for the passkey where the lock is learnt while the question stands', async () => {

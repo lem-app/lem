@@ -359,9 +359,9 @@ describe('A program in a terminal asks to open a web page', () => {
       const f = form();
       if (f !== null) fireEvent.submit(f);
     };
-    const signIn = async () => {
+    const signIn = async (address = SIGN_IN) => {
       const s = await setup();
-      s.ask(SIGN_IN);
+      s.ask(address);
       await armed();
       click(openButton());
       const given = () =>
@@ -386,6 +386,23 @@ describe('A program in a terminal asks to open a web page', () => {
       returned(true);
       expect(form()).toBeNull();
       expect(closed()).toEqual([1]);
+    });
+
+    it.each([
+      ['https://id.example/authorize?site=bank.example&', 'id.example'],
+      ['HTTPS://ID.Example:443/bank.example?', 'id.example'],
+      ['https://id.example:8443/?', 'id.example:8443'],
+      ['https://xn--bnk-6cd.example/?', 'xn--bnk-6cd.example'],
+      [
+        `https://bank.example.${'login.'.repeat(9)}id.example/?`,
+        `bank.example.${'login.'.repeat(9)}id.example`,
+      ],
+    ])('names the site of the page it opened, %s, and nothing else of its address', async (page, site) => {
+      await signIn(`${page}redirect_uri=${BACK}#bank.example`);
+      expect(new URL(String(opened.mock.calls[0]?.[0])).host).toBe(site);
+      paste('http://bank.example/');
+      expect(screen.getByTestId('open-return-site').textContent).toBe(`Sign-in at ${site}`);
+      expect(form()?.getAttribute('aria-label')).toBe(`Sign-in at ${site}: shell`);
     });
 
     it('sends no other address, and says where this sign-in ends', async () => {

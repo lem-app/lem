@@ -263,6 +263,7 @@ export class ResourceFrame {
         this.parents = [];         // the admitted parent origins (start)
         this.parentOrigin = null;  // the accepted init's origin: the only one after it
         this.cert = null;          // this connection's RTCCertificate
+        this.first = null;         // the first connection's, from start() until its prepare
         this.fpB = null;           // its fingerprint, 32 bytes
         this.fpH = null;           // the host's, from the offer that opened the connection
         // A restart round: null | 'applying' (its offer not yet in place:
@@ -313,6 +314,9 @@ export class ResourceFrame {
             this.teardown('closed');
             for (const close of this.retired.values()) close();
         });
+        // The browser makes it on another thread, while this one goes on with the page.
+        this.first = this.makeCertificate();
+        this.first.catch(() => {});     // its prepare says so
         // To each admitted parent origin, each exactly.
         for (const o of this.parents) w.parent.postMessage({ v: 1, t: 'ready', build: this.config.build }, o);
         return true;
@@ -449,31 +453,37 @@ export class ResourceFrame {
             : `http://127.0.0.1${u.port === 80 ? '' : `:${u.port}`}`;
     }
 
-    // prepare: a fresh certificate per connection, never
-    // stored, and its fingerprint from a throwaway offer. Ends any
-    // connection this frame still has.
+    // prepare: a fresh certificate per connection, never stored. Ends any connection this frame still has.
     async onPrepare() {
         this.teardown('closed');
         // No fingerprint, so no permit is minted for a frame that would only answer failed: the
         // dashboard's wait for it ends as a failed connection.
         if (this.broken) return;
         const gen = ++this.preparing;
-        const PC = this.rtc.RTCPeerConnection;
-        const cert = await PC.generateCertificate({ name: 'ECDSA', namedCurve: 'P-256' });
-        const probe = new PC({ certificates: [cert] });
-        let fp;
-        try {
-            probe.createDataChannel('probe');
-            const offer = await probe.createOffer();
-            fp = parseSdpFingerprint(offer.sdp);
-        } finally {
-            probe.close();
-        }
+        const first = this.first;
+        this.first = null;
+        const { cert, fp } = await (first ?? this.makeCertificate());
         // A later prepare won, or the page failed while the certificate was made.
         if (gen !== this.preparing || this.broken) return;
         this.cert = cert;
         this.fpB = fp;
         this.post({ v: 1, t: 'fp', fp_b: x5tS256(fp) });
+    }
+
+    async makeCertificate() {
+        const PC = this.rtc.RTCPeerConnection;
+        const cert = await PC.generateCertificate({ name: 'ECDSA', namedCurve: 'P-256' });
+        const said = cert.getFingerprints?.().find((f) => f.algorithm === 'sha-256');
+        if (said !== undefined) return { cert, fp: Uint8Array.from(said.value.split(':'), (h) => parseInt(h, 16)) };
+        // Else from an offer, though a page's first one can hold this thread for 100 ms and more.
+        const probe = new PC({ certificates: [cert] });
+        try {
+            probe.createDataChannel('probe');
+            const offer = await probe.createOffer();
+            return { cert, fp: parseSdpFingerprint(offer.sdp) };
+        } finally {
+            probe.close();
+        }
     }
 
     // offer: only for the certificate just reported, and only once. D has
