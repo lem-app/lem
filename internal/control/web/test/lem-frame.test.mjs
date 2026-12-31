@@ -784,6 +784,31 @@ for (const [how, after] of [
     });
 }
 
+for (const [what, begin] of [
+    ['the first answer', async () => {
+        const s = await ready();
+        return { s, ask: () => s.send(offer()) };
+    }],
+    ['a restart\'s answer', async () => {
+        const { s } = await openSession();
+        return { s, ask: () => s.send(restartMsg()) };
+    }],
+]) {
+    test(`a connection that ends while ${what} is made does not begin to gather`, async (t) => {
+        const { s, ask } = await begin();
+        let made;
+        t.mock.method(FakePC.prototype, 'createAnswer', () => new Promise((r) => { made = r; }));
+        const gathers = t.mock.method(FakePC.prototype, 'setLocalDescription');
+        ask();
+        await settle();
+        s.send({ v: 1, t: 'close', cid: CID, reason: 'error' });
+        await settle();
+        made({ type: 'answer', sdp: sdpWith(new Uint8Array(32)) });
+        await settle();
+        assert.equal(gathers.mock.callCount(), 0);
+    });
+}
+
 test('a page that goes away waits for no gathering, of this connection or of one before', async () => {
     const s = await ready({ gathers: 'gathering' });
     s.send(offer());

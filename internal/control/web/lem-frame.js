@@ -592,7 +592,9 @@ export class ResourceFrame {
             const queued = this.remoteQueue;
             this.remoteQueue = [];
             for (const c of queued) pc.addIceCandidate(iceCandidateInit(c)).catch(() => {});
-            await pc.setLocalDescription(await pc.createAnswer());
+            const answer = await pc.createAnswer();
+            if (pc !== this.pc) return;
+            await pc.setLocalDescription(answer);
             if (pc !== this.pc) return;
             // The answer waits for a relay candidate on its tier, as the
             // first round's; none within relayFallbackMs: the answer goes
@@ -691,7 +693,9 @@ export class ResourceFrame {
         if (pc !== this.pc) return;
         for (const c of this.remoteSeen) pc.addIceCandidate(iceCandidateInit(c)).catch(() => {});
         this.remoteQueue = [];
-        await pc.setLocalDescription(await pc.createAnswer());
+        const answer = await pc.createAnswer();
+        if (pc !== this.pc) return;
+        await pc.setLocalDescription(answer);
     }
 
     // Whether a STUN server answers over UDP. An auto connection's restart
