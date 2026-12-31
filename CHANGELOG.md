@@ -12,7 +12,7 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ### Changed
 
-- A terminal whose connection goes quiet comes back in about 3 seconds, not 7. Update the machine with
+- A terminal whose connection goes quiet comes back about 3 seconds sooner. Update the machine with
   `lem update`.
 
 ### Fixed
