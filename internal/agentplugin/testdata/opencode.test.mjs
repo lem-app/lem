@@ -366,11 +366,13 @@ test('each file of a patch is an edit, as it happens and in what is told of befo
   assert.deepEqual(edits(c.h.said.slice(c.h.said.findLastIndex(m => m.t === 'begin')).filter(m => m.t === 'event').map(m => m.event)), patchedFiles)
 })
 
-// The pieces are as OpenCode 2.6.7 gives them, in a session in /w/app: a moved file has its new name, and
-// its old path in the diff. told: which of them are, by their place.
-test('what a patch did to a file is told once, and none of it is left out', async t => {
+// The pieces are as OpenCode 2.6.7 gives them, in a session in /w: a moved file has its new name, and its
+// old path in the diff. told: which of them are, by their place. OpenCode may have gone to another folder
+// than the session's: more is then told than need be, and nothing is left out.
+test('what a patch did to a file is told once, and no piece with a part of its own is left out', async t => {
   const c = await opencode(t)
-  const piece = (status, file, from = file) => ({ file, status, patch: `Index: ${resolve('/w/app', from)}\n===\n--- ${resolve('/w/app', from)}\n+++ ${resolve('/w/app', from)}\n` })
+  let folder = '/w'
+  const piece = (status, file, from = file) => ({ file, status, patch: `Index: ${resolve(folder, from)}\n===\n--- ${resolve(folder, from)}\n+++ ${resolve(folder, from)}\n` })
   const change = file => piece('modified', file)
   const add = file => piece('added', file)
   const gone = file => piece('deleted', file)
@@ -393,6 +395,12 @@ test('what a patch did to a file is told once, and none of it is left out', asyn
     ['changed twice, moved, outside the folder', [change('../a'), change('../a'), move('../a', '../z')], [0, 1, 2]],
     ['changed twice, outside the folder', [change('../a'), change('../a')], [0]],
     ['two moved to one name, moved on', [move('a', 'z'), move('b', 'z'), move('z', 'y')], [0, 1, 2]],
+    ['moved in from above, changed, moved on', [move('../a', 'a'), change('a'), move('a', 'z')], [0, 1, 2]],
+    ['changed, another moved onto it, added', [change('a'), move('sub/a', 'a'), add('a')], [0, 1]],
+    ...(folder = '/elsewhere', [
+      ['elsewhere, changed twice', [change('a'), change('a')], [0, 1]],
+      ['elsewhere, changed twice, moved', [change('a'), change('a'), move('a', 'z')], [0, 1, 2]],
+    ]),
   ]) {
     const does = (type, more) => c.happens(`session.tool.${type}`, { sessionID: 'a', assistantMessageID: 'm', id: what, ...more })
     const before = c.events().length

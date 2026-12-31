@@ -129,15 +129,14 @@ function changed({ resources, metadata }, { name, input }, directory) {
 // within is whether an earlier piece of a patch has all that piece i did. OpenCode gives each as a change
 // up to the file as the whole patch left it, so the first that does not delete the file has the rest. Of
 // a file that is gone in the end, deleted or moved, each has its own part alone.
-function within(files, i) {
+function within(files, i, directory) {
   const { file } = files[i]
   if (!files.slice(0, i).some(f => f.file === file && f.status !== 'deleted')) return false
-  // A piece has the file's new name, and in its diff the whole path it was read from. The path of this
-  // name is the shortest that ends in it: a file moved here from a folder below has a longer one.
+  // A piece has the file's new name, and in its diff the path it was read from. Another file's lines are
+  // in no other piece.
   const from = f => /^--- (.*)/m.exec(f.patch)?.[1]
-  const name = file.replace(/^(\.\.\/)+/, '')
-  const [path] = files.filter(f => f.file === file).map(from).filter(p => p?.endsWith(name)).sort((a, b) => a.length - b.length)
-  if (path === undefined) return false
+  const path = resolve(directory, file)
+  if (from(files[i]) !== path) return false
   const last = files.findLast(f => f.file === file || from(f) === path)
   return last.file === file && last.status !== 'deleted'
 }
@@ -513,7 +512,7 @@ function adapter(context) {
           read.told = (read.told ?? new Set()).add(child)
           addRows(out, read, child, item)
         }
-        if (part.state.status === 'completed') out.push(...endEvents(item, part.name, part.state, part.time.created, agent))
+        if (part.state.status === 'completed') out.push(...endEvents(item, part.name, part.state, folderOf(id), part.time.created, agent))
         else if (part.state.status === 'error') out.push(resultEvent(item, failure(part.state.error), part.state))
         else running.set(item, { name: part.name, session: id })
       } else if (part.type === 'text' || part.type === 'reasoning') {
@@ -540,6 +539,7 @@ function adapter(context) {
   // A model's own id of a call may come again in a later answer.
   const callID = (messageID, id) => itemID(`${messageID}:${id}`)
   const childOf = part => (part.name === 'subagent' && part.state.metadata && typeof part.state.metadata.sessionID === 'string' ? part.state.metadata.sessionID : undefined)
+  const folderOf = id => (data.session.get(id)?.location ?? at).directory
   const agentOf = id => (id === root ? undefined : startedBy.get(id) ?? itemID(id))
 
   // A message that Lem sent carries the action that brought it, by which the page knows it.
@@ -574,10 +574,10 @@ function adapter(context) {
 
   // What a call that worked comes to. The page has one file to an edit, and a patch may change many:
   // each is an edit of its own, the first of them the call itself.
-  function endEvents(id, name, state, at, agent) {
+  function endEvents(id, name, state, directory, at, agent) {
     const files = state.metadata && state.metadata.files
     if (name !== 'patch' || !Array.isArray(files) || !files.length || !files.every(f => typeof f.file === 'string')) return [resultEvent(id, 'done', state)]
-    return files.filter((_, i) => !within(files, i)).flatMap((f, i) => {
+    return files.filter((_, i) => !within(files, i, directory)).flatMap((f, i) => {
       // In front, where an id that is too long is not cut.
       const own = i === 0 ? id : `${i}.${id}`
       return [tool({ id: own, name: 'Edit', input: { file_path: f.file }, state: 'running', at, agent }), resultEvent(own, 'done', { metadata: { files: [f] } })]
@@ -681,7 +681,7 @@ function adapter(context) {
         const { name } = running.get(item) ?? {}
         running.delete(item)
         if (e.type === 'session.tool.failed') return link.emit(resultEvent(item, failure(d.error), d))
-        for (const event of endEvents(item, name, d, e.created, agent)) link.emit(event)
+        for (const event of endEvents(item, name, d, folderOf(id), e.created, agent)) link.emit(event)
         return
       }
       case 'session.shell.started': {
@@ -810,7 +810,7 @@ function adapter(context) {
     request.timer = setTimeout(() => quiet(async () => {
       const found = await call
       if (now !== run || requests.get(r.id) !== request) return
-      const { name, input } = asked(r, found, (data.session.get(r.sessionID)?.location ?? at).directory)
+      const { name, input } = asked(r, found, folderOf(r.sessionID))
       if (named(name)) {
         const why = [r.message, r.metadata && r.metadata.reason].filter(s => typeof s === 'string').join('\n')
         request.card = approval({

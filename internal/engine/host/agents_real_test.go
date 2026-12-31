@@ -781,6 +781,7 @@ func TestRealOpenCodeCardsSayWhatIsDone(t *testing.T) {
 	const (
 		one, two, three = "*** Update File: a.txt|@@|-alpha|+ALPHA", "*** Update File: a.txt|@@|-beta|+BETA", "*** Update File: a.txt|*** Move to: z.txt|@@|-gamma|+GAMMA"
 		add, gone       = "*** Add File: a.txt|+new", "*** Delete File: a.txt"
+		inward          = "*** Update File: ../a.txt|*** Move to: a.txt|@@|-alpha|+ALPHA"
 		again, away     = "*** Update File: z.txt|@@|-alpha|+ALPHA", "*** Update File: z.txt|*** Move to: y.txt|@@|-beta|+BETA"
 	)
 	for _, c := range []struct {
@@ -793,8 +794,10 @@ func TestRealOpenCodeCardsSayWhatIsDone(t *testing.T) {
 		{[]string{one, gone, add}, "a.txt [-alpha -beta -gamma +new]"},
 		{[]string{three, again}, "z.txt [-alpha +ALPHA beta -gamma +GAMMA]"},
 		{[]string{three, again, away}, "z.txt [alpha beta -gamma +GAMMA], z.txt [-alpha +ALPHA beta GAMMA], y.txt [ALPHA -beta +BETA GAMMA]"},
+		{[]string{inward, two, three}, "a.txt [-alpha +ALPHA beta gamma], a.txt [ALPHA -beta +BETA gamma], z.txt [ALPHA BETA -gamma +GAMMA]"},
 	} {
 		_ = os.Remove(filepath.Join(oc.project, "z.txt"))
+		oc.write(filepath.Join(oc.home, "a.txt"), "alpha\nbeta\ngamma\n")
 		oc.write(filepath.Join(oc.project, "a.txt"), "alpha\nbeta\ngamma\n")
 		v.done("send", line{"text": "PIECES " + strings.Join(c.pieces, "|")})
 		card = v.wait(line{"kind": "approval", "state": "open", "name": "Patch"})
