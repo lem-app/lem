@@ -171,11 +171,10 @@ test('a key that does not end the phrase: after its words, and they are not type
   const { composes, commits } = await start(page, browserName);
   const t0 = Date.now();
   await composes('git', 'git status');
-  await page.keyboard.press('Enter');
-  await types(t0, 'git status\r', 'Enter');
-  // xterm.js emptied the field, and with it what the browser composed.
-  await commits('ls');
-  await typedOnly(page, t0, 'git status\rls', 'what follows');
+  await page.keyboard.press('ArrowRight');
+  await types(t0, 'git status\x1b[C', 'the key');
+  await commits('git status now');
+  await typedOnly(page, t0, 'git status\x1b[C now', 'the rest');
 });
 
 test('a paste of the page in the middle of a phrase, then another phrase: each once', async ({ page, browserName }) => {
