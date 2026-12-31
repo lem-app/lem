@@ -633,6 +633,9 @@ spec_shard() {
   mapfile -t pw_shard < <(spec_args <<<"$got")
   say "browser shard $E2E_SHARD: ${pw_shard[*]}"
 }
+# Milliseconds. What is left of the job's 30 minutes builds the images, starts
+# the topology and uploads the logs. A green shard takes up to 18 minutes.
+shard_limit() { if [ "${E2E_LANE:-}" = lock ]; then echo 1200000; else echo 1440000; fi; }
 for ph in $PHASES; do
   case "$ph" in
     enroll) phase enroll playwright pnpm exec playwright test --project=enroll ;;
@@ -641,7 +644,7 @@ for ph in $PHASES; do
       # The limits of a part's tests, each run twice, come to more than the
       # job's (e2e.yml): stopped here, a bad run still says what it did.
       limit=()
-      if [ "${E2E_LANE:-}" = lock ] && [ -n "${E2E_SHARD:-}" ]; then limit=(--global-timeout=1200000); fi
+      [ -z "${E2E_SHARD:-}" ] || limit=(--global-timeout="$(shard_limit)")
       phase browsers playwright pnpm exec playwright test "${projects[@]}" "${pw_shard[@]}" "${limit[@]}" ${PW_ARGS:-}
       ;;
     probe) phase probe probe -test.v -test.timeout 45m -test.skip '^TestZZEgress$' ${probe_run:+-test.run "$probe_run"} "$@" ;;
