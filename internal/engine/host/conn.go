@@ -690,6 +690,7 @@ func (a *Engine) onRemoteICE(m *wire.ConnectionICE) {
 		}
 	default:
 		hc.remoteDone = true
+		hc.path.allNamed()
 	}
 	hc.mu.Unlock()
 	switch {

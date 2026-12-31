@@ -24,22 +24,29 @@ type path struct {
 	// Held while follow asks the library, which can wait for a write that waits for mu.
 	following sync.Mutex
 
-	now    func() time.Duration
-	mu     sync.RWMutex
-	pair   pathPair
-	relays map[netip.AddrPort]bool
-	// The pairs over a relay that the browser has checked since the last restart.
-	overRelay map[*ice.CandidatePair]bool
+	now  func() time.Duration
+	mu   sync.RWMutex
+	pair pathPair
+	round
 	// When the pair was taken or, if later, last stopped answering.
 	since time.Duration
 	// The wait that the last loss of a direct path began, and when it is over.
 	wait, until time.Duration
 	// The browser's addresses that checks reached and data did not, until then. The restart that
-	// follows such a loss would take the path again.
+	// follows such a loss would take the path again. Without a relay it has no other.
 	deaf map[netip.Addr]bool
 	// When a check, or the answer to one, last came from the pair in use, and since when they have
 	// come without a gap.
 	heard, unbroken atomic.Int64
+}
+
+// round is what the browser has sent since the last restart.
+type round struct {
+	relays map[netip.AddrPort]bool
+	// All its candidates are in: a relay not among them is not coming.
+	named bool
+	// The pairs over a relay that it has checked.
+	overRelay map[*ice.CandidatePair]bool
 }
 
 type pathPair struct {
@@ -59,6 +66,18 @@ func (p *path) addRelay(a netip.AddrPort) {
 		p.relays = map[netip.AddrPort]bool{}
 	}
 	p.relays[a] = true
+}
+
+func (p *path) allNamed() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.named = true
+}
+
+func (p *path) restarted() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.round = round{}
 }
 
 // follow takes the pair as the library has it now, not as an event told of it: a restart takes the
@@ -87,9 +106,6 @@ func (p *path) take(pair pathPair) (changed bool) {
 	}
 	p.forgive()
 	p.pair, p.since = pair, p.now()
-	if !pair.remote.IsValid() {
-		clear(p.overRelay)
-	}
 	return true
 }
 
@@ -183,7 +199,8 @@ func (p *path) holdsBack(b []byte, from, to netip.AddrPort) bool {
 		return false
 	}
 	if !p.pair.remote.IsValid() {
-		return p.now() < p.until && p.deaf[to.Addr()] && !p.relays[to] && isCheck(b)
+		relay := len(p.relays) > 0 || !p.named
+		return relay && p.now() < p.until && p.deaf[to.Addr()] && !p.relays[to] && isCheck(b)
 	}
 	direct := p.direct()
 	if isCheck(b) {

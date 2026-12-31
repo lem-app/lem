@@ -658,6 +658,79 @@ func TestOneLossAsksForOneRestart(t *testing.T) {
 	}
 }
 
+// A proof can fail on a path that works, as where many packets are lost. With no relay to go to, that
+// path is all there is.
+func TestAPathThatWorksOutlivesAFailedProofWithNoRelay(t *testing.T) {
+	for name, before := range map[string]int{"none since the restart before": 1, "none from this restart on": 0} {
+		t.Run(name, func(t *testing.T) {
+			parallel(t)
+			var toRelay atomic.Int32
+			wall := walled(t)
+			h := newHarness(t, harnessOpts{cp: restartCP, fakeClock: true})
+			b := h.establish(browserOpts{res: trmA, net: wall, browserICE: countedRelayServer(t, "udp", &toRelay), mangleAnswer: withoutCandidates})
+			if _, reset := b.open(1, terminalSYN(trmA)); reset != nil {
+				t.Fatalf("stream refused: %+v", reset)
+			}
+			wall.open.Store(true)
+			direct := func() bool { return h.pathOf(b) == "pair host/host" }
+			waitFor(t, direct, "the direct path")
+			hc := h.engine.conn(b.cid)
+			conf := b.pc.GetConfiguration()
+			conf.ICEServers = nil
+			if err := b.pc.SetConfiguration(conf); err != nil {
+				t.Fatal(err)
+			}
+			restart := func() {
+				t.Helper()
+				hc.mu.Lock()
+				hc.restartAt = time.Time{} // as if the last were long ago
+				hc.mu.Unlock()
+				n := h.established(b.cid)
+				h.askRestart(b, nil)
+				b.pong(b.ping())
+				waitFor(t, func() bool { return h.established(b.cid) == n+1 && direct() }, "the direct path after the restart")
+			}
+			for range before {
+				restart()
+			}
+			hc.path.lostData()
+			hc.onDisconnected()
+			restart()
+			h.clock.Advance(31 * time.Second)
+			b.echoes("still there")
+		})
+	}
+}
+
+// The restart ends once the browser has answered its ping: a probe of the new path before that would
+// be judged while the connection is already being mended.
+func TestAPathIsNotProvedDuringARestart(t *testing.T) {
+	parallel(t)
+	h, b, _ := directOnly(t)
+	h.askRestart(b, nil)
+	ping := b.ping()
+	proved := func(within time.Duration) bool {
+		for end := time.After(within); ; {
+			select {
+			case f := <-b.frames:
+				if string(f.Payload) == `{"type":"session.ping"}` {
+					return true
+				}
+			case <-end:
+				return false
+			}
+		}
+	}
+	waitFor(t, func() bool { return h.pathOf(b) == "pair host/host" }, "the direct path of the restart")
+	if proved(directProof * 3 / 2) {
+		t.Error("the path was probed before the restart was over")
+	}
+	b.pong(ping)
+	if !proved(waitLong) {
+		t.Error("the path is not probed after the restart")
+	}
+}
+
 func TestChecksPassOnlyWhereNoneWasMissedSince(t *testing.T) {
 	p := newPath()
 	p.hears()
@@ -980,7 +1053,7 @@ func TestWhatIsHeldBack(t *testing.T) {
 		{"a relay the library takes for direct: an answer to another relay", pathPair{local: home, remote: relay}, answer, home, relay2, false},
 		{"direct: a question to a STUN server", pathPair{local: home, remote: direct}, question, home, direct2, false},
 	} {
-		p := &path{now: new(fakeClock).Now, pair: c.pair, relays: map[netip.AddrPort]bool{relay: true, relay2: true}}
+		p := &path{now: new(fakeClock).Now, pair: c.pair, round: round{relays: map[netip.AddrPort]bool{relay: true, relay2: true}}}
 		if got := p.holdsBack(c.b, c.from, c.to); got != c.want {
 			t.Errorf("%s: held back %v, want %v", c.name, got, c.want)
 		}
@@ -1031,12 +1104,12 @@ var (
 
 func newPath() aPath {
 	c := &fakeClock{}
-	return aPath{&path{now: c.Now, relays: map[netip.AddrPort]bool{pathRelay: true}}, c}
+	return aPath{&path{now: c.Now, round: round{relays: map[netip.AddrPort]bool{pathRelay: true}}}, c}
 }
 
 func (p aPath) direct() { p.take(pathPair{local: pathHome, remote: pathDirect}) }
 func (p aPath) relay()  { p.take(pathPair{local: pathHome, remote: pathRelay, relay: true}) }
-func (p aPath) none()   { p.take(pathPair{}) }
+func (p aPath) none()   { p.take(pathPair{}); p.restarted() }
 
 func (p aPath) looks() bool {
 	check := stun.MustBuild(stun.TransactionID, stun.BindingRequest, stun.NewUsername("a:b")).Raw
@@ -1104,9 +1177,23 @@ func TestARestartAfterLostDataKeepsOffThePath(t *testing.T) {
 	if p.holdsBack(check, pathHome, pathRelay) {
 		t.Error("the restart keeps off the relay")
 	}
+	p.addRelay(pathRelay)
+	p.allNamed()
+	if p.looks() {
+		t.Error("the restart takes the path that lost data, with a relay to go to")
+	}
 	p.clock.Advance(directWait)
 	if !p.looks() {
 		t.Error("a restart after the wait keeps off the path")
+	}
+
+	p = newPath()
+	p.direct()
+	p.lostData()
+	p.none()
+	p.allNamed()
+	if !p.looks() {
+		t.Error("the restart keeps off the only path once no relay can come")
 	}
 
 	p = newPath()
