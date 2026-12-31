@@ -20,9 +20,9 @@ terminal bytes, HTTP content or secrets other than the CP's own (TURN credential
 | [control](#control) | 41 | 256 KiB | `v: 1` in every message |
 | [signaling](#signaling) | 18 | 96 KiB | `v: 1` in every message |
 | [http](#http) | 71 | 256 KiB | `/v1/` in the path |
-| [frame](#frame) | 56 | 80 KiB | `v: 1` in every message |
+| [frame](#frame) | 58 | 80 KiB | `v: 1` in every message |
 | [operation](#operation) | 16 | 8188 B | the carrying channel's |
-| **total** | **202** | | |
+| **total** | **204** | | |
 
 ## control
 
