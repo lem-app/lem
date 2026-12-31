@@ -20,10 +20,12 @@ import (
 // An agent in a pane of herdr is in no terminal's session. A terminal shows it while the herdr
 // client in front of that terminal is attached to the pane's server and that server has the pane
 // in focus. The pane is known by its shell, herdr's word for it checked against the kernel's
-// (herdr.PaneOf); the server by the process the kernel says listens on its socket. A server is
-// believed of its own panes alone: one that names the shell of an agent's pane another server has is
-// not followed, or a program in one terminal could have it show what runs in another. Every terminal
-// attached to the server shows the pane in focus, and each may act in it, as each may type into it.
+// (herdr.PaneOf); the server by the process the kernel says listens on its socket. While the server
+// an agent's pane was linked under runs, no other that names the pane's shell is followed, or a
+// program in one terminal could have it show what runs in another. Once it has gone, whoever listens
+// on its socket is asked who has the shell: a program of the user's that took the socket over is
+// believed. Every terminal attached to the server shows the pane in focus, and each may act in it, as
+// each may type into it.
 //
 // Followed only while a page reads the terminal's agent, or the list of sessions with an agent in
 // some pane: herdr tells of each change of focus on a socket kept open for it, and the holder is
