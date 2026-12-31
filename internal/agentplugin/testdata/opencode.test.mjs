@@ -583,12 +583,13 @@ test('Build and Plan are set in the session shown, and followed when the termina
   assert.equal(c.calls.length, 1)
 })
 
-// Planted: agents of the person's own, which may carry any rules, under ids that would read as
-// OpenCode's two in the page.
+// Planted: other agents under ids that would read as OpenCode's two in the page: by a hidden character,
+// by a letter of another script, and by an end that the page cuts off.
 test('only the agents build and plan are called Build and Plan', async t => {
   const c = await opencode(t)
   for (const [id, shown] of [
-    ['build', 'Build'], ['plan', 'Plan'], ['mine', 'mine'], ['Build', '“Build”'], ['Plan', '“Plan”'], [' Plan\u200b', '“ Plan\u200b”'], ['PLAN', 'PLAN'],
+    ['build', 'Build'], ['plan', 'Plan'], ['mine', 'mine'], ['Build', '“Build”'], ['Plan', '“Plan”'], [' Plan\u200b', '“ Plan\u200b”'], ['PLAN', '“PLAN”'],
+    ['Plan\ufe0f', '“Plan\ufe0f”'], ['\u0420lan', '“\u0420lan”'], [`Plan${' '.repeat(80)}mine`, `“Plan${' '.repeat(80)}mine”`], ['team/re-view_2.1', 'team/re-view_2.1'],
   ]) {
     c.sessions.get('a').agent = id
     c.happens('session.agent.selected', { sessionID: 'a', agent: id })

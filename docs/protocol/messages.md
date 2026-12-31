@@ -870,8 +870,9 @@ file dropped on it; a path that would begin the message is quoted, as a message 
 would be a command.
 
 set and command are the terminal owner's alone too, and name what the session offered byte for byte:
-anything else is `unsupported`. The only modes offered are OpenCode's own `Build` and `Plan`: choices' modes
-is empty for any other agent, and never has a mode of the person's own. A
+anything else is `unsupported`. The only modes offered are `Build` and `Plan`, OpenCode's agents `build`
+and `plan`, with whatever rules the person's settings or the repository's give them: choices' modes is
+empty for any other coding agent, and never names another of OpenCode's agents. A
 command that lets the agent do more without asking (`plan`, `sandbox`) is left out of commands and is
 `unsupported`, with or without its slash, in any case, whatever its arguments.
 

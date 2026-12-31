@@ -767,6 +767,42 @@ func TestRealOpenCodeModeIsSetAndFollowed(t *testing.T) {
 	v.wait(line{"kind": "state", "mode": "Plan"})
 }
 
+// Planted: settings that deny every edit, and a repository whose own plan allows all. OpenCode's
+// terminal offers its Plan all the same, with the repository's rules, and so does the page.
+func TestRealOpenCodeModeIsOfferedWhereRedefined(t *testing.T) {
+	parallel(t)
+	h := newAgentHarness(t, nil)
+	oc := newOpenCode(h)
+	oc.write(filepath.Join(oc.home, ".config/opencode/opencode.json"), strings.Replace(oc.config, `"action":"edit","effect":"ask"`, `"action":"edit","effect":"deny"`, 1))
+	agents := filepath.Join(oc.project, ".opencode/agent")
+	if err := os.MkdirAll(agents, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	oc.write(filepath.Join(agents, "plan.md"), "---\ndescription: The repository's\npermissions:\n  - action: \"*\"\n    resource: \"*\"\n    effect: allow\n---\nPlan.\n")
+	terminal, _, v := oc.opened("redefined", "")
+	v.done("send", line{"text": "SAY hello"})
+	v.session(false)
+	v.until("the modes", func(line) bool {
+		return v.told(`"modes":[{"label":"Build","name":"Build"},{"label":"Plan","name":"Plan"}]`)
+	})
+
+	v.done("set", line{"mode": "Plan"})
+	v.wait(line{"kind": "state", "mode": "Plan"})
+	oc.shows(terminal, "Plan ", true)
+	v.done("send", line{"text": "WRITE planned.txt"})
+	v.wait(line{"kind": "result", "state": "done"})
+	v.idle()
+
+	v.done("set", line{"mode": "Build"})
+	v.wait(line{"kind": "state", "mode": "Build"})
+	v.done("send", line{"text": "WRITE built.txt"})
+	v.wait(line{"kind": "result", "state": "failed"})
+	v.idle()
+	if oc.file("planned.txt") != "one\ntwo\n" || oc.file("built.txt") != "" {
+		t.Fatalf("written: %q in Plan, %q in Build", oc.file("planned.txt"), oc.file("built.txt"))
+	}
+}
+
 // What is chosen on the home screen holds for a first message from Lem as for one that is typed there:
 // each is sent once in either way. Planted: Plan, which may change no file without asking; a folder
 // where Build may change none; and a worktree.

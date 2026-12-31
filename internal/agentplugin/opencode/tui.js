@@ -54,14 +54,16 @@ const MAX_FIRST = 120000
 // The outcome comes when the message's turn does.
 const LATER = Symbol('later')
 
-// The agents that OpenCode itself has for its modes, by what each is called in the page. One of the
-// person's own may carry any rules: it is shown, and chosen in the terminal alone.
+// The agents that OpenCode has for its modes, by what each is called in the page. The person's settings
+// or the repository's may give either other rules: it is offered all the same, as in the terminal. An
+// agent by any other id is shown, and chosen in the terminal alone.
 const MODES = { Build: 'build', Plan: 'plan' }
 
-// modeName is an agent's id as the page shows it: quoted where it would read as one of the two.
+// modeName is an agent's id as the page shows it: quoted unless it is plain lower-case
+// ASCII, which cannot be taken for one of the two.
 function modeName(id) {
   const name = Object.keys(MODES).find(k => MODES[k] === id)
-  return name ?? (Object.hasOwn(MODES, id.replace(/[\s\p{Cc}\p{Cf}]/gu, '')) ? `“${id}”` : id)
+  return name ?? (/^[a-z][a-z0-9_.\/-]*$/.test(id) ? id : `“${id}”`)
 }
 
 // OpenCode's tools in the page's words: the name, and what the members each acts on are called there.
