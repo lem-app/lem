@@ -8,9 +8,11 @@
 # plan's, the event's action read anywhere, an `if:` on static, a verdict
 # under another name or skippable, a short exit in it, an event type
 # dropped or added (a label or an edit starts no Gate run, so none opens
-# twice), the labels read from the event, or a concurrency group that is not
-# one per pull request.
+# twice), a draft's part of the plan that ends in the required `gate`, the
+# labels read from the event, or a concurrency group that is not one per pull
+# request.
 GY=.github/workflows/gate.yml
+GY_NAME="\${{ needs.static.outputs.quick == 'true' && 'gate (draft, quick set only)' || 'gate' }}"
 gate_yml_ok() {
   local y="$1" g
   grep -qx '    types: \[opened, synchronize, reopened, ready_for_review\]' "$y" || return 1
@@ -29,7 +31,7 @@ gate_yml_ok() {
   [ "$(grep -cx '    if: always()' "$y")" = 1 ] || return 1
   sed -n '/^  static:$/,/^    steps:$/p' "$y" | grep '^    if:' >/dev/null && return 1
   g="$(sed -n '/^  gate:$/,$p' "$y")"
-  [ "$(sed -n 2,3p <<<"$g")" = "$(printf '    name: gate\n    if: always()')" ] || return 1
+  [ "$(sed -n 2,3p <<<"$g")" = "$(printf '    name: %s\n    if: always()' "$GY_NAME")" ] || return 1
   ! grep -qE '^ {6,}if:|exit 0' <<<"$g"
 }
 check "gate.yml: every event runs the whole gate, one verdict named gate, one group per pull request" gate_yml_ok "$GY"
@@ -38,8 +40,10 @@ mkdir -p "$GP"
 plant() { sed "$2" "$GY" >"$GP/$1.yml"; cmp -s "$GY" "$GP/$1.yml" && return 1; ! gate_yml_ok "$GP/$1.yml"; }
 check "gate.yml guard: a label's short path on static fails" plant plan_if "/^  static:\$/a\\    if: github.event.action != 'labeled'"
 check "gate.yml guard: a job condition read from the event fails" plant job_if "s/needs.static.outputs.go != '\[\]'\$/& \&\& github.head_ref != 'x'/"
-check "gate.yml guard: the verdict named apart on an edit fails" plant name "s/^    name: gate\$/    name: \${{ github.event.action == 'edited' \&\& 'gate (edit)' || 'gate' }}/"
-check "gate.yml guard: the verdict renamed fails" plant rename 's/^    name: gate$/    name: verdict/'
+check "gate.yml guard: the verdict named apart on an edit fails" plant name "s/^    name: .* || 'gate' }}\$/    name: \${{ github.event.action == 'edited' \&\& 'gate (edit)' || 'gate' }}/"
+check "gate.yml guard: the verdict renamed fails" plant rename "s/|| 'gate' }}\$/|| 'verdict' }}/"
+check "gate.yml guard: a draft's quick set ending in the required gate fails" plant draft_gate "s/^    name: .* || 'gate' }}\$/    name: gate/"
+check "gate.yml guard: ... or a ready one in the draft's" plant ready_name "s/quick == 'true' \&\& /quick != '' \&\& /"
 check "gate.yml guard: a skippable verdict (!cancelled(), a skipped check passes) fails" plant skip 's/^    if: always()$/    if: ${{ !cancelled() }}/'
 check "gate.yml guard: a verdict step with a condition fails" plant step_if '/^      - name: Every job the plan asked for passed/a\        if: github.event_name == '"'"'push'"'"''
 check "gate.yml guard: a short exit in the verdict fails" plant exit0 '/^          fail=0$/a\          [ -z "$SKIP" ] || exit 0'
@@ -153,10 +157,10 @@ GQ_HEAD="$(/usr/bin/git -C "$GQ" rev-parse HEAD)"
 cp scripts/ci-paths.sh scripts/ci-table.txt "$GQ/scripts/"
 awk '/^        id: plan$/ {p = 1} p && /^        run: \|$/ {r = 1; next} r && /^$/ {exit} r {sub(/^          /, ""); print}' "$GY" >/tmp/gq-step.sh
 plan_step() { # EVENT QUEUE_BASE_REF QUEUE_HEAD: the suites; fails as the step fails
-  (cd "$GQ" && : >/tmp/gq-out && EVENT="$1" QUEUE_BASE_REF="$2" QUEUE_HEAD="$3" GITHUB_OUTPUT=/tmp/gq-out \
-    PATH=/usr/bin:/bin bash /tmp/gq-step.sh >/dev/null 2>&1) && grep -qx plan_ok=true /tmp/gq-out && sed -n 's/^suites=//p' /tmp/gq-out
+  (cd "$GQ" && : >/tmp/gq-out && EVENT="$1" DRAFT="${GQ_DRAFT:-}" QUEUE_BASE_REF="$2" QUEUE_HEAD="$3" GITHUB_OUTPUT=/tmp/gq-out \
+    PATH=/usr/bin:/bin bash "${GQ_STEP:-/tmp/gq-step.sh}" >/dev/null 2>&1) && grep -qx plan_ok=true /tmp/gq-out && sed -n 's/^suites=//p' /tmp/gq-out
 }
-check "gate.yml plan step: taken from gate.yml" grep -qF 'scripts/ci-paths.sh "$base" HEAD | tee -a "$GITHUB_OUTPUT"' /tmp/gq-step.sh
+check "gate.yml plan step: taken from gate.yml" grep -qF 'scripts/ci-paths.sh "${part[@]}" "$base" HEAD | tee -a "$GITHUB_OUTPUT"' /tmp/gq-step.sh
 builds() { grep -x 'build=true' /tmp/gq-out >/dev/null; }
 check "gate.yml plan step: the queue's second entry (a doc) still builds the first entry's engine change" \
   eval '[[ "$(plan_step merge_group refs/heads/main "$GQ_HEAD")" == *race-engine* ]] && builds'
@@ -167,7 +171,20 @@ check "gate.yml plan step: a pull request plans its own change (a doc: nothing)"
 gq checkout -q "$GQ_FIRST"
 check "gate.yml plan step: ... an engine change: the engine's own suites, before the merge" \
   eval '[[ "$(plan_step pull_request "" "")" == *race-engine*race-holder*lock* ]]'
+# A draft gets its part of the plan, a ready one all of it, whatever its event
+# said, and the queue never a part.
+GQ_FULL="$(plan_step pull_request "" "")"
+is_quick() { grep -x "quick=$1" /tmp/gq-out >/dev/null; }
+check "gate.yml plan step: a draft's engine change: its quick suites alone, and marked so" \
+  eval '[ "$(GQ_DRAFT=true plan_step pull_request "" "")" = "go race-engine race-holder" ] && is_quick true'
+check "gate.yml plan step: ... ready, all of them, as many as the queue asks for" \
+  eval '[ "$(GQ_DRAFT=false plan_step pull_request "" "")" = "$GQ_FULL" ] && is_quick false && [ "$(wc -w <<<"$GQ_FULL")" -gt 5 ]'
 gq checkout -q "$GQ_HEAD"
+queue_whole() { [ "$(GQ_DRAFT=true plan_step merge_group refs/heads/main "$GQ_HEAD")" = "$GQ_FULL" ] && is_quick false; }
+check "gate.yml plan step: a queue run is never a draft's" queue_whole
+sed 's/"\$EVENT:\$DRAFT" = pull_request:true/"$DRAFT" = true/' /tmp/gq-step.sh >/tmp/gq-mutant.sh
+check "gate.yml plan step guard: ... and one that took it for that is caught" \
+  eval '! cmp -s /tmp/gq-step.sh /tmp/gq-mutant.sh && ! GQ_STEP=/tmp/gq-mutant.sh queue_whole'
 check "gate.yml plan step: the queue's head not the commit checked out: fails, no plan" not plan_step merge_group refs/heads/main "$GQ_FIRST"
 check "gate.yml plan step: no base branch named: fails" not plan_step merge_group '' "$GQ_HEAD"
 check "gate.yml plan step: a base branch origin does not have: fails" not plan_step merge_group refs/heads/release "$GQ_HEAD"
