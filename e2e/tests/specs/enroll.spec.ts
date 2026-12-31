@@ -7,7 +7,7 @@
 
 import { appendFileSync } from 'node:fs';
 import { test, expect } from '../lib/fixtures.ts';
-import { D, ENROLL_SESSION, MACHINES, handLine, hostnameOf, log, machines, shownLink, signIn } from '../lib/lem.ts';
+import { D, ENROLL_SESSION, MACHINES, handLine, hostnameOf, log, machines, shownCode, shownLink, signIn } from '../lib/lem.ts';
 
 test('the machines are added: a by the link it shows, b and c by the dashboard line', async ({ page }) => {
   await signIn(page);
@@ -29,6 +29,7 @@ test('the machines are added: a by the link it shows, b and c by the dashboard l
   await page.goto(link);
   await expect(page).toHaveURL(`${D}/add`);
   await expect(page.getByLabel('Name')).toHaveValue(hostnameOf('a'));
+  await expect.poll(() => shownCode('a'), { message: "the code on a's terminal" }).toBe(await page.getByTestId('add-code').textContent());
   await expect(page.getByText('alice@lem.test', { exact: true }).first()).toBeVisible();
   await page.getByRole('button', { name: 'Sign in and add' }).click();
   await expect(page.locator('button[data-sub="alice"]')).toBeVisible();
@@ -42,12 +43,15 @@ test('the machines are added: a by the link it shows, b and c by the dashboard l
   for (const m of ['b', 'c'] as const) {
     await page.goto(`${D}/machines`);
     await page.getByRole('button', { name: 'Add machine' }).first().click();
-    const dialog = page.getByRole('dialog', { name: 'Add machine' });
+    const dialog = page.getByRole('dialog', { name: /^Add (this machine\?|machine)$/ });
     const code = dialog.locator('code', { hasText: 'lem1_' });
     await expect(code).toBeVisible();
     const token = /lem1_[A-Za-z0-9_-]{43}/.exec((await code.textContent()) ?? '')?.[0] ?? '';
     await expect(dialog.getByRole('status').filter({ hasText: 'Waiting for the machine…' })).toBeVisible();
     await handLine(m, token);
+    await expect(dialog.getByLabel('Name')).toHaveValue(hostnameOf(m), { timeout: 60_000 });
+    await expect.poll(() => shownCode(m), { message: `the code on ${m}'s terminal` }).toBe(await dialog.getByTestId('add-code').textContent());
+    await dialog.getByRole('button', { name: 'Add', exact: true }).click();
     await expect(dialog.getByText('Added to your machines')).toBeVisible({ timeout: 60_000 });
     await expect(dialog.getByText(hostnameOf(m), { exact: true })).toBeVisible();
     await addedBy(m);

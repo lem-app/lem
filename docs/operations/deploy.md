@@ -142,15 +142,16 @@ open tab reconnects once, without a click, if it is over within a lease. Never
 Each user's relayed bytes a month. The hosted service sets `LEM_TURN_ALLOWANCE=7GB` on **both**
 instances; empty, relay is unlimited and no meter runs.
 
-**Two allowances per user**: `relay=` for their own machines, `relay_shared=` for what is shared
+**Three allowances per user**: `relay_machines=` for what their machines relay to each other (5 GB
+unless `turn.machines_allowance` says otherwise), `relay=` for their own machines, `relay_shared=` for what is shared
 with them (`LEM_TURN_SHARED_ALLOWANCE`, CP only; empty, the hosted service's choice, is the same
 size as `LEM_TURN_ALLOWANCE`). **To restrict a
-user, set both**: `relay=0` alone leaves them relaying through anything a second account shares
+user, set all three**: `relay=0` alone leaves them relaying through anything a second account shares
 with them, at the shared allowance.
 
 With the default, two accounts sharing with each other relay 4 × the allowance a month, not 2 ×.
 Set `LEM_TURN_SHARED_ALLOWANCE` smaller (`2GB`, say) to bound that; the admin Relay page's
-projection sums both pools.
+projection sums every pool.
 
 **Fail closed.** The CP refuses relay to everyone (`relay: fail closed` at Warn) when no report has
 arrived for 60 s, or when over 50 MB of unattributed relayed usage was reported in 5 minutes. It
@@ -245,7 +246,7 @@ later reports count again from there): users are under-charged, never over
 **A user over an allowance** is direct only, for that allowance's connections, until the 1st of
 the next month (UTC), unless the operator changes that user's allowance:
 `lem-admin entitle <user-id> relay=20GB --note "<why>"` (their own machines) or
-`relay_shared=20GB` (what is shared with them); to cut a user's relay, set both keys
+`relay_shared=20GB` (what is shared with them); to cut a user's relay, set all three keys
 ("Limits and abuse reports" below). The meter's log
 (`docker logs lem-turn-meter-1`) records every `sessions ended`; the CP's records clamped or
 unknown-handle reports at Warn.

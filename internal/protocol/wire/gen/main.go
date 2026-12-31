@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/lock"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -603,21 +604,132 @@ func openVectors() ([]byte, error) {
 			return nil, fmt.Errorf("open ask %s: ok %v, not by wire.OpenAddress", c.ID, c.OK)
 		}
 	}
+	// url's sign-in returns to at, "" for one that is not taken for such.
+	type returnCase struct {
+		ID  string `json:"id"`
+		URL string `json:"url"`
+		At  string `json:"at"`
+	}
+	signIn := func(id, redirect, at string) returnCase {
+		return returnCase{id, "https://id.example/authorize?client_id=a&redirect_uri=" + redirect + "&state=b", at}
+	}
+	const cb = "http://localhost:54545/callback"
+	returns := []returnCase{
+		signIn("localhost", "http%3A%2F%2Flocalhost%3A54545%2Fcallback", cb),
+		signIn("not-escaped", cb, cb),
+		signIn("ipv4", "http%3A%2F%2F127.0.0.1%3A8400%2Foauth%2Fcallback", "http://127.0.0.1:8400/oauth/callback"),
+		signIn("ipv6", "http%3A%2F%2F%5B%3A%3A1%5D%3A8400%2F", "http://[::1]:8400/"),
+		signIn("no-path", "http%3A%2F%2Flocalhost%3A1", "http://localhost:1/"),
+		signIn("a-file", "http://localhost:65535/a/b.html", "http://localhost:65535/a/b.html"),
+		{"in-the-fragment-too", "https://id.example/?redirect_uri=" + cb + "#redirect_uri=http://localhost:1/", cb},
+		signIn("port-80", "http://localhost:80/callback", "http://localhost/callback"),
+		signIn("port-80-by-ipv6", "http://[::1]:80", "http://[::1]/"),
+		signIn("port-443", "http://localhost:443/callback", "http://localhost:443/callback"),
+		signIn("port-8080", "http://localhost:8080/callback", "http://localhost:8080/callback"),
+		signIn("no-port", "http://localhost/callback", ""),
+		signIn("port-0", "http://localhost:0/callback", ""),
+		signIn("port-01", "http://localhost:01/callback", ""),
+		signIn("port-65536", "http://localhost:65536/callback", ""),
+		signIn("https", "https://localhost:54545/callback", ""),
+		signIn("another-loopback-address", "http://127.0.0.2:54545/callback", ""),
+		signIn("every-address", "http://0.0.0.0:54545/callback", ""),
+		signIn("a-name-under-localhost", "http://a.localhost:54545/callback", ""),
+		signIn("localhost-with-a-dot", "http://localhost.:54545/callback", ""),
+		signIn("capitals", "http://LOCALHOST:54545/callback", ""),
+		signIn("another-host", "http://a.example:54545/callback", ""),
+		signIn("a-user-name", "http://localhost:54545@a.example/callback", ""),
+		signIn("a-user-name-before", "http://a@localhost:54545/callback", ""),
+		signIn("a-query-of-its-own", cb+"%3Fa=b", ""),
+		signIn("a-fragment-of-its-own", cb+"%23a", ""),
+		signIn("a-step-up", "http://localhost:54545/a/../b", ""),
+		signIn("a-step-up-escaped", "http://localhost:54545/a/%252e%252e/b", ""),
+		signIn("two-slashes", "http://localhost:54545//a.example/", ""),
+		signIn("a-backslash", "http://localhost:54545/%5Ca", ""),
+		signIn("a-new-line", cb+"%0AX:%20y", ""),
+		signIn("a-space", cb+"%20", ""),
+		signIn("a-plus", cb+"+", ""),
+		signIn("escaped-twice", "http%253A%252F%252Flocalhost%253A54545%252Fcallback", ""),
+		signIn("a-broken-escape", cb+"%2", ""),
+		signIn("not-utf-8", cb+"%ff", ""),
+		signIn("two", cb+"&redirect_uri=http://localhost:1/", ""),
+		signIn("two-one-elsewhere", "https://a.example/&redirect_uri="+cb, ""),
+		signIn("nothing", "", ""),
+		{"another-name", "https://id.example/?redirect_url=" + cb, ""},
+		{"another-names-end", "https://id.example/?my_redirect_uri=" + cb, ""},
+		{"an-escaped-name", "https://id.example/?redirect%5Furi=" + cb, ""},
+		{"the-fragment-alone", "https://id.example/#redirect_uri=" + cb, ""},
+		{"after-a-question-mark-in-the-fragment", "https://id.example/#?redirect_uri=" + cb, ""},
+		{"within-the-next", "https://id.example/?next=%2Fauthorize%3Fredirect_uri%3D" + cb, ""},
+		{"a-sign-in-without-tls", "http://id.example/?redirect_uri=" + cb, ""},
+		{"no-query", "https://id.example/", ""},
+	}
+	for _, c := range returns {
+		r, ok := wire.OpenReturnOf(c.URL)
+		if ok != (c.At != "") || ok && r.String() != c.At {
+			return nil, fmt.Errorf("open return %s: %s, %v, not by wire.OpenReturnOf", c.ID, r, ok)
+		}
+		if ok && !r.Takes(c.At+"?code=a") {
+			return nil, fmt.Errorf("open return %s: does not take its own", c.ID)
+		}
+	}
+	type backCase struct {
+		ID  string `json:"id"`
+		URL string `json:"url"`
+		OK  bool   `json:"ok"`
+	}
+	most := cb + "?code="
+	most += strings.Repeat("a", wire.MaxOpenAddress-len(most))
+	backs := []backCase{
+		{"a-code", cb + "?code=a%2Fb&state=b", true},
+		{"a-refusal", cb + "?error=access_denied", true},
+		{"nothing-added", cb, true},
+		{"an-empty-query", cb + "?", true},
+		{"an-address-in-it", cb + "?iss=https://id.example/", true},
+		{"the-longest", most, true},
+		{"too-long", most + "a", false},
+		{"another-port", "http://localhost:54546/callback?code=a", false},
+		{"a-longer-port", "http://localhost:545450/callback?code=a", false},
+		{"another-host", "http://127.0.0.1:54545/callback?code=a", false},
+		{"another-scheme", "https://localhost:54545/callback?code=a", false},
+		{"another-path", "http://localhost:54545/admin?code=a", false},
+		{"a-longer-path", cb + "/delete", false},
+		{"a-longer-name", cb + "s?code=a", false},
+		{"a-step-up", cb + "/../admin", false},
+		{"a-user-name", "http://a@localhost:54545/callback?code=a", false},
+		{"a-fragment", cb + "?code=a#b", false},
+		{"a-space", cb + "?code=a b", false},
+		{"a-new-line", cb + "?code=a\r\nX: y", false},
+		{"a-new-line-at-the-end", cb + "?code=a\n", false},
+		{"not-ascii", cb + "?code=\u00e9", false},
+		{"nothing", "", false},
+	}
+	to, _ := wire.OpenReturnOf(returns[0].URL)
+	for _, c := range backs {
+		if to.Takes(c.URL) != c.OK {
+			return nil, fmt.Errorf("open return %s: ok %v, not by OpenReturn.Takes", c.ID, c.OK)
+		}
+	}
 	var buf bytes.Buffer
 	e := json.NewEncoder(&buf)
 	e.SetEscapeHTML(false)
 	e.SetIndent("", "  ")
 	err := e.Encode(struct {
-		Comment string     `json:"$comment"`
-		Cases   []openCase `json:"cases"`
+		Comment string       `json:"$comment"`
+		Cases   []openCase   `json:"cases"`
+		Returns []returnCase `json:"returns"`
+		Backs   []backCase   `json:"backs"`
 	}{
 		Comment: "Addresses a program in a terminal wants opened (the stream of type \"open\"), generated by " +
 			"internal/protocol/wire/gen from internal/protocol/wire/termopen.go. ok says whether the owner may be " +
 			"asked about it. The engine (wire.OpenAddress), the frame and the dashboard must each agree by itself. host is " +
 			"what a browser's URL names in it, \"\" where it reads none. ok allows only a host as a browser writes it itself, " +
 			"but for capitals. So ok has these of the machine's own, which are the page's to tell from others: localhost, names " +
-			"that end in .localhost, 127.0.0.0/8 and 0.0.0.0 in four decimal parts, and [::1].",
-		Cases: cases,
+			"that end in .localhost, 127.0.0.0/8 and 0.0.0.0 in four decimal parts, and [::1]. " +
+			"returns are sign-ins, and at where on the machine each returns to (wire.OpenReturnOf), \"\" for one that is not " +
+			"taken for such. backs are addresses the first of them may have ended on, and ok whether it did (OpenReturn.Takes).",
+		Cases:   cases,
+		Returns: returns,
+		Backs:   backs,
 	})
 	return buf.Bytes(), err
 }
@@ -975,6 +1087,7 @@ var (
 var (
 	serviceRef = wire.Ref{Kind: "service", ID: serviceID}
 	laptop     = wire.PinnedMachine{Machine: "m_01JDX5Q0Z8K3M4N5P6R7S8T9MB", KeyVersion: 1, Alg: protocol.KeyAlgEd25519, KeyID: b32("laptop key")}
+	laptopJSON = `{"machine":"` + laptop.Machine + `","key_version":1,"alg":"Ed25519","key_id":"` + laptop.KeyID + `"}`
 	peerSig    = &wire.PeerSignature{Alg: protocol.KeyAlgEd25519, Key: b32("laptop pub"), Sig: b64sig("peer")}
 )
 
@@ -1524,8 +1637,8 @@ func examples() map[string][]example {
 			exV(wire.VersionMachines, "machines", wire.InventorySnapshot{Envelope: env(), StateID: id16("state"), Seq: 15, Resources: []wire.InventoryItem{service},
 				AttachedBy:    []wire.Attachment{{Resource: serviceID, Sub: userID, Machine: laptop.Machine, Mode: wire.ModeUse}},
 				AccessRev:     id16("rev"),
-				MachineGrants: []wire.MachineGrantItem{{ID: machineGrantID, Resource: serviceID, Grantee: wire.MachineGrantee{Kind: wire.GranteeMachine, PinnedMachine: laptop}, NotAfter: now + 90*86400000}},
-				Links: []wire.LinkItem{{ID: "mgr_01JDX5Q0Z8K3M4N5P6R7S8T9MH", Host: laptop, Resource: serviceID, Listen: &wire.Listen{Port: 15432, Kind: "tcp"},
+				MachineGrants: []wire.MachineGrantItem{{ID: machineGrantID, Resource: serviceID, Grantee: wire.MachineGrantee{Kind: wire.GranteeMachine, LinkedMachine: wire.LinkedMachine(laptop)}, NotAfter: now + 90*86400000}},
+				Links: []wire.LinkItem{{ID: "mgr_01JDX5Q0Z8K3M4N5P6R7S8T9MH", Host: wire.LinkedMachine(laptop), Resource: serviceID, Listen: &wire.Listen{Port: 15432, Kind: "tcp"},
 					NotAfter: now + 90*86400000, Name: b64(bytesOf("link name", protocol.SealedNameLen))}}})},
 		"control/inventory.ack": {ex("ok", wire.InventoryAck{Envelope: env(), Seq: 8})},
 		"control/operation.request": {exV(wire.VersionSealed, "ok", wire.OperationRequestMsg{Envelope: env(), Request: sealedOp, Permit: permit}),
@@ -1544,16 +1657,26 @@ func examples() map[string][]example {
 		},
 		"control/lock.request": {exV(wire.VersionLock, "read", wire.LockRequestMsg{Envelope: env(), Request: lockAsk, Permit: permit}),
 			exV(wire.VersionLockNames, "names", wire.LockRequestMsg{Envelope: env(), Request: lockAsk, Permit: permit, Names: true}),
-			exV(wire.VersionMachines, "machines", wire.LockRequestMsg{Envelope: env(), Request: lockAsk, Permit: permit, Machines: true})},
+			exV(wire.VersionMachines, "machines", wire.LockRequestMsg{Envelope: env(), Request: lockAsk, Permit: permit, Machines: true}),
+			exV(wire.VersionMachines, "roster", wire.LockRequestMsg{Envelope: env(), Request: lockAsk, Permit: permit, Roster: &wire.RosterPlace{Seq: 3, Head: b32("roster head")}}),
+			exV(wire.VersionMachines, "roster-none", wire.LockRequestMsg{Envelope: env(), Request: lockAsk, Permit: permit, Roster: &wire.RosterPlace{}})},
 		"control/lock.result": {exV(wire.VersionLock, "ok", wire.LockResult{Envelope: env(), RequestID: reqID, Sealed: lockReport, Sig: b64sig("lock sig")}),
 			exV(wire.VersionLock, "refused", wire.LockResult{Envelope: env(), RequestID: reqID, Reason: "signature"})},
 		"control/lock.place": {exV(wire.VersionLockCopy, "on", wire.LockPlace{Envelope: env(), State: wire.LockOn, LockID: b32("lock id"), Head: b32("head"), Seq: 3}),
 			exV(wire.VersionLockCopy, "off", wire.LockPlace{Envelope: env(), State: wire.LockOff, LockID: b32("lock id"), Head: b32("head"), Seq: 4}),
 			exV(wire.VersionLockCopy, "joining", wire.LockPlace{Envelope: env(), State: wire.LockJoining, LockID: b32("lock id"), Head: b32("head")}),
 			exV(wire.VersionLockCopy, "none", wire.LockPlace{Envelope: env(), State: wire.LockNone}),
-			exV(wire.VersionLockCopy, "unknown", wire.LockPlace{Envelope: env(), State: wire.LockUnknown})},
+			exV(wire.VersionLockCopy, "unknown", wire.LockPlace{Envelope: env(), State: wire.LockUnknown}),
+			exV(wire.VersionMachines, "on-roster", wire.LockPlace{Envelope: env(), State: wire.LockOn, LockID: b32("lock id"), Head: b32("head"), Seq: 3, Roster: &wire.RosterPlace{Seq: 2, Head: b32("roster head")}}),
+			exV(wire.VersionMachines, "off-roster", wire.LockPlace{Envelope: env(), State: wire.LockOff, LockID: b32("lock id"), Head: b32("head"), Seq: 4, Roster: &wire.RosterPlace{}}),
+			exV(wire.VersionMachines, "joining-roster", wire.LockPlace{Envelope: env(), State: wire.LockJoining, LockID: b32("lock id"), Head: b32("head"), Roster: &wire.RosterPlace{}}),
+			exV(wire.VersionMachines, "none-roster", wire.LockPlace{Envelope: env(), State: wire.LockNone, Roster: &wire.RosterPlace{}})},
 		"control/lock.ask": {exV(wire.VersionLockCopy, "after", wire.LockAsk{Envelope: env(), LockID: b32("lock id"), Seq: 2, Head: b32("head")}),
-			exV(wire.VersionLockCopy, "from-the-first", wire.LockAsk{Envelope: env(), LockID: b32("lock id")})},
+			exV(wire.VersionLockCopy, "from-the-first", wire.LockAsk{Envelope: env(), LockID: b32("lock id")}),
+			exV(wire.VersionMachines, "roster", wire.LockAsk{Envelope: env(), LockID: b32("lock id"), Seq: 2, Head: b32("head"), Roster: &wire.RosterPlace{Seq: 2, Head: b32("roster head")}})},
+		"control/lock.roster": {exV(wire.VersionMachines, "ok", wire.LockRoster{Envelope: env(), Roster: lockSigned})},
+		"control/network.roster": {exV(wire.VersionMachines, "ok", wire.NetworkRoster{Envelope: env(), Seq: 1, Machines: []wire.PinnedMachine{laptop}}),
+			exV(wire.VersionMachines, "full", wire.NetworkRoster{Envelope: env(), Seq: 2, Machines: slices.Repeat([]wire.PinnedMachine{laptop}, lock.MaxRosterMachines)})},
 		"control/lock.changes": {exV(wire.VersionLockCopy, "ok", wire.LockChanges{Envelope: env(), LockID: b32("lock id"), Head: b32("head"), Changes: []string{lockSigned}}),
 			exV(wire.VersionLockCopy, "full", wire.LockChanges{Envelope: env(), LockID: b32("lock id"), Head: b32("head"), Changes: slices.Repeat([]string{lockSigned}, 64)}),
 			exV(wire.VersionLockCopy, "from-the-first", wire.LockChanges{Envelope: env(), LockID: b32("lock id"), Head: b32("head"), First: lockSigned, Genesis: b64(bytesOf("genesis", 129)), Changes: []string{}})},
@@ -1728,6 +1851,9 @@ func examples() map[string][]example {
 		"http/relay.usage.response": {ex("ok", wire.RelayUsageResponse{Own: &wire.RelayPoolUsage{Used: 3_200_000_000, Allowance: 20_000_000_000}, ResetsAt: 1796083200000}),
 			ex("both", wire.RelayUsageResponse{Own: &wire.RelayPoolUsage{Used: 3_200_000_000, Allowance: 20_000_000_000},
 				Shared: &wire.RelayPoolUsage{Used: 700_000_000, Allowance: 20_000_000_000}, ResetsAt: 1796083200000}),
+			ex("machines", wire.RelayUsageResponse{Own: &wire.RelayPoolUsage{Used: 3_200_000_000, Allowance: 20_000_000_000},
+				Machines: &wire.RelayPoolUsage{Used: 900_000_000, Allowance: 5_000_000_000}, ResetsAt: 1796083200000}),
+			ex("machines-only", wire.RelayUsageResponse{Machines: &wire.RelayPoolUsage{Used: 0, Allowance: 5_000_000_000}, ResetsAt: 1796083200000}),
 			ex("shared-only", wire.RelayUsageResponse{Shared: &wire.RelayPoolUsage{Used: 0, Allowance: 5_000_000_000}, ResetsAt: 1796083200000})},
 		"http/operation.create.request": {ex("ok", wire.OperationCreateRequest{MachineID: machineID, Key: "opkey-1", Request: sealedOp}),
 			ex("update-in-the-clear", wire.OperationCreateRequest{MachineID: machineID, Key: "opkey-15", Request: b64([]byte(clearUpdate))}),
@@ -1735,6 +1861,8 @@ func examples() map[string][]example {
 		"http/operation.create.response": {ex("ok", wire.OperationCreateResponse{Key: "opkey-1"})},
 		"http/secret.create.request":     {ex("ok", wire.SecretCreateRequest{MachineID: machineID, Key: "seckey-1", EPK: b64(append([]byte{4}, bytesOf("epk", 64)...))})},
 		"http/lock.create.request": {ex("ok", wire.LockCreateRequest{MachineID: machineID, Key: "lockkey-1", Request: lockAsk}),
+			ex("roster", wire.LockCreateRequest{MachineID: machineID, Key: "lockkey-1", Request: lockAsk, Roster: &wire.RosterPlace{Seq: 3, Head: b32("roster head")}}),
+			ex("machines", wire.LockCreateRequest{MachineID: machineID, Key: "lockkey-1", Request: lockAsk, Machines: true}),
 			ex("names", wire.LockCreateRequest{MachineID: machineID, Key: "lockkey-1", Request: lockAsk, Names: true})},
 		"http/lock.create.response":   {ex("ok", wire.LockCreateResponse{Key: "lockkey-1", HostKey: hostKey})},
 		"http/secret.create.response": {ex("ok", wire.SecretCreateResponse{Key: "seckey-1", HostKey: hostKey})},
@@ -1747,13 +1875,21 @@ func examples() map[string][]example {
 				LastSeen: ptr(int64(now - 86400000)), EngineVersion: "lem-dev"},
 		}}), ex("removed-by", wire.MachineListResponse{Machines: []wire.MachineSummary{
 			{MachineID: machineID, Alias: "build box", Status: "revoked", KeyVersion: 1, RemovedBy: "machine"},
+		}}), ex("held", wire.MachineListResponse{Machines: []wire.MachineSummary{
+			{MachineID: machineID, Alias: "build box", Status: "active", Online: true, KeyVersion: 1, Held: true},
 		}})},
 		"http/resource.list.response": {ex("ok", wire.ResourceListResponse{MachineID: machineID, StateID: id16("state"), Seq: 8,
 			Resources: []wire.InventoryItem{termItem, appItem}, Unknown: []wire.Ref{{Kind: "app", ID: "app_01JDX5Q0Z8K3M4N5P6R7S8T9VY"}}}),
 			ex("names", wire.ResourceListResponse{MachineID: machineID, StateID: id16("state"), Seq: 13,
 				Resources: []wire.InventoryItem{sealedTerm, sealedApp, unnamed}, Unknown: []wire.Ref{}}),
 			ex("terminals", wire.ResourceListResponse{MachineID: machineID, StateID: id16("state"), Seq: 14,
-				Resources: []wire.InventoryItem{sealedTerm}, Unknown: []wire.Ref{}, TerminalsLack: []string{"agents", "fronts"}})},
+				Resources: []wire.InventoryItem{sealedTerm}, Unknown: []wire.Ref{}, TerminalsLack: []string{"agents", "fronts"}}),
+			ex("machines", wire.ResourceListResponse{MachineID: machineID, StateID: id16("state"), Seq: 15,
+				Resources: []wire.InventoryItem{service}, Unknown: []wire.Ref{},
+				MachineGrants: []wire.ListedMachineGrant{{MachineGrantItem: wire.MachineGrantItem{ID: machineGrantID, Resource: serviceID,
+					Grantee: wire.MachineGrantee{Kind: wire.GranteeMachine, LinkedMachine: wire.LinkedMachine(laptop)}, NotAfter: now + 90*86400000}, Ending: true}},
+				Links: []wire.LinkItem{{ID: "mgr_01JDX5Q0Z8K3M4N5P6R7S8T9MH", Host: wire.LinkedMachine(laptop), Resource: serviceID,
+					NotAfter: now + 90*86400000, Name: b64(bytesOf("link name", protocol.SealedNameLen))}}})},
 		"http/me.response": {
 			ex("ok", wire.MeResponse{User: wire.MeUser{ID: userID, Issuer: "https://accounts.google.com", Email: "ada@example.com", Name: "Ada Lovelace"},
 				Tenant: wire.Tenant{ID: tenantID, Name: "Personal"}, StepUpFresh: true, CPOrigin: cpOrigin}),
@@ -1832,14 +1968,16 @@ func examples() map[string][]example {
 		"http/sealed.put.response": {ex("both", wire.SealedPutResponse{NamesRevision: 1, WorkspaceRevision: 1}), ex("workspace", wire.SealedPutResponse{WorkspaceRevision: 10})},
 		"http/sealed.conflict": {ex("ok", sealedConflict(sealedDoc(4, "names"), sealedDoc(9, "layout"), sealedWraps(machineID))),
 			ex("none", sealedConflict(nil, nil, ""))},
-		"http/auth.logout_all.request":    {ex("ok", wire.LogoutAllRequest{})},
-		"http/auth.logout_others.request": {ex("ok", wire.LogoutOthersRequest{})},
-		"http/session.trust.request":      {ex("ok", wire.SessionTrustRequest{})},
-		"http/session.untrust.request":    {ex("ok", wire.SessionUntrustRequest{})},
-		"http/auth.logout.request":        {ex("ok", wire.LogoutRequest{})},
-		"http/machine.revoke.request":     {ex("ok", wire.MachineRevokeRequest{})},
-		"http/machine.rename.request":     {ex("ok", wire.MachineRenameRequest{Alias: "workstation"}), ex("unicode", wire.MachineRenameRequest{Alias: "Ada’s laptop"})},
-		"http/problem":                    {ex("not-found", mustProblem("not_found")), ex("pending", mustProblem("authorization_pending")), ex("internal", mustProblem("internal")), ex("not-reported", mustProblem("not_reported")), ex("relay-exhausted", mustProblem("relay_exhausted")), ex("alias-taken", mustProblem("alias_taken")), ex("invitation-mismatch", mustProblem("invitation_mismatch")), ex("limit-reached", mustProblem("limit_reached")), ex("limit-named", limitProblem("invitations_pending")), ex("engine-outdated", mustProblem("engine_outdated")), ex("rate-limited-network", networkProblem()), ex("unknown-key", mustProblem("unknown_key"))},
+		"http/auth.logout_all.request":      {ex("ok", wire.LogoutAllRequest{})},
+		"http/auth.logout_others.request":   {ex("ok", wire.LogoutOthersRequest{})},
+		"http/session.trust.request":        {ex("ok", wire.SessionTrustRequest{})},
+		"http/session.untrust.request":      {ex("ok", wire.SessionUntrustRequest{})},
+		"http/auth.logout.request":          {ex("ok", wire.LogoutRequest{})},
+		"http/machine.revoke.request":       {ex("ok", wire.MachineRevokeRequest{})},
+		"http/machine.grant.revoke.request": {ex("ok", wire.MachineGrantRevokeRequest{})},
+		"http/machine.copy_seen.request":    {ex("ok", wire.MachineCopySeenRequest{})},
+		"http/machine.rename.request":       {ex("ok", wire.MachineRenameRequest{Alias: "workstation"}), ex("unicode", wire.MachineRenameRequest{Alias: "Ada’s laptop"})},
+		"http/problem":                      {ex("not-found", mustProblem("not_found")), ex("pending", mustProblem("authorization_pending")), ex("internal", mustProblem("internal")), ex("not-reported", mustProblem("not_reported")), ex("relay-exhausted", mustProblem("relay_exhausted")), ex("alias-taken", mustProblem("alias_taken")), ex("invitation-mismatch", mustProblem("invitation_mismatch")), ex("limit-reached", mustProblem("limit_reached")), ex("limit-named", limitProblem("invitations_pending")), ex("engine-outdated", mustProblem("engine_outdated")), ex("rate-limited-network", networkProblem()), ex("unknown-key", mustProblem("unknown_key"))},
 
 		"http/machine.leave.challenge.request":  {ex("ok", wire.MachineLeaveChallengeRequest{})},
 		"http/machine.leave.challenge.response": {ex("ok", wire.MachineLeaveChallengeResponse{Challenge: b32("leave")})},
@@ -1916,6 +2054,9 @@ func examples() map[string][]example {
 			ex("local", wire.FrameOpenAsk{FrameEnvelope: fenv(), ID: openID, URL: "http://localhost:3000/a?b=c@d#e"}),
 			ex("longest", wire.FrameOpenAsk{FrameEnvelope: fenv(), ID: openID, URL: "https://a.example/" + strings.Repeat("a", 8174)})},
 		"frame/open_gone":   {ex("ok", wire.FrameOpenGone{FrameEnvelope: fenv(), ID: openID})},
+		"frame/open_return": {ex("ok", wire.FrameOpenReturn{FrameEnvelope: fenv(), ID: openID, URL: "http://localhost:54545/callback?code=a&state=b"})},
+		"frame/open_returned": {ex("took", wire.FrameOpenReturned{FrameEnvelope: fenv(), ID: openID, OK: true}),
+			ex("did-not", wire.FrameOpenReturned{FrameEnvelope: fenv(), ID: openID})},
 		"frame/open_answer": {ex("shown", wire.FrameOpenAnswer{FrameEnvelope: fenv(), ID: openID, State: "shown"}), ex("refused", wire.FrameOpenAnswer{FrameEnvelope: fenv(), ID: openID, State: "refused"}), ex("closed", wire.FrameOpenAnswer{FrameEnvelope: fenv(), ID: openID, State: "closed"})},
 		"frame/sessions": {ex("ok", frameSessions(false, wire.FrameSession{Terminal: termID, Title: "Fix the login redirect", Folder: "/home/u/shop", State: "blocked", Since: 1797888789000})),
 			ex("none", frameSessions(false)),
@@ -1966,9 +2107,18 @@ func examples() map[string][]example {
 			ex("unicode", wire.TerminalRename{Key: "opkey-10", NotAfter: now + 60000, Target: wire.Ref{Kind: "terminal", ID: termID}, Args: wire.RenameArgs{Label: "café ☕"}}),
 		},
 		"operation/app.rename": {ex("ok", wire.AppRename{Key: "opkey-11", NotAfter: now + 60000, Target: wire.Ref{Kind: "app", ID: appID}, Args: wire.RenameArgs{Label: "grafana"}})},
+		"operation/service.create": {
+			ex("ok", wire.ServiceCreate{Key: "opkey-25", NotAfter: now + 60000, Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.AppCreateArgs{Label: "postgres", Port: 5432}}),
+			ex("another-user", wire.ServiceCreate{Key: "opkey-26", NotAfter: now + 60000, Target: wire.Ref{Kind: "machine", ID: machineID},
+				Args: wire.AppCreateArgs{Label: "ssh", Port: 22, Addr: "127.0.0.1", ListenerUID: &wire.ListenerUID{UID: 0}}})},
+		"operation/service.delete": {ex("ok", wire.ServiceDelete{Key: "opkey-27", NotAfter: now + 60000, Target: serviceRef})},
+		"operation/service.rename": {ex("ok", wire.ServiceRename{Key: "opkey-28", NotAfter: now + 60000, Target: serviceRef, Args: wire.RenameArgs{Label: "pg-16"}})},
 		"operation/link.grant": {ex("ok", wire.LinkGrant{Key: "opkey-18", NotAfter: now + 60000, Target: serviceRef,
-			Args: wire.LinkGrantArgs{Rev: id16("rev"), GrantID: machineGrantID, Grantee: wire.MachineGrantee{Kind: wire.GranteeMachine, PinnedMachine: laptop},
-				NotAfter: now + 90*86400000, Display: "laptop"}})},
+			Args: wire.LinkGrantArgs{Rev: id16("rev"), GrantID: machineGrantID, Grantee: wire.MachineGrantee{Kind: wire.GranteeMachine, LinkedMachine: wire.LinkedMachine(laptop)},
+				NotAfter: now + 90*86400000, Display: "laptop"}}),
+			ex("network", wire.LinkGrant{Key: "opkey-25", NotAfter: now + 60000, Target: serviceRef,
+				Args: wire.LinkGrantArgs{Rev: id16("rev"), GrantID: machineGrantID, Grantee: wire.MachineGrantee{Kind: wire.GranteeNetwork},
+					NotAfter: now + 90*86400000, Display: "All machines"}})},
 		"operation/link.renew": {
 			ex("ok", wire.LinkRenew{Key: "opkey-19", NotAfter: now + 60000, Target: serviceRef,
 				Args: wire.LinkRenewArgs{Rev: id16("rev"), GrantID: machineGrantID, NotAfter: now + 90*86400000}}),
@@ -1977,10 +2127,12 @@ func examples() map[string][]example {
 		"operation/link.revoke": {ex("ok", wire.LinkRevoke{Key: "opkey-21", NotAfter: now + 60000, Target: serviceRef, Args: wire.LinkRevokeArgs{GrantID: machineGrantID}})},
 		"operation/link.set": {
 			ex("ok", wire.LinkSet{Key: "opkey-22", NotAfter: now + 60000, Target: wire.Ref{Kind: "machine", ID: machineID},
-				Args: wire.LinkSetArgs{Rev: id16("rev"), LinkID: machineGrantID, Host: laptop, Resource: serviceID, Name: "postgres", MachineName: "devbox", NotAfter: now + 90*86400000}}),
+				Args: wire.LinkSetArgs{Rev: id16("rev"), LinkID: machineGrantID, Host: wire.LinkedMachine(laptop), Resource: serviceID, Name: "postgres", MachineName: "devbox", NotAfter: now + 90*86400000}}),
 			ex("port", wire.LinkSet{Key: "opkey-23", NotAfter: now + 60000, Target: wire.Ref{Kind: "machine", ID: machineID},
-				Args: wire.LinkSetArgs{Rev: id16("rev"), LinkID: machineGrantID, Host: laptop, Resource: serviceID, Name: "postgres", MachineName: "devbox", NotAfter: now + 90*86400000,
-					Listen: &wire.Listen{Port: 15432, Kind: "tcp"}}})},
+				Args: wire.LinkSetArgs{Rev: id16("rev"), LinkID: machineGrantID, Host: wire.LinkedMachine(laptop), Resource: serviceID, Name: "postgres", MachineName: "devbox", NotAfter: now + 90*86400000,
+					Listen: &wire.Listen{Port: 15432, Kind: "tcp"}}}),
+			ex("listed", wire.LinkSet{Key: "opkey-26", NotAfter: now + 60000, Target: wire.Ref{Kind: "machine", ID: machineID},
+				Args: wire.LinkSetArgs{Rev: id16("rev"), LinkID: machineGrantID, Host: wire.LinkedMachine{Machine: laptop.Machine}, Resource: serviceID, Name: "postgres", MachineName: "devbox", NotAfter: now + 90*86400000}})},
 		"operation/link.remove": {ex("ok", wire.LinkRemove{Key: "opkey-24", NotAfter: now + 60000, Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.LinkRemoveArgs{LinkID: machineGrantID}})},
 		"operation/share.grant": {ex("ok", wire.ShareGrant{Key: "opkey-12", NotAfter: now + 60000, Target: wire.Ref{Kind: "terminal", ID: termID},
 			Args: wire.ShareGrantArgs{GrantID: shareID, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "terminal.typist", NotAfter: now + 86400000, Display: "Bob"}}),
@@ -2071,6 +2223,12 @@ func handRejects(channel string) []Case {
 			rj("lock-place-off-without-a-head", "lock.place", `{"type":"lock.place","v":16,"id":"`+msgID+`","state":"off"}`, "a lock that was turned off is named: only none names nothing"),
 			rj("lock-place-unknown-with-a-head", "lock.place", `{"type":"lock.place","v":16,"id":"`+msgID+`","state":"unknown","lock_id":"`+b32("lock id")+`","head":"`+b32("head")+`"}`, "a machine that cannot read its lock says nothing of it"),
 			rj("lock-place-unreadable", "lock.place", `{"type":"lock.place","v":16,"id":"`+msgID+`","state":"unreadable"}`, ""),
+			rj("lock-place-roster-at-v16", "lock.place", `{"type":"lock.place","v":16,"id":"`+msgID+`","state":"none","roster":{"seq":0}}`, "a list of machines is version 17"),
+			rj("lock-place-unknown-with-a-roster", "lock.place", `{"type":"lock.place","v":17,"id":"`+msgID+`","state":"unknown","roster":{"seq":0}}`, "a machine that cannot read its lock does not say that it has no list"),
+			rj("lock-ask-roster-at-v16", "lock.ask", `{"type":"lock.ask","v":16,"id":"`+msgID+`","lock_id":"`+b32("lock id")+`","roster":{"seq":0}}`, "a list of machines is version 17"),
+			rj("lock-roster-at-v16", "lock.roster", `{"type":"lock.roster","v":16,"id":"`+msgID+`","roster":"`+lockSigned+`"}`, "lock.roster is version 17"),
+			rj("network-roster-at-v16", "network.roster", `{"type":"network.roster","v":16,"id":"`+msgID+`","seq":1,"machines":[]}`, "network.roster is version 17"),
+			rj("network-roster-129", "network.roster", `{"type":"network.roster","v":17,"id":"`+msgID+`","seq":1,"machines":[`+strings.Repeat(laptopJSON+",", lock.MaxRosterMachines)+laptopJSON+`]}`, "at most 128"),
 			rj("lock-ask-head-without-seq", "lock.ask", `{"type":"lock.ask","v":16,"id":"`+msgID+`","lock_id":"`+b32("lock id")+`","head":"`+b32("head")+`"}`, ""),
 			rj("lock-changes-names-key", "lock.changes", `{"type":"lock.changes","v":16,"id":"`+msgID+`","lock_id":"`+b32("lock id")+`","head":"`+b32("head")+`","changes":["`+lockSigned+`"],"names_key":"`+b32("names key")+`"}`, "the CP reads this message, and never the key to the names"),
 			rj("lock-changes-without-a-lock-id", "lock.changes", `{"type":"lock.changes","v":16,"id":"`+msgID+`","head":"`+b32("head")+`","changes":["`+lockSigned+`"]}`, "a machine takes them by their lock ID"),
@@ -2341,6 +2499,9 @@ func handRejects(channel string) []Case {
 			rj("open-ask-over-cap", "open_ask", `{"v":1,"t":"open_ask","id":"`+openID+`","url":"https://a.example/`+strings.Repeat("a", 8175)+`"}`, "at most 8 KiB"),
 			rj("open-ask-no-id", "open_ask", `{"v":1,"t":"open_ask","url":"https://a.example/"}`, "an ask has its id"),
 			rj("open-ask-title", "open_ask", `{"v":1,"t":"open_ask","id":"`+openID+`","url":"https://a.example/","title":"GitHub"}`, "nothing of the program's but the address"),
+			rj("open-return-no-id", "open_return", `{"v":1,"t":"open_return","url":"http://localhost:54545/callback?code=a"}`, "an ask has its id"),
+			rj("open-return-space", "open_return", `{"v":1,"t":"open_return","id":"`+openID+`","url":"http://localhost:54545/callback?code=a b"}`, "no space"),
+			rj("open-returned-more", "open_returned", `{"v":1,"t":"open_returned","id":"`+openID+`","ok":true,"body":"signed in"}`, "nothing the program said"),
 			rj("open-gone-no-id", "open_gone", `{"v":1,"t":"open_gone"}`, "an ask has its id"),
 			rj("open-answer-opened", "open_answer", `{"v":1,"t":"open_answer","id":"`+openID+`","state":"opened"}`, "whether it was opened is not said"),
 			rj("open-answer-id", "open_answer", `{"v":1,"t":"open_answer","id":"1","state":"shown"}`, "id is the engine's"),
@@ -2545,8 +2706,15 @@ func handRejects(channel string) []Case {
 			rj("machine-update-url", "machine.update", `{"key":"k","kind":"machine.update","target":{"kind":"machine","id":"m"},"args":{"version":"0.2.2","from":"https://example.com/"}}`, "no source: the engine fetches from its own release URL"),
 			rj("machine-update-downgrade-flag", "machine.update", `{"key":"k","kind":"machine.update","target":{"kind":"machine","id":"m"},"args":{"version":"0.2.2","allow_downgrade":true}}`, "no downgrade, and no flag for one"),
 			rj("machine-update-on-terminal", "machine.update", `{"key":"k","kind":"machine.update","target":{"kind":"terminal","id":"`+termID+`"},"args":{"version":"0.2.2"}}`, "the target is the machine"),
+			rjV(wire.VersionLockCopy, "service-create-at-v16", "service.create", `{"key":"k","not_after":1,"kind":"service.create","target":{"kind":"machine","id":"m"},"args":{"label":"db","port":5432}}`, "services are version 17"),
+			rj("service-create-name", "service.create", `{"key":"k","not_after":1,"kind":"service.create","target":{"kind":"machine","id":"m"},"args":{"label":"My DB","port":5432}}`, "the name is typed in a command"),
+			rj("service-create-address", "service.create", `{"key":"k","not_after":1,"kind":"service.create","target":{"kind":"machine","id":"m"},"args":{"label":"db","port":5432,"addr":"192.168.1.2"}}`, "a loopback literal and no other address"),
+			rj("service-rename-name", "service.rename", `{"key":"k","not_after":1,"kind":"service.rename","target":{"kind":"service","id":"`+serviceID+`"},"args":{"label":"-db"}}`, "the name is typed in a command"),
+			rj("service-delete-app", "service.delete", `{"key":"k","not_after":1,"kind":"service.delete","target":{"kind":"app","id":"`+appID+`"},"args":{}}`, "an app is not a service"),
 			rjV(wire.VersionLockCopy, "link-revoke-at-v16", "link.revoke", `{"key":"k","not_after":1,"kind":"link.revoke","target":{"kind":"service","id":"`+serviceID+`"},"args":{"grant_id":"`+machineGrantID+`"}}`, "machines' access is version 17"),
-			rj("link-grant-network", "link.grant", `{"key":"k","not_after":1,"kind":"link.grant","target":{"kind":"service","id":"`+serviceID+`"},"args":{"rev":"`+id16("rev")+`","grant_id":"`+machineGrantID+`","grantee":{"kind":"network"},"not_after":1,"display":"laptop"}}`, "one machine by its key is the only grantee there is"),
+			rj("link-grant-network-one", "link.grant", `{"key":"k","not_after":1,"kind":"link.grant","target":{"kind":"service","id":"`+serviceID+`"},"args":{"rev":"`+id16("rev")+`","grant_id":"`+machineGrantID+`","grantee":{"kind":"network","machine":"m"},"not_after":1,"display":"laptop"}}`, "a grant to the network names no machine"),
+			rj("link-grant-no-key", "link.grant", `{"key":"k","not_after":1,"kind":"link.grant","target":{"kind":"service","id":"`+serviceID+`"},"args":{"rev":"`+id16("rev")+`","grant_id":"`+machineGrantID+`","grantee":{"kind":"machine","machine":"m"},"not_after":1,"display":"laptop"}}`, "one machine is given access by its key"),
+			rj("link-set-half-key", "link.set", `{"key":"k","not_after":1,"kind":"link.set","target":{"kind":"machine","id":"m"},"args":{"rev":"`+id16("rev")+`","link_id":"`+machineGrantID+`","host":{"machine":"m","key_version":1},"resource":"`+serviceID+`","name":"db","machine_name":"devbox","not_after":1}}`, "the whole key or none of it"),
 			rj("link-grant-share-id", "link.grant", `{"key":"k","not_after":1,"kind":"link.grant","target":{"kind":"service","id":"`+serviceID+`"},"args":{"rev":"`+id16("rev")+`","grant_id":"`+shareID+`","grantee":{"kind":"machine","machine":"m","key_version":1,"alg":"Ed25519","key_id":"`+b32("k")+`"},"not_after":1,"display":"laptop"}}`, "a share's ID is not a machine's"),
 			rjV(wire.VersionLockNames, "terminals-restart-at-v13", "terminals.restart", `{"key":"k","not_after":1,"kind":"terminals.restart","target":{"kind":"machine","id":"m"},"args":{}}`, "terminals.restart is version 14"),
 			rj("terminals-restart-on-terminal", "terminals.restart", `{"key":"k","not_after":1,"kind":"terminals.restart","target":{"kind":"terminal","id":"`+termID+`"},"args":{}}`, "it is the whole machine's"),

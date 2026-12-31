@@ -28,8 +28,9 @@ func (m *Manager) logAdmission(g protocol.Grant, act protocol.Action, ref resour
 	if err != nil {
 		outcome = string(resource.CodeOf(err))
 	}
-	// An admitted app open is one per HTTP request, so it is journalled once per permit and resource.
-	if err == nil && act == protocol.ActAppOpen {
+	// An admitted app open is one per HTTP request, and a service's one per connection to it, so each is
+	// journalled once per permit and resource.
+	if err == nil && (act == protocol.ActAppOpen || act == protocol.ActServiceConnect) {
 		key := g.PermitID + "|" + ref.ID
 		m.jMu.Lock()
 		seen := m.seenOpens[key]
@@ -300,7 +301,7 @@ func (m *Manager) openApp(ctx context.Context, l lease, ref protocol.Ref, client
 		_ = u.Close()
 		return nil, resource.NotFound()
 	}
-	m.appPresent(ref.ID, l, g.Principal.Subject)
+	m.appPresent(ref.ID, l, g.Principal)
 	go func() {
 		select {
 		case <-l.Done():

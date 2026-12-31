@@ -194,7 +194,7 @@ func newModel(t *testing.T) *model {
 	return m
 }
 
-var order = regexp.MustCompile(`(?m)^(SAY|SHELL|QUESTION|WRITE|DECOY|EDIT|QUOTES|PATCH|MOVE|HIDDEN|SUBAGENT|SLOW)(?: (.*))?$`)
+var order = regexp.MustCompile(`(?m)^(SAY|SHELL|QUESTION|WRITE|DECOY|EDIT|QUOTES|PATCH|PIECES|MOVE|HIDDEN|SUBAGENT|SLOW)(?: (.*))?$`)
 
 func (m *model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var ask struct {
@@ -278,6 +278,8 @@ func (m *model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		call("edit", map[string]any{"path": o[2], "oldString": `say "hi" - now`, "newString": `say "bye" - now`})
 	case "PATCH":
 		call("patch", map[string]any{"patchText": "*** Begin Patch\n*** Update File: a.txt\n@@\n-gamma\n+GAMMA\n*** Add File: b.txt\n+    new\n*** End Patch"})
+	case "PIECES":
+		call("patch", map[string]any{"patchText": "*** Begin Patch\n" + strings.ReplaceAll(o[2], "|", "\n") + "\n*** End Patch"})
 	case "MOVE":
 		call("patch", map[string]any{"patchText": "*** Begin Patch\n*** Update File: " + o[2] + "\n*** Move to: moved.txt\n@@\n-    three\n+    THREE\n*** End Patch"})
 	case "SUBAGENT":
@@ -424,6 +426,27 @@ func (v *view) allow(card line) {
 	v.done("decide", line{"approval": card["id"], "allow": true})
 }
 
+// edits is each file's change that came of a card's call, as the page lists them.
+func (v *view) edits(card line) string {
+	var out []string
+	file := map[any]any{}
+	for _, l := range v.lines[slices.IndexFunc(v.lines, has(card)):] {
+		if input, ok := l["input"].(map[string]any); ok && l["kind"] == "tool" && l["name"] == "Edit" {
+			file[l["id"]] = input["file_path"]
+		}
+		if path := file[l["id"]]; path != nil && l["kind"] == "result" && l["state"] == "done" {
+			var lines []string
+			for _, h := range l["patch"].([]any) {
+				for _, x := range h.(map[string]any)["lines"].([]any) {
+					lines = append(lines, strings.TrimSpace(x.(string)))
+				}
+			}
+			out = append(out, fmt.Sprint(path, " ", lines))
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
 // titles is the list of sessions as another page has it.
 func (h *harness) titled(terminal, title string) {
 	h.t.Helper()
@@ -566,6 +589,9 @@ func TestRealOpenCodeTurns(t *testing.T) {
 	v.idle()
 	if oc.file("a.txt") != "alpha\nBETA\nGAMMA\n" || oc.file("b.txt") != "    new\n" {
 		t.Fatalf("patched: %q, %q", oc.file("a.txt"), oc.file("b.txt"))
+	}
+	if got := v.edits(card); got != "a.txt [alpha BETA -gamma +GAMMA], b.txt [+new]" {
+		t.Fatalf("the patch's edits: %s", got)
 	}
 	v.done("set", line{"model": "script/two"})
 	v.wait(line{"kind": "state", "model": "script/two"})
@@ -715,6 +741,26 @@ func TestRealOpenCodeCardsSayWhatIsDone(t *testing.T) {
 	if oc.file("secret.txt") != "keep\n" {
 		t.Fatal("deleted, though refused")
 	}
+	if got := v.edits(card); got != "" {
+		t.Fatalf("a refused patch's edits: %s", got)
+	}
+	v.done("send", line{"text": "HIDDEN secret.txt"})
+	card = v.wait(line{"kind": "approval", "state": "open", "name": "Patch"})
+	v.allow(card)
+	v.idle()
+	if got := v.edits(card); got != "secret.txt [-keep], a.txt [alpha beta -gamma +GAMMA]" {
+		t.Fatalf("the edits of a patch that deletes a file: %s", got)
+	}
+	// Neither file has any more what it would change.
+	failing := len(v.lines)
+	v.done("send", line{"text": "HIDDEN secret.txt"})
+	v.wait(line{"kind": "result", "state": "failed"})
+	v.idle()
+	for _, l := range v.lines[failing:] {
+		if l["kind"] == "result" && l["state"] == "done" {
+			t.Fatalf("a patch that failed: %v", l)
+		}
+	}
 
 	v.done("send", line{"text": "MOVE middle.txt"})
 	card = v.wait(line{"kind": "approval", "state": "open", "name": "Patch"})
@@ -726,6 +772,40 @@ func TestRealOpenCodeCardsSayWhatIsDone(t *testing.T) {
 	v.idle()
 	if oc.file("middle.txt") != "" || oc.file("moved.txt") != "    one\n    BETA\n    THREE\n" {
 		t.Fatalf("moved: %q, %q", oc.file("middle.txt"), oc.file("moved.txt"))
+	}
+	if got := v.edits(card); got != "moved.txt [one BETA -three +THREE]" {
+		t.Fatalf("the edits of a patch that moves a file: %s", got)
+	}
+
+	// Several pieces of one patch on one file: each line changed is told, and once.
+	const (
+		one, two, three = "*** Update File: a.txt|@@|-alpha|+ALPHA", "*** Update File: a.txt|@@|-beta|+BETA", "*** Update File: a.txt|*** Move to: z.txt|@@|-gamma|+GAMMA"
+		add, gone       = "*** Add File: a.txt|+new", "*** Delete File: a.txt"
+		inward          = "*** Update File: ../a.txt|*** Move to: a.txt|@@|-alpha|+ALPHA"
+		again, away     = "*** Update File: z.txt|@@|-alpha|+ALPHA", "*** Update File: z.txt|*** Move to: y.txt|@@|-beta|+BETA"
+	)
+	for _, c := range []struct {
+		pieces []string
+		want   string
+	}{
+		{[]string{one, two}, "a.txt [-alpha -beta +ALPHA +BETA gamma]"},
+		{[]string{one, two, three}, "a.txt [-alpha +ALPHA beta gamma], a.txt [ALPHA -beta +BETA gamma], z.txt [ALPHA BETA -gamma +GAMMA]"},
+		{[]string{one, three, add}, "a.txt [-alpha -beta -gamma +new], z.txt [ALPHA beta -gamma +GAMMA]"},
+		{[]string{one, gone, add}, "a.txt [-alpha -beta -gamma +new]"},
+		{[]string{three, again}, "z.txt [-alpha +ALPHA beta -gamma +GAMMA]"},
+		{[]string{three, again, away}, "z.txt [alpha beta -gamma +GAMMA], z.txt [-alpha +ALPHA beta GAMMA], y.txt [ALPHA -beta +BETA GAMMA]"},
+		{[]string{inward, two, three}, "a.txt [-alpha +ALPHA beta gamma], a.txt [ALPHA -beta +BETA gamma], z.txt [ALPHA BETA -gamma +GAMMA]"},
+	} {
+		_ = os.Remove(filepath.Join(oc.project, "z.txt"))
+		oc.write(filepath.Join(oc.home, "a.txt"), "alpha\nbeta\ngamma\n")
+		oc.write(filepath.Join(oc.project, "a.txt"), "alpha\nbeta\ngamma\n")
+		v.done("send", line{"text": "PIECES " + strings.Join(c.pieces, "|")})
+		card = v.wait(line{"kind": "approval", "state": "open", "name": "Patch"})
+		v.allow(card)
+		v.idle()
+		if got := v.edits(card); got != c.want {
+			t.Errorf("the edits of %q: %s", c.pieces, got)
+		}
 	}
 }
 

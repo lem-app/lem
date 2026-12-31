@@ -12,7 +12,7 @@
 import { basename, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
-  MAX_HISTORY_EVENTS, approval, attached, bytes, choice, drawn, field, hunks, isObject, itemID, message, named, openLink, plain, quiet, result, tool,
+  DRAWN, MAX_HISTORY_EVENTS, approval, attached, bytes, choice, drawn, field, hunks, isObject, itemID, message, named, openLink, plain, quiet, result, tool,
 } from './link.js'
 
 const MIN_VERSION = [2, 6, 7]
@@ -90,7 +90,12 @@ const SAYS = {
 }
 
 export function translate(name, input) {
-  if (!Object.hasOwn(TOOLS, name)) return { name: name === 'patch' ? 'Patch' : plain(name), input }
+  // Which files a patch changed is known once it has: see endEvents.
+  if (name === 'patch') {
+    const decoy = isObject(input) && Object.keys(input).some(k => DRAWN.Edit.includes(k))
+    return { name: 'Edit', input: decoy ? { 'as the agent gave it': input } : input }
+  }
+  if (!Object.hasOwn(TOOLS, name)) return { name: plain(name), input }
   const [to, words] = TOOLS[name]
   return drawn({ name, to, words, input })
 }
@@ -131,6 +136,21 @@ function changed({ resources, metadata }, { name, input }, directory) {
   const one = files.length === 1 && resources.length === 1 && files[0].file === resources[0] && sameFile(resources[0], input, directory)
   if (!one || to !== TOOLS[name][0] || Object.hasOwn(rest, 'diff')) return null
   return { name: to, input: { ...rest, diff: lines(files[0]) } }
+}
+
+// within is whether an earlier piece of a patch has all that piece i did. OpenCode gives each as a change
+// up to the file as the whole patch left it, so the first that does not delete the file has the rest. Of
+// a file that is gone in the end, deleted or moved, each has its own part alone.
+function within(files, i, directory) {
+  const { file } = files[i]
+  if (!files.slice(0, i).some(f => f.file === file && f.status !== 'deleted')) return false
+  // A piece has the file's new name, and in its diff the path it was read from. Another file's lines are
+  // in no other piece.
+  const from = f => /^--- (.*)/m.exec(f.patch)?.[1]
+  const path = resolve(directory, file)
+  if (from(files[i]) !== path) return false
+  const last = files.findLast(f => f.file === file || from(f) === path)
+  return last.file === file && last.status !== 'deleted'
 }
 
 // questions is a form as a question card has it, null for one that only the terminal can show.
@@ -504,7 +524,7 @@ function adapter(context) {
           read.told = (read.told ?? new Set()).add(child)
           addRows(out, read, child, item)
         }
-        if (part.state.status === 'completed') out.push(resultEvent(item, 'done', part.state))
+        if (part.state.status === 'completed') out.push(...endEvents(item, part.name, part.state, folderOf(id), part.time.created, agent))
         else if (part.state.status === 'error') out.push(resultEvent(item, failure(part.state.error), part.state))
         else running.set(item, { name: part.name, session: id })
       } else if (part.type === 'text' || part.type === 'reasoning') {
@@ -531,6 +551,7 @@ function adapter(context) {
   // A model's own id of a call may come again in a later answer.
   const callID = (messageID, id) => itemID(`${messageID}:${id}`)
   const childOf = part => (part.name === 'subagent' && part.state.metadata && typeof part.state.metadata.sessionID === 'string' ? part.state.metadata.sessionID : undefined)
+  const folderOf = id => (data.session.get(id)?.location ?? at).directory
   const agentOf = id => (id === root ? undefined : startedBy.get(id) ?? itemID(id))
 
   // A message that Lem sent carries the action that brought it, by which the page knows it.
@@ -561,6 +582,18 @@ function adapter(context) {
     const text = (content ?? []).map(c => (c.type === 'text' ? c.text : `[${c.name ?? c.type}]`))
     if (error) text.unshift(String(error.message))
     return result({ id, state, text: text.join('\n'), patch: Array.isArray(files) && files.length === 1 ? hunks(files[0].patch) : undefined })
+  }
+
+  // What a call that worked comes to. The page has one file to an edit, and a patch may change many:
+  // each is an edit of its own, the first of them the call itself.
+  function endEvents(id, name, state, directory, at, agent) {
+    const files = state.metadata && state.metadata.files
+    if (name !== 'patch' || !Array.isArray(files) || !files.length || !files.every(f => typeof f.file === 'string')) return [resultEvent(id, 'done', state)]
+    return files.filter((_, i) => !within(files, i, directory)).flatMap((f, i) => {
+      // In front, where an id that is too long is not cut.
+      const own = i === 0 ? id : `${i}.${id}`
+      return [tool({ id: own, name: 'Edit', input: { file_path: f.file }, state: 'running', at, agent }), resultEvent(own, 'done', { metadata: { files: [f] } })]
+    })
   }
 
   function shellResult(id, shell, output) {
@@ -658,8 +691,11 @@ function adapter(context) {
         const child = d.metadata && d.metadata.sessionID
         if (typeof child === 'string' && running.get(item)?.name === 'subagent') startedBy.set(child, item)
         if (e.type === 'session.tool.progress') return
+        const { name } = running.get(item) ?? {}
         running.delete(item)
-        return link.emit(resultEvent(item, e.type === 'session.tool.success' ? 'done' : failure(d.error), d))
+        if (e.type === 'session.tool.failed') return link.emit(resultEvent(item, failure(d.error), d))
+        for (const event of endEvents(item, name, d, folderOf(id), e.created, agent)) link.emit(event)
+        return
       }
       case 'session.shell.started': {
         const item = `shell.${d.shell.id}`
@@ -787,7 +823,7 @@ function adapter(context) {
     request.timer = setTimeout(() => quiet(async () => {
       const found = await call
       if (now !== run || requests.get(r.id) !== request) return
-      const { name, input } = asked(r, found, (data.session.get(r.sessionID)?.location ?? at).directory)
+      const { name, input } = asked(r, found, folderOf(r.sessionID))
       if (named(name)) {
         const why = [r.message, r.metadata && r.metadata.reason].filter(s => typeof s === 'string').join('\n')
         request.card = approval({

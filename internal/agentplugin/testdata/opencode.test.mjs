@@ -9,7 +9,7 @@ import { once } from 'node:events'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { after, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -166,7 +166,7 @@ test('an input is put in the page\'s words and nothing of it is left out', () =>
   const inputs = {
     shell: { command: 'ls', workdir: '/etc', timeout: 5 }, edit: { path: 'f', oldString: 'a', newString: 'b', replaceAll: true }, write: { path: 'f', content: 'x' },
     read: { path: 'f', offset: 1 }, glob: { pattern: '*' }, grep: { pattern: 'x' }, webfetch: { url: 'u' }, websearch: { query: 'q' }, subagent: { prompt: 'p' },
-    patch: { patchText: '*** Begin Patch\n*** Update File: a\n*** End Patch' }, 'their_tool': { path: 'f' }, constructor: { x: 1 },
+    'their_tool': { path: 'f' }, constructor: { x: 1 },
   }
   const values = v => Object.values(v).map(x => JSON.stringify(x))
   for (const [name, given] of Object.entries(inputs)) {
@@ -176,6 +176,9 @@ test('an input is put in the page\'s words and nothing of it is left out', () =>
     }
   }
   assert.deepEqual(translate('edit', { path: 'f', oldString: 'a', newString: 'b' }), { name: 'Edit', input: { file_path: 'f', old_string: 'a', new_string: 'b' } })
+  const patch = { patchText: '*** Begin Patch\n*** Update File: a\n*** End Patch' }
+  assert.deepEqual(translate('patch', patch), { name: 'Edit', input: patch })
+  for (const read of DRAWN.Edit) assert.deepEqual(translate('patch', { ...patch, [read]: 'decoy' }), { name: 'Edit', input: { 'as the agent gave it': { ...patch, [read]: 'decoy' } } })
 })
 
 // Planted: a second member under each name the page reads, beside the one the tool acts on.
@@ -318,6 +321,138 @@ test('only a form the card can show whole is a question', () => {
 test('a patch is read whole or not at all', () => {
   assert.deepEqual(hunks('--- a\n+++ b\n@@ -1,2 +1,2 @@\n x\n-y\n+z\n\\ No newline at end of file\n'), [{ oldStart: 1, oldLines: 2, newStart: 1, newLines: 2, lines: [' x', '-y', '+z'] }])
   for (const bad of ['', 'x', '@@ -1,2 +1,2 @@\n x\n', '@@ -1 +1 @@\n-a\n+b\nrest', undefined]) assert.equal(hunks(bad), undefined)
+})
+
+// The metadata is as OpenCode 2.6.7's patch tool makes it: a moved file under its new name alone, and
+// one that is only moved without a hunk.
+const patched = {
+  status: 'completed', content: [{ type: 'text', text: 'Success. Updated the following files:\nM a\nA b\nD c\nM new\nM same' }],
+  metadata: { files: [
+    { file: 'a', status: 'modified', additions: 1, deletions: 1, patch: 'Index: /w/a\n===\n--- /w/a\n+++ /w/a\n@@ -1,1 +1,1 @@\n-x\n+y\n' },
+    { file: 'b', status: 'added', additions: 1, deletions: 0, patch: '--- /w/b\n+++ /w/b\n@@ -0,0 +1,1 @@\n+x\n' },
+    { file: 'c', status: 'deleted', additions: 0, deletions: 1, patch: '--- /w/c\n+++ /w/c\n@@ -1,1 +0,0 @@\n-x\n' },
+    { file: 'new', status: 'modified', additions: 1, deletions: 1, patch: '--- /w/old\n+++ /w/old\n@@ -1,1 +1,1 @@\n-x\n+y\n' },
+    { file: 'same', status: 'modified', additions: 0, deletions: 0, patch: '--- /w/was\n+++ /w/was\n' },
+  ] },
+}
+const patchedFiles = [['a', ['-x', '+y']], ['b', ['+x']], ['c', ['-x']], ['new', ['-x', '+y']], ['same', undefined]]
+
+// edits is each edit that worked as the page has it, by the last that was told of its item. No call is
+// left running.
+function edits(events) {
+  const items = new Map()
+  for (const e of events) {
+    if (e.kind === 'tool') items.set(e.id, { ...e })
+    else if (e.kind === 'result') Object.assign(items.get(e.id), { state: e.state, patch: e.patch })
+  }
+  assert.deepEqual([...items.values()].filter(i => i.state === 'running'), [])
+  return [...items.values()].filter(i => i.name === 'Edit' && i.state === 'done').map(i => [i.input.file_path, i.patch?.flatMap(h => h.lines)])
+}
+
+test('each file of a patch is an edit, as it happens and in what is told of before', async t => {
+  const c = await opencode(t)
+  const input = { patchText: 'given' }
+  // As long as an id may be: those of the other files are not cut to the same one.
+  const id = 'c'.repeat(200)
+  const does = (type, more) => c.happens(`session.tool.${type}`, { sessionID: 'a', assistantMessageID: 'm', id, ...more })
+  does('input.started', { name: 'patch' })
+  does('called', { input })
+  does('success', patched)
+  await c.flush()
+  assert.deepEqual(edits(c.events()), patchedFiles)
+  assert.equal(new Set(c.events('tool').map(e => e.name)).size, 1)
+
+  c.rows.b = [answer('m', { ...call('patch', input, id), state: { ...patched, input } })]
+  c.route = { type: 'session', sessionID: 'b' }
+  await c.live(2)
+  assert.deepEqual(edits(c.h.said.slice(c.h.said.findLastIndex(m => m.t === 'begin')).filter(m => m.t === 'event').map(m => m.event)), patchedFiles)
+})
+
+// The pieces are as OpenCode 2.6.7 gives them, in a session in /w: a moved file has its new name, and its
+// old path in the diff. told: which of them are, by their place. OpenCode may have gone to another folder
+// than the session's: more is then told than need be, and nothing is left out.
+test('what a patch did to a file is told once, and no piece with a part of its own is left out', async t => {
+  const c = await opencode(t)
+  let folder = '/w'
+  const piece = (status, file, from = file) => ({ file, status, patch: `Index: ${resolve(folder, from)}\n===\n--- ${resolve(folder, from)}\n+++ ${resolve(folder, from)}\n` })
+  const change = file => piece('modified', file)
+  const add = file => piece('added', file)
+  const gone = file => piece('deleted', file)
+  const move = (from, to) => piece('modified', to, from)
+  for (const [what, pieces, told] of [
+    ['changed twice', [change('a'), change('b'), change('a')], [0, 1]],
+    ['added, changed', [add('a'), change('a')], [0]],
+    ['changed, deleted, added', [change('a'), gone('a'), add('a')], [0]],
+    ['deleted, added, changed', [gone('a'), add('a'), change('a')], [0, 1]],
+    ['changed twice, deleted', [change('a'), change('a'), gone('a')], [0, 1, 2]],
+    ['changed twice, moved', [change('a'), change('a'), move('a', 'z')], [0, 1, 2]],
+    ['changed, moved, the old name added', [change('a'), move('a', 'z'), add('a')], [0, 1]],
+    ['changed, moved, the old name added and moved too', [change('a'), move('a', 'z'), add('a'), move('a', 'y')], [0, 1, 2, 3]],
+    ['moved, changed', [move('a', 'z'), change('z')], [0]],
+    ['moved, changed, moved on', [move('a', 'z'), change('z'), move('z', 'y')], [0, 1, 2]],
+    ['moved, changed, the old name added', [move('a', 'z'), change('z'), add('a')], [0, 2]],
+    ['moved up, changed, the old name added', [move('sub/a', 'a'), change('a'), add('sub/a')], [0, 2]],
+    ['changed twice, moved up', [change('sub/a'), change('sub/a'), move('sub/a', 'a')], [0, 1, 2]],
+    ['changed twice, one of its name moved', [change('a'), change('a'), move('sub/a', 'z')], [0, 2]],
+    ['changed twice, moved, outside the folder', [change('../a'), change('../a'), move('../a', '../z')], [0, 1, 2]],
+    ['changed twice, outside the folder', [change('../a'), change('../a')], [0]],
+    ['two moved to one name, moved on', [move('a', 'z'), move('b', 'z'), move('z', 'y')], [0, 1, 2]],
+    ['moved in from above, changed, moved on', [move('../a', 'a'), change('a'), move('a', 'z')], [0, 1, 2]],
+    ['changed, another moved onto it, added', [change('a'), move('sub/a', 'a'), add('a')], [0, 1]],
+    ...(folder = '/elsewhere', [
+      ['elsewhere, changed twice', [change('a'), change('a')], [0, 1]],
+      ['elsewhere, changed twice, moved', [change('a'), change('a'), move('a', 'z')], [0, 1, 2]],
+    ]),
+  ]) {
+    const does = (type, more) => c.happens(`session.tool.${type}`, { sessionID: 'a', assistantMessageID: 'm', id: what, ...more })
+    const before = c.events().length
+    does('input.started', { name: 'patch' })
+    does('success', { ...patched, metadata: { files: pieces.map((p, n) => ({ ...p, patch: `${p.patch}@@ -1,1 +1,1 @@\n-${n}\n+x\n` })) } })
+    await c.flush()
+    assert.deepEqual(edits(c.events().slice(before)), told.map(n => [pieces[n].file, [`-${n}`, '+x']]), what)
+  }
+})
+
+test('the files of a subagent\'s patch are the subagent\'s', async t => {
+  const c = await opencode(t)
+  const does = (type, more) => c.happens(`session.tool.${type}`, { sessionID: 'kid', assistantMessageID: 'm', id: 'c1', ...more })
+  does('input.started', { name: 'patch' })
+  does('success', patched)
+  await c.flush()
+  assert.deepEqual(edits(c.events()), patchedFiles)
+  assert.deepEqual(new Set(c.events('tool').map(e => e.agent)), new Set(['kid']))
+})
+
+// Planted: a patch whose result names a file by no text, and another tool with a patch's result.
+test('only a patch is told by its files, and only where each has a name', async t => {
+  const c = await opencode(t)
+  const [a, b] = patched.metadata.files
+  for (const [id, name, files] of [['c1', 'patch', [a, { ...b, file: 7 }]], ['c2', 'their_tool', [a, b]]]) {
+    const does = (type, more) => c.happens(`session.tool.${type}`, { sessionID: 'a', assistantMessageID: 'm', id, ...more })
+    does('input.started', { name })
+    does('success', { ...patched, metadata: { files } })
+  }
+  await c.flush()
+  assert.deepEqual(c.events('tool').map(e => [e.id, e.name]), [['m:c1', 'Edit'], ['m:c2', 'their_tool']])
+  assert.deepEqual(c.events('result').map(e => [e.id, e.state]), [['m:c1', 'done'], ['m:c2', 'done']])
+})
+
+test('a patch that fails is no edit', async t => {
+  const c = await opencode(t)
+  const does = (type, more) => c.happens(`session.tool.${type}`, { sessionID: 'a', assistantMessageID: 'm', id: 'c1', ...more })
+  does('input.started', { name: 'patch' })
+  does('called', { input: { patchText: 'given' } })
+  does('failed', { error: { type: 'unknown', message: 'patch verification failed: no such line' } })
+  await c.flush()
+  assert.deepEqual(edits(c.events()), [])
+  assert.deepEqual(c.events('result').map(e => [e.state, e.text]), [['failed', 'patch verification failed: no such line']])
+
+  c.rows.b = [answer('m', { ...call('patch', { patchText: 'given' }), state: { ...patched, status: 'error', input: { patchText: 'given' }, error: { type: 'permission.rejected', message: 'no' } } })]
+  c.route = { type: 'session', sessionID: 'b' }
+  await c.live(2)
+  const told = c.h.said.slice(c.h.said.findLastIndex(m => m.t === 'begin')).filter(m => m.t === 'event').map(m => m.event)
+  assert.deepEqual(edits(told), [])
+  assert.deepEqual(told.filter(e => e.kind === 'result').map(e => e.state), ['refused'])
 })
 
 test('nothing starts on an older OpenCode, or on one without a function that is used', async t => {

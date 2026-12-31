@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net"
 	"runtime"
+	"slices"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -68,6 +70,8 @@ func (h *Hub) LeaseChecked(f func()) { h.leaseChecked.Store(&f) }
 func (h *Hub) ExtendLeases() { h.extendLeases(context.Background(), "") }
 
 func (h *Hub) SweepShares() { h.sweepShares(context.Background()) }
+
+func (h *Hub) SharesEnded(ctx context.Context, ss []store.Share) { h.sharesEnded(ctx, ss) }
 
 func (h *Hub) TabSpent() int {
 	h.tabs.mu.Lock()
@@ -140,6 +144,16 @@ func (h *Hub) OpRoutes() int {
 	return len(h.ops)
 }
 
+// SpeakMachines has the control plane take the version no release offers yet.
+func (h *Hub) SpeakMachines() {
+	s := append(slices.Clone(SupportedProto), wire.VersionMachines)
+	h.speaks.Store(&s)
+}
+
+func PeerWait(d time.Duration) int { return peerWait(d) }
+
+func (h *Hub) MachineMinted(f func()) { h.machineMinted.Store(&f) }
+
 // As if every connection had been created d earlier.
 func (h *Hub) AgeConns(d time.Duration) {
 	h.mu.Lock()
@@ -159,6 +173,13 @@ func (h *Hub) HoldsConn(cid string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.conns[cid] != nil
+}
+
+func (h *Hub) Established(cid string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c := h.conns[cid]
+	return c != nil && c.established
 }
 
 func (h *Hub) Orphan(cid string) bool {
@@ -315,6 +336,9 @@ func (h *Hub) BeforeReplace(f func(cid string)) { h.beforeReplace.Store(&f) }
 // Between hello_ack and attach, where a slow database write or a descheduled handler would hold it.
 func (h *Hub) BeforeAttach(f func()) { h.beforeAttach.Store(&f) }
 
+// Between the read of a list of machines, or of who has one, and its sending.
+func (h *Hub) BeforeListed(f func()) { h.beforeListed.Store(&f) }
+
 // Every socket has a message half written, as on a full send buffer, until it is closed.
 func (h *Hub) StallWritesUntilClosed() {
 	h.mu.Lock()
@@ -327,6 +351,22 @@ func (h *Hub) StallWritesUntilClosed() {
 			p.wmu.Unlock()
 		}()
 	}
+}
+
+// Every socket there is now has a message half written, for as long as a peer that does not read can hold it.
+func (h *Hub) HoldWrites() (release func()) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var held []*peer
+	for p := range h.live {
+		p.wmu.Lock()
+		held = append(held, p)
+	}
+	return sync.OnceFunc(func() {
+		for _, p := range held {
+			p.wmu.Unlock()
+		}
+	})
 }
 
 func (h *Hub) SlowUpgrades(d time.Duration) {
@@ -403,6 +443,8 @@ func (h *Hub) FillPreviewAddrs(n int) {
 		h.previews.AllowBounded(fmt.Sprintf("fill-%d", i), now, previewKeys)
 	}
 }
+
+func (h *Hub) MintsAt(machineID string, pool turn.Pool) int { return h.turn.MintedAt(machineID, pool) }
 
 func (h *Hub) MintsOf(userID string, pool turn.Pool) int { return h.turn.Minted(userID, pool) }
 

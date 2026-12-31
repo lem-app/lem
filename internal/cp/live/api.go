@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -110,10 +111,11 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request, p auth.Principal, 
 	if f := h.ownerMinted.Load(); f != nil {
 		(*f)()
 	}
-	h.mu.Lock()
-	h.conns[issued.CID] = &conn{cid: issued.CID, jti: issued.PermitID, machineID: req.MachineID,
+	c := &conn{cid: issued.CID, jti: issued.PermitID, machineID: req.MachineID,
 		permit: issued.Permit, transport: req.Transport, ice: ice, created: now, resource: req.Resource,
 		holder: &person{identity: tab.identity(p)}}
+	h.mu.Lock()
+	h.conns[issued.CID] = c
 	h.mu.Unlock()
 	if !h.sessionLive(ctx, p) {
 		h.forget(issued.CID)
@@ -121,8 +123,8 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request, p auth.Principal, 
 		httpx.Problem(w, "unauthenticated")
 		return
 	}
-	// An end or a re-key that scanned before the record was stored is seen here.
-	if !h.tabStillAllowed(ctx, tab.tabID(), tab.key()) {
+	// A removal, an end or a re-key that scanned before the record was stored is seen here.
+	if !c.holder.allowed(ctx, h, c, a) {
 		h.forget(issued.CID)
 		h.revokePermits(req.MachineID, []string{issued.PermitID})
 		httpx.NotFound(w)
@@ -548,6 +550,7 @@ func (h *Hub) listMachines(w http.ResponseWriter, r *http.Request, p auth.Princi
 			return
 		}
 	}
+	asksHeld := r.URL.Query().Get("held") == "1"
 	out := wire.MachineListResponse{Machines: make([]wire.MachineSummary, 0, len(ms))}
 	for _, m := range ms {
 		s := wire.MachineSummary{MachineID: m.ID, Alias: m.Alias, Status: m.Status, KeyVersion: m.KeyVersion,
@@ -555,6 +558,12 @@ func (h *Hub) listMachines(w http.ResponseWriter, r *http.Request, p auth.Princi
 		if m.LastSeenAt != nil {
 			ms := m.LastSeenAt.UnixMilli()
 			s.LastSeen = &ms
+		}
+		if asksHeld && m.Status == "active" {
+			if s.Held, err = h.db.HeldAsCopy(r.Context(), m.TenantID, m.ID); err != nil {
+				httpx.Internal(w, r, err)
+				return
+			}
 		}
 		if left[m.ID] {
 			s.RemovedBy = store.RemovedByMachine
@@ -590,6 +599,15 @@ func (h *Hub) listResources(w http.ResponseWriter, r *http.Request, p auth.Princ
 	}
 	if a := h.engine(id); a != nil && r.URL.Query().Get("terminals") == "1" {
 		res.TerminalsLack = a.lackOfTerminals()
+	}
+	if r.URL.Query().Get("machines") == "1" {
+		if err := h.between(r.Context(), &res); err != nil {
+			httpx.Internal(w, r, err)
+			return
+		}
+	} else {
+		res.Resources = slices.DeleteFunc(res.Resources, func(it wire.InventoryItem) bool { return it.Ref.Kind == string(protocol.KindService) })
+		res.Unknown = slices.DeleteFunc(res.Unknown, func(ref wire.Ref) bool { return ref.Kind == string(protocol.KindService) })
 	}
 	if r.URL.Query().Get("names") != "1" {
 		// For a page that did not ask: one loaded before there were sealed names refuses the whole
@@ -637,16 +655,15 @@ func (h *Hub) revokeMachine(w http.ResponseWriter, r *http.Request, p auth.Princ
 	ip, _ := httpx.ClientAddr(r, h.cfg.TrustProxyHeaders)
 	ev := audit.Event{Type: audit.MachineRevoked, ActorID: p.User.ID, TenantID: t.Tenant.ID,
 		SessionSID: p.Session.SID, ClientIP: ip}
-	var changed bool
 	if r.URL.RawQuery == "" {
-		changed, err = h.db.RevokeMachine(ctx, id, h.now(), ev)
+		_, err = h.db.RevokeMachine(ctx, id, h.now(), ev)
 	} else {
 		lastSeen, ok := unseenSince(r.URL.RawQuery)
 		if !ok {
 			httpx.Problem(w, "bad_request")
 			return
 		}
-		changed, err = h.db.RevokeUnseenMachine(ctx, id, lastSeen, func() bool { return h.Online(id) }, h.now(), ev)
+		_, err = h.db.RevokeUnseenMachine(ctx, id, lastSeen, func() bool { return h.Online(id) }, h.now(), ev)
 	}
 	if errors.Is(err, store.ErrMachineSeen) {
 		httpx.Problem(w, "conflict")
@@ -656,9 +673,7 @@ func (h *Hub) revokeMachine(w http.ResponseWriter, r *http.Request, p auth.Princ
 		httpx.Internal(w, r, err)
 		return
 	}
-	if changed {
-		h.MachineChanged(ctx, id)
-	}
+	h.MachineChanged(ctx, id)
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -35,6 +35,7 @@ type Service interface {
 	Anchors() map[string][]byte
 	IssueConnection(ctx context.Context, p auth.Principal, t authz.Target, req ConnectionRequest, now time.Time) (Issued, error)
 	IssueGuestConnection(ctx context.Context, p auth.Principal, t authz.Target, req ConnectionRequest, now time.Time) (Issued, error)
+	IssueMachineConnection(t authz.Target, req MachineConnectionRequest, now time.Time) (Issued, error)
 	IssueOperation(ctx context.Context, p auth.Principal, t authz.Target, req OperationRequest, now time.Time) (Issued, error)
 }
 

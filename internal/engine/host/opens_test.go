@@ -5,12 +5,16 @@ package host
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -52,6 +56,41 @@ func (r *fakeResources) OpenOpens(_ *protocol.ConnectionLease, ref protocol.Ref)
 
 // Set, this test program is the helper (TestMain), and its argument the address.
 const openEnv = "LEM_TEST_OPEN"
+
+// Set, it is a program that signs its user in and has the opener run as another program does, and its
+// argument the file for what the browser came back with.
+const signInEnv = "LEM_TEST_SIGN_IN"
+
+func signIn(sock, out string) int {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 1
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return 1
+	}
+	helper := exec.Command(self, fmt.Sprintf("https://id.example/authorize?redirect_uri=http%%3A%%2F%%2Flocalhost%%3A%d%%2Fcallback&state=MARKER", ln.Addr().(*net.TCPAddr).Port))
+	helper.Env = append(slices.DeleteFunc(os.Environ(), func(e string) bool { return strings.HasPrefix(e, signInEnv) }), openEnv+"="+sock)
+	if helper.Run() != nil {
+		return 127
+	}
+	came := make(chan string, 1)
+	srv := http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		came <- r.RequestURI
+		http.Redirect(w, r, "https://id.example/done", http.StatusFound)
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	select {
+	case uri := <-came:
+		if srv.Shutdown(context.Background()) != nil || os.WriteFile(out, []byte(uri), 0o600) != nil {
+			return 1
+		}
+		return 0
+	case <-time.After(30 * time.Second):
+		return 2
+	}
+}
 
 func openSYN(res string) string { return fmt.Sprintf(`{"type":"open","resource":%q,"v":1}`, res) }
 
@@ -140,7 +179,7 @@ func TestOpenStreamAnswers(t *testing.T) {
 		t.Fatalf("no answer: %s", ended)
 	}
 	p = b.agentOpen(3, openSYN(trmA))
-	b.send(3, swsp.FlagDAT, bytes.Repeat([]byte("x"), wire.MaxOpenAnswer))
+	b.send(3, swsp.FlagDAT, bytes.Repeat([]byte("x"), wire.MaxOpenLine))
 	if _, ended := p.next(); ended != "invalid_argument" {
 		t.Fatalf("a line without end: %s", ended)
 	}
@@ -198,8 +237,7 @@ func (o *opens) says(id any, state string) {
 
 // From a helper in a real shell, over the socket, the kernel's word, the holder's, the engine and a
 // data channel to the page, and its answer back to the helper's exit. The address is in that
-// stream alone: not in what the control plane was sent, not in a log, not in a file of the
-// engine's, its journal among them.
+// stream alone.
 func TestOpenEndToEnd(t *testing.T) {
 	parallel(t)
 	var own syncBuffer
@@ -222,6 +260,13 @@ func TestOpenEndToEnd(t *testing.T) {
 		}
 		o.says(ask["id"], "closed")
 	}
+	nowhereElse(t, h, &own, id)
+}
+
+// nowhereElse holds that MARKER is not in what the control plane was sent, a log, or a file of the
+// engine's, its journal among them.
+func nowhereElse(t *testing.T, h *harness, own *syncBuffer, id string) {
+	t.Helper()
 	h.mu.Lock()
 	sent, err := json.Marshal(h.log)
 	h.mu.Unlock()
@@ -249,6 +294,41 @@ func TestOpenEndToEnd(t *testing.T) {
 	}); err != nil || files == 0 {
 		t.Fatalf("%d files, %v", files, err)
 	}
+}
+
+// A program in a real shell that signs its user in and listens for the browser to come back. The
+// address it ended on reaches that program from the page's stream, and is nowhere else.
+func TestSignInEndToEnd(t *testing.T) {
+	parallel(t)
+	var own syncBuffer
+	h := newHarness(t, harnessOpts{real: true, opens: true, logTo: &own})
+	id := h.realTerminal()
+	o := h.opensIn(id)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	came := filepath.Join(o.dir, "came")
+	code := o.run(fmt.Sprintf("%s=%s %s %s", signInEnv, h.real.openSock, self, came))
+	ask, ended := o.page.next()
+	address, _ := ask["url"].(string)
+	back, ok := wire.OpenReturnOf(address)
+	if ended != "" || !ok {
+		t.Fatalf("the page was sent %v, %q", ask, ended)
+	}
+	o.says(ask["id"], "shown")
+	const query = "?code=MARKER%2F1&state=MARKER"
+	o.b.send(3, swsp.FlagDAT, []byte(fmt.Sprintf(`{"id":%q,"return":%q}`+"\n", ask["id"], back.String()+query)))
+	if got, ended := o.page.next(); ended != "" || got["id"] != ask["id"] || got["returned"] != true || len(got) != 2 {
+		t.Fatalf("the page was told %v, %q", got, ended)
+	}
+	if got := code(); got != "0" {
+		t.Fatalf("the program ended with %s", got)
+	}
+	if b, err := os.ReadFile(came); err != nil || string(b) != "/callback"+query {
+		t.Fatalf("the program was asked for %q, %v", b, err)
+	}
+	nowhereElse(t, h, &own, id)
 }
 
 // Planted: output that asks for a page in every way a terminal has been given for it. Only a

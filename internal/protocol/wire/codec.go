@@ -124,6 +124,7 @@ func init() {
 		{"secret.request", SecretRequestMsg{}}, {"secret.result", SecretResult{}},
 		{"lock.request", LockRequestMsg{}}, {"lock.result", LockResult{}},
 		{"lock.place", LockPlace{}}, {"lock.ask", LockAsk{}}, {"lock.changes", LockChanges{}},
+		{"lock.roster", LockRoster{}}, {"network.roster", NetworkRoster{}},
 		{"policy.revoke", PolicyRevoke{}}, {"lease.extend", LeaseExtend{}},
 		{"connection.request", ConnectionRequest{}}, {"connection.offer", ConnectionOffer{}},
 		{"connection.answer", ConnectionAnswer{}}, {"connection.ice", ConnectionICE{}},
@@ -169,7 +170,8 @@ func init() {
 		{"lock.create.request", LockCreateRequest{}}, {"lock.create.response", LockCreateResponse{}},
 		{"machine.list.response", MachineListResponse{}}, {"resource.list.response", ResourceListResponse{}},
 		{"me.response", MeResponse{}},
-		{"auth.logout.request", LogoutRequest{}}, {"machine.revoke.request", MachineRevokeRequest{}}, {"problem", Problem{}},
+		{"auth.logout.request", LogoutRequest{}}, {"machine.revoke.request", MachineRevokeRequest{}},
+		{"machine.grant.revoke.request", MachineGrantRevokeRequest{}}, {"machine.copy_seen.request", MachineCopySeenRequest{}}, {"problem", Problem{}},
 		{"machine.leave.challenge.request", MachineLeaveChallengeRequest{}},
 		{"machine.leave.challenge.response", MachineLeaveChallengeResponse{}}, {"machine.leave.request", MachineLeaveRequest{}},
 		{"machine.rename.request", MachineRenameRequest{}},
@@ -205,7 +207,7 @@ func init() {
 		{"init", FrameInit{}}, {"prepare", FramePrepare{}}, {"offer", FrameOffer{}}, {"restart", FrameRestart{}}, {"ice", FrameICE{}},
 		{"close", FrameClose{}}, {"ready", FrameReady{}}, {"fp", FrameFP{}}, {"answer", FrameAnswer{}},
 		{"state", FrameState{}}, {"clear", FrameClear{}}, {"cleared", FrameCleared{}},
-		{"clear_failed", FrameClearFailed{}}, {"copy", FrameCopy{}}, {"focus", FrameFocus{}}, {"copy_ask", FrameCopyAsk{}}, {"open_ask", FrameOpenAsk{}}, {"open_answer", FrameOpenAnswer{}}, {"open_gone", FrameOpenGone{}},
+		{"clear_failed", FrameClearFailed{}}, {"copy", FrameCopy{}}, {"focus", FrameFocus{}}, {"copy_ask", FrameCopyAsk{}}, {"open_ask", FrameOpenAsk{}}, {"open_answer", FrameOpenAnswer{}}, {"open_gone", FrameOpenGone{}}, {"open_return", FrameOpenReturn{}}, {"open_returned", FrameOpenReturned{}},
 		{"keys", FrameKeys{}}, {"focus_out", FrameFocusOut{}}, {"copy_supported", FrameCopySupported{}}, {"kept", FrameKept{}}, {"view_size", FrameViewSize{}}, {"stream_end", FrameStreamEnd{}},
 		{"content", FrameContent{}}, {"title", FrameTitle{}}, {"bell", FrameBell{}}, {"link", FrameLink{}}, {"go", FrameGo{}}, {"at", FrameAt{}}, {"status", FrameStatus{}},
 		{"ping", FramePing{}}, {"pong", FramePong{}}, {"timings_ask", FrameTimingsAsk{}}, {"files", FrameFiles{}}, {"agent_ask", FrameAgentAsk{}}, {"agent_start", FrameAgentStart{}}, {"agent_started", FrameAgentStarted{}}, {"agent_setup", FrameAgentSetup{}}, {"agent", FrameAgent{}}, {"agent_layout", FrameAgentLayout{}}, {"overhang", FrameOverhang{}}, {"sessions_ask", FrameSessionsAsk{}}, {"sessions", FrameSessions{}}, {"screen", FrameScreen{}}, {"screen_off", FrameScreenOff{}}, {"screen_keep", FrameScreenKeep{}}, {"agent_push", FrameAgentPush{}}, {"agent_unpush", FrameAgentUnpush{}}, {"timings", FrameTimings{}}, {"wheel", FrameWheel{}}, {"touch", FrameTouch{}}, {"look", FrameLook{}},
@@ -221,6 +223,7 @@ func init() {
 		{"terminal.rename", TerminalRename{}}, {"app.rename", AppRename{}},
 		{"share.grant", ShareGrant{}}, {"machine.update", MachineUpdate{}}, {"lock.start", LockStart{}},
 		{"terminals.restart", TerminalsRestart{}},
+		{"service.create", ServiceCreate{}}, {"service.delete", ServiceDelete{}}, {"service.rename", ServiceRename{}},
 		{"link.grant", LinkGrant{}}, {"link.renew", LinkRenew{}}, {"link.revoke", LinkRevoke{}},
 		{"link.set", LinkSet{}}, {"link.remove", LinkRemove{}},
 	} {
@@ -422,6 +425,8 @@ func (*SessionListResponse) UnmarshalJSON([]byte) error        { return ErrUseDe
 func (*RelayUsageResponse) UnmarshalJSON([]byte) error         { return ErrUseDecode }
 func (*MachineRevokeRequest) UnmarshalJSON([]byte) error       { return ErrUseDecode }
 func (*MachineRenameRequest) UnmarshalJSON([]byte) error       { return ErrUseDecode }
+func (*MachineGrantRevokeRequest) UnmarshalJSON([]byte) error  { return ErrUseDecode }
+func (*MachineCopySeenRequest) UnmarshalJSON([]byte) error     { return ErrUseDecode }
 func (*Problem) UnmarshalJSON([]byte) error                    { return ErrUseDecode }
 func (*ShareCreateRequest) UnmarshalJSON([]byte) error         { return ErrUseDecode }
 func (*ShareCreateResponse) UnmarshalJSON([]byte) error        { return ErrUseDecode }
@@ -460,6 +465,9 @@ func (*AppDiscover) UnmarshalJSON([]byte) error                { return ErrUseDe
 func (*MachineUpdate) UnmarshalJSON([]byte) error              { return ErrUseDecode }
 func (*LockStart) UnmarshalJSON([]byte) error                  { return ErrUseDecode }
 func (*TerminalsRestart) UnmarshalJSON([]byte) error           { return ErrUseDecode }
+func (*ServiceCreate) UnmarshalJSON([]byte) error              { return ErrUseDecode }
+func (*ServiceDelete) UnmarshalJSON([]byte) error              { return ErrUseDecode }
+func (*ServiceRename) UnmarshalJSON([]byte) error              { return ErrUseDecode }
 func (*LinkGrant) UnmarshalJSON([]byte) error                  { return ErrUseDecode }
 func (*LinkRenew) UnmarshalJSON([]byte) error                  { return ErrUseDecode }
 func (*LinkRevoke) UnmarshalJSON([]byte) error                 { return ErrUseDecode }
@@ -574,6 +582,9 @@ func (d *AppDiscover) setEnvelope(string)      { d.Kind = "app.discover" }
 func (d *MachineUpdate) setEnvelope(string)    { d.Kind = "machine.update" }
 func (d *LockStart) setEnvelope(string)        { d.Kind = "lock.start" }
 func (d *TerminalsRestart) setEnvelope(string) { d.Kind = "terminals.restart" }
+func (d *ServiceCreate) setEnvelope(string)    { d.Kind = "service.create" }
+func (d *ServiceDelete) setEnvelope(string)    { d.Kind = "service.delete" }
+func (d *ServiceRename) setEnvelope(string)    { d.Kind = "service.rename" }
 func (d *LinkGrant) setEnvelope(string)        { d.Kind = "link.grant" }
 func (d *LinkRenew) setEnvelope(string)        { d.Kind = "link.renew" }
 func (d *LinkRevoke) setEnvelope(string)       { d.Kind = "link.revoke" }
