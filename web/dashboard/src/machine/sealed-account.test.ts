@@ -121,6 +121,8 @@ interface LockWord {
   vouched: (id: string) => boolean;
   known: boolean;
   said: boolean;
+  // Unless it is given, another each time that the machine's secret is: Lock going on or off renews that.
+  now?: () => Uint8Array | null;
 }
 const NO_LOCK: LockWord = {
   open: false,
@@ -170,6 +172,7 @@ describe('the names and the layout that the control plane is given sealed', () =
       holdsNothing: (id) => lock.nothing(id),
       lockOpen: () => lock.open,
       lockKnown: () => lock.known,
+      lockNow: lock.now ?? (() => (lock.known ? Uint8Array.of(must(machines.get(M1)).b.epoch) : null)),
       locked: async () => lock.said,
       now: () => now,
     });
@@ -392,7 +395,7 @@ describe('the names and the layout that the control plane is given sealed', () =
       await expect(page().sealed.workspace()).rejects.toThrow('Nothing was changed');
       const q = page();
       await q.names();
-      q.sealed.revoked();
+      q.sealed.revoked(M2);
       await settle(q.sealed);
       await expect(q.sealed.workspace()).rejects.toThrow('Nothing was changed');
       expect(host.sealed).toEqual({ wraps, names });
@@ -504,7 +507,7 @@ describe('the names and the layout that the control plane is given sealed', () =
       vi.stubGlobal('indexedDB', shutOut);
       await page().names();
       fresh();
-      const p = page({ lock: open() });
+      const p = page({ lock: open({ now: () => Uint8Array.of(1) }) });
       await p.names();
       machines.set(M1, must(machines.get(M1)).renewed());
       p.had.set(M1, await must(machines.get(M1)).held());
@@ -595,6 +598,115 @@ describe('the names and the layout that the control plane is given sealed', () =
       }
     });
 
+    it('nor with a wrap that another browser gave it under the same lock, before a vouched one opens that set', async () => {
+      await theirs();
+      const same = (vouched: string[]) => ({ ...lock(vouched), now: () => Uint8Array.of(1) });
+      await page({ lock: same([M1]) }).names();
+      const first = globalThis.indexedDB;
+      fresh();
+      await page({ lock: same([M1, M2]) }).names();
+      expect(wrapped()).toEqual([M1, M2]);
+      vi.stubGlobal('indexedDB', first);
+      host.offline = new Set([M1]);
+      const p = page({ lock: same([M1]) });
+      await p.names();
+      await expect(p.api.renameMachine(M1, 'moonbase')).rejects.toThrow('Nothing was changed');
+      host.offline.clear();
+      await p.names();
+      await p.api.renameMachine(M1, 'moonbase');
+      expect(await p.names()).toEqual(['moonbase', 'shed']);
+      expect(wrapped()).toEqual([M1, M2]);
+    });
+
+    it('nor the next key, where the one there is has to go', async () => {
+      await theirs();
+      await page().names();
+      fresh();
+      const was = sealedText();
+      const p = page({ lock: { ...lock([]), may: (id) => id === M2, nothing: (id) => id === M1 } });
+      expect(await p.names()).toEqual(['attic', 'shed']);
+      expect(sealedText()).toBe(was);
+    });
+
+    it('reads nothing written under a set from an earlier lock that the control plane shows again', async () => {
+      await theirs();
+      const only = must(host.aliases.get(M2));
+      host.aliases.delete(M2);
+      const renew = () => machines.set(M1, must(machines.get(M1)).renewed());
+      await page({ lock: lock([M1]) }).names();
+      const closed = globalThis.indexedDB;
+      const early = host.sealed;
+      fresh();
+      await page({ lock: lock([M1]) }).names();
+      const kept = [closed, globalThis.indexedDB];
+      host.aliases.set(M2, only);
+      renew();
+      await page().names();
+      expect(wrapped()).toEqual([M1, M2]);
+      renew();
+      const { put } = host as unknown as { put: (r: SealedPutRequest) => Response };
+      let stored = 0;
+      Object.assign(host, {
+        put: (r: SealedPutRequest) => {
+          stored++;
+          return put.call(host, { ...r, names: { revision: -1, sealed: '' } });
+        },
+      });
+      for (const idb of kept) {
+        vi.stubGlobal('indexedDB', idb);
+        host.sealed = { ...host.sealed, wraps: must(early.wraps) };
+        for (const holds of [false, true]) {
+          const p = page({ lock: lock([M1]) });
+          if (holds) p.had.set(M1, await must(machines.get(M1)).held());
+          else host.offline = new Set([M1]);
+          expect(await p.names()).toEqual(['attic', 'shed']);
+          const { revision } = await p.sealed.workspace();
+          const before = stored;
+          await expect(p.api.renameMachine(M1, 'moonbase')).rejects.toThrow('Nothing was changed');
+          await expect(p.sealed.putWorkspace('u_1', revision, layout('Rent'))).rejects.toThrow(
+            'Nothing was changed',
+          );
+          expect(stored).toBe(before);
+          host.offline.clear();
+        }
+      }
+    });
+
+    it('gets nothing by a lock that no machine which was vouched for has confirmed yet', async () => {
+      await page({ lock: lock([M1]) }).names();
+      const was = sealedText();
+      let now: Uint8Array | null = null;
+      const p = page({ lock: { ...lock([M1]), now: () => now } });
+      expect(await p.names()).toEqual(['attic']);
+      let told = 0;
+      p.sealed.subscribe(() => told++);
+      await expect(p.api.renameMachine(M1, 'moonbase')).rejects.toThrow('Nothing was changed');
+      expect(sealedText()).toBe(was);
+      now = Uint8Array.of(must(machines.get(M1)).b.epoch);
+      await p.sealed.reach();
+      expect(told).toBe(1);
+      await p.api.renameMachine(M1, 'moonbase');
+      expect(await p.names()).toEqual(['moonbase']);
+    });
+
+    it('nor, once it was removed, by the control plane refusing the next key', async () => {
+      await theirs();
+      const p = page({ lock: lock([M1, M2]) });
+      await p.names();
+      host.before = async () => {
+        host.sealed = { ...host.sealed, names: { ...must(host.sealed.names), revision: 9 } };
+      };
+      p.sealed.revoked(M2);
+      await settle(p.sealed);
+      expect(wrapped()).toEqual([M1, M2]);
+      await expect(p.api.renameMachine(M1, 'moonbase')).rejects.toThrow('Nothing was changed');
+      await p.names();
+      expect(wrapped()).toEqual([M1]);
+      await p.api.renameMachine(M1, 'moonbase');
+      expect(await p.names()).toEqual(['moonbase', 'shed']);
+      expect(wrapped()).toEqual([M1]);
+    });
+
     it('and a key read through it is not written under where the lock is not known for a while', async () => {
       await theirs();
       host.offline = new Set([M1]);
@@ -622,7 +734,7 @@ describe('the names and the layout that the control plane is given sealed', () =
       await they.names();
       machines.set(M2, must(machines.get(M2)).renewed());
       they.had.clear();
-      they.sealed.revoked();
+      they.sealed.revoked(M1);
       await settle(they.sealed);
       host.offline.clear();
       machines = new Map([...kept, ...machines]);
@@ -696,7 +808,7 @@ describe('the names and the layout that the control plane is given sealed', () =
     const before = must(host.sealed.wraps);
     host.aliases.delete(M2);
     await p.names();
-    p.sealed.revoked();
+    p.sealed.revoked(M2);
     await settle(p.sealed);
     expect(must(host.sealed.wraps).slice(0, 27)).not.toBe(before.slice(0, 27));
     expect(await p.names()).toEqual(['attic']);
@@ -708,7 +820,7 @@ describe('the names and the layout that the control plane is given sealed', () =
     const before = must(host.sealed.wraps);
     host.offline = new Set([M1]);
     p.had.clear();
-    p.sealed.revoked();
+    p.sealed.revoked(M2);
     await settle(p.sealed);
     host.offline.clear();
     await page().names();

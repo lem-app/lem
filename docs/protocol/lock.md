@@ -148,9 +148,19 @@ that is unlocked wraps it only for a machine that is on this lock and that a per
 browser, by the first of the two rules above. A machine added without Lock gets none. Through any other
 machine on the lock a browser only reads: that machine's word is its own, and the key may be one that
 somebody who is signed in without a passkey stored for it. Nothing is written under a key until a machine
-that was vouched for has opened it, nor after a wrap was added by another browser until one has opened that
-set too. Turning Lock on or off gives a machine a new secret, so a set from before is opened by none, and the
-key is replaced.
+that was vouched for has opened it.
+
+That counts for one set of wraps, one lock ID and one epoch:
+
+- After another browser added a wrap, a machine that was vouched for has to open that set too.
+- While Lock is off the key is wrapped for any machine, so it is not kept for the next lock. Turning Lock on or
+  off and a new epoch each give the machines new secrets. The first machine that was vouched for and answers
+  then gets a new key, and nothing is written before it has. An older set that the control plane shows again
+  names no lock that is in force.
+- A lock is in force for this once a machine that was vouched for has signed, since the page opened, that it
+  stands at that very state. What the browser kept from an earlier visit is not enough. So with Lock on and no
+  such machine reached yet, a page reads the names and the layout and saves no change to them.
+- Once a machine was removed, or says that it is not locked, nothing is written until the next key is stored.
 
 ## The lock ID
 

@@ -684,6 +684,23 @@ describe('the key to the names', () => {
     expect(holders()).toEqual(['mch_1', 'mch_9']);
   });
 
+  it('is the account’s only under a lock that a machine which was vouched for stands on now', async () => {
+    const { cp, b, phone, all } = await named('Mac', 'mch_1');
+    await plant(cp);
+    const first = b.lock.confirmed;
+    expect(first).not.toBeNull();
+    const next = b.page();
+    await next.look(listed('mch_9'));
+    expect([next.view.state, next.confirmed]).toEqual(['open', null]);
+    await next.look(all);
+    expect(next.confirmed).toEqual(first);
+    expect(await next.change({ signOut: true }, phone, all)).toBe('done');
+    await vi.waitFor(() => expect(next.confirmed).not.toBeNull());
+    expect(next.confirmed).not.toEqual(first);
+    expect(await next.change({ off: true }, phone, all)).toBe('done');
+    expect(next.confirmed).toBeNull();
+  });
+
   it('is in this browser before the first statement under it leaves, and gets to a machine from the next page', async () => {
     const { cp, b, phone, all, machines } = await old('mch_1');
     const [m] = machines;

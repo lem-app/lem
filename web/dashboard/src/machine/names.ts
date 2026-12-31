@@ -220,9 +220,10 @@ export interface HeldAccount {
   own: { key: CryptoKey; sealed: Uint8Array };
   // The newest version of each document read or written here.
   seen: Record<DocKind, Seen | null>;
-  // Under Lock: the set of wraps as it was when a machine that a person vouched for opened it here, or
-  // 'nobody' where only another machine has. A wrap that anyone added since is not in it.
-  vouched?: Uint8Array | 'nobody';
+  // Under Lock: the set of wraps as it was when a machine that a person vouched for opened it here, and the
+  // lock it was on, or 'nobody' where only another machine has. A wrap that anyone added since is not in it,
+  // and what was given out between two locks makes it nothing under the second.
+  vouched?: { wraps: Uint8Array; lock: Uint8Array } | 'nobody';
   // A machine that knew the key was removed, and the key is still to be replaced.
   removed?: boolean;
 }

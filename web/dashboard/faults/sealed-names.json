@@ -112,13 +112,13 @@
       }
     },
     {
-      "id": "sealed-key-vouched-by-whoever-opens-it",
+      "id": "sealed-next-key-to-whoever-opens-it",
       "file": "machine/sealed-account.ts",
       "find": "if (!this.open || !gives) return;",
       "put": "if (!this.open) return;",
       "test": {
         "file": "machine/sealed-account.test.ts",
-        "name": "the names and the layout that the control plane is given sealed > a machine that nobody vouched for on a locked account, which says that it is locked > is read through by a new browser, which writes nothing before it met one that was vouched for"
+        "name": "the names and the layout that the control plane is given sealed > a machine that nobody vouched for on a locked account, which says that it is locked > nor the next key, where the one there is has to go"
       }
     },
     {
@@ -154,7 +154,7 @@
     {
       "id": "sealed-planted-key-written-under",
       "file": "machine/sealed-account.ts",
-      "find": "return vouched instanceof Uint8Array && bytesEqual(vouched, this.stored?.wraps ?? NONE);",
+      "find": "if (typeof vouched !== 'object' || lock === null || this.spent()) return false;\n    return bytesEqual(vouched.lock, lock) && bytesEqual(vouched.wraps, this.stored?.wraps ?? NONE);",
       "put": "return true;",
       "test": {
         "file": "machine/sealed-account.test.ts",
@@ -234,21 +234,11 @@
     {
       "id": "sealed-wrap-added-since-goes-unseen",
       "file": "machine/sealed-account.ts",
-      "find": "vouched instanceof Uint8Array && bytesEqual(vouched, this.stored?.wraps ?? NONE)",
-      "put": "vouched instanceof Uint8Array",
+      "find": "return bytesEqual(vouched.lock, lock) && bytesEqual(vouched.wraps, this.stored?.wraps ?? NONE);",
+      "put": "return bytesEqual(vouched.lock, lock);",
       "test": {
         "file": "machine/sealed-account.test.ts",
-        "name": "the names and the layout that the control plane is given sealed > a machine that nobody vouched for on a locked account, which says that it is locked > loses the wrap it was given while Lock was off, by this browser or another"
-      }
-    },
-    {
-      "id": "sealed-wrap-without-lock-is-vouched",
-      "file": "machine/sealed-account.ts",
-      "find": "if (vouched && this.held !== null)",
-      "put": "if (this.held !== null)",
-      "test": {
-        "file": "machine/sealed-account.test.ts",
-        "name": "the names and the layout that the control plane is given sealed > a machine that nobody vouched for on a locked account, which says that it is locked > loses the wrap it was given while Lock was off, by this browser or another"
+        "name": "the names and the layout that the control plane is given sealed > a machine that nobody vouched for on a locked account, which says that it is locked > nor with a wrap that another browser gave it under the same lock, before a vouched one opens that set"
       }
     },
     {
@@ -259,6 +249,76 @@
       "test": {
         "file": "machine/sealed-account.test.ts",
         "name": "the names and the layout that the control plane is given sealed > nor does it stay where the page is gone before another machine answers"
+      }
+    },
+    {
+      "id": "sealed-vouched-under-an-earlier-lock",
+      "file": "machine/sealed-account.ts",
+      "find": "return bytesEqual(vouched.lock, lock) && bytesEqual(vouched.wraps, this.stored?.wraps ?? NONE);",
+      "put": "return bytesEqual(vouched.wraps, this.stored?.wraps ?? NONE);",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > a machine that nobody vouched for on a locked account, which says that it is locked > reads nothing written under a set from an earlier lock that the control plane shows again"
+      }
+    },
+    {
+      "id": "sealed-lock-not-confirmed",
+      "file": "machine/sealed-account.ts",
+      "find": "typeof vouched !== 'object' || lock === null || this.spent()) return false;\n    return bytesEqual(vouched.lock, lock)",
+      "put": "typeof vouched !== 'object' || this.spent()) return false;\n    return bytesEqual(vouched.lock, lock ?? vouched.lock)",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > a machine that nobody vouched for on a locked account, which says that it is locked > gets nothing by a lock that no machine which was vouched for has confirmed yet"
+      }
+    },
+    {
+      "id": "sealed-written-for-a-removed-machine",
+      "file": "machine/sealed-account.ts",
+      "find": " || this.spent()) return false;",
+      "put": ") return false;",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > a machine that nobody vouched for on a locked account, which says that it is locked > nor, once it was removed, by the control plane refusing the next key"
+      }
+    },
+    {
+      "id": "sealed-next-key-to-the-removed-machine",
+      "file": "machine/sealed-account.ts",
+      "find": " || this.gone.has(id)",
+      "put": "",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > a machine that nobody vouched for on a locked account, which says that it is locked > nor, once it was removed, by the control plane refusing the next key"
+      }
+    },
+    {
+      "id": "sealed-lock-by-any-machine",
+      "file": "lock/core.ts",
+      "find": "({ where, pin }) => where === 'locked' && pin?.vouched === true",
+      "put": "({ where }) => where === 'locked'",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "the key to the names > is the account’s only under a lock that a machine which was vouched for stands on now"
+      }
+    },
+    {
+      "id": "sealed-lock-by-what-was-kept",
+      "file": "lock/core.ts",
+      "find": "return said ?",
+      "put": "return said || chain.state.locked ?",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "the key to the names > is the account’s only under a lock that a machine which was vouched for stands on now"
+      }
+    },
+    {
+      "id": "sealed-lock-without-its-epoch",
+      "file": "lock/core.ts",
+      "find": "concat(chain.state.lockId, chain.state.epoch)",
+      "put": "concat(chain.state.lockId)",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "the key to the names > is the account’s only under a lock that a machine which was vouched for stands on now"
       }
     }
   ]

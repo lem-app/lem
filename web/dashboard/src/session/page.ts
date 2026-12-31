@@ -132,6 +132,7 @@ export class PageSignIn {
       holdsNothing: (machineId) => holdsNothing(this.lock.view, machineId),
       lockOpen: () => this.lock.view.state === 'open',
       lockKnown: () => mayHaveLock(this.lock.view),
+      lockNow: () => this.lock.confirmed,
       locked: async (machines) => {
         try {
           return (await this.lock.look(machines, true)) === 'locked';

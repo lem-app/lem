@@ -90,6 +90,7 @@ import {
 import {
   ANSWERED_FOR,
   CHECKED,
+  CONFIRMS,
   everyOne,
   HAS_LOCK,
   heardEnough,
@@ -415,6 +416,18 @@ export class LockKeeper implements Lock {
 
   private phase(): Phase {
     return phaseOf(this.d.accountId, this.chain, this.machines);
+  }
+
+  // The lock kept here and its epoch, once a machine that a person vouched for has signed on this visit that
+  // it stands there. What was kept alone may be over. Neither comes again after another took its place.
+  get confirmed(): Uint8Array | null {
+    const { chain } = this;
+    if (chain === null || this.phase() !== 'held') return null;
+    const said = this.machines.some(
+      CONFIRMS,
+      ({ where, pin }) => where === 'locked' && pin?.vouched === true,
+    );
+    return said ? concat(chain.state.lockId, chain.state.epoch) : null;
   }
 
   // A Change for a lock that is over goes to no machine any more.

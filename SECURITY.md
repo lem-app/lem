@@ -59,9 +59,10 @@ the names of your machines and workspaces and the layout of your workspaces, and
 that only your browsers and machines hold, as soon as one of your machines answers it, and sends no
 readable one from there on. What was stored readable before stays stored. Without a Lock, a control plane
 that cheats can still ask a machine for that key as if it were one of your browsers. A browser that is new
-to your account believes the control plane when it says that nothing is encrypted yet. The
-names of terminals and apps are stored encrypted and not read; one that an older engine sends
-unencrypted is not stored. It never stores terminal titles or screen
+to your account believes the control plane when it says that nothing is encrypted yet. A browser that has
+never heard of your Lock, while every machine that would say so is off, or hidden by the control plane, can
+still give the key to a machine that nobody vouched for. The names of terminals and apps are stored
+encrypted and not read; one that an older engine sends unencrypted is not stored. It never stores terminal titles or screen
 contents. Something you share has a name of
 its own, which the control plane, the person you share it with and whoever opens the invitation
 link can read. It is cleared from the live database when the share ends; backups keep it until they
