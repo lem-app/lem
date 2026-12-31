@@ -55,6 +55,23 @@ const dialogEl = (): HTMLDialogElement => document.querySelector('dialog') as HT
 afterEach(cleanup);
 
 describe('Dialog', () => {
+  it('Escape in a dialog over another closes that one alone', () => {
+    const [under, over] = [vi.fn(), vi.fn()];
+    render(
+      <Dialog open onOpenChange={under}>
+        <DialogTitle>Under</DialogTitle>
+        <Dialog open onOpenChange={over}>
+          <DialogTitle>Over</DialogTitle>
+        </Dialog>
+      </Dialog>,
+    );
+    const el = screen.getByRole('dialog', { name: 'Over' });
+    fireEvent(el, new Event('cancel', { cancelable: true }));
+    fireEvent(el, new Event('close'));
+    expect(over).toHaveBeenCalledTimes(2);
+    expect(under).not.toHaveBeenCalled();
+  });
+
   it('Escape (the cancel event) asks to close, and the caller closes it', () => {
     const onOpenChange = vi.fn();
     render(<Harness onOpenChange={onOpenChange} />);

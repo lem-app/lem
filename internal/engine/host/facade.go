@@ -49,10 +49,10 @@ type Resources interface {
 	// Whether pages that may type may ask for a terminal's agent, and such a page's reading of it
 	// (resources.OpenAgent).
 	HasAgents() bool
-	OpenAgent(l *protocol.ConnectionLease, ref protocol.Ref, epoch string, seq uint64) (AgentRead, error)
+	OpenAgent(l *protocol.ConnectionLease, ref protocol.Ref, key, epoch string, seq uint64) (AgentRead, error)
 
 	// The list of the machine's live agent sessions, for the owner's page (resources.OpenSessions).
-	OpenSessions(l *protocol.ConnectionLease, ref protocol.Ref) (SessionsRead, error)
+	OpenSessions(l *protocol.ConnectionLease, ref protocol.Ref, every bool) (SessionsRead, error)
 
 	// Whether the owner's pages may take what programs in a terminal want opened, and such a page's
 	// reading of it (resources.OpenOpens).
@@ -282,16 +282,16 @@ func (r managerResources) ListFolder(ctx context.Context, l *protocol.Connection
 
 func (r managerResources) HasAgents() bool { return r.m.HasAgents() }
 
-func (r managerResources) OpenAgent(l *protocol.ConnectionLease, ref protocol.Ref, epoch string, seq uint64) (AgentRead, error) {
-	s, err := r.m.OpenAgent(l, ref, epoch, seq)
+func (r managerResources) OpenAgent(l *protocol.ConnectionLease, ref protocol.Ref, key, epoch string, seq uint64) (AgentRead, error) {
+	s, err := r.m.OpenAgent(l, ref, key, epoch, seq)
 	if err != nil {
 		return nil, err
 	}
 	return s, nil
 }
 
-func (r managerResources) OpenSessions(l *protocol.ConnectionLease, ref protocol.Ref) (SessionsRead, error) {
-	s, err := r.m.OpenSessions(l, ref)
+func (r managerResources) OpenSessions(l *protocol.ConnectionLease, ref protocol.Ref, every bool) (SessionsRead, error) {
+	s, err := r.m.OpenSessions(l, ref, every)
 	if err != nil {
 		return nil, err
 	}
