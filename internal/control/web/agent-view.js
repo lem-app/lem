@@ -1132,7 +1132,7 @@ export class AgentView {
     // has its own box.
     turnTo(session) {
         const { key } = this.stream;
-        if (this.talk !== null && this.talkKey !== null && key !== null && key !== this.talkKey && session.id !== this.talk) this.leave();
+        if (this.talkKey !== null && key !== null && key !== this.talkKey && session.id !== this.talk) this.leave();
         this.talkKey = key;
         const shelf = this.shelf(key);
         this.shelves.delete(key);

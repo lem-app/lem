@@ -4,7 +4,7 @@
 // A herdr in one terminal, with a session in each of its panes: which of them the list has in each
 // mode, whose conversation a pane shows as the focus moves, and that no one but the machine is told.
 
-import type { Locator, Page } from '@playwright/test';
+import type { Frame, Page } from '@playwright/test';
 import { agent, herdr, host, layoutButton, says, showBoth, state, user, view } from '../lib/agent.ts';
 import { expect, test } from '../lib/fixtures.ts';
 import { D, RES, cpSaw, cpWire, go, hostEveryPane, hostLog, hostSessions, menusSettled, needle, paneHead, resourceFrame, setHooks, signIn, tab, type HostSession } from '../lib/rt.ts';
@@ -57,10 +57,44 @@ async function opened(page: Page, n: Name) {
   return shows(page, n);
 }
 
-async function write(field: Locator, text: string) {
-  await field.click();
-  await field.fill(text);
+const box = (f: Frame) => ({
+  field: f.locator('.lem-box-field'),
+  files: f.locator('.lem-box').getByRole('list', { name: 'Files' }).getByRole('listitem'),
+  said: f.locator('.lem-box-row'),
+});
+
+async function write(f: Frame, text: string) {
+  await box(f).field.click();
+  await box(f).field.fill(text);
 }
+
+async function add(page: Page, f: Frame, name: string) {
+  const chooser = page.waitForEvent('filechooser');
+  await f.getByRole('button', { name: 'Attach' }).click();
+  await (await chooser).setFiles([{ name, mimeType: 'text/plain', buffer: Buffer.from('one') }]);
+  await expect(box(f).files.filter({ hasText: name })).toHaveCount(1);
+}
+
+async function boxEmpty(f: Frame) {
+  await expect(box(f).field).toHaveValue('');
+  await expect(box(f).files).toHaveCount(0);
+  await expect(box(f).said).toHaveCount(0);
+}
+
+async function takesFiles() {
+  for (const n of NAMES) await host('can', JSON.stringify(['send', 'queue', 'attach']), '', key[n]);
+}
+
+/** Sends what the session never answers. */
+async function sendUnanswered(f: Frame, n: Name, text: string) {
+  await herdr.outcome(key[n], null);
+  const t0 = Date.now();
+  await write(f, text);
+  await box(f).field.press('Enter');
+  await expect.poll(async () => (await agent.actions(t0)).length).toBe(1);
+}
+
+const lastRead = (of: string) => expect.poll(async () => (await readings(0)).at(-1)).toBe(of);
 
 const lit = (page: Page) => inSidebar(page).locator('[aria-current]');
 const readings = async (t0: number) => (await agent.opens(t0)).map((l) => l['session'] ?? 'focused');
@@ -134,11 +168,11 @@ test('what was not sent stays with its own session', async ({ page }) => {
   await home(page);
   const f = await opened(page, 'export');
   const field = f.locator('.lem-box-field');
-  await write(field, 'for the export alone');
+  await write(f, 'for the export alone');
   await rowOf(page, 'linter').click();
   await shows(page, 'linter');
   await expect(field).toHaveValue('');
-  await write(field, 'for the linter');
+  await write(f, 'for the linter');
   await rowOf(page, 'export').click();
   await shows(page, 'export');
   await expect(field).toHaveValue('for the export alone');
@@ -153,7 +187,7 @@ test('a message with no answer as its session is left may not have been sent, an
   await herdr.outcome(key.export, null);
   const t0 = Date.now();
   const field = f.locator('.lem-box-field');
-  await write(field, 'did this get there');
+  await write(f, 'did this get there');
   await field.press('Enter');
   await expect.poll(async () => (await agent.actions(t0)).length).toBe(1);
   await rowOf(page, 'linter').click();
@@ -169,28 +203,122 @@ test('a message with no answer as its session is left may not have been sent, an
 });
 
 test('what is written and added before a session has begun is that one’s, also when another is opened first', async ({ page }) => {
-  for (const n of NAMES) await host('can', JSON.stringify(['send', 'queue', 'attach']), '', key[n]);
+  await takesFiles();
   await home(page);
   const f = await opened(page, 'export');
-  const field = f.locator('.lem-box-field');
-  const files = f.locator('.lem-box').getByRole('list', { name: 'Files' }).getByRole('listitem');
   await herdr.hold(key.linter, true);
   await rowOf(page, 'linter').click();
-  await expect.poll(async () => (await readings(0)).at(-1)).toBe(key.linter);
-  await write(field, 'for the linter');
-  const chooser = page.waitForEvent('filechooser');
-  await f.getByRole('button', { name: 'Attach' }).click();
-  await (await chooser).setFiles([{ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('one') }]);
-  await expect(files).toHaveCount(1);
+  await lastRead(key.linter);
+  await write(f, 'for the linter');
+  await add(page, f, 'notes.txt');
   await rowOf(page, 'login').click();
   await shows(page, 'login');
-  await expect(field).toHaveValue('');
-  await expect(files).toHaveCount(0);
+  await boxEmpty(f);
   await herdr.hold(key.linter, false);
   await rowOf(page, 'linter').click();
   await shows(page, 'linter');
-  await expect(field).toHaveValue('for the linter');
-  await expect(files).toContainText(['notes.txt']);
+  await expect(box(f).field).toHaveValue('for the linter');
+  await expect(box(f).files).toContainText(['notes.txt']);
+});
+
+const NOT_BEGUN: Record<string, { open: (page: Page) => Promise<void>; then: (page: Page, f: Frame) => Promise<void> }> = {
+  'it ends as it is opened': {
+    open: async (page) => {
+      await herdr.hold(key.linter, true);
+      await rowOf(page, 'linter').click();
+      await lastRead(key.linter);
+    },
+    then: async () => {
+      await herdr.end(key.linter);
+      await host('break', undefined, '&code=not_found', key.linter);
+    },
+  },
+  'it was over before': {
+    open: async (page) => {
+      await herdr.end(key.linter);
+      await herdr.hold(key.login, true);
+      await rowOf(page, 'linter').click();
+      await lastRead('focused');
+    },
+    then: () => herdr.hold(key.login, false),
+  },
+  'Terminal is pressed first, then Agent': {
+    open: async (page) => {
+      await herdr.hold(key.linter, true);
+      await rowOf(page, 'linter').click();
+      await lastRead(key.linter);
+    },
+    then: async (page, f) => {
+      await menusSettled(page);
+      await layoutButton(f, 'Terminal').click();
+      await expect(f.locator('body')).toHaveAttribute('data-agent', 'terminal');
+      await layoutButton(f, 'Agent').click();
+    },
+  },
+};
+for (const [how, { open, then }] of Object.entries(NOT_BEGUN))
+  test(`what is written for a session that does not begin is neither shown nor sent in the focused one: ${how}`, async ({ page }) => {
+    await takesFiles();
+    await home(page);
+    const f = await opened(page, 'export');
+    await open(page);
+    await write(f, 'for the linter');
+    await add(page, f, 'notes.txt');
+    const t0 = Date.now();
+    await then(page, f);
+    await shows(page, 'login');
+    await boxEmpty(f);
+    await box(f).field.press('Enter');
+    await write(f, 'for the login');
+    await box(f).field.press('Enter');
+    await expect.poll(async () => (await agent.actions(t0)).map((a) => [a['text'], a['files']])).toEqual([['for the login', undefined]]);
+  });
+
+test('beside the terminal, what was not sent stays with its session as the focus moves', async ({ page }) => {
+  await takesFiles();
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await home(page);
+  const f = await opened(page, 'login');
+  await menusSettled(page);
+  await showBoth(f);
+  await sendUnanswered(f, 'login', 'did this get there');
+  await write(f, 'for the login');
+  await add(page, f, 'notes.txt');
+  await herdr.focus(key.linter);
+  await shows(page, 'linter', 'both');
+  await boxEmpty(f);
+  await herdr.focus(key.login);
+  await shows(page, 'login', 'both');
+  await expect(box(f).field).toHaveValue('for the login');
+  await expect(box(f).files).toContainText(['notes.txt']);
+  await expect(box(f).said).toContainText(['did this get thereMay not have been sent']);
+});
+
+test('a session left again before it began keeps what waited for it, and what came since', async ({ page }) => {
+  await takesFiles();
+  await home(page);
+  const f = await opened(page, 'linter');
+  await sendUnanswered(f, 'linter', 'did this get there');
+  await write(f, 'one');
+  await add(page, f, 'one.txt');
+  await rowOf(page, 'login').click();
+  await shows(page, 'login');
+  await boxEmpty(f);
+  await herdr.hold(key.linter, true);
+  await rowOf(page, 'linter').click();
+  await lastRead(key.linter);
+  await write(f, 'two');
+  await add(page, f, 'two.txt');
+  await rowOf(page, 'login').click();
+  await shows(page, 'login');
+  await boxEmpty(f);
+  await herdr.hold(key.linter, false);
+  await rowOf(page, 'linter').click();
+  await shows(page, 'linter');
+  await expect(box(f).field).toHaveValue(/one/);
+  await expect(box(f).field).toHaveValue(/two/);
+  await expect(box(f).files).toContainText(['one.txt', 'two.txt']);
+  await expect(box(f).said).toContainText(['did this get thereMay not have been sent']);
 });
 
 test('the terminal opened to answer one session stays when another has the focus in it', async ({ page }) => {
