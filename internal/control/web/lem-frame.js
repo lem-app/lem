@@ -34,6 +34,7 @@
  *           agent_start  a terminal just made for a new session: start its agent
  *                    in it, and hold its first message (agent-start.js)
  *           open_answer  a terminal: what became of an open_ask (open-stream.js)
+ *           open_return  a terminal: the address the sign-in of an open_ask ended on
  *           screen   a terminal: this browser may keep its last screen, the key to seal
  *                    it with, and the one kept before (saved-screen.js)
  *           screen_off  a terminal: no longer; the one kept before goes from sight
@@ -50,7 +51,8 @@
  *           copy_ask a terminal: ask the user (no text; it grants nothing)
  *           open_ask a terminal: a program on the machine wants a web page
  *                    opened (open-stream.js); D asks the user, and opens it
- *                    only on their press. open_gone: it no longer does
+ *                    only on their press. open_gone: it no longer does.
+ *                    open_returned: what became of an open_return
  *           agent_setup  a terminal: whether there is a plugin to ask about
  *                    (agent-ask.js), for the pane's menu
  *           agent_started  a terminal: what became of agent_start (agent-start.js)
@@ -207,7 +209,7 @@ const PATH_AGAIN_MS = 1000;
 /** A restart's session.ping n: 16 bytes, base64url without padding. */
 const PING_N = /^[A-Za-z0-9_-]{22}$/;
 
-export const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'files', 'agent_ask', 'agent_start', 'agent_layout', 'overhang', 'sessions_ask', 'open_answer', 'agent_push', 'agent_unpush', 'screen', 'screen_off', 'wheel', 'touch', 'look', 'go']);
+export const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'files', 'agent_ask', 'agent_start', 'agent_layout', 'overhang', 'sessions_ask', 'open_answer', 'open_return', 'agent_push', 'agent_unpush', 'screen', 'screen_off', 'wheel', 'touch', 'look', 'go']);
 
 /**
  * One resource frame. env carries what the browser provides, so the
@@ -236,6 +238,7 @@ export const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'cl
  *   onAgentAsk()            a terminal: D asks it to open its question about the
  *                           Claude Code plugin
  *   onOpenAnswer(id, state) a terminal: what became of an open_ask
+ *   onOpenReturn(id, url)   a terminal: the address its sign-in ended on
  *   onSessionsAsk(on)       a terminal, or a machine's own connection: whether D wants the
  *                           machine's live agent sessions told
  *   onAgentPush(sub)        a terminal: this browser's push subscription, for the machine
@@ -376,6 +379,7 @@ export class ResourceFrame {
         // Nor through a tab's shell, which shows one resource and is told of no other terminal.
         else if (t === 'sessions_ask' && this.kind === 'terminal' && !this.viaTab) this.hooks.onSessionsAsk?.(msg.on === true);
         else if (t === 'open_answer' && this.kind === 'terminal' && !this.viaTab) this.hooks.onOpenAnswer?.(msg.id, msg.state);
+        else if (t === 'open_return' && this.kind === 'terminal' && !this.viaTab) this.hooks.onOpenReturn?.(msg.id, msg.url);
         // A terminal's alone: an app's realm is app script's, which is never handed the browser's
         // subscription.
         else if (t === 'agent_push' && this.kind === 'terminal') this.hooks.onAgentPush?.({ endpoint: msg.endpoint, p256dh: msg.p256dh, auth: msg.auth, key: msg.key });

@@ -3,9 +3,10 @@
 # Copyright (c) 2025 Lem
 #
 # A pull request as it is now, for gate.yml's plan: its title checked
-# (scripts/check-pr-title.sh), and its base. An edit starts no Gate run, so the
-# event's copy can be stale: "Re-run all jobs" keeps the first event but runs
-# the plan again, and this reads GitHub then.
+# (scripts/check-pr-title.sh), its base, and whether it is a draft, printed as
+# draft=true or draft=false. An edit starts no Gate run, so the event's copy can
+# be stale: "Re-run all jobs" keeps the first event but runs the plan again, and
+# this reads GitHub then.
 #
 #   GH_TOKEN=... REPO=<owner/name> PR=<number> EVENT_BASE=<the event's base branch> scripts/pr-now.sh
 #
@@ -23,10 +24,10 @@ set -euo pipefail
 
 # shellcheck source=lib/gh-retry.sh
 . "$(dirname "$0")/lib/gh-retry.sh"
-out="$(gh_retry gh api "repos/$REPO/pulls/$PR" --jq '.base.ref, .title')" ||
+out="$(gh_retry gh api "repos/$REPO/pulls/$PR" --jq '.base.ref, .title, .draft')" ||
   { echo "pr-now: pull request $PR could not be read" >&2; exit 1; }
 mapfile -t now <<<"$out"
-[ "${#now[@]}" = 2 ] || { echo "pr-now: an answer of another shape" >&2; exit 1; }
+[ "${#now[@]}" = 3 ] && [[ "${now[2]}" =~ ^(true|false)$ ]] || { echo "pr-now: an answer of another shape" >&2; exit 1; }
 base="${now[0]}" title="${now[1]}"
 "$(dirname "$0")/check-pr-title.sh" "$title" >&2
 if [ "$base" != "$EVENT_BASE" ]; then
@@ -34,3 +35,4 @@ if [ "$base" != "$EVENT_BASE" ]; then
   [ -z "${GITHUB_ACTIONS:-}" ] || echo "::error title=The base changed since this run began::it tests the merge into $EVENT_BASE; push, or close and reopen the pull request, for a run on $base" >&2
   exit 1
 fi
+echo "draft=${now[2]}"

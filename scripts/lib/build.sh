@@ -99,7 +99,7 @@ export LEM_CGROUP
 # reason. A clean-up goes on without a place after LEM_HOST_LAST: it lets no
 # signal end it, and whoever stopped the run kills it before long. On a CI
 # runner, whose one job has all of it, nothing waits.
-LEM_HOST_IFACES=200
+LEM_HOST_IFACES=350
 LEM_HOST_LIST_MS=50
 LEM_HOST_STARTS=3
 LEM_HOST_WAIT=1200

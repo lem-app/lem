@@ -35,6 +35,17 @@ type identity struct {
 
 func ListenerRows(t Tables, a netip.AddrPort) (Listener, []Socket) { return findListener(t, a) }
 
+// HeldBy says whether every listening socket that would take a dial to a is open in process pid.
+func HeldBy(pid int, a netip.AddrPort) bool {
+	t, err := ReadTables("/proc")
+	if err != nil {
+		return false
+	}
+	l, rows := findListener(t, a)
+	its := selfSockets(t, "/proc", pid)
+	return l.Found && !l.Ambiguous && !slices.ContainsFunc(rows, func(s Socket) bool { return !its(s) })
+}
+
 // so that no cached resolve is ever taken for it
 var keyNonce atomic.Uint64
 
