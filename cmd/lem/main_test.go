@@ -45,7 +45,7 @@ func stateHome(t *testing.T) string {
 func TestOnlyTheAlphaCommands(t *testing.T) {
 	stateHome(t)
 	for _, args := range [][]string{
-		nil, {"serve"}, {"connect", "x"}, {"share"}, {"link"}, {"grant"}, {"cp", "a", "b"},
+		nil, {"serve"}, {"share"}, {"link"}, {"grant"}, {"cp", "a", "b"},
 		{"devices"}, {"engine"}, {"engine", "start"}, {"status", "extra"},
 		{"agent"}, {"agent", "start"}, {"agent", "run"},
 	} {

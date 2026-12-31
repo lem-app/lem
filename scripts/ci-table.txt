@@ -133,7 +133,7 @@ class cp-tests             open     go,race-cp                                  
 class sign-in-page         security web,go,race-cp,e2e,samesite,ffwk,probe,cut,lock,bundle ^internal/cp/auth/outcome\.go$
 class control-plane        security go,race-cp,e2e,samesite,ffwk,probe,cut,lock,bundle ^(internal/cp|cmd/lem-control)/
 class engine-install       security go,race-engine,race-holder,e2e,probe,cut,lock,installer,macos ^cmd/lem/(install|main|enroll|holder|plugin|open|selfupdate)(_test)?\.go$|^internal/engine/resources/(update(_test)?\.go$|(ptyholder|selfupdate|internal/hostuser)/)|^internal/(agentsetup|agentplugin)/
-class engine-mac           security go,race-engine,race-holder,e2e,probe,cut,lock,macos ^cmd/lem/|^internal/engine/(pty/|resources/([^/]+$|(screen|opener|internal/(loopback|peer))/))
+class engine-mac           security go,race-engine,race-holder,e2e,probe,cut,lock,macos ^cmd/lem/|^internal/engine/(pty/|resources/([^/]+$|(screen|opener|connector|internal/(loopback|peer))/))
 class engine               security go,race-engine,race-holder,e2e,probe,cut,lock      ^internal/(engine|vtfidelity)/
 class viewer               security web,go,page,page-ffwk,smoke                        ^internal/control/web/(viewer|markdown|svg|paths|folder|agent-(file|files|diff))\.js$|^internal/control/web/vendor/
 class terminal             security web,go,page,page-ffwk,smoke                        ^internal/control/([^/]+$|web/(term\.|keybar|dictation|saved-screen|agent-(ask|box|decide|panel|sessions|start|stream|view)\.))

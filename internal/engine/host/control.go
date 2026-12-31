@@ -305,7 +305,7 @@ func (c *ctrl) serve() error {
 	// that no longer admits it.
 	reg := a.verifier.SetSession(c.session)
 	a.verifier.PolicyChanged()
-	a.dialer.Recheck() // by the time the control plane says it is
+	a.accessMoved() // by the time the control plane says it is
 	defer c.dials(false)
 	if c.version() < wire.VersionAgentView {
 		a.agentView.Store(false) // this control plane will never say

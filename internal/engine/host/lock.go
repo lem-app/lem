@@ -114,7 +114,7 @@ func (a *Engine) lockMoved() {
 // networkMoved ends the connections of what is no longer in the owner's network, from there and to there.
 func (a *Engine) networkMoved() {
 	a.verifier.PolicyChanged()
-	a.dialer.Recheck()
+	a.accessMoved()
 }
 
 func (a *Engine) lockTaken(from, refused string) {
@@ -317,6 +317,7 @@ func (a *Engine) accessProven(op protocol.VerifiedOperation, epoch uint32, r *wi
 			seen = after
 		}
 		err = a.gate.AccessGiven(id, args.NotAfter, seen, epoch, renews)
+		a.accessMoved() // with Lock on it is good from here, and not since the list had it
 	}
 	if err != nil {
 		a.logf("lock: machine access %s: %v", id, err)

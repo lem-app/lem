@@ -25,6 +25,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -38,6 +39,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/dial"
 	"github.com/lem-app/lem/internal/engine/host"
 	"github.com/lem-app/lem/internal/engine/resources"
+	"github.com/lem-app/lem/internal/engine/resources/connector"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/engine/tlstrust"
@@ -137,6 +139,36 @@ func TestMachinesReachEachOther(t *testing.T) {
 		}
 	}
 	lives("asked again")
+	// A program of the user's, by the helper's end of lem connect and by the service's own socket.
+	connects := func(service string) (string, error) {
+		var out bytes.Buffer
+		err := connector.Connect(context.Background(), asker.connect, service, "devbox", strings.NewReader("select 1"), false, &out)
+		return out.String(), err
+	}
+	bySocket := func(service string) (string, error) {
+		c, err := net.Dial("unix", filepath.Join(filepath.Dir(asker.connect), connector.ServicesDir, "devbox", service+".sock"))
+		if err != nil {
+			return "", err
+		}
+		defer c.Close()
+		_, _ = c.Write([]byte("select 2"))
+		_ = c.(*net.UnixConn).CloseWrite()
+		out, err := io.ReadAll(c)
+		return string(out), err
+	}
+	for _, service := range []string{"postgres", "postgres-of-all"} {
+		if out, err := connects(service); err != nil || out != "select 1" {
+			t.Errorf("a program that wants %s is given %q, %v", service, out, err)
+		}
+		if out, err := bySocket(service); err != nil || out != "select 2" {
+			t.Errorf("by the socket of %s: %q, %v", service, out, err)
+		}
+	}
+	if rows, err := connector.List(context.Background(), asker.connect); err != nil || len(rows) != 2 ||
+		rows[0].State != connector.StateConnected || rows[1].State != connector.StateConnected {
+		t.Errorf("listed: %+v %v", rows, err)
+	}
+	lives("asked for by programs")
 	r.cuts()
 	lives("both control sessions gone")
 	Eventually(t, time.Minute, "both control sessions again", func() bool { return r.dials.Load() >= 4 })
@@ -158,6 +190,11 @@ func TestMachinesReachEachOther(t *testing.T) {
 	}
 	if reaches(machinesAccess) {
 		t.Error("reached once more")
+	}
+	// What this machine holds is still there, so it is not for it to say that access has ended.
+	refused := (*connector.Refusal)(nil)
+	if _, err := connects("postgres"); !errors.As(err, &refused) || refused.Code != connector.Refused {
+		t.Errorf("a program is told %v", err)
 	}
 	both = []string{machinesToAll}
 	lives("the other access was taken away")
@@ -303,6 +340,8 @@ type probedMachine struct {
 	enr    *devstate.Enrollment
 	store  *state.Store
 	engine *host.Engine
+	// Where its programs ask for the services of others.
+	connect string
 
 	mu   sync.Mutex
 	made map[string]int // connections to other machines, by the access
@@ -391,7 +430,8 @@ func (m *probedMachine) starts(holds func(*state.State)) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := host.Config{Dir: m.dir, Key: m.key, Enrollment: m.enr, Policy: store, Resources: host.FromManager(res), EngineVersion: "lem-test",
+	m.connect = filepath.Join(t.TempDir(), "lem", "connect.sock")
+	cfg := host.Config{ConnectSocket: m.connect, Dir: m.dir, Key: m.key, Enrollment: m.enr, Policy: store, Resources: host.FromManager(res), EngineVersion: "lem-test",
 		Logger: log.New(m, m.enr.MachineID+": ", 0)}
 	cfg.OfferMachines()
 	engine, err := host.New(cfg)

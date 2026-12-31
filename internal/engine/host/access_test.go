@@ -68,6 +68,13 @@ func (r *fakeResources) Link(id string) (state.Link, bool) {
 	return r.access.Load().Link(id)
 }
 
+func (r *fakeResources) Links() []state.Link {
+	if r.access.Load() == nil {
+		return nil
+	}
+	return r.access.Load().Links()
+}
+
 func (r *fakeResources) MachineAccess(id string) (int64, int64, bool) {
 	if r.access.Load() == nil {
 		return 0, 0, false

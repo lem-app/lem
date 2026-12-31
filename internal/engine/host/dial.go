@@ -42,17 +42,13 @@ func (a *Engine) reaches(id string) (dial.Record, time.Duration, bool) {
 		return dial.Record{}, 0, false
 	}
 	l, held := mk.Link(id)
-	now, timed := a.verifier.CPNow()
-	if !held || !timed || !now.Before(l.NotAfter) || !a.gate.ShareGood(id) {
+	if !held {
 		return dial.Record{}, 0, false
 	}
 	host, ok := a.pinned(l.Host)
-	if !ok {
+	timed, ended, again := a.ends(l)
+	if !timed || ended || !ok {
 		return dial.Record{}, 0, false
-	}
-	again := min(lockRecheck, l.NotAfter.Sub(now))
-	if own := l.NotAfter.Sub(a.cfg.WallClock()); own > 0 {
-		again = min(again, own)
 	}
 	return dial.Record{ID: l.ID, Machine: host.ID, KeyVersion: host.KeyVersion, KeyID: host.KeyID, Resource: l.Resource}, again, true
 }
@@ -63,6 +59,28 @@ func (a *Engine) pinned(p state.PinnedMachine) (lock.RosterMachine, bool) {
 	}
 	id, ok := p.Key()
 	return lock.RosterMachine{ID: p.Machine, KeyVersion: p.KeyVersion, KeyAlg: p.Alg, KeyID: id}, ok
+}
+
+// ends is whether the access l has ended, as far as is known before the control plane has given the time, and
+// how soon at the latest to ask again.
+func (a *Engine) ends(l state.Link) (timed, ended bool, again time.Duration) {
+	now, timed := a.verifier.CPNow()
+	again = lockRecheck
+	for _, left := range []time.Duration{l.NotAfter.Sub(now), l.NotAfter.Sub(a.cfg.WallClock())} {
+		if left > 0 {
+			again = min(again, left)
+		}
+	}
+	return timed, timed && !now.Before(l.NotAfter) || !a.gate.ShareGood(l.ID), again
+}
+
+// accessMoved is for after whatever may have changed the access to other machines, or taken it away.
+func (a *Engine) accessMoved() {
+	a.dialer.Recheck()
+	select {
+	case a.moved <- struct{}{}:
+	default:
+	}
 }
 
 // dialNet is this machine's sockets for a connection it asks for.

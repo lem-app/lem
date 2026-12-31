@@ -4,11 +4,13 @@
 package peer
 
 import (
+	"io"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func shortDir(t *testing.T) string {
@@ -96,10 +98,10 @@ func TestOursChecksTheEnginesUser(t *testing.T) {
 	}
 	defer c.Close()
 	me := os.Geteuid()
-	says := func(uid int, err error) func(*net.UnixConn) (int, int, error) {
-		return func(*net.UnixConn) (int, int, error) { return uid, 1, err }
+	says := func(uid int, err error) func(*net.UnixConn) (int, error) {
+		return func(*net.UnixConn) (int, error) { return uid, err }
 	}
-	if !Ours("test socket", c.(*net.UnixConn), sock, me, Of) || Ours("test socket", c.(*net.UnixConn), sock, me+1, says(me+1, nil)) ||
+	if !Ours("test socket", c.(*net.UnixConn), sock, me, User) || Ours("test socket", c.(*net.UnixConn), sock, me+1, says(me+1, nil)) ||
 		Ours("test socket", c.(*net.UnixConn), sock, me, says(me+1, nil)) || Ours("test socket", c.(*net.UnixConn), sock, me, says(me, net.ErrClosed)) {
 		t.Fatal("whose the engine is, is not looked at")
 	}
@@ -129,5 +131,85 @@ func TestListenIsForThisUserAlone(t *testing.T) {
 	if ln, err := Listen("test socket", filepath.Join(dir, "s")); err == nil {
 		_ = ln.Close()
 		t.Fatal("listens in a directory open to others")
+	}
+}
+
+func TestTheUserIsKnownAfterTheEndHasClosed(t *testing.T) {
+	ln, err := Listen("test socket", filepath.Join(shortDir(t), "s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	c, err := net.Dial("unix", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Close()
+	ours, err := ln.AcceptUnix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ours.Close()
+	if uid, err := User(ours); err != nil || uid != os.Geteuid() {
+		t.Errorf("user %d, %v", uid, err)
+	}
+}
+
+func TestGoneIsNotSaidOfAnEndThatStillListens(t *testing.T) {
+	ln, err := Listen("test socket", filepath.Join(shortDir(t), "s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	pair := func() (ours, theirs *net.UnixConn) {
+		c, err := net.Dial("unix", ln.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ours, err = ln.AcceptUnix(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ours.Close(); _ = c.Close() })
+		return ours, c.(*net.UnixConn)
+	}
+	ours, theirs := pair()
+	gone := make(chan struct{})
+	stop, err := Gone(ours, func() { close(gone) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	if _, err := theirs.Write([]byte("its last")); err != nil {
+		t.Fatal(err)
+	}
+	_ = theirs.CloseWrite()
+	// It takes no byte, and keeps no other read from it.
+	if b, err := io.ReadAll(ours); err != nil || string(b) != "its last" {
+		t.Fatalf("%q, %v", b, err)
+	}
+	if Closed(ours) {
+		t.Fatal("closed, and it still listens")
+	}
+	select {
+	case <-gone:
+		t.Fatal("gone, and it still listens")
+	case <-time.After(200 * time.Millisecond):
+	}
+	_ = theirs.Close()
+	select {
+	case <-gone:
+	case <-time.After(20 * time.Second):
+		t.Fatal("closed, and not gone")
+	}
+
+	ours, theirs = pair()
+	stop, err = Gone(ours, func() { t.Error("called after stop") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	_ = theirs.Close()
+	if _, _ = io.ReadAll(ours); !Closed(ours) {
+		t.Fatal("a read has come to its end, and it is not closed")
 	}
 }

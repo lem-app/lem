@@ -1034,6 +1034,8 @@ type harnessOpts struct {
 	// Beside the fakes, the real lists of the machines' access and a service; the control session is at the version
 	// that has them.
 	access bool
+	// Where the engine takes programs that want a service of another machine; "" for nowhere.
+	connectSock string
 	// With agents: the folder of the user's Claude Code; "" for none.
 	claude string
 }
@@ -1165,7 +1167,7 @@ func (h *harness) start() {
 		Dir: h.dir, Key: h.key, Enrollment: enr, Policy: pol, Resources: res,
 		EngineVersion: "lem-test", WallClock: h.o.wall,
 		BackoffMin: h.o.backoffMin, BackoffMax: h.o.backoffMax,
-		hooks: hk, LockChanged: h.o.lockChanged,
+		hooks: hk, LockChanged: h.o.lockChanged, ConnectSocket: h.o.connectSock,
 	}
 	if h.o.logTo != nil {
 		cfg.Logger = log.New(h.o.logTo, "", 0)

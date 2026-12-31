@@ -89,6 +89,14 @@ func (m *Manager) Link(id string) (state.Link, bool) {
 	return state.Link{}, false
 }
 
+// Links are the services of other machines that this one holds access to.
+func (m *Manager) Links() []state.Link {
+	if st := m.cfg.Store.Snapshot(); st != nil {
+		return st.Links
+	}
+	return nil
+}
+
 // MachineAccess is the end of the grant or the link this machine holds under id, and the end that had passed on
 // the machine's own clock when it was last given, or zero.
 func (m *Manager) MachineAccess(id string) (notAfter, after int64, held bool) {

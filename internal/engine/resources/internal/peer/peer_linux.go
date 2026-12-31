@@ -14,23 +14,20 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Of is the user and the process the kernel recorded for the other end when it connected.
-func Of(c *net.UnixConn) (uid, pid int, err error) {
-	rc, err := c.SyscallConn()
+func userOf(fd int) (int, error) {
+	cred, err := unix.GetsockoptUcred(fd, unix.SOL_SOCKET, unix.SO_PEERCRED)
 	if err != nil {
-		return -1, 0, err
+		return -1, err
 	}
-	var cred *unix.Ucred
-	var gerr error
-	if err := rc.Control(func(fd uintptr) {
-		cred, gerr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
-	}); err != nil {
-		return -1, 0, err
+	return int(cred.Uid), nil
+}
+
+func processOf(fd int) (int, error) {
+	cred, err := unix.GetsockoptUcred(fd, unix.SOL_SOCKET, unix.SO_PEERCRED)
+	if err != nil {
+		return 0, err
 	}
-	if gerr != nil {
-		return -1, 0, gerr
-	}
-	return int(cred.Uid), int(cred.Pid), nil
+	return int(cred.Pid), nil
 }
 
 // hold keeps the process that connected in hand: alive says whether it still runs, and while it

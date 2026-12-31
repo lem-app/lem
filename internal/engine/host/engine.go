@@ -46,6 +46,9 @@ type Config struct {
 
 	BackoffMin, BackoffMax time.Duration
 
+	// Where the user's programs ask for the services of the owner's other machines; "" takes none.
+	ConnectSocket string
+
 	hooks hooks
 }
 
@@ -95,6 +98,7 @@ type Engine struct {
 	gate     *gate.Gate
 	names    *sealedNames
 	dialer   *dial.Dialer
+	moved    chan struct{} // the access to other machines, perhaps
 	// The answers given, for a browser that asks again.
 	replies *replyLog
 	// Held from asking for the lock's news to having told all of it, so that it is told in order.
@@ -229,6 +233,7 @@ func New(cfg Config) (*Engine, error) {
 		addresses: &addressList{list: list, late: addressesLate, logf: cfg.Logger.Printf},
 		replies:   replies,
 		log:       cfg.Logger,
+		moved:     make(chan struct{}, 1),
 		verifier:  v,
 		gate:      g,
 		names:     names,
@@ -246,7 +251,7 @@ func New(cfg Config) (*Engine, error) {
 	if sh, ok := cfg.Resources.(Sharer); ok {
 		sh.OnSharesChanged(func() {
 			v.PolicyChanged()
-			a.dialer.Recheck()
+			a.accessMoved()
 		})
 		sh.RefuseShares(g.ShareGone)
 	}
@@ -258,6 +263,7 @@ func (a *Engine) Run(ctx context.Context) error {
 	a.opsCtx = ctx
 	// Before the first connection asks, so that it seldom waits and later ones have a list to fall back on.
 	a.addresses.start()
+	defer a.serveConnect(ctx)()
 	final, finalErr := devstate.ControlStopped, ""
 	defer func() {
 		a.closeAll(closeReason{wire: "failed", audit: protocol.ReasonLease})

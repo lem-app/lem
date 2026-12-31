@@ -10,26 +10,16 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Of is the effective user and the process the kernel recorded for the other end when it
-// connected.
-func Of(c *net.UnixConn) (uid, pid int, err error) {
-	rc, err := c.SyscallConn()
+func userOf(fd int) (int, error) {
+	cred, err := unix.GetsockoptXucred(fd, unix.SOL_LOCAL, unix.LOCAL_PEERCRED)
 	if err != nil {
-		return -1, 0, err
+		return -1, err
 	}
-	var cred *unix.Xucred
-	var gerr error
-	if err := rc.Control(func(fd uintptr) {
-		if cred, gerr = unix.GetsockoptXucred(int(fd), unix.SOL_LOCAL, unix.LOCAL_PEERCRED); gerr == nil {
-			pid, gerr = unix.GetsockoptInt(int(fd), unix.SOL_LOCAL, unix.LOCAL_PEERPID)
-		}
-	}); err != nil {
-		return -1, 0, err
-	}
-	if gerr != nil {
-		return -1, 0, gerr
-	}
-	return int(cred.Uid), pid, nil
+	return int(cred.Uid), nil
+}
+
+func processOf(fd int) (int, error) {
+	return unix.GetsockoptInt(fd, unix.SOL_LOCAL, unix.LOCAL_PEERPID)
 }
 
 // hold has nothing to keep the process that connected by.

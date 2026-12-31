@@ -138,6 +138,7 @@ func runEngine(stderr io.Writer) int {
 		Resources:     host.FromManager(m),
 		EngineVersion: engineVersion(),
 		LockChanged:   pushes.LockChanged,
+		ConnectSocket: layoutFrom(environment()).ConnectSock(),
 		Logger:        logger,
 	})
 	if err != nil {
