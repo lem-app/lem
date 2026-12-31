@@ -82,17 +82,70 @@ func TestMacPlaceOpener(t *testing.T) {
 	if err := os.MkdirAll(m.L.RunDir(), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	ln, err := net.Listen("unix", m.L.OpenSock())
-	if err != nil {
+	devbox := filepath.Join(m.L.ServicesDir(), "devbox")
+	if err := os.MkdirAll(devbox, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	ln.(*net.UnixListener).SetUnlinkOnClose(false)
-	ln.Close()
+	for _, sock := range []string{m.L.OpenSock(), m.L.ConnectSock(), filepath.Join(devbox, "pg.sock")} {
+		ln, err := net.Listen("unix", sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ln.(*net.UnixListener).SetUnlinkOnClose(false)
+		ln.Close()
+	}
 	if err := in.Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil {
 		t.Fatalf("%v\n%s", err, m.Lines())
 	}
 	if _, err := os.Lstat(m.L.Lib()); !os.IsNotExist(err) {
 		t.Errorf("the library is left: %v\n%s", err, m.Lines())
+	}
+}
+
+// Planted: the user's own file where the engine's sockets are, and a link there to a directory of theirs.
+func TestMacUninstallTakesOnlyTheEnginesSockets(t *testing.T) {
+	for _, linked := range []string{"services", "services/devbox"} {
+		t.Run(linked, func(t *testing.T) {
+			m, in := macMachine(t)
+			if err := in.Install(ctx, install.InstallOptions{From: macRelease(m, "0.1.0"), CP: cp}); err != nil {
+				t.Fatalf("%v\n%s", err, m.Lines())
+			}
+			// Short: a socket's path is limited to about a hundred bytes.
+			other, err := os.MkdirTemp("", "o")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(other) })
+			theirs := filepath.Join(other, "devbox", "x.sock")
+			if linked == "services/devbox" {
+				theirs = filepath.Join(other, "x.sock")
+			}
+			mine := filepath.Join(m.L.ServicesDir(), "laptop", "notes")
+			if linked == "services" {
+				mine = filepath.Join(other, "laptop", "notes")
+			}
+			at := filepath.Join(m.L.RunDir(), filepath.FromSlash(linked))
+			for _, dir := range []string{filepath.Dir(theirs), filepath.Dir(mine), filepath.Dir(at)} {
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ln, err := net.Listen("unix", theirs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+			plant(t, mine, "mine")
+			symlink(t, other, at)
+			if err := in.Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil {
+				t.Fatalf("%v\n%s", err, m.Lines())
+			}
+			for _, p := range []string{theirs, mine} {
+				if _, err := os.Lstat(p); err != nil {
+					t.Errorf("taken: %v", err)
+				}
+			}
+		})
 	}
 }
 

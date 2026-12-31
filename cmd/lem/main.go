@@ -108,6 +108,8 @@ func runWith(newDeps depsFunc, args []string, stdin io.Reader, stdout, stderr io
 		if len(args) == 2 {
 			return openPage(args[1:])
 		}
+	case "connect":
+		return runConnect(args[1:], stdin, stdout, stderr)
 	case "status":
 		if len(args) == 1 {
 			return runStatus(stdout, stderr)

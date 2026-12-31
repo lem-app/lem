@@ -25,6 +25,8 @@ const (
 	ErrBrowser   Refusal = "browser-key"
 	// No names key where there must be one, or another than the lock has.
 	ErrNamesKey Refusal = "names-key"
+	// Too many in a roster or none, one twice, or not in their order.
+	ErrMachines Refusal = "machines"
 
 	// Verifying a passkey's assertion.
 	ErrClientData   Refusal = "client-data"
@@ -62,6 +64,8 @@ const (
 	ErrLifetime    Refusal = "lifetime"
 	ErrIssuedAhead Refusal = "issued-ahead"
 	ErrExpired     Refusal = "expired"
+	// Another roster has this sequence.
+	ErrFork Refusal = "fork"
 
 	// Verifying a browser's proof.
 	ErrBinding   Refusal = "binding"

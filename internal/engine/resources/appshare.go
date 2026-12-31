@@ -34,7 +34,7 @@ type progEntry struct {
 }
 
 type appUse struct {
-	sub string
+	who protocol.Principal
 	seq uint64
 }
 
@@ -333,7 +333,7 @@ func (m *Manager) endRevokedGuests() {
 	go m.closeGuestStreams(func(ls *liveStream) bool { return !live(ls.via) }, func(k transKey) bool { return !live(k.via) })
 }
 
-func (m *Manager) appPresent(id string, l lease, sub string) {
+func (m *Manager) appPresent(id string, l lease, who protocol.Principal) {
 	m.attMu.Lock()
 	if _, ok := m.appWho[id][l]; ok {
 		m.attMu.Unlock()
@@ -343,7 +343,7 @@ func (m *Manager) appPresent(id string, l lease, sub string) {
 		m.appWho[id] = map[lease]appUse{}
 	}
 	m.whoSeq++
-	m.appWho[id][l] = appUse{sub: sub, seq: m.whoSeq}
+	m.appWho[id][l] = appUse{who: who, seq: m.whoSeq}
 	m.attMu.Unlock()
 	m.bumpSeq()
 	go func() {
@@ -395,7 +395,7 @@ func (m *Manager) appAttachedLocked() []wire.Attachment {
 		}
 		sort.Slice(uses, func(i, j int) bool { return uses[i].seq < uses[j].seq })
 		for _, u := range uses {
-			out = append(out, wire.Attachment{Resource: id, Sub: u.sub, Mode: wire.ModeUse})
+			out = append(out, wire.Attachment{Resource: id, Sub: u.who.Subject, Machine: u.who.Machine, Mode: wire.ModeUse})
 		}
 	}
 	return out

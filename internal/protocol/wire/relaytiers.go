@@ -11,6 +11,15 @@ import (
 // The browser's resource frame waits as long (lem-frame.js RELAY_FALLBACK_MS).
 const RelayFallbackAfter = 2 * time.Second
 
+// RetireGrace is how long at most a retired PeerConnection waits for its gathering to end. Closed at once, an
+// allocation granted late would hold the user's relay quota until coturn's lifetime ends (up to 600 s).
+const RetireGrace = 10 * time.Second
+
+// Host candidates come first, one for every address of the machine, which with many container networks
+// is more than may be sent. They leave OtherICEPlaces, far more than the servers give, for the reflexive
+// and relayed ones, which are what reaches the machine from elsewhere.
+const OtherICEPlaces = 20
+
 // coturn's user-quota counts every allocation, and an end allocates once per TURN URL it is given:
 // offered at once they cost each end two (Chromium three); in tiers, one.
 func RelayTiers(servers []ICEServer) (first, fallback []ICEServer, ok bool) {

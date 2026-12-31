@@ -7,7 +7,6 @@ import (
 	"context"
 	"log/slog"
 	"sync"
-	"time"
 
 	"github.com/lem-app/lem/internal/cp/store"
 	"github.com/lem-app/lem/internal/protocol"
@@ -26,6 +25,12 @@ type lockPlace struct {
 	asked int
 	// How far this session was sent each lock, so that a machine that says the same again is not.
 	sent map[[32]byte]int
+
+	// The roster it goes by; nil from an engine that knows of none, which is sent none.
+	roster      *wire.RosterPlace
+	rosterAsked bool // since it said where it stands
+	rosterGiven rosterGiven
+	networks    uint64 // how many lists of the account's machines it was sent
 }
 
 // Where Lock is not relayed the control plane keeps nothing of it either.
@@ -33,19 +38,26 @@ func (h *Hub) keepsLock(a *engineSession) bool {
 	return a.proto >= wire.VersionLockCopy && h.cfg.LockRelay()
 }
 
+// awaitsPlace is whether something is sent for what the machine says of its lock, before it is online.
+func (h *Hub) awaitsPlace(a *engineSession) bool { return h.keepsLock(a) || a.machines() }
+
 func (h *Hub) lockPlaced(ctx context.Context, a *engineSession, m *wire.LockPlace) {
-	if !h.keepsLock(a) {
+	if !h.awaitsPlace(a) {
 		return
 	}
 	a.place.mu.Lock()
 	a.place.state, a.place.seq, a.place.asked = m.State, m.Seq, -1
 	a.place.id, a.place.head = hash32(m.LockID), hash32(m.Head)
+	a.place.roster, a.place.rosterAsked = m.Roster, false
 	a.place.mu.Unlock()
-	// Before the copy is read: a Change that is kept from here on is passed on to this session too.
+	// Before anything is read: what is kept or changed from here on is passed on to this session too.
 	h.mu.Lock()
 	h.placed[a] = true
 	h.mu.Unlock()
-	h.compareLock(ctx, a)
+	if h.keepsLock(a) {
+		h.compareLock(ctx, a)
+	}
+	h.giveNetwork(ctx, a)
 }
 
 // compareLock gives the machine what it lacks of its lock, or asks it for what the copy lacks. A head
@@ -83,6 +95,7 @@ func (h *Hub) compareLock(ctx context.Context, a *engineSession) {
 		return
 	}
 	h.giveLock(ctx, a, at)
+	h.compareRoster(ctx, a, at)
 }
 
 // giveLock sends what follows the machine's place in the copy. a.place.mu is held.
@@ -134,12 +147,7 @@ func (h *Hub) lockHanded(ctx context.Context, a *engineSession, m *wire.LockChan
 	a.place.mu.Lock()
 	state, mine := a.place.state, a.place.id == id
 	a.place.mu.Unlock()
-	if !mine || state != wire.LockOn && state != wire.LockOff {
-		return
-	}
-	now := time.Now()
-	if !h.lockPartsMachine.Allow(a.machineID, now) || !h.lockPartsUser.Allow(a.ownerID, now) {
-		slog.Warn("cp: a lock's copy: too many parts", "machine", a.machineID)
+	if !h.keepsLock(a) || !mine || state != wire.LockOn && state != wire.LockOff || !h.allowLockPart(a) {
 		return
 	}
 	part := store.LockPart{LockID: id, Head: hash32(m.Head)}
@@ -165,6 +173,7 @@ func (h *Hub) passLockOn(ctx context.Context, from *engineSession) {
 			slog.Error("cp: a lock's copy", "machine", a.machineID, "err", err)
 		} else {
 			h.giveLock(ctx, a, at)
+			h.compareRoster(ctx, a, at)
 		}
 		a.place.mu.Unlock()
 	}

@@ -253,6 +253,37 @@ func TestAMintTheMachineRefusesIsNotTheUsers(t *testing.T) {
 	relayEntry(t, m, bob, "m_other", turn.Shared)
 }
 
+// One machine that asks without end spends its own mints, and no other machine's nor its owner's.
+func TestAMachinesMintsAreItsOwn(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	m := turn.New(turn.Config{URLs: []string{"turn:t:3478"}, Secret: secret, TTL: time.Minute}, func() time.Time { return now })
+	limited := func() bool {
+		_, err := m.ICEServers(alice, "m_asks", turn.Machines)
+		if err != nil && err != turn.ErrLimited {
+			t.Fatal(err)
+		}
+		return err != nil
+	}
+	for i := range turn.MintsPerMachine {
+		relayEntry(t, m, "u_"+strconv.Itoa(i), "m_asks", turn.Machines) // a user each, for a new credential each
+	}
+	if !limited() {
+		t.Fatalf("past %d mints", turn.MintsPerMachine)
+	}
+	if d := m.LimitedFor(alice, "m_asks", turn.Machines); d <= 0 || d > turn.MintWindow {
+		t.Errorf("it is told to wait %v", d)
+	}
+	username, _ := relayEntry(t, m, alice, "m_other", turn.Machines)
+	if _, h, _ := strings.Cut(username, ":"); h != turn.MachinesHandle(secret, alice) || h == turn.Handle(secret, alice) || h == turn.SharedHandle(secret, alice) {
+		t.Errorf("the handle %s is not one of the machines' alone", h)
+	}
+	relayEntry(t, m, alice, "m_asks", turn.Own)
+	relayEntry(t, m, alice, "m_asks", turn.Shared)
+	for i := range turn.MintsPerUser {
+		relayEntry(t, m, alice, "m_"+strconv.Itoa(i), turn.Machines)
+	}
+}
+
 func relayEntry(t *testing.T, m *turn.Minter, user, machine string, pool turn.Pool) (username, credential string) {
 	t.Helper()
 	ice, err := m.ICEServers(user, machine, pool)

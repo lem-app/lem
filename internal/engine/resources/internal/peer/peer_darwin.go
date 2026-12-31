@@ -10,26 +10,16 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Of is the effective user and the process the kernel recorded for the other end when it
-// connected.
-func Of(c *net.UnixConn) (uid, pid int, err error) {
-	rc, err := c.SyscallConn()
+func userOf(fd int) (int, error) {
+	cred, err := unix.GetsockoptXucred(fd, unix.SOL_LOCAL, unix.LOCAL_PEERCRED)
 	if err != nil {
-		return -1, 0, err
+		return -1, err
 	}
-	var cred *unix.Xucred
-	var gerr error
-	if err := rc.Control(func(fd uintptr) {
-		if cred, gerr = unix.GetsockoptXucred(int(fd), unix.SOL_LOCAL, unix.LOCAL_PEERCRED); gerr == nil {
-			pid, gerr = unix.GetsockoptInt(int(fd), unix.SOL_LOCAL, unix.LOCAL_PEERPID)
-		}
-	}); err != nil {
-		return -1, 0, err
-	}
-	if gerr != nil {
-		return -1, 0, gerr
-	}
-	return int(cred.Uid), pid, nil
+	return int(cred.Uid), nil
+}
+
+func processOf(fd int) (int, error) {
+	return unix.GetsockoptInt(fd, unix.SOL_LOCAL, unix.LOCAL_PEERPID)
 }
 
 // hold has nothing to keep the process that connected by.
@@ -49,4 +39,10 @@ func status(pid int) (parent int, start uint64, ok bool) {
 	}
 	st := k.Proc.P_starttime
 	return int(k.Eproc.Ppid), uint64(st.Sec)*1_000_000 + uint64(st.Usec), true
+}
+
+// broken goes by the state, as poll says of no connection that it broke. An error is said of one that is gone.
+func broken(fd uintptr) bool {
+	i, err := unix.GetsockoptTCPConnectionInfo(int(fd), unix.IPPROTO_TCP, unix.TCP_CONNECTION_INFO)
+	return err != nil || i.State == 0 // TCPS_CLOSED
 }

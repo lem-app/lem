@@ -30,9 +30,9 @@ func nameHolder(st *state.State, kind resource.Kind, label, except string) strin
 // Call with opMu held, inside the update that adds the operation.
 func (m *Manager) nameTaken(st *state.State, kind resource.Kind, label, except string) *resource.Error {
 	holder := nameHolder(st, kind, label, except)
-	if kind == resource.KindApp && holder == "" {
-		for id, l := range m.creating {
-			if id != except && sameName(l, label) {
+	if holder == "" {
+		for id, c := range m.creating {
+			if id != except && c.kind == kind && sameName(c.label, label) {
 				holder = id
 				break
 			}
@@ -42,8 +42,11 @@ func (m *Manager) nameTaken(st *state.State, kind resource.Kind, label, except s
 		return nil
 	}
 	noun := "a terminal"
-	if kind == resource.KindApp {
+	switch kind {
+	case resource.KindApp:
 		noun = "an app"
+	case resource.KindService:
+		noun = "a service"
 	}
 	// The message says nothing of the holder but that it exists.
 	return resource.Errorf(resource.ErrNameTaken, "This machine already has "+noun+" named "+strings.TrimSpace(label)+".", holder)
