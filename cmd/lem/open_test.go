@@ -129,6 +129,7 @@ func TestStandInGivesWay(t *testing.T) {
 			asked := opensHere(t, !c.no)
 			if c.none {
 				t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+				t.Setenv("HOME", t.TempDir()) // where a Mac has the socket
 			}
 			self, err := os.Executable()
 			if err != nil {
