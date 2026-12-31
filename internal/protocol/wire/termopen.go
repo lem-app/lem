@@ -13,9 +13,8 @@ import (
 	"unicode/utf8"
 )
 
-// The "open" stream's bounds (catalogue.go): the address, the page's line, with and
-// without an address, and how long the page
-// has to say that it shows the question.
+// The "open" stream's bounds (catalogue.go): an address, what is around one in the page's line, that
+// line, and how long the page has to say that it shows the question.
 const (
 	MaxOpenAddress = 8 << 10
 	MaxOpenAnswer  = 256

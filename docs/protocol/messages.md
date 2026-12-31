@@ -1021,9 +1021,11 @@ anywhere in one.
 |---|---|---|
 | engine→frame | `{"id","url"}` | an ask: `id` is 32 hexadecimal digits, `url` the address as the program gave it; with `url` empty, ask `id` is withdrawn, and its question goes |
 | engine→frame | `{"id","returned"}` | what became of the page's `return`: `true`, the program took it |
-| frame→engine | `{"id","state"}` | `shown`, the question is there; `refused`, it will not be; `closed`, it is gone, whatever came of it. At most 256 bytes; a line that is none of these resets `invalid_argument`, and one about an ask that is over is ignored |
-| frame→engine | `{"id","return"}` | the address the sign-in of ask `id` ended on. At most 8448 bytes |
+| frame→engine | `{"id","state"}` | `shown`, the question is there; `refused`, it will not be; `closed`, it is gone, whatever came of it |
+| frame→engine | `{"id","return"}` | the address the sign-in of ask `id` ended on |
 
+- A line of the frame's is at most 8448 bytes, its end included. One that is neither of these resets
+  `invalid_argument`, and one about an ask that is over is ignored.
 - The address is http or https with no user name or password and no control character, and with a host
   as a browser writes it itself but for capitals: a name in ASCII with no dot at its end, an IPv4
   address in four decimal parts or an IPv6 address in its short form. So of the machine's own the page
