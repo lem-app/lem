@@ -5,14 +5,28 @@ control message the data counter kept the last second's bytes, and data
 under max-bps was dropped. A new second now sets back both. The limit of
 each is the same.
 
+A timer in each relay thread starts the seconds, once a second, by reading
+the clock's whole seconds. In a thread begun at a second's edge, two ticks
+could read the same one: that second lasted two, and data under max-bps was
+dropped in it. Every tick now starts a new second.
+
 Drop this file, and the build around it, once COTURN_IMAGE (deploy/pins.env)
-is a release whose ioa_socket_check_bandwidth does this. None did up to
-4.19.2, the newest on 2026-12-31.
+is a release whose ioa_socket_check_bandwidth and timer_handler do this. None
+did up to 4.19.2, the newest on 2026-12-31.
 
 diff --git a/src/apps/relay/ns_ioalib_engine_impl.c b/src/apps/relay/ns_ioalib_engine_impl.c
-index 5faa956d..7fc13a98 100644
+index 5faa956..5345a27 100644
 --- a/src/apps/relay/ns_ioalib_engine_impl.c
 +++ b/src/apps/relay/ns_ioalib_engine_impl.c
+@@ -698,7 +698,7 @@ static void timer_handler(ioa_engine_handle e, void *arg) {
+   const turn_time_t now = turn_time();
+   turn_atomic_store_u32(&_log_time_value, now);
+ 
+-  e->jiffie = now;
++  e->jiffie++;
+ 
+   maybe_flush_prom_counters(e);
+ 
 @@ -1016,8 +1016,10 @@ int ioa_socket_check_bandwidth(ioa_socket_handle s, ioa_network_buffer_handle nb
      if (s->jiffie != s->e->jiffie) {
  

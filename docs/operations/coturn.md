@@ -111,10 +111,12 @@ E2E_CONTROL_CONFIG=control-ttl1m.json LEM_E2E_TURN_MEASURE=13 E2E_PHASES="probe"
 
 ## The patched relay
 
-[`deploy/coturn/Dockerfile`](../../deploy/coturn/Dockerfile) builds the pinned image with one
-correction, `bandwidth-counters.patch` beside it: both of a relay socket's byte counters are set back
-each second, where one was not. `max-bps` limits as before. The end-to-end tests run this image. The
-bundle runs the pinned one as it is, until an instance is given this:
+[`deploy/coturn/Dockerfile`](../../deploy/coturn/Dockerfile) builds the pinned image with
+`bandwidth-counters.patch` beside it, two corrections to how `max-bps` is counted. Both of a relay
+socket's byte counters are set back each second, where one was not. And that second is counted by a
+relay thread's ticks: it was read from the clock, and could last two when the thread began at a
+second's edge. `max-bps` limits as before. The end-to-end tests run this image. The bundle runs the
+pinned one as it is, until an instance is given this:
 
 ```sh
 # On the workstation, in a clean checkout:
