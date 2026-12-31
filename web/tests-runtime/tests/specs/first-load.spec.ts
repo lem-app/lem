@@ -75,11 +75,12 @@ for (const colorScheme of ['light', 'dark'] as const)
     };
     const loading = workspace(page).getByRole('status').filter({ hasText: `Loading ${RES.a1.label}…` });
     await expect(loading).toBeVisible();
-    expect(await colours(), 'before the app').toEqual(['#fcfbf7']);
+    // Polled: the shield against a press meant for the page before tints the pane until it lifts.
+    await expect.poll(colours, { message: 'before the app' }).toEqual(['#fcfbf7']);
     expect(await appShown(page), 'the app came before its pane was looked at').toBe('');
     await expect.poll(() => appShown(page), { timeout: 20_000 }).toBe(RES.a1.id);
     await expect(loading).toBeHidden();
-    expect(await colours(), 'the app').toEqual(['#ffffff']);
+    await expect.poll(colours, { message: 'the app' }).toEqual(['#ffffff']);
   });
 
 test('a label worker that does not come up: the pane says so at once, and Reload loads the frame again', async ({ page }) => {
