@@ -515,3 +515,11 @@ func TestAnswerIsBounded(t *testing.T) {
 		t.Fatalf("all %d bytes of an answer without end were read", n)
 	}
 }
+
+// A number that another process has by now is not the process it was.
+func TestAProcessRunsUnderItsOwnStartAlone(t *testing.T) {
+	me := self(t)
+	if !Runs(me.PID, me.Start) || Runs(me.PID, me.Start+1) {
+		t.Fatal("a process is told by its number alone")
+	}
+}
