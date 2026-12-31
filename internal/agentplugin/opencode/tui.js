@@ -561,7 +561,10 @@ function adapter(context) {
   function endEvents(id, name, state, at, agent) {
     const files = state.metadata && state.metadata.files
     if (name !== 'patch' || !Array.isArray(files) || !files.length || !files.every(f => typeof f.file === 'string')) return [resultEvent(id, 'done', state)]
-    return files.flatMap((f, i) => {
+    // OpenCode has each piece of a patch up to the file as the whole patch left it: where it left one,
+    // the first piece that does not delete the file has all that came after.
+    const once = files.filter((f, i) => files.findLast(o => o.file === f.file).status === 'deleted' || !files.slice(0, i).some(o => o.file === f.file && o.status !== 'deleted'))
+    return once.flatMap((f, i) => {
       // In front, where an id that is too long is not cut.
       const own = i === 0 ? id : `${i}.${id}`
       return [tool({ id: own, name: 'Edit', input: { file_path: f.file }, state: 'running', at, agent }), resultEvent(own, 'done', { metadata: { files: [f] } })]

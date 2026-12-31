@@ -194,7 +194,7 @@ func newModel(t *testing.T) *model {
 	return m
 }
 
-var order = regexp.MustCompile(`(?m)^(SAY|SHELL|QUESTION|WRITE|DECOY|EDIT|QUOTES|PATCH|MOVE|HIDDEN|SUBAGENT|SLOW)(?: (.*))?$`)
+var order = regexp.MustCompile(`(?m)^(SAY|SHELL|QUESTION|WRITE|DECOY|EDIT|QUOTES|PATCH|TWICE|MOVE|HIDDEN|SUBAGENT|SLOW)(?: (.*))?$`)
 
 func (m *model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var ask struct {
@@ -278,6 +278,8 @@ func (m *model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		call("edit", map[string]any{"path": o[2], "oldString": `say "hi" - now`, "newString": `say "bye" - now`})
 	case "PATCH":
 		call("patch", map[string]any{"patchText": "*** Begin Patch\n*** Update File: a.txt\n@@\n-gamma\n+GAMMA\n*** Add File: b.txt\n+    new\n*** End Patch"})
+	case "TWICE":
+		call("patch", map[string]any{"patchText": "*** Begin Patch\n*** Update File: a.txt\n@@\n-alpha\n+ALPHA\n*** Update File: a.txt\n@@\n-beta\n+BETA\n*** End Patch"})
 	case "MOVE":
 		call("patch", map[string]any{"patchText": "*** Begin Patch\n*** Update File: " + o[2] + "\n*** Move to: moved.txt\n@@\n-    three\n+    THREE\n*** End Patch"})
 	case "SUBAGENT":
@@ -773,6 +775,14 @@ func TestRealOpenCodeCardsSayWhatIsDone(t *testing.T) {
 	}
 	if got := v.edits(card); got != "moved.txt [one BETA -three +THREE]" {
 		t.Fatalf("the edits of a patch that moves a file: %s", got)
+	}
+
+	v.done("send", line{"text": "TWICE"})
+	card = v.wait(line{"kind": "approval", "state": "open", "name": "Patch"})
+	v.allow(card)
+	v.idle()
+	if got := v.edits(card); got != "a.txt [-alpha -beta +ALPHA +BETA GAMMA]" {
+		t.Fatalf("the edits of a patch that changes a file twice: %s", got)
 	}
 }
 

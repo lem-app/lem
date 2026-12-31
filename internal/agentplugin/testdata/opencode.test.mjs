@@ -366,6 +366,25 @@ test('each file of a patch is an edit, as it happens and in what is told of befo
   assert.deepEqual(edits(c.h.said.slice(c.h.said.findLastIndex(m => m.t === 'begin')).filter(m => m.t === 'event').map(m => m.event)), patchedFiles)
 })
 
+// OpenCode has each piece of a patch from the file as that piece found it to the file as the whole patch
+// left it, where it left one: the first piece that does not delete the file then has all of it.
+test('what a patch did to a file is told once', async t => {
+  const c = await opencode(t)
+  const piece = (file, status, name) => ({ file, status, patch: `@@ -1,1 +1,1 @@\n-${name}\n+x\n` })
+  const [changed, added, deleted] = ['modified', 'added', 'deleted'].map(status => name => piece('a', status, name))
+  const other = piece('b', 'modified', 'other')
+  for (const [i, [pieces, told]] of [
+    [[changed(1), other, changed(2)], [1, 'other']], [[added(1), changed(2)], [1]], [[changed(1), deleted(2), added(3)], [1]],
+    [[deleted(1), added(2), changed(3)], [1, 2]], [[changed(1), changed(2), deleted(3)], [1, 2, 3]],
+  ].entries()) {
+    const does = (type, more) => c.happens(`session.tool.${type}`, { sessionID: 'a', assistantMessageID: 'm', id: `c${i}`, ...more })
+    does('input.started', { name: 'patch' })
+    does('success', { ...patched, metadata: { files: pieces } })
+    await c.flush()
+    assert.deepEqual(edits(c.events().filter(e => e.id?.endsWith(`m:c${i}`))).map(e => e[1][0]), told.map(n => `-${n}`), `the ${i}th`)
+  }
+})
+
 test('the files of a subagent\'s patch are the subagent\'s', async t => {
   const c = await opencode(t)
   const does = (type, more) => c.happens(`session.tool.${type}`, { sessionID: 'kid', assistantMessageID: 'm', id: 'c1', ...more })
