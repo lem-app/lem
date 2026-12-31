@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { decodeBase64Url, encodeBase64Url, encodeStr16 } from '@lem/runtime/lem-protocol.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { captureAddLink } from './lib/add-link';
@@ -10,7 +10,8 @@ import { ARM_MS, NOT_READY } from './lib/arming';
 import type { DashboardConfig } from './lib/config';
 import { navigate } from './lib/router';
 import { leavePage } from './lib/sharing';
-import { ENROL_TEXT } from './machine/link';
+import { ascii, concat, sha256 } from './machine/codec';
+import { ENROL_TEXT, linkKeys, seal, STARTING_MS } from './machine/link';
 import { pressAdd } from './session/add-press';
 import { SESSION_CHANNEL } from './session/signout';
 import type { Trip } from './session/step-up';
@@ -41,8 +42,13 @@ const problem = (status: number, code: string) =>
   json({ type: 'about:blank', title: code, status, code }, status);
 
 // The control plane's side: a session, how long ago it signed in, and a machine's own link.
-function server({ fresh = false } = {}) {
+function server({ fresh = false, lock = false } = {}) {
   const s = {
+    // The rid of each install line, and what the machine that ran one says.
+    lines: [] as string[],
+    said: null as object | null,
+    claimed: '',
+    revoked: [] as string[],
     session: `sd_${'A'.repeat(20)}`,
     user: 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U1',
     fresh,
@@ -57,7 +63,19 @@ function server({ fresh = false } = {}) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = new URL(String(input instanceof Request ? input.url : input), CFG.cpOrigin).pathname;
+      const at = new URL(String(input instanceof Request ? input.url : input), CFG.cpOrigin).pathname;
+      const line = s.lines.find((rid) => at.startsWith(`/v1/links/${rid}`));
+      if (at === `/v1/links/${line}` && init?.method !== 'POST')
+        return s.said === null ? new Response(null, { status: 204 }) : json(s.said);
+      const revokes = /^\/v1\/machines\/([^/]+)\/revoke$/.exec(at)?.[1];
+      if (revokes !== undefined) {
+        if (!s.fresh) return problem(401, 'reauth_required');
+        s.revoked.push(revokes);
+        s.machines = s.machines.filter((m) => (m as { machine_id: string }).machine_id !== revokes);
+        return new Response(null, { status: 204 });
+      }
+      const path = line === undefined ? at : at.replace(line, RID);
+      if (path === `${link}/claim`) s.claimed = line ?? RID;
       switch (path) {
         case '/v1/me':
           return json({
@@ -66,7 +84,11 @@ function server({ fresh = false } = {}) {
             step_up_fresh: s.fresh,
             cp_origin: CFG.cpOrigin,
             session_id: s.session,
+            lock,
           });
+        case '/v1/links':
+          s.lines.push((JSON.parse(String(init?.body)) as { rid: string }).rid);
+          return new Response(null, { status: 204 });
         case '/v1/machines':
           return s.down ? problem(503, 'unavailable') : json({ machines: s.machines });
         case link:
@@ -579,5 +601,139 @@ describe('a press on Add adds nothing', () => {
     expect(location.pathname, 'the trip was taken').toBe('/settings/security');
     load('/add');
     await nothingAdded(s);
+  });
+});
+
+describe('a press on Remove, on the question about Lock, in a sign-in too old for it', () => {
+  const AWAY = { ...OTHER, alias: 'old-box', online: false, last_seen: 1 };
+  const question = () => screen.findByRole('heading', { name: 'Is Lock on?' });
+  const asksToRemove = () => screen.findByRole('alertdialog', { name: 'Remove old-box?' });
+  const kept = () => JSON.stringify([{ ...sessionStorage }, { ...localStorage }]);
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true });
+  });
+
+  async function nameAndAdd() {
+    fireEvent.change(await screen.findByLabelText('Name', undefined, { timeout: 4000 }), {
+      target: { value: 'Studio' },
+    });
+    vi.setSystemTime(Date.now() + STARTING_MS);
+    await pressButton('Add');
+    await question();
+  }
+  async function pressRemove() {
+    fireEvent.click(await button('Remove old-box'));
+    fireEvent.click(within(await asksToRemove()).getByRole('button', { name: 'Remove' }));
+  }
+  const withLock = () => Object.assign(server({ fresh: true, lock: true }), { machines: [AWAY] });
+
+  // The dialog's line, run on a machine.
+  async function onLine() {
+    const s = withLock();
+    load('/machines');
+    fireEvent.click(must((await screen.findAllByRole('button', { name: 'Add machine' }))[0]));
+    const token = must(
+      /lem1_([A-Za-z0-9_-]{43})/.exec((await screen.findByText(/lem1_/)).textContent ?? '')?.[1],
+    );
+    const both = decodeBase64Url(token);
+    const [rid, secret] = [both.slice(0, 16), both.slice(16)];
+    const k = await linkKeys(rid, secret);
+    const keys = fromHex(L.keys_hex);
+    const sealed = await seal(k, 'responder', rid, new TextEncoder().encode('{"hostname":"build-box"}'));
+    const said = concat([
+      ascii('lem-link-v1 responder'),
+      rid,
+      encodeStr16('machine'),
+      keys,
+      await sha256(sealed),
+    ]);
+    const mac = new Uint8Array(await crypto.subtle.sign('HMAC', k.mac, said));
+    s.said = {
+      kind: 'machine',
+      keys: encodeBase64Url(keys),
+      mac: encodeBase64Url(mac),
+      sealed: encodeBase64Url(sealed),
+    };
+    await nameAndAdd();
+    s.fresh = false;
+    expect(kept()).not.toContain(encodeBase64Url(secret));
+    await pressRemove();
+    await waitFor(() => expect(left).toHaveLength(1));
+    return { s, rid: encodeBase64Url(rid), secret: encodeBase64Url(secret) };
+  }
+
+  async function removesAndAdds(s: ReturnType<typeof server>) {
+    const again = await asksToRemove();
+    expect(screen.getByText('Is Lock on?')).toBeTruthy();
+    expect(s.revoked, 'removed by the return alone').toEqual([]);
+    expect(s.claims).toBe(0);
+    fireEvent.click(within(again).getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(s.claims).toBe(1));
+    expect(s.revoked).toEqual([OTHER.machine_id]);
+    expect(s.name).toBe('Studio');
+  }
+
+  it("on a machine's own link: back on the same question, asked again to remove it, and then the machine is added", async () => {
+    const s = withLock();
+    load(LINK);
+    await nameAndAdd();
+    s.fresh = false;
+    await pressRemove();
+    await waitFor(() => expect(left).toHaveLength(1));
+    s.fresh = true;
+    load(returnTo());
+    await removesAndAdds(s);
+    expect(location.pathname).toBe('/add');
+  });
+
+  it('in the dialog: the same, with the line it had, whose secret is in no address and leaves the tab with the return', async () => {
+    const { s, rid, secret } = await onLine();
+    expect(left.join()).not.toContain(secret);
+    expect(JSON.stringify({ ...localStorage })).not.toContain(secret);
+    expect(sessionStorage.getItem('lem.step-up.v1')).toContain(secret);
+    s.fresh = true;
+    load(returnTo());
+    await asksToRemove();
+    expect(kept()).not.toContain(secret);
+    await removesAndAdds(s);
+    expect(s.claimed).toBe(rid);
+    expect(s.lines).toEqual([rid]);
+    expect(location.pathname + location.search).toBe('/machines');
+  });
+
+  it.each([
+    ['by the page the provider sent them to', () => gaveUpTo()],
+    ['by Back', () => '/machines'],
+  ])(
+    'in the dialog, given up at the provider, back %s: the line and the name are still there',
+    async (_, to) => {
+      const { s, rid, secret } = await onLine();
+      load(to());
+      await screen.findByText(NOT_SIGNED_IN);
+      expect(nameField().value).toBe('Studio');
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(kept()).not.toContain(secret);
+      expect(s.lines).toEqual([rid]);
+      expect(s.claims).toBe(0);
+    },
+  );
+
+  it('in the dialog, the page brought back as it was: the question is there, and the tab keeps no secret', async () => {
+    const { secret } = await onLine();
+    act(() => void window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+    await question();
+    expect(kept()).not.toContain(secret);
+  });
+
+  it('in the dialog, back in another session: a new line, and nothing of the old one', async () => {
+    const { s, rid, secret } = await onLine();
+    Object.assign(s, { session: `sd_${'B'.repeat(20)}`, fresh: true, said: null });
+    load(returnTo());
+    await waitFor(() => expect(s.lines).toHaveLength(2));
+    expect(s.lines[1]).not.toBe(rid);
+    expect((await screen.findByText(/lem1_/)).textContent).not.toContain(secret);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(kept()).not.toContain(secret);
   });
 });

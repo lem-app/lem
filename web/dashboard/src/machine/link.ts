@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Lem
 
 // Adding a machine: this page shows a one-time install line, or the machine shows a link, and the
-// two meet through the control plane. Half the line is a secret that never leaves this page and that
+// two meet through the control plane. Half the line is a secret that never leaves this tab and that
 // terminal, and both messages are authenticated and sealed with keys made from it, so a relay that
 // is not the control plane can drop a message and nothing else.
 
@@ -239,6 +239,11 @@ export const LINK_TEXT = {
 // key version, owner and tenant under the secret, so the machine confirms exactly the enrollment
 // this browser asked for.
 
+export interface Line {
+  rid: Uint8Array;
+  secret: Uint8Array;
+}
+
 export interface EnrolApi extends LinkApi {
   machines(): Promise<{ machines: MachineSummary[] }>;
   claimLink(rid: string, tenantId: string, alias: string): Promise<LinkClaim>;
@@ -341,6 +346,8 @@ export class EnrolFlow {
   private pending: Pending | null = null;
   // When the question about Lock began, whose first try waits STARTING_MS for a machine to come online.
   private asking = 0;
+  // The install line's, for a sign-in to bring back.
+  line: Line | null = null;
 
   // owner and tenant: the session's, which the reply names and the machine confirms.
   constructor(
@@ -385,12 +392,14 @@ export class EnrolFlow {
     this.stop();
   }
 
-  // The install line: this page makes the secret, and keeps it in memory only.
+  // The install line: this page makes the secret, and keeps it in memory only, but across a sign-in
+  // (session/add-press.ts).
   async start(installCommand: string | null): Promise<void> {
     if (this.started) return;
     this.started = true;
     const rid = this.random(16);
     const secret = this.random(16);
+    this.line = { rid, secret };
     const k = await linkKeys(rid, secret);
     const ridText = encodeBase64Url(rid);
     try {
@@ -413,6 +422,14 @@ export class EnrolFlow {
     this.started = true;
     const k = await linkKeys(rid, secret, true);
     this.wait(k, rid, encodeBase64Url(rid));
+  }
+
+  // The install line of before a sign-in.
+  async reopen(line: Line): Promise<void> {
+    if (this.started) return;
+    this.started = true;
+    this.line = line;
+    this.wait(await linkKeys(line.rid, line.secret), line.rid, encodeBase64Url(line.rid));
   }
 
   // Until the machine says who it is. Nothing is added until add().
@@ -453,9 +470,10 @@ export class EnrolFlow {
     void poll();
   }
 
-  // The person said add, by this name.
-  async add(name?: string): Promise<void> {
+  // The person said add, by this name. waited: before a sign-in, for a machine that may be starting.
+  async add(name?: string, waited = false): Promise<void> {
     if (this.state.s !== 'confirm' || this.pending === null) return;
+    if (waited) this.asking = 0;
     if (name !== undefined) this.pending.alias = name;
     await this.enrol();
   }

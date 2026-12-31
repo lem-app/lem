@@ -17,7 +17,7 @@ import { NewLocked, NewUp, NotListed, useEnrolFlow, useNewUp } from '@/component
 import { UnlockCard } from '@/components/lock/UnlockCard';
 import { UNSURE_TITLE, UnsureButtons, UnsureText } from '@/components/UnsureCard';
 import { ENROL_TEXT, type EnrolFlow, type EnrolState } from '@/machine/link';
-import { ADD_PATH, addLink, forgetAddLink } from '@/lib/add-link';
+import { ADD_PATH, addLink, forgetAddLink, GAVE_UP } from '@/lib/add-link';
 import { useInventory } from '@/lib/inventory';
 import { machinePath, navigate } from '@/lib/router';
 import { leavePage, tabStorage } from '@/lib/sharing';
@@ -27,7 +27,7 @@ import { forget } from '@/session/waiting';
 export const ADD_TEXT = {
   none: 'Open the link from your terminal again.',
   expired: 'This link expired or was used. Run lem enroll on the machine for a new one.',
-  gaveUp: 'You did not sign in. Nothing was added.',
+  gaveUp: GAVE_UP,
   bad: `${ENROL_TEXT.bad} Run lem enroll on the machine for a new link.`,
 } as const;
 
@@ -76,15 +76,20 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
   if (state.s === 'confirm' || state.s === 'adding') machine.current = state;
   const hostname = machine.current?.hostname ?? null;
   const { name, wrong, setName } = useNewName(hostname, came?.name);
+  const [removing, setRemoving] = useState(came?.remove ?? null);
 
+  const signIn = (remove?: string) => {
+    if (!pressAdd(tabStorage(), session, rid, name.trim(), remove)) leavePage.to(stepUpUrl(ADD_PATH));
+  };
   const leave = () => {
     setGoing('leaving');
-    if (!pressAdd(tabStorage(), session, rid, name.trim())) leavePage.to(stepUpUrl(ADD_PATH));
+    signIn();
   };
   // The link is read again: the flow may be over.
   const backToCard = (why: string) => {
     forget(tabStorage(), 'trip');
     setGoing(null);
+    setRemoving(null);
     setNotice(why);
     setRound((n) => n + 1);
   };
@@ -101,11 +106,13 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
   const goOn = useEffectEvent(() => {
     setGoing(null);
     if (listed === 'error') setNotice(ENROL_TEXT.failed);
-    else if (wrong === null) void flow?.add(name.trim());
+    else if (wrong === null) void flow?.add(name.trim(), removing !== null);
   });
   // Safari's Back shows the page as it was left.
   const onShown = useEffectEvent((e: PageTransitionEvent) => {
-    if (e.persisted && going === 'leaving') backToCard(ADD_TEXT.gaveUp);
+    if (!e.persisted) return;
+    if (going === 'leaving') backToCard(ADD_TEXT.gaveUp);
+    else forget(tabStorage(), 'trip');
   });
 
   useEffect(() => {
@@ -176,7 +183,13 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
       return (
         <Frame>
           <h1 className="text-xl font-semibold tracking-tight">{UNSURE_TITLE}</h1>
-          <UnsureText state={state} flow={flow} />
+          <UnsureText
+            state={state}
+            flow={flow}
+            removing={removing}
+            setRemoving={setRemoving}
+            signIn={signIn}
+          />
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             <UnsureButtons state={state} flow={flow} />
           </div>

@@ -928,6 +928,46 @@
       }
     },
     {
+      "id": "remove-press-lost-on-the-link",
+      "file": "session/add-press.ts",
+      "find": "rid, name, remove } });",
+      "put": "rid, name } });",
+      "test": {
+        "file": "App.add.test.tsx",
+        "name": "a press on Remove, on the question about Lock, in a sign-in too old for it > on a machine's own link: back on the same question, asked again to remove it, and then the machine is added"
+      }
+    },
+    {
+      "id": "remove-press-loses-the-line",
+      "file": "components/dialogs/AddMachineDialog.tsx",
+      "find": "line === null ||",
+      "put": "line !== null ||",
+      "test": {
+        "file": "App.add.test.tsx",
+        "name": "a press on Remove, on the question about Lock, in a sign-in too old for it > in the dialog: the same, with the line it had, whose secret is in no address and leaves the tab with the return"
+      }
+    },
+    {
+      "id": "line-kept-with-the-page-brought-back",
+      "file": "components/dialogs/AddMachineDialog.tsx",
+      "find": "e.persisted && forget(tabStorage(), 'trip')",
+      "put": "e.persisted",
+      "test": {
+        "file": "App.add.test.tsx",
+        "name": "a press on Remove, on the question about Lock, in a sign-in too old for it > in the dialog, the page brought back as it was: the question is there, and the tab keeps no secret"
+      }
+    },
+    {
+      "id": "line-of-another-session",
+      "file": "session/add-press.ts",
+      "find": "  const after = afterAdd(ended, session, add.rid);",
+      "put": "  const after = afterAdd(ended, { ...session, session_id: add.session }, add.rid);",
+      "test": {
+        "file": "App.add.test.tsx",
+        "name": "a press on Remove, on the question about Lock, in a sign-in too old for it > in the dialog, back in another session: a new line, and nothing of the old one"
+      }
+    },
+    {
       "id": "add-press-kept-past-its-use",
       "file": "session/step-up.ts",
       "find": "const kept = take(tab, 'trip');",

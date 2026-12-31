@@ -4,6 +4,7 @@
 import { createContext, useContext, useLayoutEffect } from 'react';
 import type { ResourceRef, ShareItem } from '@/api/types';
 import type { ShareDraft, Side } from '@/lib/sharing';
+import type { AfterLine } from '@/session/add-press';
 
 export type DialogRequest =
   | { kind: 'create' }
@@ -17,7 +18,8 @@ export type DialogRequest =
   | { kind: 'remove-machine'; machineId: string }
   | { kind: 'review-machines' }
   // Adding a machine not enrolled yet, with an install line this browser makes.
-  | { kind: 'add-machine' }
+  // back: from a sign-in, with the line of before it.
+  | { kind: 'add-machine'; back?: AfterLine }
   // keys: its frame had the keys by D's give when the press opened it; they go back to it as the
   // dialog closes, unless it was struck since.
   | { kind: 'connection'; tabId: string; keys?: { struck: number } }

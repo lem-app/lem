@@ -29,7 +29,8 @@ export function RemoveMachineDialog({
   request,
   close,
   onRemoved,
-}: DialogProps<'remove-machine'> & { onRemoved?: () => void }) {
+  signIn = () => leavePage.to(stepUpUrl(`${machinePath(request.machineId)}?${REMOVE_MACHINE_RESUME}`)),
+}: DialogProps<'remove-machine'> & { onRemoved?: () => void; signIn?: () => void }) {
   const removeMachine = useRemoveMachine();
   const inv = useInventory();
   const [busy, setBusy] = useState(false);
@@ -63,7 +64,7 @@ export function RemoveMachineDialog({
     } catch (e) {
       setBusy(false);
       if (problemCode(e) === 'reauth_required') {
-        leavePage.to(stepUpUrl(`${machinePath(machineId)}?${REMOVE_MACHINE_RESUME}`));
+        signIn();
         return;
       }
       setError(whyNotRemoved(e));

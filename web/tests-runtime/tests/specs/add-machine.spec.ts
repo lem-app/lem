@@ -111,6 +111,69 @@ test('where no machine is online to say whether Lock is on, each is named; Escap
   expect((await cpState()).claims.filter((c) => c.rid === b64(rid))).toEqual([]);
 });
 
+test('Remove on the question about Lock, without a recent sign-in: back from it on the same question, and the same line adds the machine', async ({ page }) => {
+  await signIn(page, 'u1', '/machines');
+  const gone: string[] = [];
+  let recent = false;
+  await page.route(`${D}/v1/me`, async (r) => {
+    const answer = await r.fetch();
+    await r.fulfill({ response: answer, json: { ...((await answer.json()) as object), lock: true } });
+  });
+  await page.route(`${D}/v1/machines?*`, async (r) => {
+    const answer = await r.fetch();
+    const { machines } = (await answer.json()) as { machines: { machine_id: string; alias: string }[] };
+    const away = machines
+      .filter((m) => !gone.includes(m.machine_id))
+      .map((m) => (m.alias === 'studio' ? m : { ...m, online: false, last_seen: Date.now() - 12 * 86_400_000 }));
+    await r.fulfill({ response: answer, json: { machines: away } });
+  });
+  await page.route(`${D}/v1/machines/*/revoke*`, (r) => {
+    if (recent) {
+      gone.push(new URL(r.request().url()).pathname.split('/')[3] ?? '');
+      return r.fulfill({ status: 204 });
+    }
+    return r.fulfill({
+      status: 401,
+      contentType: 'application/problem+json',
+      body: JSON.stringify({ type: 'about:blank', title: 'Recent sign-in required', status: 401, code: 'reauth_required' }),
+    });
+  });
+  await page.reload();
+  expect((await page.request.post(`${D}/__rt/requests/reset`)).status()).toBe(204);
+  await page.getByRole('button', { name: 'Add machine' }).first().click();
+  const line = (await page.locator('dialog code', { hasText: 'lem1_' }).textContent()) ?? '';
+  const { rid, secret } = splitToken(line.slice(line.lastIndexOf('lem1_') + 5));
+  await plant(rid, false, await machineHello(await linkKeys(rid, secret, false), rid, enrollingKeys(), 'build-box'));
+  const asked = page.getByRole('dialog', { name: 'Add this machine?' });
+  await asked.getByLabel('Name').fill('studio');
+  await asked.getByRole('button', { name: 'Add', exact: true }).click();
+
+  const question = page.getByRole('dialog', { name: 'Is Lock on?' });
+  const remove = page.getByRole('alertdialog', { name: 'Remove alpha?' });
+  await question.getByRole('button', { name: 'Remove alpha' }).click({ timeout: 30_000 });
+  const back = page.waitForRequest((r) => r.url().startsWith(`${D}/auth/step-up`));
+  await remove.getByRole('button', { name: 'Remove' }).click();
+  await back;
+  recent = true;
+  await expect(remove).toBeVisible();
+  await expect(question).toBeVisible();
+  expect(gone, 'removed by the return alone').toEqual([]);
+  expect(page.url()).toBe(`${D}/machines`);
+  const kept = await page.evaluate(() => JSON.stringify([{ ...sessionStorage }, { ...localStorage }]));
+  for (const x of spellings(rid, secret)) expect(kept).not.toContain(x);
+
+  await remove.getByRole('button', { name: 'Remove' }).click();
+  for (const others = question.getByRole('button', { name: /^Remove / }); (await others.count()) > 0; ) {
+    const n = await others.count();
+    await others.first().click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click();
+    await expect(others).toHaveCount(n - 1);
+  }
+  await expect(page.getByText('Added to your machines')).toBeVisible();
+  expect((await cpState()).claims.at(-1)).toMatchObject({ rid: b64(rid), alias: 'studio' });
+  await nothingCarries(spellings(rid, secret));
+});
+
 test('one press on Add adds the machine across a sign-in; given up there, it says so and adds nothing', async ({ page }) => {
   const rid = globalThis.crypto.getRandomValues(new Uint8Array(16));
   const secret = globalThis.crypto.getRandomValues(new Uint8Array(16));

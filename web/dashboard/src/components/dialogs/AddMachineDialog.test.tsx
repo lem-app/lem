@@ -8,6 +8,8 @@ import { ProblemError, type Api } from '@/api/client';
 import type { LinkHello, MachineSummary } from '@/api/types';
 import { ascii, concat, sha256 } from '@/machine/codec';
 import { ENROL_TEXT, linkKeys, seal } from '@/machine/link';
+import { GAVE_UP } from '@/lib/add-link';
+import type { AfterLine } from '@/session/add-press';
 import { machineReadsEnrolReply, must } from '@/test-machine';
 import { ARM_MS } from '@/lib/arming';
 import { UNSURE_TITLE } from '@/components/UnsureCard';
@@ -78,6 +80,8 @@ function setup(
     lock?: FakeLock;
     fails?: () => boolean;
     joins?: () => MachineSummary;
+    back?: AfterLine;
+    over?: () => boolean;
   } = {},
 ) {
   let hello: LinkHello | null = null;
@@ -102,7 +106,11 @@ function setup(
         throw new ProblemError({ type: 'about:blank', title: 'x', status: 401, code: 'reauth_required' });
       order.push('open');
     }),
-    linkHello: vi.fn(async () => hello),
+    linkHello: vi.fn(async () => {
+      if (opts.over?.() === true)
+        throw new ProblemError({ type: 'about:blank', title: 'x', status: 404, code: 'not_found' });
+      return hello;
+    }),
     claimLink,
     replyLink: vi.fn(async (_rid: string, mac: string, sealed: string) => {
       order.push('reply');
@@ -110,7 +118,7 @@ function setup(
     }),
   };
   const workspace = fakeWorkspace();
-  renderSignedIn(<OpenDialog request={{ kind: 'add-machine' }} />, {
+  renderSignedIn(<OpenDialog request={{ kind: 'add-machine', back: opts.back }} />, {
     api,
     lem: {
       ...(opts.lock === undefined ? {} : { lock: opts.lock }),
@@ -123,7 +131,7 @@ function setup(
       },
     } as never,
   });
-  return { order, replies, claimLink, api, answer: (h: LinkHello) => (hello = h) };
+  return { order, replies, claimLink, api, answer: (h: LinkHello | null) => (hello = h) };
 }
 
 describe('AddMachineDialog', () => {
@@ -222,6 +230,34 @@ describe('AddMachineDialog', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(screen.getByRole('dialog', { name: UNSURE_TITLE })).toBeTruthy();
     expect(t.order).toEqual(['open']);
+  });
+
+  it('a new line offers the next machine by its own name, not by the one typed for the last', async () => {
+    const t = setup();
+    const lineOf = async () => (await screen.findByText(/lem1_/)).textContent ?? '';
+    t.claimLink.mockRejectedValueOnce(new Error('down'));
+    t.answer((await machineHello(await lineOf(), NOT_ENROLLED)).hello);
+    fireEvent.change(await field(), { target: { value: 'studio' } });
+    await pressAdd();
+    await screen.findByText(ENROL_TEXT.failed);
+    t.answer(null);
+    fireEvent.click(screen.getByRole('button', { name: 'New line' }));
+    t.answer((await machineHello(await lineOf(), NOT_ENROLLED)).hello);
+    expect((await field()).value).toBe('build-box');
+  });
+
+  it('a new line after one that ran out says nothing of the sign-in that was given up', async () => {
+    let over = true;
+    const line = { rid: new Uint8Array(16), secret: new Uint8Array(16) };
+    const back: AfterLine = { press: 'gave-up', name: 'studio', remove: null, line };
+    const t = setup({ back, over: () => over });
+    await screen.findByText('This line expired.');
+    over = false;
+    fireEvent.click(screen.getByRole('button', { name: 'New line' }));
+    const shown = (await screen.findByText(/lem1_/)).textContent ?? '';
+    t.answer((await machineHello(shown, NOT_ENROLLED)).hello);
+    expect((await field()).value).toBe('build-box');
+    expect(screen.queryByText(GAVE_UP)).toBeNull();
   });
 
   it('says where the added machine stands, as the list behind it does', async () => {

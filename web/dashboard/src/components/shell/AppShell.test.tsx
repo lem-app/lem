@@ -116,6 +116,7 @@ async function shell(
   const workspace = new Workspaces(CFG as unknown as DashboardConfig, api, {} as never, 'u_1', localStorage);
   const machineConnection = vi.spyOn(workspace, 'machineConnection').mockResolvedValue(made);
   const lem = {
+    takeAddTrip: () => null,
     cfg: { installCommand: null, cpOrigin: 'https://app.lem.test' },
     api,
     signaling: { onOperation: () => () => {}, onOpen: () => () => {}, onClose: () => () => {} },

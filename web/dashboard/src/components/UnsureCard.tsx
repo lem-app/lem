@@ -4,7 +4,6 @@
 // Before a machine is added: what the account's machines left open about Lock, by name, and what to do.
 
 import { CircleNotchIcon } from '@phosphor-icons/react';
-import { useState } from 'react';
 import { Button } from '@lem/design-system/react/button';
 import { RemoveMachineDialog } from '@/components/dialogs/RemoveMachineDialog';
 import { rowName } from '@/components/lock/standing';
@@ -20,8 +19,20 @@ const ONLINE: Record<Exclude<Unheard['why'], 'offline'>, string> = {
   changed: 'answered with a different key.',
 };
 
-export function UnsureText({ state, flow }: { state: Unsure; flow: EnrolFlow | null }) {
-  const [removing, setRemoving] = useState<string | null>(null);
+// removing: the machine whose removal is asked for. signIn: leaves for a sign-in that brings that back.
+export function UnsureText({
+  state,
+  flow,
+  removing,
+  setRemoving,
+  signIn,
+}: {
+  state: Unsure;
+  flow: EnrolFlow | null;
+  removing: string | null;
+  setRemoving: (machineId: string | null) => void;
+  signIn: (machineId: string) => void;
+}) {
   const offline = state.unheard.filter((u) => u.why === 'offline');
   const online = state.unheard.flatMap(({ machine, why }) => (why === 'offline' ? [] : [{ machine, why }]));
   return (
@@ -74,6 +85,7 @@ export function UnsureText({ state, flow }: { state: Unsure; flow: EnrolFlow | n
           request={{ kind: 'remove-machine', machineId: removing }}
           close={() => setRemoving(null)}
           onRemoved={() => void flow?.removed(removing)}
+          signIn={() => signIn(removing)}
         />
       )}
     </div>
