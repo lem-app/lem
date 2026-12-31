@@ -44,6 +44,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   only a machine that is online.
 - The Agent view and the list of sessions keep an agent in a herdr pane when the pane is moved to another
   workspace, and find it again after herdr updated in place. Until now it went missing.
+- On a phone or tablet, a full-screen program in tmux that you had scrolled back stayed there if you waited
+  over a second before dragging the other way. The drag now brings it forward again.
 
 ## [0.3.3] - 2026-12-30
 

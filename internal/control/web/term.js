@@ -5543,6 +5543,8 @@ function terminal(frame, trip, early) {
                 travel(dy, x, y);
             } else if (dy > 0) {
                 openHistory(dy);
+            } else if (scrolledBack > 0) {
+                travel(dy, x, y);
             }
             return;
         }

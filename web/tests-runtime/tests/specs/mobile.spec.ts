@@ -246,10 +246,14 @@ test('a drag over a full-screen program in tmux\'s pane (no history: the engine 
   expect((await lines()).length).toBeLessThanOrEqual(6);
   expect(JSON.stringify(await typedSince(t)), 'the drag sent cursor keys or a report').toBe('""');
 
-  t = Date.now();
-  await finger.drag({ x, y: g.top + 10.5 * ch }, { x, y: g.top + 8 * ch });
-  await expect.poll(async () => (await lines()).reduce((a, b) => a + b, 0)).toBe(-2);
-  expect((await lines()).every((n) => n < 0)).toBe(true);
+  for (const pause of [0, 1200]) {
+    // wait-ok: a person reads before dragging back; the frame takes the engine's last alt as good for a second
+    await page.waitForTimeout(pause);
+    t = Date.now();
+    await finger.drag({ x, y: g.top + 10.5 * ch }, { x, y: g.top + 8 * ch });
+    await expect.poll(async () => (await lines()).reduce((a, b) => a + b, 0), { message: `a drag back, ${pause} ms later` }).toBe(-2);
+    expect((await lines()).every((n) => n < 0)).toBe(true);
+  }
 
   // A scroll of 0 (tmux leaves copy mode) must come before the key.
   t = Date.now();
