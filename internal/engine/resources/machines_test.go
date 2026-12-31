@@ -356,3 +356,38 @@ func TestTheAccessIsKeptAndKeepsOlderEnginesOut(t *testing.T) {
 		t.Errorf("with none of it left the schema is %s", s)
 	}
 }
+
+// Planted: a port here that whoever may reach one of this machine's own would find the other machine's at.
+func TestALocalPortIsNoneThatIsInUseHere(t *testing.T) {
+	parallel(t)
+	e := newAccessEnv(t)
+	at := func(port uint16) resource.AppSpec {
+		return resource.AppSpec{Upstream: resource.Upstream{Kind: "loopback", Addr: netip.AddrPortFrom(netip.MustParseAddr("::1"), port)}}
+	}
+	if err := e.m.update(func(st *state.State) error {
+		st.Resources[st.Find(svcOne)].Service.Spec = at(3000)
+		st.Resources = append(st.Resources, state.Resource{Meta: resource.Meta{Ref: resource.Ref{Kind: resource.KindApp, ID: "app_01ARZ3NDEKTSV4RRFFQ69G5FA3"}, Label: "app", CreatedAt: e.now(), UpdatedAt: e.now()},
+			App: &state.AppRecord{Spec: at(3001), Reachability: resource.AppUnreachable}})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	set := func(id, name string, port int) Outcome {
+		args := wire.LinkSetArgs{Rev: e.m.AccessRev(), LinkID: id, Host: pin("m_devbox", "Ed25519"), Resource: svcTwo, Name: name, MachineName: "devbox",
+			NotAfter: e.now().Add(time.Hour).UnixMilli()}
+		if port != 0 {
+			args.Listen = &wire.Listen{Port: port, Kind: "tcp"}
+		}
+		return e.access(resource.OpLinkSet, machine, args)
+	}
+	succeeded(t, "one nobody has", set(mgrA, "postgres", 3002))
+	succeeded(t, "one with no port", set(mgrB, "redis", 0))
+	for what, port := range map[string]int{"a service's here": 3000, "an app's here": 3001, "another access's": 3002} {
+		e.refusesAccess(what, resource.ErrInvalidArgument, func() Outcome { return set(mgrB, "redis", port) })
+		e.refusesAccess(what+", for a new one", resource.ErrInvalidArgument, func() Outcome { return set(mgrC, "mysql", port) })
+	}
+	e.serviceIs(svcOne, netip.MustParseAddrPort("127.0.0.1:3002"), 0)
+	succeeded(t, "the one it has, though a service was made there", set(mgrA, "postgres", 3002))
+	succeeded(t, "another", set(mgrA, "postgres", 3003))
+	e.refusesAccess("back to it", resource.ErrInvalidArgument, func() Outcome { return set(mgrA, "postgres", 3002) })
+}

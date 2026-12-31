@@ -428,6 +428,7 @@ func TestTheHelperSaysNothingToASocketThatMayBeAnothers(t *testing.T) {
 
 func TestBytesGoBothWaysAndEachWayEndsByItself(t *testing.T) {
 	up, down := someBytes(300<<10+7), someBytes(200<<10+11)
+	ported := at(t, postgres, KindTCP)
 	for name, reach := range map[string]func(*rig, io.Reader) <-chan ran{
 		"the helper": func(r *rig, stdin io.Reader) <-chan ran { return r.connects("postgres", "devbox", stdin) },
 		"a socket": func(r *rig, stdin io.Reader) <-chan ran {
@@ -435,9 +436,14 @@ func TestBytesGoBothWaysAndEachWayEndsByItself(t *testing.T) {
 			go func() { _, _ = io.Copy(c, stdin); _ = c.CloseWrite() }()
 			return readAll(c)
 		},
+		"a port": func(r *rig, stdin io.Reader) <-chan ran {
+			c := r.calls(ported)
+			go func() { _, _ = io.Copy(c, stdin); _ = c.CloseWrite() }()
+			return readAll(c)
+		},
 	} {
 		t.Run(name+", the program first", func(t *testing.T) {
-			r := newRig(t, nil, postgres, other)
+			r := newRig(t, nil, ported, other)
 			done := reach(r, strings.NewReader(up))
 			st := get(t, "the stream", r.opened)
 			if got := get(t, "all that was sent", readAll(st.heard)); got.err != nil || got.out != up {
@@ -458,7 +464,7 @@ func TestBytesGoBothWaysAndEachWayEndsByItself(t *testing.T) {
 			}
 		})
 		t.Run(name+", the service first", func(t *testing.T) {
-			r := newRig(t, nil, postgres)
+			r := newRig(t, nil, ported)
 			stdin, types := io.Pipe()
 			done := reach(r, stdin)
 			st := get(t, "the stream", r.opened)
@@ -477,6 +483,7 @@ func TestBytesGoBothWaysAndEachWayEndsByItself(t *testing.T) {
 
 // Each says a word and waits for the other's, as SSH does, and learns of an end while its own way is open.
 func TestAWordArrivesBeforeEitherEnds(t *testing.T) {
+	ported := at(t, postgres, KindTCP)
 	for name, reach := range map[string]func(*rig) io.Reader{
 		"the helper": func(r *rig) io.Reader {
 			stdin, _ := io.Pipe()
@@ -485,9 +492,10 @@ func TestAWordArrivesBeforeEitherEnds(t *testing.T) {
 			return shown
 		},
 		"a socket": func(r *rig) io.Reader { return r.dials(r.path(postgres)) },
+		"a port":   func(r *rig) io.Reader { return r.calls(ported) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			r := newRig(t, nil, postgres)
+			r := newRig(t, nil, ported)
 			hears := reach(r)
 			st := get(t, "the stream", r.opened)
 			_, _ = io.WriteString(st.says, "word")

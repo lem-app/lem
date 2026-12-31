@@ -31,6 +31,7 @@ var geteuid = os.Geteuid
 // opened, resource side built (restart reconciliation), and only then the permit verifier.
 func runEngine(stderr io.Writer) int {
 	defer startEngineLog(stderr)()
+	log.SetOutput(withoutUnasked{log.Writer()})
 	logger := log.New(stderr, "lem: ", log.LstdFlags)
 	// pion's turns: client trusts only the system pool: the private CA must join it
 	// before anything loads that pool.

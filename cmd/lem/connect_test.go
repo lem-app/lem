@@ -238,6 +238,16 @@ func TestConnectLists(t *testing.T) {
 		}
 	}
 	out.Reset()
+	if err := printServices(&out, []connector.Row{
+		{Service: "api", Machine: "devbox", State: connector.StateConnected, Port: 18080, Refused: 3},
+		{Service: "db", Machine: "devbox", State: connector.StatePortInUse, Port: 15432},
+		{Service: "db", Machine: "laptop", State: connector.StateNoPort, Port: 15433},
+	}); err != nil || out.String() != "api  devbox  connected                 127.0.0.1:18080, requests refused: 3\n"+
+		"db   devbox  port in use               127.0.0.1:15432\n"+
+		"db   laptop  port could not be opened  127.0.0.1:15433\n" {
+		t.Errorf("%q %v", out.String(), err)
+	}
+	out.Reset()
 	if err := printServices(&out, []connector.Row{{Service: long.Name, Machine: long.Machine, State: connector.StateIdle, NoSocket: true}}); err != nil ||
 		out.String() != long.Name+"  "+long.Machine+"  idle, no socket: its path would be too long\n" {
 		t.Errorf("%q %v", out.String(), err)

@@ -97,6 +97,12 @@ func (m *Manager) Links() []state.Link {
 	return nil
 }
 
+// HasPort is whether an app or a service of this machine is at port.
+func (m *Manager) HasPort(port int) bool {
+	st := m.cfg.Store.Snapshot()
+	return st != nil && st.HasPort(port)
+}
+
 // MachineAccess is the end of the grant or the link this machine holds under id, and the end that had passed on
 // the machine's own clock when it was last given, or zero.
 func (m *Manager) MachineAccess(id string) (notAfter, after int64, held bool) {
@@ -289,7 +295,19 @@ func (a access) set(st *state.State, d *wire.LinkSetArgs) *resource.Error {
 		return l.ID != d.LinkID && l.MachineName == d.MachineName && l.Name == d.Name
 	})
 	altered = altered || len(st.Links) < had
-	if at = st.FindLink(d.LinkID); at >= 0 {
+	at = st.FindLink(d.LinkID)
+	// Whoever may reach what is at a port of this machine would reach the other machine's there. One that this
+	// access has already may stay, so that its end can be brought nearer. What Lock has ended has none.
+	named := func(l state.Link) bool {
+		return l.Listen != nil && l.Listen.Port == d.Listen.Port && a.proven.ShareGood(l.ID)
+	}
+	if d.Listen != nil && (at < 0 || !named(st.Links[at])) &&
+		(st.HasPort(d.Listen.Port) || slices.ContainsFunc(st.Links, func(l state.Link) bool {
+			return l.ID != d.LinkID && named(l)
+		})) {
+		return refusal(resource.ErrInvalidArgument, "port in use")
+	}
+	if at >= 0 {
 		// Before the list has the earlier end, so that a write that fails leaves the earlier of the two.
 		if err := a.proven.Shorten(d.LinkID, d.NotAfter); err != nil {
 			return refusal(resource.ErrStateUnavailable, "the machine could not write the earlier end, so nothing changed")

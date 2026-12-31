@@ -161,6 +161,7 @@ type MachineKeeper interface {
 	protocol.GrantStore
 	Link(id string) (l state.Link, held bool)
 	Links() []state.Link
+	HasPort(port int) bool
 	MachineAccess(id string) (notAfter, after int64, held bool)
 	AccessRev() string
 	// LookForEnds writes down what has ended by itself, which replaces the rev.
@@ -221,6 +222,7 @@ func (r managerResources) Snapshot() (Inventory, bool) {
 func (r managerResources) MachineGrant(id, machine string) (protocol.MachineGrant, bool) {
 	return r.m.MachineGrant(id, machine)
 }
+func (r managerResources) HasPort(port int) bool             { return r.m.HasPort(port) }
 func (r managerResources) Link(id string) (state.Link, bool) { return r.m.Link(id) }
 func (r managerResources) Links() []state.Link               { return r.m.Links() }
 func (r managerResources) MachineAccess(id string) (int64, int64, bool) {

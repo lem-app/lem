@@ -5,11 +5,14 @@ package resources
 
 import (
 	"context"
+	"io"
 	"net"
 	"sync"
 	"sync/atomic"
+	"syscall"
 
 	"github.com/lem-app/lem/internal/engine/resources/internal/loopback"
+	"github.com/lem-app/lem/internal/engine/resources/internal/peer"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/protocol"
 )
@@ -23,7 +26,14 @@ type ServiceStream struct {
 	done  chan struct{}
 }
 
-func (s *ServiceStream) Read(p []byte) (int, error)  { return s.conn.Read(p) }
+func (s *ServiceStream) Read(p []byte) (int, error) {
+	n, err := s.conn.Read(p)
+	if err == io.EOF && peer.Closed(s.conn) && !s.whole.Load() {
+		err = syscall.ECONNRESET
+	}
+	return n, err
+}
+
 func (s *ServiceStream) Write(p []byte) (int, error) { return s.conn.Write(p) }
 func (s *ServiceStream) Done() <-chan struct{}       { return s.done }
 

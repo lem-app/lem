@@ -213,3 +213,50 @@ func TestGoneIsNotSaidOfAnEndThatStillListens(t *testing.T) {
 		t.Fatal("a read has come to its end, and it is not closed")
 	}
 }
+
+func TestBrokenIsNotSaidOfAnEndThatStillListens(t *testing.T) {
+	ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	for _, broken := range []bool{false, true} {
+		c, err := net.Dial("tcp4", ln.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		ours, err := ln.AcceptTCP()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ours.Close()
+		theirs := c.(*net.TCPConn)
+		_ = theirs.CloseWrite()
+		if _, err := io.ReadAll(ours); err != nil {
+			t.Fatal(err)
+		}
+		gone := make(chan struct{})
+		stop, err := Broken(ours, func() { close(gone) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-gone:
+			t.Fatal("broken, and it still listens")
+		case <-time.After(200 * time.Millisecond):
+		}
+		if !broken {
+			stop()
+			_ = theirs.Close()
+			continue
+		}
+		_ = theirs.SetLinger(0)
+		_ = theirs.Close()
+		select {
+		case <-gone:
+		case <-time.After(20 * time.Second):
+			t.Fatal("reset, and not broken")
+		}
+		stop()
+	}
+}

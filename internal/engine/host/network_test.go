@@ -545,3 +545,80 @@ func TestAMachineHeldToAKeyOfItsOwnIsNotJudgedByTheNetwork(t *testing.T) {
 		}
 	})
 }
+
+// Each condition by itself, for a link that names a key and for one that names none.
+func TestAnothersServiceIsAskedForWhileEveryConditionHolds(t *testing.T) {
+	for _, listed := range []bool{false, true} {
+		name := "by a key"
+		if listed {
+			name = "by the list"
+		}
+		t.Run(name, func(t *testing.T) {
+			bothWays(t, func(t *testing.T, locked bool) {
+				var waits atomic.Bool
+				on := make(chan struct{})
+				r := newLinkRig(t, locked, harnessOpts{hooks: hooks{beforeServe: func() {
+					if waits.Load() {
+						<-on
+					}
+				}}})
+				good := func(what string, want bool) {
+					t.Helper()
+					rec, again, ok := r.engine.reaches(aLinkID)
+					if ok != want {
+						t.Errorf("%s: %v", what, ok)
+					}
+					if ok && (rec.KeyID != r.host.key || rec.Machine != hostID || rec.KeyVersion != 1 || rec.Resource != svcFar || again <= 0 || again > lockRecheck) {
+						t.Errorf("%s: %+v, again in %v", what, rec, again)
+					}
+				}
+				r.host = r.host.named(hostID)
+				good("not held", false)
+				r.networkIs(r.device, r.host)
+				until := r.hour()
+				if listed {
+					r.does(r.setListed(aLinkID, until))
+				} else {
+					r.does(r.set(aLinkID, "postgres", 0, until))
+				}
+				good("held", true)
+				r.networkIs(r.device)
+				good("the list without it", !listed)
+				r.networkIs(r.device, r.host)
+				good("the list with it", true)
+
+				waits.Store(true)
+				r.restart()
+				good("before the control plane gave the time", false)
+				waits.Store(false)
+				close(on)
+				r.barrier()
+				if listed {
+					r.networkIs(r.device, r.host)
+				}
+				good("once it has", true)
+
+				r.back(0, time.Hour+time.Minute)
+				if listed && !locked {
+					r.networkIs(r.device, r.host)
+				}
+				good("ended by the control plane's time", false)
+				r.back(0, 0)
+				if listed && !locked {
+					r.networkIs(r.device, r.host)
+				}
+				if locked {
+					r.ahead.Store(int64(time.Hour + time.Minute))
+					good("ended by its own clock", false)
+					r.ahead.Store(0)
+					r.change(r.passkey, locktest.NewEpoch)
+					good("a new epoch", false)
+				} else {
+					good("in time again", true)
+					r.turnOn()
+					good("Lock turned on", false)
+				}
+			})
+		})
+	}
+}

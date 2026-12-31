@@ -79,10 +79,10 @@ func TestMachinesReachEachOther(t *testing.T) {
 	live.SupportedProto = append(live.SupportedProto, wire.VersionMachines)
 	r := newMachinesRig(t)
 	asker, holder := r.enrolls("192.0.2.1"), r.enrolls("192.0.2.2")
-	until := time.Now().Add(time.Hour)
+	until, port := time.Now().Add(time.Hour), freePort(t)
 	asker.starts(func(st *state.State) {
 		st.Links = append(st.Links, state.Link{ID: machinesAccess, Host: holder.pinned(), Resource: machinesService, Name: "postgres",
-			MachineName: "devbox", NotAfter: until, CreatedAt: time.Now().UTC()},
+			MachineName: "devbox", Listen: &state.Listen{Port: int(port.Port()), Kind: connector.KindTCP}, NotAfter: until, CreatedAt: time.Now().UTC()},
 			state.Link{ID: machinesToAll, Host: state.PinnedMachine{Machine: holder.enr.MachineID}, Resource: machinesService, Name: "postgres-of-all",
 				MachineName: "devbox", NotAfter: until, CreatedAt: time.Now().UTC()})
 	})
@@ -168,6 +168,16 @@ func TestMachinesReachEachOther(t *testing.T) {
 		rows[0].State != connector.StateConnected || rows[1].State != connector.StateConnected {
 		t.Errorf("listed: %+v %v", rows, err)
 	}
+	atPort, err := net.Dial("tcp4", port.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer atPort.Close()
+	_, _ = atPort.Write([]byte("select 3"))
+	_ = atPort.(*net.TCPConn).CloseWrite()
+	if out, err := io.ReadAll(atPort); err != nil || string(out) != "select 3" {
+		t.Errorf("at the port: %q, %v", out, err)
+	}
 	lives("asked for by programs")
 	r.cuts()
 	lives("both control sessions gone")
@@ -216,6 +226,16 @@ func TestMachinesReachEachOther(t *testing.T) {
 	if reaches(machinesToAll) {
 		t.Error("a machine that was removed reached the service")
 	}
+}
+
+func freePort(t *testing.T) netip.AddrPort {
+	t.Helper()
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).AddrPort()
 }
 
 func echoService(t *testing.T) netip.AddrPort {

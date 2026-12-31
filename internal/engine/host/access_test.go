@@ -75,6 +75,10 @@ func (r *fakeResources) Links() []state.Link {
 	return r.access.Load().Links()
 }
 
+func (r *fakeResources) HasPort(port int) bool {
+	return r.access.Load() != nil && r.access.Load().HasPort(port)
+}
+
 func (r *fakeResources) MachineAccess(id string) (int64, int64, bool) {
 	if r.access.Load() == nil {
 		return 0, 0, false
@@ -203,9 +207,13 @@ func (r *linkRig) renew(id string, until time.Time, keep bool) made {
 }
 
 func (r *linkRig) set(id, name string, port int, until time.Time) made {
+	return r.setKind(id, name, port, "tcp", until)
+}
+
+func (r *linkRig) setKind(id, name string, port int, kind string, until time.Time) made {
 	listen := ""
 	if port != 0 {
-		listen = fmt.Sprintf(`,"listen":{"port":%d,"kind":"tcp"}`, port)
+		listen = fmt.Sprintf(`,"listen":{"port":%d,"kind":%q}`, port, kind)
 	}
 	return r.make(protocol.ActLinkSet, fmt.Sprintf(`{"rev":%q,"link_id":%q,"host":{"machine":%q,"key_version":1,"alg":"Ed25519","key_id":%q},"resource":%q,"name":%q,"machine_name":"devbox","not_after":%d%s}`,
 		r.res.AccessRev(), id, hostID, protocol.EncodeBase64URL(r.host.key[:]), svcFar, name, until.UnixMilli(), listen))
@@ -1248,5 +1256,19 @@ func TestAnOperationFromBeforeTheEndDoesNotUndoItAfterARestart(t *testing.T) {
 			}
 			r.saysEnded("delivered again")
 		})
+	}
+}
+
+func TestTheHostSeesWhatTheManagerHasOfAccess(t *testing.T) {
+	parallel(t)
+	r := newLinkRig(t, true, harnessOpts{})
+	until := r.hour()
+	r.does(r.set(aLinkID, "postgres", 0, until))
+	f := managerResources{m: r.res.access.Load()}
+	if end, after, held := f.MachineAccess(aLinkID); end != until.UnixMilli() || after != 0 || !held {
+		t.Errorf("ends at %d, after %d, held %v", end, after, held)
+	}
+	if !f.HasPort(5432) || f.HasPort(5433) || len(f.Links()) != 1 {
+		t.Errorf("port 5432 %v, port 5433 %v, links %v", f.HasPort(5432), f.HasPort(5433), f.Links())
 	}
 }

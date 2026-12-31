@@ -87,3 +87,14 @@ func status(pid int) (parent int, start uint64, ok bool) {
 	start, err2 := strconv.ParseUint(string(f[19]), 10, 64)
 	return parent, start, err1 == nil && err2 == nil
 }
+
+// broken is not said of a connection that both ends have ended well, as its state would.
+func broken(fd uintptr) bool {
+	p := []unix.PollFd{{Fd: int32(fd)}}
+	for {
+		_, err := unix.Poll(p, 0)
+		if !errors.Is(err, unix.EINTR) {
+			return err == nil && p[0].Revents&unix.POLLERR != 0
+		}
+	}
+}

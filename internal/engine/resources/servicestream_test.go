@@ -286,3 +286,41 @@ func TestTheMachinesConnectedToAServiceAreListed(t *testing.T) {
 		t.Errorf("after its connection: %+v", listed())
 	}
 }
+
+// A service that breaks while it is still told more: which of the two ways learns of it first is the kernel's.
+func TestAServiceThatBreaksHasNotEndedItsAnswer(t *testing.T) {
+	e := newServedEnv(t)
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = io.WriteString(c, "half")
+			_, _ = io.ReadFull(c, make([]byte, 1000))
+			_ = c.(*net.TCPConn).SetLinger(0)
+			_ = c.Close()
+		}
+	}()
+	e.serviceIs(svcOne, l.Addr().(*net.TCPAddr).AddrPort(), uint32(os.Getuid()))
+	machine := e.laptops()
+	for range 200 {
+		s := e.connected(machine)
+		go func() {
+			for {
+				if _, err := s.Write(make([]byte, 100)); err != nil {
+					return
+				}
+			}
+		}()
+		if got, err := io.ReadAll(s); err == nil {
+			t.Fatalf("%q passes for whole", got)
+		}
+		_ = s.Close()
+	}
+}

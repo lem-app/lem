@@ -40,3 +40,9 @@ func status(pid int) (parent int, start uint64, ok bool) {
 	st := k.Proc.P_starttime
 	return int(k.Eproc.Ppid), uint64(st.Sec)*1_000_000 + uint64(st.Usec), true
 }
+
+// broken goes by the state, as poll says of no connection that it broke. An error is said of one that is gone.
+func broken(fd uintptr) bool {
+	i, err := unix.GetsockoptTCPConnectionInfo(int(fd), unix.IPPROTO_TCP, unix.TCP_CONNECTION_INFO)
+	return err != nil || i.State == 0 // TCPS_CLOSED
+}

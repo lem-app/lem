@@ -72,14 +72,22 @@ func printServices(stdout io.Writer, rows []connector.Row) error {
 		return nil
 	}
 	states := map[connector.State]string{connector.StateIdle: "idle", connector.StateConnected: "connected",
-		connector.StateChanged: "machine changed", connector.StateEnded: "ended"}
+		connector.StateChanged: "machine changed", connector.StateEnded: "ended",
+		connector.StatePortInUse: "port in use", connector.StateNoPort: "port could not be opened"}
 	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
 	for _, r := range rows {
 		state := states[r.State]
 		if r.NoSocket {
 			state += ", no socket: its path would be too long"
 		}
-		sayTo(w, "%s\t%s\t%s\n", r.Service, r.Machine, state)
+		sayTo(w, "%s\t%s\t%s", r.Service, r.Machine, state)
+		if r.Port != 0 {
+			fmt.Fprintf(w, "\t127.0.0.1:%d", r.Port)
+		}
+		if r.Refused != 0 {
+			fmt.Fprintf(w, ", requests refused: %d", r.Refused)
+		}
+		fmt.Fprintln(w)
 	}
 	return w.Flush()
 }
@@ -95,42 +103,11 @@ func connectError(err error, service, machine string) string {
 	if !errors.As(err, &no) {
 		return err.Error()
 	}
-	what, there := service, "the other machine"
-	if machine != "" {
-		what, there = service+" on "+machine, machine
-	}
-	var why string
-	switch no.Code {
-	case connector.Unknown:
-		why = "this machine has no access to " + what
-	case connector.Several:
+	if no.Code == connector.Several {
 		return service + " is on more than one machine (" + strings.Join(no.Machines, ", ") + "): name one, as in lem connect " +
 			service + " " + strings.Join(no.Machines[:min(1, len(no.Machines))], "")
-	case connector.Ended:
-		why = "access to " + what + " has ended"
-	case connector.Offline:
-		why = "this machine is not connected to Lem now"
-	case connector.Off:
-		why = there + " is not connected to Lem now"
-	case connector.Held:
-		why = "this machine connected from an older copy: confirm in the dashboard that it was you"
-	case connector.Limited:
-		why = "too many attempts, try again in a few minutes"
-	case connector.Changed:
-		why = there + " is not the machine it was when access was given, so nothing was sent to it"
-	case connector.NoPath:
-		why = there + " could not be reached"
-	case connector.Refused:
-		why = there + " did not let this machine in"
-	case connector.Busy:
-		why = there + " is too busy"
-	case connector.Silent:
-		why = what + " is not running"
-	case connector.Foreign:
-		why = "another user's program answers as " + what
-	default:
-		why = "the connection to " + what + " failed"
 	}
+	why := no.Code.Of(service, machine)
 	if no.Cut {
 		return "cut off before the end: " + why
 	}

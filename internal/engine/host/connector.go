@@ -55,7 +55,12 @@ func (a *Engine) othersServices() (all []connector.Service, again time.Duration)
 	}
 	for _, l := range mk.Links() {
 		_, ended, next := a.ends(l)
-		all = append(all, connector.Service{ID: l.ID, Name: l.Name, Machine: l.MachineName, Ended: ended})
+		v := connector.Service{ID: l.ID, Name: l.Name, Machine: l.MachineName, Ended: ended}
+		// What Lock has ended keeps its port from no other.
+		if l.Listen != nil && a.gate.ShareGood(l.ID) {
+			v.Port, v.Kind, v.Taken = l.Listen.Port, l.Listen.Kind, mk.HasPort(l.Listen.Port)
+		}
+		all = append(all, v)
 		again = min(again, next)
 	}
 	return all, again

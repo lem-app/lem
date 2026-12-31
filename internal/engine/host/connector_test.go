@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -121,8 +122,8 @@ func TestAProgramReachesAServiceOfAnotherMachine(t *testing.T) {
 	})
 }
 
-// Each end of access that this machine sees by itself takes the socket away, and is said as what it is.
-func TestAccessThatEndedHasNoSocket(t *testing.T) {
+// Each end of access that this machine sees by itself takes the socket and the port away, cuts off who is connected, and is said as what it is.
+func TestAccessThatEndedHasNoSocketAndNoPort(t *testing.T) {
 	for name, c := range map[string]struct {
 		locked bool
 		ends   func(*twoMachines)
@@ -138,15 +139,21 @@ func TestAccessThatEndedHasNoSocket(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			parallel(t)
 			m := newTwoMachines(t, c.locked, harnessOpts{connectSock: connectSock(t)})
-			m.does(m.set(aLinkID, "postgres", 0, m.hour()))
+			port := aPort(t)
+			m.does(m.set(aLinkID, "postgres", port, m.hour()))
 			waitFor(t, func() bool { _, err := os.Lstat(m.serviceSock()); return err == nil }, "the service's socket")
+			at := m.calls(port)
+			m.echoesAt(at)
+			asked := len(m.asked())
 			c.ends(m)
+			m.isReset(at)
+			m.portCloses(port)
 			waitFor(t, func() bool { _, err := os.Lstat(m.serviceSock()); return os.IsNotExist(err) }, "the end of the service's socket")
 			if at := m.listed(); at != c.listed {
 				t.Errorf("listed as %q", at)
 			}
-			if p := inTime(t, "an answer", func() *program { return <-m.connects(strings.NewReader("")) }); code(p.err) != connector.Ended || len(m.asked()) != 0 {
-				t.Errorf("%v, asked for %d connections", p.err, len(m.asked()))
+			if p := inTime(t, "an answer", func() *program { return <-m.connects(strings.NewReader("")) }); code(p.err) != connector.Ended || len(m.asked()) != asked {
+				t.Errorf("%v, asked for %d connections more", p.err, len(m.asked())-asked)
 			}
 		})
 	}
@@ -198,16 +205,16 @@ func TestARequestForAPortIsRefusedAndOpensNone(t *testing.T) {
 	}
 }
 
-func TestNoSocketIsThereAtAVersionOffered(t *testing.T) {
+func TestNoSocketAndNoPortAreThereAtAVersionOffered(t *testing.T) {
 	parallel(t)
 	if OffersMachines() {
 		t.Error("a release says that it reaches other machines")
 	}
-	sock := connectSock(t)
+	sock, port := connectSock(t), aPort(t)
 	h := newHarness(t, harnessOpts{connectSock: sock, cp: sharingCP})
 	h.barrier()
 	if err := h.res.store.Update(func(st *state.State) error {
-		st.Links = append(st.Links, state.Link{ID: aLinkID, Resource: svcFar, Name: "postgres", MachineName: "devbox", NotAfter: h.cp.cpNow().Add(time.Hour),
+		st.Links = append(st.Links, state.Link{ID: aLinkID, Resource: svcFar, Name: "postgres", MachineName: "devbox", NotAfter: h.cp.cpNow().Add(time.Hour), Listen: &state.Listen{Port: port, Kind: "tcp"},
 			Host: state.PinnedMachine{Machine: hostID, KeyVersion: 1, Alg: protocol.KeyAlgEd25519, KeyID: protocol.EncodeBase64URL(make([]byte, 32))}})
 		return nil
 	}); err != nil {
@@ -216,5 +223,8 @@ func TestNoSocketIsThereAtAVersionOffered(t *testing.T) {
 	time.Sleep(200 * time.Millisecond) // wait-ok: nothing is to happen
 	if _, err := os.Lstat(filepath.Dir(sock)); !os.IsNotExist(err) {
 		t.Errorf("%v", err)
+	}
+	if _, err := dialPort(port); !errors.Is(err, syscall.ECONNREFUSED) {
+		t.Errorf("at the port: %v", err)
 	}
 }

@@ -31,6 +31,11 @@ const ServicesDir = "services"
 // Service is one of another machine's that this machine holds access to, by the names typed for it.
 type Service struct {
 	ID, Name, Machine string
+	// The port the owner turned on for it here, and its kind. None is 0.
+	Port int
+	Kind string
+	// An app or a service of this machine is at that port, though it may be stopped now.
+	Taken bool
 	// The access is over, though it is still held.
 	Ended bool
 }
@@ -65,6 +70,9 @@ type server struct {
 	running sync.WaitGroup
 	// By path. Only Serve's own goroutine has it.
 	sockets map[string]socket
+
+	mu    sync.Mutex
+	ports map[string]*port // by the ID of the service
 }
 
 type socket struct {
@@ -72,7 +80,8 @@ type socket struct {
 	ln *net.UnixListener
 }
 
-// Serve takes programs on the socket, and on one for each service, until ctx ends.
+// Serve takes programs on the socket, on one for each service and on the ports of those that have one, until
+// ctx ends.
 func Serve(ctx context.Context, cfg Config) error {
 	s := &server{Config: cfg, user: os.Geteuid(), sockets: map[string]socket{}}
 	if cfg.uid != nil {
@@ -96,13 +105,16 @@ func Serve(ctx context.Context, cfg Config) error {
 		for _, k := range s.sockets {
 			_ = k.ln.Close()
 		}
+		s.open(nil)
 		s.running.Wait()
 		_ = os.RemoveAll(all)
 	}()
-	s.running.Go(func() { s.accept(ln, s.asked) })
+	s.running.Go(func() { s.accept(ln, s.own(s.asked)) })
 	for {
 		due := make(chan struct{})
-		again := s.place(all)
+		held, again := s.Services()
+		s.place(all, held)
+		s.open(held)
 		unset := s.Clock.AfterFunc(max(0, again), func() { close(due) })
 		select {
 		case <-ctx.Done():
@@ -116,8 +128,7 @@ func Serve(ctx context.Context, cfg Config) error {
 }
 
 // place has a socket for each service that this machine has access to, and none for any other.
-func (s *server) place(all string) (again time.Duration) {
-	held, again := s.Services()
+func (s *server) place(all string, held []Service) {
 	want := map[string]Service{}
 	for _, v := range held {
 		if path := s.socketOf(v); !v.Ended && fits(path) {
@@ -145,9 +156,8 @@ func (s *server) place(all string) (again time.Duration) {
 			continue
 		}
 		s.sockets[path] = socket{v.ID, ln}
-		s.running.Go(func() { s.accept(ln, func(c *net.UnixConn) { s.joined(c, v.ID) }) })
+		s.running.Go(func() { s.accept(ln, s.own(func(c *net.UnixConn) { s.joined(c, v.ID) })) })
 	}
-	return again
 }
 
 func (s *server) socketOf(v Service) string {
@@ -157,9 +167,9 @@ func (s *server) socketOf(v Service) string {
 // fits leaves room for the byte that ends the path.
 func fits(path string) bool { return len(path) < len(syscall.RawSockaddrUnix{}.Path) }
 
-func (s *server) accept(ln *net.UnixListener, serve func(*net.UnixConn)) {
+func (s *server) accept(ln net.Listener, serve func(net.Conn)) {
 	for {
-		c, err := ln.AcceptUnix()
+		c, err := ln.Accept()
 		if errors.Is(err, net.ErrClosed) {
 			return
 		}
@@ -173,14 +183,22 @@ func (s *server) accept(ln *net.UnixListener, serve func(*net.UnixConn)) {
 		}
 		s.running.Go(func() {
 			defer c.Close()
-			defer context.AfterFunc(s.ctx, func() { _ = c.Close() })()
-			// The directory's mode is checked once; the kernel's word on who connected is asked every time.
-			if uid, err := peer.User(c); err != nil || uid != s.user {
-				s.Logf("connect: refused a connection: peer uid %d, error %v", uid, err)
-				return
-			}
 			serve(c)
 		})
+	}
+}
+
+// own is for the sockets, which are this user's alone.
+func (s *server) own(serve func(*net.UnixConn)) func(net.Conn) {
+	return func(conn net.Conn) {
+		c := conn.(*net.UnixConn)
+		defer context.AfterFunc(s.ctx, func() { _ = c.Close() })()
+		// The directory's mode is checked once; the kernel's word on who connected is asked every time.
+		if uid, err := peer.User(c); err != nil || uid != s.user {
+			s.Logf("connect: refused a connection: peer uid %d, error %v", uid, err)
+			return
+		}
+		serve(c)
 	}
 }
 
@@ -265,7 +283,7 @@ func (s *server) asked(c *net.UnixConn) {
 	}
 }
 
-var errStopped = errors.New("connector: the helper was stopped")
+var errStopped = errors.New("connector: the program was stopped")
 
 // helper has the end of a helper that was stopped be no end of what it was given to send.
 type helper struct{ c *net.UnixConn }
@@ -293,7 +311,7 @@ func (f flushed) Write(p []byte) (int, error) {
 
 // carry has what the program of c says go to the service and what the service says to out, until each has
 // ended by itself, or ctx ends. Then, and when c or out fails, both ways are cut off.
-func carry(ctx context.Context, c *net.UnixConn, in io.Reader, st Stream, out io.Writer, ended func() error) error {
+func carry(ctx context.Context, c net.Conn, in io.Reader, st Stream, out io.Writer, ended func() error) error {
 	defer st.Close()
 	defer context.AfterFunc(ctx, func() { _ = st.Close() })()
 	var once sync.Once
@@ -332,16 +350,29 @@ func carry(ctx context.Context, c *net.UnixConn, in io.Reader, st Stream, out io
 }
 
 func (s *server) rows(held []Service) []Row {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	out := make([]Row, 0, len(held))
 	for _, v := range held {
 		r := Row{Service: v.Name, Machine: v.Machine, State: StateIdle, NoSocket: !fits(s.socketOf(v))}
+		p := s.ports[v.ID]
+		if v.Port != 0 && !v.Ended {
+			r.Port = v.Port
+			if p != nil {
+				r.Refused = p.refused.Load()
+			}
+		}
 		switch at := s.State(v.ID); {
 		case v.Ended:
 			r.State = StateEnded
-		case at == dial.Connected:
-			r.State = StateConnected
 		case at == dial.Changed:
 			r.State = StateChanged
+		case p != nil && errors.Is(p.err, syscall.EADDRINUSE):
+			r.State = StatePortInUse
+		case p != nil && p.err != nil:
+			r.State = StateNoPort
+		case at == dial.Connected:
+			r.State = StateConnected
 		}
 		out = append(out, r)
 	}

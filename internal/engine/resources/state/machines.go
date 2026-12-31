@@ -137,6 +137,13 @@ func (st *State) FindLink(id string) int {
 	return slices.IndexFunc(st.Links, func(l Link) bool { return l.ID == id })
 }
 
+// HasPort is whether an app or a service of this machine is at port.
+func (st *State) HasPort(port int) bool {
+	return slices.ContainsFunc(st.Resources, func(r Resource) bool {
+		return r.App != nil && int(r.App.Spec.Upstream.Addr.Port()) == port || r.Service != nil && int(r.Service.Spec.Upstream.Addr.Port()) == port
+	})
+}
+
 // NewAccessRev has nothing that was sealed before now add or change anything.
 func (st *State) NewAccessRev() { st.AccessRev = random16() }
 
