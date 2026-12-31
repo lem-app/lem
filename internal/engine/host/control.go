@@ -82,6 +82,9 @@ type ctrl struct {
 	// One at a time, so that no older place follows a newer one.
 	placeMu sync.Mutex
 	placed  wire.LockPlace
+
+	dialMu sync.Mutex
+	dialed bool // the asking for other machines over this session is over
 }
 
 func (a *Engine) offered() []int {
@@ -302,6 +305,8 @@ func (c *ctrl) serve() error {
 	// that no longer admits it.
 	reg := a.verifier.SetSession(c.session)
 	a.verifier.PolicyChanged()
+	a.dialer.Recheck() // by the time the control plane says it is
+	defer c.dials(false)
 	if c.version() < wire.VersionAgentView {
 		a.agentView.Store(false) // this control plane will never say
 	}
@@ -407,7 +412,9 @@ func (c *ctrl) dispatch(v any) error {
 			a.refuseClear(m, "")
 		}
 	default:
-		return violation("unexpected %T", v)
+		if !a.dialer.Handle(v) {
+			return violation("unexpected %T", v)
+		}
 	}
 	return nil
 }
@@ -566,6 +573,18 @@ func (c *ctrl) inventory() {
 	}
 }
 
+// dials has the machine ask for others over this session, from the first list of what it holds itself, which the
+// control plane has to have before, until the session ends.
+func (c *ctrl) dials(on bool) {
+	c.dialMu.Lock()
+	defer c.dialMu.Unlock()
+	if c.dialed || c.version() < wire.VersionMachines {
+		return
+	}
+	c.dialed = !on
+	c.a.dialer.Online(on)
+}
+
 func (c *ctrl) sendSnapshot() {
 	c.snapMu.Lock()
 	defer c.snapMu.Unlock()
@@ -622,6 +641,7 @@ func (c *ctrl) snapshot() {
 		return
 	}
 	c.named = named
+	c.dials(true)
 	// Not "control:": the probe reads that prefix as the control session ending.
 	c.a.logf("inventory: snapshot seq %d sent (%d resources)", inv.Seq, len(items))
 }

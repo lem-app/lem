@@ -104,6 +104,7 @@ func (a *Engine) recheckAll() {
 // lockMoved is for after whatever may have changed the lock.
 func (a *Engine) lockMoved() {
 	a.recheckAll()
+	a.dialer.Recheck()
 	if c := a.session(); c != nil {
 		c.sendPlace()
 	}

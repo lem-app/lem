@@ -35,11 +35,8 @@ import (
 )
 
 const (
-	maxICEPerConn = wire.MaxICEPerCID
-	// Host candidates come first, one for every address of the machine, which with many container
-	// networks is more than may be sent. They leave this many places, far more than the servers
-	// give, for the reflexive and relayed ones, which are what reaches the machine from elsewhere.
-	otherICEPlaces = 20
+	maxICEPerConn  = wire.MaxICEPerCID
+	otherICEPlaces = wire.OtherICEPlaces
 	maxConns       = 64
 	// Of them those that list the machine's sessions, so that any number of pages leaves the
 	// terminals and apps the rest.
@@ -312,9 +309,7 @@ func (hc *hostConn) start(cert webrtc.Certificate, fp protocol.Fingerprint, serv
 	return hc.sendOffer(sdp)
 }
 
-// How long at most a retired PeerConnection waits for its gathering to end. Closed at once, an
-// allocation granted late would hold the user's relay quota until coturn's lifetime ends (up to 600 s).
-const retireGrace = 10 * time.Second
+const retireGrace = wire.RetireGrace
 
 func (hc *hostConn) retire(pc *webrtc.PeerConnection) {
 	grace := retireGrace

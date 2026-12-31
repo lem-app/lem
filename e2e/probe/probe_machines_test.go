@@ -1,0 +1,338 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+//go:build e2e
+
+package probe
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
+	"io"
+	"log"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/lem-app/lem/internal/cp/cptest"
+	"github.com/lem-app/lem/internal/cp/live"
+	"github.com/lem-app/lem/internal/cp/oidctest"
+	"github.com/lem-app/lem/internal/cp/turn"
+	"github.com/lem-app/lem/internal/engine/devstate"
+	"github.com/lem-app/lem/internal/engine/dial"
+	"github.com/lem-app/lem/internal/engine/host"
+	"github.com/lem-app/lem/internal/engine/resources"
+	"github.com/lem-app/lem/internal/engine/resources/resource"
+	"github.com/lem-app/lem/internal/engine/resources/state"
+	"github.com/lem-app/lem/internal/engine/tlstrust"
+	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
+)
+
+const (
+	machinesChild   = "LEM_PROBE_MACHINES"
+	machinesService = "svc_01J0000000000000000000000E"
+	machinesAccess  = "mgr_01J0000000000000000000000F"
+)
+
+// The deployment under test offers no version at which machines reach each other, and nothing in it can be told to.
+// So these run in this binary: the whole control plane and two whole engines, which only a test has offer it. In
+// a process of their own, as what a program trusts and how it reaches the network is settled once.
+func TestMachinesReachEachOther(t *testing.T) {
+	if !turn.Pool("machines").Valid() {
+		t.Skip("this control plane does not pass on peer.* yet")
+	}
+	if os.Getenv(machinesChild) == "" {
+		self, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(self, "-test.v", "-test.timeout=10m", "-test.run=^TestMachinesReachEachOther$")
+		cmd.Env = append(os.Environ(), machinesChild+"=1")
+		out, err := cmd.CombinedOutput()
+		t.Logf("%s", out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	live.SupportedProto = append(live.SupportedProto, wire.VersionMachines)
+	r := newMachinesRig(t)
+	asker, holder := r.enrolls("192.0.2.1"), r.enrolls("192.0.2.2")
+	until := time.Now().Add(time.Hour)
+	asker.starts(func(st *state.State) {
+		st.Links = append(st.Links, state.Link{ID: machinesAccess, Host: holder.pinned(), Resource: machinesService, Name: "postgres",
+			MachineName: "devbox", NotAfter: until, CreatedAt: time.Now().UTC()})
+	})
+	holder.starts(func(st *state.State) {
+		st.Resources = append(st.Resources, state.Resource{
+			Meta: resource.Meta{Ref: resource.Ref{Kind: resource.KindService, ID: machinesService}, Label: "postgres", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()},
+			Service: &state.ServiceRecord{Spec: resource.AppSpec{Upstream: resource.Upstream{Kind: "loopback",
+				Addr: netip.MustParseAddrPort("127.0.0.1:5432")}}}})
+		st.MachineGrants = append(st.MachineGrants, state.MachineGrant{ID: machinesAccess, Resource: machinesService, NotAfter: until, Display: "laptop",
+			Grantee: state.MachineGrantee{Kind: "machine", PinnedMachine: asker.pinned()}, CreatedAt: time.Now().UTC()})
+	})
+
+	// Until services are served every stream is refused, and the refusal comes over the connection.
+	reaches := func() bool {
+		ctx, done := context.WithTimeout(context.Background(), time.Minute)
+		defer done()
+		_, err := asker.engine.Dialer().Open(ctx, machinesAccess)
+		var reset *dial.ResetError
+		if !errors.As(err, &reset) {
+			t.Logf("not yet: %v", err)
+			return false
+		}
+		return reset.Code == "not_found" && asker.engine.Dialer().State(machinesAccess) == dial.Connected
+	}
+	Eventually(t, 2*time.Minute, "one machine to reach the other", reaches)
+
+	made := func() int32 { return asker.made.Load() }
+	first := made()
+	lives := func(what string) {
+		t.Helper()
+		if !reaches() || made() != first {
+			t.Fatalf("%s: the connection ended, or another was made: %d", what, made())
+		}
+	}
+	lives("asked again")
+	r.cuts()
+	lives("both control sessions gone")
+	Eventually(t, time.Minute, "both control sessions again", func() bool { return r.dials.Load() >= 4 })
+	lives("both control sessions back")
+	r.does("/auth/logout-all")
+	lives("the owner signed out everywhere")
+
+	r.b.Login("idp", cptest.Alice.Subject)
+	r.does("/v1/machines/" + holder.enr.MachineID + "/grants/" + machinesAccess + "/revoke")
+	Eventually(t, time.Minute, "the end of a connection whose access the owner took away", func() bool { return asker.engine.Dialer().State(machinesAccess) == dial.Idle })
+	if held := holder.store.Snapshot().MachineGrants; len(held) != 0 {
+		t.Errorf("the machine still holds %+v", held)
+	}
+	if reaches() {
+		t.Error("reached once more")
+	}
+
+	if err := asker.store.Update(func(st *state.State) error { st.Links = nil; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	asker.engine.Dialer().Recheck()
+	if _, err := asker.engine.Dialer().Open(context.Background(), machinesAccess); !errors.Is(err, dial.ErrEnded) {
+		t.Errorf("asked for again: %v", err)
+	}
+}
+
+type machinesRig struct {
+	t     *testing.T
+	h     *cptest.Harness
+	b     *cptest.Browser
+	dials atomic.Int32
+
+	mu      sync.Mutex
+	control []net.Conn
+}
+
+func (r *machinesRig) does(path string) {
+	r.t.Helper()
+	if resp := r.b.Do(http.MethodPost, path, nil); resp.Status >= 300 {
+		r.t.Fatalf("%s: %d %s", path, resp.Status, resp.Body)
+	}
+}
+
+// newMachinesRig is a control plane under its public name. Engines reach that name over TLS through a proxy, as
+// it is in no DNS.
+func newMachinesRig(t *testing.T) *machinesRig {
+	t.Helper()
+	h := cptest.New(t, func(s *cptest.Setup) { s.Server.Now = time.Now })
+	h.IdP.Set(func(s *oidctest.Settings) { s.Now = time.Now })
+	rig := &machinesRig{t: t, h: h, b: h.NewBrowser()}
+	front := httptest.NewUnstartedServer(h.Core)
+	cert, ca := machinesCertificate(t)
+	front.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
+	front.StartTLS()
+	t.Cleanup(front.Close)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect || r.Host != cptest.Host+":443" {
+			http.Error(w, "nothing else is proxied", http.StatusForbidden)
+			return
+		}
+		up, err := net.Dial("tcp", front.Listener.Addr().String())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer up.Close()
+		rig.keep(up)
+		w.WriteHeader(http.StatusOK)
+		down, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer down.Close()
+		go func() { _, _ = io.Copy(up, down); _ = up.Close() }()
+		_, _ = io.Copy(down, up)
+	}))
+	t.Cleanup(proxy.Close)
+	t.Setenv("HTTPS_PROXY", proxy.URL)
+	t.Setenv("NO_PROXY", "")
+	t.Setenv(tlstrust.CAFileEnv, ca)
+	rig.b.Login("idp", cptest.Alice.Subject)
+	rig.b.StepUp(cptest.Alice.Subject)
+	return rig
+}
+
+func (r *machinesRig) keep(c net.Conn) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.control = append(r.control, c)
+	r.dials.Add(1)
+}
+
+// cuts takes the control sessions there are away from the engines, which come back by themselves.
+func (r *machinesRig) cuts() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, c := range r.control {
+		_ = c.Close()
+	}
+	r.control = nil
+}
+
+func machinesCertificate(t *testing.T) (tls.Certificate, string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{cptest.Host}, IsCA: true, BasicConstraintsValid: true,
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, ca
+}
+
+type probedMachine struct {
+	r      *machinesRig
+	dir    *devstate.Dir
+	key    *devstate.DeviceKey
+	enr    *devstate.Enrollment
+	store  *state.Store
+	engine *host.Engine
+	made   atomic.Int32 // connections to other machines
+}
+
+func (m *probedMachine) Write(line []byte) (int, error) {
+	if bytes.Contains(line, []byte("machine access "+machinesAccess+": connected")) {
+		m.made.Add(1)
+	}
+	return os.Stderr.Write(line)
+}
+
+func (r *machinesRig) enrolls(ip string) *probedMachine {
+	t := r.t
+	t.Helper()
+	dir, err := devstate.Open(filepath.Join(t.TempDir(), "lem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := r.h.NewEngine(ip)
+	der, err := x509.MarshalPKCS8PrivateKey(e.Priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dir.WriteFile(devstate.KeyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})); err != nil {
+		t.Fatal(err)
+	}
+	key, err := dir.LoadKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := cptest.Enroll(t, r.b, e)
+	enr := &devstate.Enrollment{CPOrigin: cptest.Origin, MachineID: c.MachineID, KeyVersion: c.KeyVersion, ContinuityToken: c.ContinuityToken,
+		Owner: devstate.Owner{Iss: c.Owner.Iss, Sub: c.Owner.Sub, Ten: c.Owner.Ten}}
+	for _, a := range c.PermitAnchors {
+		enr.PermitAnchors = append(enr.PermitAnchors, devstate.Anchor{Kid: a.Kid, Pub: a.Pub})
+	}
+	if _, err := state.Create(dir.Path()); err != nil {
+		t.Fatal(err)
+	}
+	if err := dir.SaveEnrollment(enr); err != nil {
+		t.Fatal(err)
+	}
+	return &probedMachine{r: r, dir: dir, key: key, enr: enr}
+}
+
+func (m *probedMachine) pinned() state.PinnedMachine {
+	pub := m.key.Public()
+	key, err := protocol.ParseMachineKey(protocol.KeyAlgEd25519, pub[:])
+	if err != nil {
+		m.r.t.Fatal(err)
+	}
+	id := key.ID()
+	return state.PinnedMachine{Machine: m.enr.MachineID, KeyVersion: m.enr.KeyVersion, Alg: protocol.KeyAlgEd25519, KeyID: protocol.EncodeBase64URL(id[:])}
+}
+
+func (m *probedMachine) starts(holds func(*state.State)) {
+	t := m.r.t
+	t.Helper()
+	store, opened, err := state.Open(m.dir.Path(), true, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Update(func(st *state.State) error { holds(st); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	var running atomic.Pointer[host.Engine]
+	ctx, cancel := context.WithCancel(context.Background())
+	res, err := resources.New(ctx, resources.Config{MachineID: m.enr.MachineID, Owner: m.enr.Principal(), Store: store, Opened: opened,
+		EngineUID: uint32(os.Getuid()), CPNow: func() (time.Time, bool) {
+			if a := running.Load(); a != nil {
+				return a.CPNow()
+			}
+			return time.Time{}, false
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := host.Config{Dir: m.dir, Key: m.key, Enrollment: m.enr, Policy: store, Resources: host.FromManager(res), EngineVersion: "lem-test",
+		Logger: log.New(m, m.enr.MachineID+": ", 0)}
+	cfg.OfferMachines()
+	engine, err := host.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	running.Store(engine)
+	m.store, m.engine = store, engine
+	over := make(chan struct{}, 2)
+	go func() { res.Run(ctx); over <- struct{}{} }()
+	go func() { _ = engine.Run(ctx); over <- struct{}{} }()
+	t.Cleanup(func() {
+		cancel()
+		<-over
+		<-over
+		res.Close()
+	})
+}

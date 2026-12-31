@@ -18,6 +18,7 @@ import (
 	"github.com/pion/webrtc/v4"
 
 	"github.com/lem-app/lem/internal/engine/devstate"
+	"github.com/lem-app/lem/internal/engine/dial"
 	"github.com/lem-app/lem/internal/engine/display"
 	"github.com/lem-app/lem/internal/engine/gate"
 	"github.com/lem-app/lem/internal/engine/session"
@@ -61,6 +62,7 @@ type hooks struct {
 	onDial                      func()
 	listAddresses               func() ([]*transport.Interface, error)
 	onNewPeerConnection         func()
+	dialNet                     func(transport.Net) transport.Net
 	onGathered                  func(*webrtc.ICECandidate)
 	onSend                      func(b []byte, to netip.AddrPort)
 	maxOperations               int
@@ -92,6 +94,7 @@ type Engine struct {
 	verifier *protocol.PermitVerifier
 	gate     *gate.Gate
 	names    *sealedNames
+	dialer   *dial.Dialer
 	// The answers given, for a browser that asks again.
 	replies *replyLog
 	// Held from asking for the lock's news to having told all of it, so that it is told in order.
@@ -206,10 +209,6 @@ func New(cfg Config) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	if sh, ok := cfg.Resources.(Sharer); ok {
-		sh.OnSharesChanged(v.PolicyChanged)
-		sh.RefuseShares(g.ShareGone)
-	}
 	if mk, ok := cfg.Resources.(MachineKeeper); ok {
 		mk.SetProven(g)
 		g.ListedBy(func(id string) bool {
@@ -241,6 +240,16 @@ func New(cfg Config) (*Engine, error) {
 		resources: map[string]*resourceEntry{},
 		opSlots:   make(chan struct{}, ops),
 	}
+	if a.dialer, err = a.newDialer(); err != nil {
+		return nil, err
+	}
+	if sh, ok := cfg.Resources.(Sharer); ok {
+		sh.OnSharesChanged(func() {
+			v.PolicyChanged()
+			a.dialer.Recheck()
+		})
+		sh.RefuseShares(g.ShareGone)
+	}
 	g.OnNews(a.lockNews)
 	return a, nil
 }
@@ -252,6 +261,7 @@ func (a *Engine) Run(ctx context.Context) error {
 	final, finalErr := devstate.ControlStopped, ""
 	defer func() {
 		a.closeAll(closeReason{wire: "failed", audit: protocol.ReasonLease})
+		a.dialer.Close()
 		a.status(final, finalErr)
 	}()
 	delay := a.cfg.BackoffMin

@@ -14,6 +14,7 @@ import (
 
 	"github.com/lem-app/lem/internal/engine/resources"
 	"github.com/lem-app/lem/internal/engine/resources/provider"
+	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
@@ -148,6 +149,7 @@ type Inventory struct {
 // MachineKeeper is who holds the access of the owner's machines to each other.
 type MachineKeeper interface {
 	protocol.GrantStore
+	Link(id string) (l state.Link, held bool)
 	MachineAccess(id string) (notAfter, after int64, held bool)
 	AccessRev() string
 	// LookForEnds writes down what has ended by itself, which replaces the rev.
@@ -191,6 +193,8 @@ func FromManager(m *resources.Manager) Resources { return managerResources{m} }
 
 type managerResources struct{ m *resources.Manager }
 
+var _ MachineKeeper = managerResources{}
+
 func (r managerResources) Hello(ctx context.Context) HelloInfo {
 	h := r.m.Hello(ctx)
 	return HelloInfo{StateID: h.StateID, InventorySeq: h.InventorySeq, Degraded: h.Degraded, Capabilities: h.Capabilities}
@@ -205,6 +209,7 @@ func (r managerResources) Snapshot() (Inventory, bool) {
 func (r managerResources) MachineGrant(id string) (protocol.MachineGrant, bool) {
 	return r.m.MachineGrant(id)
 }
+func (r managerResources) Link(id string) (state.Link, bool) { return r.m.Link(id) }
 func (r managerResources) MachineAccess(id string) (int64, int64, bool) {
 	return r.m.MachineAccess(id)
 }

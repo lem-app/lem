@@ -58,6 +58,18 @@ func (m *Manager) MachineGrant(id string) (protocol.MachineGrant, bool) {
 	return m.cfg.Store.MachineGrant(id)
 }
 
+// Link is the service of another machine that this one holds under id.
+func (m *Manager) Link(id string) (state.Link, bool) {
+	st := m.cfg.Store.Snapshot()
+	if st == nil {
+		return state.Link{}, false
+	}
+	if i := st.FindLink(id); i >= 0 {
+		return st.Links[i], true
+	}
+	return state.Link{}, false
+}
+
 // MachineAccess is the end of the grant or the link this machine holds under id, and the end that had passed on
 // the machine's own clock when it was last given, or zero.
 func (m *Manager) MachineAccess(id string) (notAfter, after int64, held bool) {

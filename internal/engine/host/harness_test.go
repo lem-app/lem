@@ -563,6 +563,9 @@ type fakeCP struct {
 	origin   string
 	upgrader websocket.Upgrader
 
+	machine string
+	// The control plane's side of another machine, whose sessions come in at this one's address.
+	beside  *fakeCP
 	kid     string
 	signKey ed25519.PrivateKey
 	anchor  ed25519.PublicKey
@@ -593,7 +596,7 @@ type fakeCP struct {
 func newFakeCP(t *testing.T, device ed25519.PublicKey) *fakeCP {
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	cp := &fakeCP{
-		t: t, kid: "k1", signKey: priv, anchor: pub, device: device,
+		t: t, machine: testMachine, kid: "k1", signKey: priv, anchor: pub, device: device,
 		cur:      rand32(),
 		sessions: make(chan *cpSession, 16),
 		upgrader: websocket.Upgrader{},
@@ -606,6 +609,12 @@ func newFakeCP(t *testing.T, device ed25519.PublicKey) *fakeCP {
 	cp.owner = protocol.Principal{Issuer: cp.origin, Subject: "u_owner", Tenant: "t_owner"}
 	trustTestCA(t, cp.srv.Certificate())
 	return cp
+}
+
+// second is the same control plane for another machine of the same owner.
+func (cp *fakeCP) second(machine string, device ed25519.PublicKey) *fakeCP {
+	return &fakeCP{t: cp.t, machine: machine, origin: cp.origin, owner: cp.owner, kid: cp.kid, signKey: cp.signKey, anchor: cp.anchor,
+		device: device, cur: rand32(), sessions: make(chan *cpSession, 16)}
 }
 
 // Every httptest TLS server presents the same certificate, so one file
@@ -712,7 +721,7 @@ func (cp *fakeCP) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	s.reading.Store(true)
 	go s.reader()
-	cp.sessions <- s
+	s.cp.sessions <- s
 }
 
 func (s *cpSession) keep(b []byte) {
@@ -744,13 +753,20 @@ func (cp *fakeCP) handshake(s *cpSession) bool {
 		cp.t.Errorf("fake CP: expected auth.response, got %T", v)
 		return false
 	}
+	cp.mu.Lock()
+	other := cp.beside
+	cp.mu.Unlock()
+	if other != nil && resp.MachineID == other.machine {
+		cp = other
+		s.cp = other
+	}
 	tok, _ := protocol.DecodeBase64URL(resp.ContinuityToken)
 	msg, _ := protocol.EngineAuth{
 		CPOrigin: cp.origin, MachineID: resp.MachineID, KeyVersion: resp.KeyVersion,
 		Challenge: [32]byte(challenge), ContinuityToken: tok,
 	}.Encode()
 	sig, _ := protocol.DecodeBase64URL(resp.Sig)
-	if resp.MachineID != testMachine || !protocol.VerifyEd25519(cp.device, msg, sig) {
+	if resp.MachineID != cp.machine || !protocol.VerifyEd25519(cp.device, msg, sig) {
 		s.close(wire.CloseAuthFailed)
 		return false
 	}
@@ -810,7 +826,7 @@ func (cp *fakeCP) handshake(s *cpSession) bool {
 		return false
 	}
 	hello, ok := v.(*wire.Hello)
-	if !ok || hello.MachineID != testMachine {
+	if !ok || hello.MachineID != cp.machine {
 		cp.t.Errorf("fake CP: expected hello, got %T", v)
 		return false
 	}
@@ -945,7 +961,7 @@ func (cp *fakeCP) connPermit(t *testing.T, fp protocol.Fingerprint, res string, 
 	cp.mu.Unlock()
 	c := protocol.ConnectionClaims{
 		PermitClaims: protocol.PermitClaims{
-			Issuer: cp.origin, Audience: protocol.AudiencePrefix + testMachine,
+			Issuer: cp.origin, Audience: protocol.AudiencePrefix + cp.machine,
 			Subject: cp.owner.Subject, Tenant: cp.owner.Tenant, PermitID: rand16(),
 			PolicyEpoch: epoch, KeyVersion: 1, Resource: res, Action: act, Version: 1,
 		},
@@ -971,7 +987,7 @@ func (cp *fakeCP) opPermit(t *testing.T, request []byte, key string, mut func(*p
 	rqh := protocol.RequestHash(request)
 	c := protocol.OperationClaims{
 		PermitClaims: protocol.PermitClaims{
-			Issuer: cp.origin, Audience: protocol.AudiencePrefix + testMachine,
+			Issuer: cp.origin, Audience: protocol.AudiencePrefix + cp.machine,
 			Subject: cp.owner.Subject, Tenant: cp.owner.Tenant, PermitID: rand16(),
 			PolicyEpoch: epoch, KeyVersion: 1, Resource: testMachine, Action: protocol.ActMachineOperate, Version: 1,
 		},
@@ -1000,6 +1016,7 @@ type harnessOpts struct {
 	logToStderr bool
 	logTo       io.Writer // capture the engine's log (log.Logger serialises writes)
 	res         func(*fakeResources)
+	beside      *harness // the machine is hostID, at the same control plane as this one
 	lockChanged func(what, head string, n int, done func())
 	// The resource side is the real one, over a holder of its own, with these controls of
 	// it taken away.
@@ -1039,6 +1056,7 @@ type harness struct {
 	log      []any
 	events   chan any
 	turnURL  string
+	carries  func(v any) // sees each message of the engine's, in order
 	pcs      atomic.Int32
 	srds     atomic.Int32
 }
@@ -1060,7 +1078,15 @@ func newHarness(t *testing.T, o harnessOpts) *harness {
 		t.Fatal(err)
 	}
 	pub := key.Public()
-	cp := newFakeCP(t, ed25519.PublicKey(pub[:]))
+	var cp *fakeCP
+	if o.beside == nil {
+		cp = newFakeCP(t, ed25519.PublicKey(pub[:]))
+	} else {
+		cp = o.beside.cp.second(hostID, ed25519.PublicKey(pub[:]))
+		o.beside.cp.mu.Lock()
+		o.beside.cp.beside = cp
+		o.beside.cp.mu.Unlock()
+	}
 	if o.access {
 		cp.helloAckProto = wire.VersionMachines
 	}
@@ -1071,7 +1097,7 @@ func newHarness(t *testing.T, o harnessOpts) *harness {
 		o.cpDir(cp, dir)
 	}
 	enr := &devstate.Enrollment{
-		CPOrigin: cp.origin, MachineID: testMachine, KeyVersion: 1,
+		CPOrigin: cp.origin, MachineID: cp.machine, KeyVersion: 1,
 		Owner:           devstate.Owner{Iss: cp.owner.Issuer, Sub: cp.owner.Subject, Ten: cp.owner.Tenant},
 		PermitAnchors:   []devstate.Anchor{{Kid: cp.kid, Pub: protocol.EncodeBase64URL(cp.anchor)}},
 		ContinuityToken: protocol.EncodeBase64URL(cp.cur),
@@ -1224,6 +1250,7 @@ func (h *harness) pump(s *cpSession) {
 		case v := <-s.in:
 			h.mu.Lock()
 			h.log = append(h.log, v)
+			carries := h.carries
 			var b *browser
 			switch m := v.(type) {
 			case *wire.ConnectionOffer:
@@ -1232,6 +1259,9 @@ func (h *harness) pump(s *cpSession) {
 				b = h.browsers[m.CID]
 			}
 			h.mu.Unlock()
+			if carries != nil {
+				carries(v)
+			}
 			if b != nil {
 				switch m := v.(type) {
 				case *wire.ConnectionOffer:

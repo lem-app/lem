@@ -125,6 +125,7 @@ class frames-go            security web,go,race-cp,page,page-ffwk,e2e,samesite,f
 class frames               security web,go,page,page-ffwk,e2e,samesite,ffwk,lock,cut,lock-net ^internal/control/web/(lem-|app-frame|device-shim|ws-shim|label-|clear\.|machine\.|open-stream|connection|runtime-common)
 class lock-calls           security web,page,page-ffwk,e2e,samesite,ffwk,lock,cut,lock-net ^web/dashboard/src/api/operations\.ts$
 class frames               security web,page,page-ffwk,e2e,samesite,ffwk,lock,cut,harness ^web/(package\.json|pnpm-(lock|workspace)\.yaml|(dashboard|design-system)/package\.json)$
+class frames-go-reads      security web,go,page,page-ffwk,e2e,samesite,ffwk,lock,cut,lock-net ^web/dashboard/src/runtime/connection\.ts$
 class frames               security web,page,page-ffwk,e2e,samesite,ffwk,lock,cut,lock-net ^web/dashboard/([^/]+\.html|vite[^/]*\.config\.ts|term-page\.ts)$|^web/dashboard/src/((main|App|SignedOut)\.|(runtime|session|tab|api|admin|components/(own-tab|sharing))/|components/(pages/TabOpen|settings/SharingPage|workspace/(CopyAsk|LinkAsk|OpenAsk|Panes|conn|keys))|lib/(config|own-tab|open-resource|sharing|share-store)\.)
 class deps                 security web,go,race-cp,race-engine,race-holder,page,page-ffwk,e2e,probe,cut,lock,samesite,ffwk,bundle,installer,macos,harness ^go\.(mod|sum)$
 class wire                 security web,go,race-cp,race-engine,race-holder,page,page-ffwk,e2e,probe,cut,lock,samesite,ffwk,lock-net ^(internal/protocol|protocol)/

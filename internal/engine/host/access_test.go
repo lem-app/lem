@@ -25,8 +25,11 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// hello holds eight versions, so one makes room.
-var offersMachines = append(slices.DeleteFunc(slices.Clone(supportedProto), func(v int) bool { return v == wire.VersionSealed }), wire.VersionMachines)
+var offersMachines = func() []int {
+	var c Config
+	c.OfferMachines()
+	return c.hooks.offers
+}()
 
 func serviceRow(id, name string) state.Resource {
 	now := time.Now().UTC()
@@ -44,7 +47,7 @@ func (h *harness) keepAccess(store *state.Store, opened state.Opened) {
 	}); err != nil {
 		h.t.Fatal(err)
 	}
-	m, err := resources.New(context.Background(), resources.Config{MachineID: testMachine, Owner: h.cp.owner,
+	m, err := resources.New(context.Background(), resources.Config{MachineID: h.cp.machine, Owner: h.cp.owner,
 		CPNow: func() (time.Time, bool) { return h.cp.cpNow(), true },
 		Store: store, Opened: opened, Debounce: 10 * time.Millisecond, ReconcileInterval: time.Hour})
 	if err != nil {
@@ -55,6 +58,13 @@ func (h *harness) keepAccess(store *state.Store, opened state.Opened) {
 	defer h.res.mu.Unlock()
 	h.res.access.Store(m)
 	h.res.exists[protocol.Ref{Kind: protocol.KindService, ID: svcA}] = true
+}
+
+func (r *fakeResources) Link(id string) (state.Link, bool) {
+	if r.access.Load() == nil {
+		return state.Link{}, false
+	}
+	return r.access.Load().Link(id)
 }
 
 func (r *fakeResources) MachineAccess(id string) (int64, int64, bool) {
