@@ -155,7 +155,7 @@ function RelaySection({ d }: { d: UserDetail }) {
       description={
         !r.enabled
           ? 'No relay allowance configured'
-          : `Allowances a month: ${allowance(r.allowance_bytes)} own machines, ${allowance(r.shared_allowance_bytes)} shared with them`
+          : `Allowances a month: ${allowance(r.allowance_bytes)} own machines, ${allowance(r.shared_allowance_bytes)} shared with them, ${allowance(r.machines_allowance_bytes)} between their machines`
       }
     >
       {latest !== undefined && r.enabled && (
@@ -167,14 +167,22 @@ function RelaySection({ d }: { d: UserDetail }) {
             used={latest.shared_bytes}
             limit={r.shared_allowance_bytes}
           />
+          <RelayPoolLine
+            name="Between their machines"
+            used={latest.machines_bytes}
+            limit={r.machines_allowance_bytes}
+          />
         </div>
       )}
       {r.months.length === 0 ? (
         <p className="text-sm text-muted-foreground">No relayed bytes recorded.</p>
       ) : (
         <AdminBars
-          title="Relayed bytes per month, both pools"
-          bars={r.months.map((m) => ({ label: monthLabel(m.month, true), value: m.bytes + m.shared_bytes }))}
+          title="Relayed bytes per month, all pools"
+          bars={r.months.map((m) => ({
+            label: monthLabel(m.month, true),
+            value: m.bytes + m.shared_bytes + m.machines_bytes,
+          }))}
           format={bytes}
           tooltip={(b) => `${b.label} · ${bytes(b.value)}`}
         />

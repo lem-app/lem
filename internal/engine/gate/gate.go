@@ -63,6 +63,8 @@ type Gate struct {
 	epoch     uint32
 	key       *ecdh.PrivateKey
 	setSecret func(protocol.MachineSecret, uint32)
+	// The machines of the owner's account by the control plane's word, while Lock is off.
+	network []lock.RosterMachine
 	// Whether the machine's list has the machine's access of this ID (ListedBy).
 	listed func(id string) bool
 
@@ -163,6 +165,9 @@ func (g *Gate) loadGuarded() error {
 	g.seen, g.content, g.built = at, c, b
 	g.broken, g.again = nil, false
 	g.on = err == nil && c.on(b)
+	if g.on {
+		g.network = nil
+	}
 	switch {
 	case err != nil:
 		g.broken = &Refusal{Code: Unreadable, Detail: err.Error()}
