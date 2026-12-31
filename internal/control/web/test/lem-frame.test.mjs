@@ -1544,11 +1544,28 @@ test('a restart for another cid, before the session is open, or during a round i
     await settle();
     assert.equal(FakePC.instances[1].srd.length, 1);
     const c = await openSession();
+    let open;
+    FakePC.sldGate = new Promise((r) => { open = r; });
     c.s.send(restartMsg());
     await settle();
     c.s.send(restartMsg());
+    await settle();
+    open();
     await settle();
     assert.equal(c.pc.srd.length, 2);
+});
+
+test('a restart takes the place of one that was answered and never completed, and gets the one pong', async () => {
+    const { s, pc, dc, sent } = await openSession();
+    s.send(restartMsg());
+    await settle();
+    s.send(restartMsg());
+    await settle();
+    assert.equal(pc.srd.length, 3);
+    assert.equal(s.posted.filter((p) => p.msg.t === 'answer').length, 3);
+    // The first restart's ping, late, and the second's.
+    for (let i = 0; i < 2; i++) dc.onmessage({ data: frameBuf(0, FLAG_SYN | FLAG_FIN, { type: 'session.ping', n: N }) });
+    assert.deepEqual(pongs(sent), [{ type: 'session.pong', n: N }]);
 });
 
 test('no pong before a restart was answered, and none for a malformed n', async () => {

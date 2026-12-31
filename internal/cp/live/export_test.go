@@ -204,6 +204,14 @@ func (h *Hub) RestartedAgo(cid string, d time.Duration) {
 	}
 }
 
+func (h *Hub) DisconnectedAgo(cid string, d time.Duration) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if c := h.conns[cid]; c != nil {
+		c.disconnected = c.disconnected.Add(-d)
+	}
+}
+
 func (h *Hub) ReplaceWindowPassed(cid string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

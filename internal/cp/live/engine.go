@@ -536,6 +536,9 @@ func (h *Hub) engineMessage(ctx context.Context, a *engineSession, v any) bool {
 		if c, tell := h.ownConn(a, m.CID); c != nil {
 			h.mu.Lock()
 			restarted := c.established && c.restarting
+			if restarted && c.restartAnswered() {
+				h.restartsConn.GiveBack(c.cid)
+			}
 			c.established = true
 			// A restart's round trip is done: replaces no longer ends the connection.
 			c.restarting, c.replaceUntil = false, time.Time{}

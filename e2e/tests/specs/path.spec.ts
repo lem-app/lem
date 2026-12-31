@@ -196,7 +196,7 @@ test('a terminal works over the relay, moves to a direct path that opens later a
   expect(await signalled('connection.open'), 'no new connection was opened').toBe(opened);
 });
 
-test('a direct path that stalls, works again and is lost soon after: the same connection comes back over the relay, with every key typed meanwhile', async ({
+for (const [when, during] of [['soon after its restart', false], ['during its restart', true]] as const) test(`a direct path that stalls, works again and is lost ${when}: the same connection comes back over the relay, with every key typed meanwhile`, async ({
   page,
   browserName,
 }) => {
@@ -218,7 +218,9 @@ test('a direct path that stalls, works again and is lost soon after: the same co
   const established = await signalled('connection.established');
   const quiet = await bothWaysThrough(page, f, async () => {
     await ask('stall c');
-    await expect.poll(() => signalled('connection.established'), { timeout: 20_000, intervals: [50], message: 'the restart after the stall' }).toBe(established + 1);
+    // wait-ok: the path works for half a second, which is shorter than its restart takes.
+    if (during) await page.waitForTimeout(500);
+    else await expect.poll(() => signalled('connection.established'), { timeout: 20_000, intervals: [50], message: 'the restart after the stall' }).toBe(established + 1);
     await ask('nodirect c');
     await expect(path).toHaveAttribute('data-path', 'relay', { timeout: 40_000 });
   });

@@ -248,7 +248,9 @@ interface Attempt {
   paths: { reflexive: number; localDone: boolean; remoteDone: boolean };
   fpH: Uint8Array | null;
   restart: Restart | null;
+  /** Of the last RESTARTS_WINDOW_MS, but for those that completed. */
   restarts: number[];
+  restartAt: number;
   noRestart: boolean;
   givenUp: boolean;
 }
@@ -837,6 +839,7 @@ export class ResourceConnection {
         fpH: null,
         restart: null,
         restarts: [],
+        restartAt: 0,
         noRestart: false,
         givenUp: false,
       };
@@ -965,8 +968,10 @@ export class ResourceConnection {
     switch (m.type) {
       case 'connection.disconnected':
         if (!a.established) return;
+        // The path that the restart in flight found is lost again: another trouble, and another restart.
+        if (a.restart?.answered === true) this.firstSign = null;
         this.sawSign();
-        this.tryRestart(a);
+        this.tryRestart(a, false, a.restart?.answered === true);
         return;
       case 'connection.restarting':
         return;
@@ -1188,7 +1193,7 @@ export class ResourceConnection {
     if (this.firstSign === null || stale) this.firstSign = now;
   }
 
-  private mayRestart(a: Attempt): boolean {
+  private mayRestart(a: Attempt, instead: boolean): boolean {
     const now = Date.now();
     a.restarts = a.restarts.filter((t) => now - t < RESTARTS_WINDOW_MS);
     return (
@@ -1197,19 +1202,21 @@ export class ResourceConnection {
       a.established &&
       a.fpH !== null &&
       a.viewEnd === null &&
-      a.restart === null &&
+      (a.restart === null || instead) &&
       !a.noRestart &&
       this.signalingOpen &&
       this.firstSign !== null &&
       now - this.firstSign <= RESTART_START_MS &&
-      (a.restarts.length === 0 || now - (a.restarts.at(-1) ?? 0) >= RESTART_EVERY_MS) &&
+      now - a.restartAt >= RESTART_EVERY_MS &&
       a.restarts.length < RESTARTS_MAX
     );
   }
 
-  private tryRestart(a: Attempt, soft = false): boolean {
-    if (!this.mayRestart(a)) return false;
-    a.restarts.push(Date.now());
+  private tryRestart(a: Attempt, soft = false, instead = false): boolean {
+    if (!this.mayRestart(a, instead)) return false;
+    if (a.restart !== null) clearTimeout(a.restart.timer);
+    a.restartAt = Date.now();
+    a.restarts.push(a.restartAt);
     const r: Restart = {
       phase: 'asking',
       soft,
@@ -1276,9 +1283,11 @@ export class ResourceConnection {
         this.restartFailed(a, r);
         return true;
       case 'connection.established':
-        if (r.phase !== 'restarting') return true;
+        // One from before the answer is of the restart that this one took the place of.
+        if (r.phase !== 'restarting' || !r.answered) return true;
         clearTimeout(r.timer);
         a.restart = null;
+        a.restarts.pop();
         this.firstSign = null;
         if (a.opened) this.stopFallback(a);
         this.stopWaiting();

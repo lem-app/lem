@@ -175,14 +175,19 @@ func TestRestartRefusedEndsTheConnection(t *testing.T) {
 			t.Fatalf("%d offers for a connection in its handshake", n)
 		}
 	})
-	t.Run("in flight", func(t *testing.T) {
+	t.Run("before the answer", func(t *testing.T) {
 		h := newHarness(t, harnessOpts{cp: restartCP})
 		b := h.establish(browserOpts{res: trmA})
+		b.o.noAnswer = true
 		h.askRestart(b, nil)
-		b.ping()
+		waitFor(t, func() bool { return len(h.offers(b.cid)) == 2 }, "the restart's offer")
+		hc := h.engine.conn(b.cid)
+		hc.mu.Lock()
+		hc.restartAt = hc.restartAt.Add(-restartEvery)
+		hc.mu.Unlock()
 		h.askRestart(b, nil)
 		if got := h.waitClosed(b.cid); got != "closed:failed" {
-			t.Fatalf("a second restart in flight: %s", got)
+			t.Fatalf("a second restart before the first was answered: %s", got)
 		}
 		if n := len(h.offers(b.cid)); n != 2 {
 			t.Fatalf("%d offers", n)

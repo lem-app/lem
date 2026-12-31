@@ -356,6 +356,28 @@ func TestSilenceSoonAfterAnotherWordIsReported(t *testing.T) {
 	waitFor(t, func() bool { return h.losses(b.cid) == 2 }, "the silence")
 }
 
+// The path is back for less than the restart's round trip takes.
+func TestALossDuringARestartBeginsAnother(t *testing.T) {
+	parallel(t)
+	h, b, wall := directOnly(t)
+	wall.open.Store(false)
+	waitFor(t, func() bool { return h.losses(b.cid) == 1 }, "the first loss")
+	wall.open.Store(true)
+	h.askRestart(b, nil)
+	first := b.ping()
+	wall.open.Store(false)
+	waitFor(t, func() bool { return h.losses(b.cid) == 2 }, "the loss during the restart")
+	wall.open.Store(true)
+	h.askRestart(b, nil)
+	again := b.ping()
+	if again != first {
+		t.Error("the second ping is another, and the browser answers only the first to come")
+	}
+	b.pong(again)
+	waitFor(t, func() bool { return h.established(b.cid) == 2 }, "established after the second restart")
+	b.echoes("the same connection")
+}
+
 // secondLossWaits is a connection whose path was lost twice, the second time too soon to be told.
 func secondLossWaits(t *testing.T) (*harness, *browser, *walledNet) {
 	t.Helper()

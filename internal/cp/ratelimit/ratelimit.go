@@ -116,6 +116,19 @@ func (w *Window) AllowBounded(key string, now time.Time, maxKeys int) (ok, full 
 	return true, false
 }
 
+// GiveBack forgets the last event of key.
+func (w *Window) GiveBack(key string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	switch ev := w.events[key]; len(ev) {
+	case 0:
+	case 1:
+		delete(w.events, key)
+	default:
+		w.events[key] = ev[:len(ev)-1]
+	}
+}
+
 func (w *Window) Retain(keep func(key string) bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()

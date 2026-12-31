@@ -389,6 +389,86 @@ func TestRestartBudgetPerConnection(t *testing.T) {
 	w.opened(sig, r, true)
 }
 
+// answered is a restart as far as the browser's answer, which the host has then.
+func (w *sworld) answered(sig *cptest.Socket, cid string) {
+	w.t.Helper()
+	askRestart(sig, cid)
+	w.restarted(sig, cid)
+	sig.Send(cptest.Answer(cid))
+	cptest.Expect[wire.ConnectionAnswer](w.t, w.ctl, wait)
+}
+
+func (w *sworld) lostAgain(sig *cptest.Socket, cid string) {
+	w.t.Helper()
+	w.h.Core.Hub.RestartedAgo(cid, live.RestartEvery)
+	w.h.Core.Hub.DisconnectedAgo(cid, live.DisconnectedEvery)
+	w.ctl.Send(&wire.ConnectionDisconnected{Envelope: cptest.Env(), CID: cid})
+	cptest.Expect[wire.ConnectionDisconnected](w.t, sig, wait)
+}
+
+func TestARestartGivesWayOnlyToALossOfThePathItFound(t *testing.T) {
+	parallel(t)
+	w := restartSetup(t, noLeaseRounds)
+	sig := w.alice.Signal()
+	cid, _ := w.own(sig, "auto")
+	askRestart(sig, cid)
+	w.restarted(sig, cid)
+	w.h.Core.Hub.RestartedAgo(cid, live.RestartEvery)
+	w.ctl.Send(&wire.ConnectionDisconnected{Envelope: cptest.Env(), CID: cid})
+	sig.Quiet(200 * time.Millisecond) // no answer yet, so no path to lose
+	askRestart(sig, cid)
+	w.refusedRestart(sig, cid, "another before the answer")
+
+	w.h.Core.Hub.ClearRestart(cid)
+	w.answered(sig, cid)
+	w.h.Core.Hub.RestartedAgo(cid, live.RestartEvery)
+	askRestart(sig, cid)
+	w.refusedRestart(sig, cid, "another on the browser's word alone")
+	w.lostAgain(sig, cid)
+	w.answered(sig, cid)
+	w.h.Core.Hub.RestartedAgo(cid, live.RestartEvery)
+	askRestart(sig, cid)
+	w.refusedRestart(sig, cid, "a third on the word that the second was for")
+}
+
+// A machine and a page that together ask for restart after restart.
+func TestRestartsThatNeverCompleteEndWithTheBudget(t *testing.T) {
+	parallel(t)
+	w := restartSetup(t, noLeaseRounds)
+	sig := w.alice.Signal()
+	cid, _ := w.own(sig, "auto")
+	for range live.RestartsPerConn {
+		w.answered(sig, cid)
+		w.lostAgain(sig, cid)
+	}
+	askRestart(sig, cid)
+	w.refusedRestart(sig, cid, "a restart past the budget, each lost before it completed")
+}
+
+func TestRestartsThatCompleteSpendTheMachinesBudgetAlone(t *testing.T) {
+	parallel(t)
+	w := restartSetup(t, noLeaseRounds)
+	sig := w.alice.Signal()
+	cid, _ := w.own(sig, "auto")
+	const done = 2 * live.RestartsPerConn
+	for range done {
+		w.answered(sig, cid)
+		w.ctl.Send(&wire.ConnectionEstablished{Envelope: cptest.Env(), CID: cid})
+		cptest.Expect[wire.ConnectionEstablished](t, sig, wait)
+		// Said again, it gives nothing more back.
+		w.ctl.Send(&wire.ConnectionEstablished{Envelope: cptest.Env(), CID: cid})
+		cptest.Expect[wire.ConnectionEstablished](t, sig, wait)
+		askRestart(sig, cid)
+		w.refusedRestart(sig, cid, "a restart within 5 s of one that completed")
+		w.h.Core.Hub.RestartedAgo(cid, live.RestartEvery)
+	}
+	if n := w.h.Core.Hub.SpendRestarts(w.m.ID, turn.Own); n != live.RestartsPerMachine-done {
+		t.Errorf("the machine had %d restarts left, want %d: each one counts there", n, live.RestartsPerMachine-done)
+	}
+	askRestart(sig, cid)
+	w.refusedRestart(sig, cid, "a restart past the machine's budget")
+}
+
 // Every refusal is the uniform answer an unknown cid gets, and the connection stays put.
 func TestRestartOnlyForTheSameSessionAndKey(t *testing.T) {
 	parallel(t)
