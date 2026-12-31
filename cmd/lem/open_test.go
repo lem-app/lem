@@ -5,7 +5,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -27,8 +26,8 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// opensHere is an engine's end that shows every address, and says them.
-func opensHere(t *testing.T) (asked func() []string) {
+// opensHere is an engine's end that shows every address, or none, and says them.
+func opensHere(t *testing.T, shows bool) (asked func() []string) {
 	t.Helper()
 	run, err := os.MkdirTemp("", "run")
 	if err != nil {
@@ -49,7 +48,7 @@ func opensHere(t *testing.T) (asked func() []string) {
 		defer close(done)
 		if err := opener.Serve(ctx, opener.Config{Socket: sock, Logf: t.Logf,
 			Terminal: func(context.Context, int) (string, error) { return "trm", nil },
-			Ask:      func(_ context.Context, _, address string) bool { got <- address; return true }}); err != nil {
+			Ask:      func(_ context.Context, _, address string) bool { got <- address; return shows }}); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -71,7 +70,7 @@ func opensHere(t *testing.T) (asked func() []string) {
 }
 
 func TestLemUnderTheOpenersNames(t *testing.T) {
-	asked := opensHere(t)
+	asked := opensHere(t, true)
 	const page = "https://a.example/"
 	if _, ok := runAs("/home/u/.local/bin/lem", []string{"open", page}); ok {
 		t.Fatal("lem is not itself")
@@ -105,28 +104,60 @@ func TestLemUnderTheOpenersNames(t *testing.T) {
 	}
 }
 
-// Planted: the machine has an xdg-open of its own, further on in the PATH. It gets everything.
+// The machine has an xdg-open of its own, further on in the PATH. It gets all that the owner is not
+// asked about, as it was given, whether the engine says no or none runs.
 func TestStandInGivesWay(t *testing.T) {
-	asked := opensHere(t)
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	ours, theirs := t.TempDir(), t.TempDir()
-	if err := os.Symlink(self, filepath.Join(ours, "xdg-open")); err != nil {
-		t.Fatal(err)
-	}
-	real := filepath.Join(theirs, "xdg-open")
-	if err := os.WriteFile(real, []byte("#!/bin/sh\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", ours+string(filepath.ListSeparator)+theirs)
-	var ran []string
-	defer func(f func(string, []string, []string) error) { execve = f }(execve)
-	execve = func(p string, argv, _ []string) error { ran = append([]string{p}, argv...); return errors.New("ran") }
-	runAs("xdg-open", []string{"https://a.example/", "x"})
-	if want := []string{real, "xdg-open", "https://a.example/", "x"}; !slices.Equal(ran, want) || asked() != nil {
-		t.Fatalf("ran %q", ran)
+	const page = "https://a.example/"
+	for name, c := range map[string]struct {
+		args  []string
+		no    bool // the engine says no, as outside its terminals
+		none  bool // no engine
+		asked bool
+		gives bool
+	}{
+		"a page":                       {args: []string{page}, asked: true},
+		"a page nobody is asked about": {args: []string{page}, no: true, asked: true, gives: true},
+		"no engine":                    {args: []string{page}, none: true, gives: true},
+		"a file":                       {args: []string{"/etc/passwd"}, gives: true},
+		"a file's address":             {args: []string{"file:///etc/passwd"}, gives: true},
+		"another scheme":               {args: []string{"mailto:a@a.example"}, gives: true},
+		"an option":                    {args: []string{"--version"}, gives: true},
+		"nothing":                      {gives: true},
+		"more than an address":         {args: []string{page, "x y"}, gives: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			asked := opensHere(t, !c.no)
+			if c.none {
+				t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+			}
+			self, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			ours, theirs := t.TempDir(), t.TempDir()
+			if err := os.Symlink(self, filepath.Join(ours, "xdg-open")); err != nil {
+				t.Fatal(err)
+			}
+			ran := filepath.Join(theirs, "ran")
+			if err := os.WriteFile(filepath.Join(theirs, "xdg-open"),
+				[]byte("#!/bin/sh\n: >'"+ran+"'\nfor a; do printf '%s\\n' \"$a\" >>'"+ran+"'; done\nexit 3\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", ours+string(filepath.ListSeparator)+theirs)
+			cmd := exec.Command(filepath.Join(ours, "xdg-open"), c.args...)
+			_ = cmd.Run()
+			code := cmd.ProcessState.ExitCode()
+			b, err := os.ReadFile(ran)
+			if gave := err == nil; gave != c.gives || gave && code != 3 || !gave && code != 0 {
+				t.Errorf("ended with %d; the machine's own ran: %v", code, gave)
+			}
+			if want := strings.Join(append(c.args, ""), "\n"); c.gives && string(b) != want {
+				t.Errorf("the machine's own was given %q, not %q", b, want)
+			}
+			if got := asked(); (len(got) == 1) != c.asked {
+				t.Errorf("asked %q", got)
+			}
+		})
 	}
 }
 
@@ -191,10 +222,9 @@ func TestHolderCommandGivesItsShellsABrowser(t *testing.T) {
 	}
 }
 
-// Planted: two copies of lem, each the xdg-open of a folder in the PATH, and each not the other's
-// file. The one that is run gives way once, and the other asks.
+// Planted: two copies of lem, each the xdg-open of a folder that is in the PATH twice, and each not
+// the other's file. Each asks, and neither runs the other for ever.
 func TestTwoStandInsEnd(t *testing.T) {
-	asked := opensHere(t)
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -209,16 +239,19 @@ func TestTwoStandInsEnd(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for range 2 {
-		slices.Reverse(dirs)
-		t.Setenv("PATH", strings.Join(dirs, string(filepath.ListSeparator)))
-		for page, want := range map[string]int{"https://a.example/": 0, "file:///etc/passwd": exitNoOpener} {
+	asked := opensHere(t, false)
+	t.Setenv("PATH", strings.Join(append(dirs, dirs...), string(filepath.ListSeparator)))
+	for _, d := range dirs {
+		for page, asks := range map[string]int{"https://a.example/": 2, "file:///etc/passwd": 0} {
+			if d == dirs[1] {
+				asks /= 2 // the one before it is not gone back to
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			cmd := exec.CommandContext(ctx, filepath.Join(dirs[0], "xdg-open"), page)
+			cmd := exec.CommandContext(ctx, filepath.Join(d, "xdg-open"), page)
 			_ = cmd.Run()
 			cancel()
-			if got := cmd.ProcessState.ExitCode(); got != want || (len(asked()) == 1) != (want == 0) {
-				t.Fatalf("%s: ended with %d, not %d", page, got, want)
+			if got, n := cmd.ProcessState.ExitCode(), len(asked()); got != exitNoOpener || n != asks {
+				t.Fatalf("%s: ended with %d, asked %d times, not %d", page, got, n, asks)
 			}
 		}
 	}
