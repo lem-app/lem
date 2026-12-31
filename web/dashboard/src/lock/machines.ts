@@ -8,7 +8,7 @@ import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import type { LockReport } from '@/api/types';
 import { indexOf, type OwnChain } from './chain';
 import { same } from './codec';
-import type { sharesIn } from './report';
+import type { toldIn } from './report';
 import type { KnownMachine } from './store';
 
 // Where a machine stands beside the lock kept here, which decides what it is handed and what stops a pane.
@@ -40,7 +40,7 @@ export interface Seen {
   from: number;
   at: number;
   // Made once for each report, so that a new one can be told from the last.
-  told: ReturnType<typeof sharesIn>;
+  told: ReturnType<typeof toldIn>;
 }
 
 type Signer = Pick<Seen, 'machineKey' | 'keyVersion'>;
@@ -216,6 +216,11 @@ export class Machines {
   setListed(ids: Iterable<string>): void {
     this.hasList = true;
     this.anew('listed', ids);
+  }
+
+  // Not said before there is a list to go by.
+  isUnlisted(id: string): boolean {
+    return this.hasList && !this.at(id).listed;
   }
 
   // Whoever is not there cannot be asked, and what it said before is no answer any more.

@@ -14,6 +14,8 @@ import {
   DialogTitle,
 } from '@lem/design-system/react/dialog';
 import { stepUpUrl } from '@/api/client';
+import type { MachineSummary } from '@/api/types';
+import { LeaveNetworkDialog, useInNetwork } from '@/components/lock/LeaveNetwork';
 import { ARM_MS } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import { machinePath, navigate } from '@/lib/router';
@@ -34,6 +36,8 @@ export function RemoveMachineDialog({
   const inv = useInventory();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [left, setLeft] = useState<readonly MachineSummary[] | null>(null);
+  const inNetwork = useInNetwork();
   const { machineId } = request;
   const { reload } = inv;
   useHoldDialog(busy);
@@ -49,15 +53,22 @@ export function RemoveMachineDialog({
     const t = setTimeout(() => setRead(online), ARM_MS);
     return () => clearTimeout(t);
   }, [online]);
+  const done = () => {
+    close();
+    onRemoved?.();
+  };
+  if (left !== null) return <LeaveNetworkDialog machines={left} close={done} />;
   if (machine === undefined || machine.status === 'revoked') return null;
 
-  async function remove(): Promise<void> {
+  async function remove(removed: MachineSummary): Promise<void> {
     setBusy(true);
     setError(null);
     try {
       await removeMachine(machineId);
-      close();
-      onRemoved?.();
+      const leaves = inNetwork([removed]);
+      if (leaves.length === 0) done();
+      else setLeft(leaves);
+      setBusy(false);
       void reload();
       if (location.pathname === machinePath(machineId)) navigate('/machines');
     } catch (e) {
@@ -86,7 +97,7 @@ export function RemoveMachineDialog({
         <Button variant="outline" disabled={busy} data-autofocus onClick={close}>
           Cancel
         </Button>
-        <Button variant="destructive" disabled={busy || read !== online} onClick={() => void remove()}>
+        <Button variant="destructive" disabled={busy || read !== online} onClick={() => void remove(machine)}>
           {busy ? (
             <CircleNotchIcon className="animate-spin" aria-hidden="true" />
           ) : (

@@ -145,6 +145,21 @@ mkdir -p "$T/x" && tar -xzf "$A/lem_0.1.0_linux_${host}.tar.gz" -C "$T/x" lem SO
 check "binary: lem version, with no manifest beside it, names the commit and no version, is no test build, pins exactly the production key $PRODID" bash -c '
   v="$("$1"/lem version)" && grep -qx "lem unknown (commit $2)" <<<"$v" && ! grep -q "TEST BUILD" <<<"$v" &&
   test "$("$1"/lem version --keys)" = "$3"' _ "$T/x" "$COMMIT" "$PRODID"
+# From 17 on machines reach each other, which no release offers yet. Asked of what is built: the source has
+# tests of its own (TestVersion17IsNotOffered, TestNoMachineComesInAtAVersionOffered).
+offers_none() { # BINARY: it answers, and with no version from 17 on
+  local v
+  v="$("$1" version --protocol)" && grep -qx 1 <<<"$v" && [ "$(sort -n <<<"$v" | tail -n 1)" -lt 17 ]
+}
+control="the packaged lem-control"
+tar -xzf "$A/lem-control_0.1.0_linux_amd64.tar.gz" -C "$T/x" lem-control/lem-control
+if [ "$host" != amd64 ]; then
+  # It is packaged for amd64 alone, which this machine cannot run. CI can.
+  control="lem-control, built for $host from the packaged source,"
+  (cd "$T/a/src" && go build -mod=vendor -trimpath -buildvcs=false -o "$T/x/lem-control/lem-control" ./cmd/lem-control) || bad "lem-control builds for $host"
+fi
+check "binary: the packaged lem offers no version from 17 on" offers_none "$T/x/lem"
+check "binary: $control offers no version from 17 on" offers_none "$T/x/lem-control/lem-control"
 check "install.sh as built pins the production key $PRODID too" test "$(lem-release key-id -installsh "$A/install.sh")" = "$PRODID"
 check "SOURCE names the commit, and not the version" bash -c 'grep -qx "commit $2" "$1" && ! grep -q "0\.1\.0" "$1"' _ "$T/x/SOURCE" "$COMMIT"
 check "the source asset unpacks to lem/ with vendor/ and no .git" bash -c '
