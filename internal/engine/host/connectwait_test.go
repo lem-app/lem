@@ -96,8 +96,8 @@ func TestADirectPathIsTakenWithoutALongWait(t *testing.T) {
 
 // A relayed browser's checks can come before the candidate that says it is relayed. The planted
 // order: the candidate is 80 ms late. The control: the engine still holds back from the relay,
-// in case a direct path is found, but briefly: a machine the
-// browser cannot reach directly waits this on every opening.
+// in case a direct path is found, but briefly: a machine the browser cannot reach directly waits
+// this on every opening.
 func TestARelayedPathIsTakenOnceADirectOneHadItsChance(t *testing.T) {
 	parallel(t)
 	url, _ := countingTURN(t, false)

@@ -286,7 +286,7 @@ function noPath(a: Attempt): boolean {
 // relay-only reconnect right after a CP restart can be refused (486) by the old allocations.
 export const RELAY_RETRY_MS = 2_000;
 
-// The host takes a relayed path half a second after its checks start; the rest is for a slow network.
+// The host takes a relayed path once a direct one had its chance: this is far longer, for a slow network.
 export const AUTO_FALLBACK_MS = 10_000;
 
 export const RELAY_NOTE = {

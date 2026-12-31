@@ -252,6 +252,53 @@ func TestADirectPathSlowerThanTheRelayWinsTheOpening(t *testing.T) {
 	}
 }
 
+func TestAnOpeningBeginsOnTheRelayAndMovesToADirectPathThatIsLate(t *testing.T) {
+	for _, late := range []time.Duration{time.Second, 2100 * time.Millisecond, 4 * time.Second} {
+		t.Run(late.String(), func(t *testing.T) {
+			parallel(t)
+			var toRelay atomic.Int32
+			wall := walled(t)
+			h := newHarness(t, harnessOpts{cp: restartCP})
+			b := h.newBrowser(browserOpts{res: trmA, net: wall, browserICE: countedRelayServer(t, "udp", &toRelay), mangleAnswer: withoutCandidates})
+			works := make(chan time.Time, 1)
+			go func() {
+				<-b.answered
+				time.Sleep(late) // wait-ok: the time the direct path is not there
+				works <- time.Now()
+				wall.open.Store(true)
+			}()
+			if d := timeToOpen(t, b); d >= late {
+				t.Fatalf("open %v after the answer: it waited for the direct path, there after %v", d, late)
+			}
+			h.expectEstablished(b.cid)
+			b.handshake()
+			if _, reset := b.open(1, terminalSYN(trmA)); reset != nil {
+				t.Fatalf("stream refused: %+v", reset)
+			}
+			keys := 0
+			waitFor(t, func() bool {
+				b.echoes(fmt.Sprint("key", keys))
+				keys++
+				return !relayed(h.pathOf(b))
+			}, "the move to the direct path")
+			t.Logf("direct %v after the path worked, %d keys meanwhile", time.Since(<-works), keys)
+			// wait-ok: what was under way at the move is to arrive before the count.
+			time.Sleep(500 * time.Millisecond)
+			before := toRelay.Load()
+			for i := range 30 {
+				b.echoes(fmt.Sprint("direct", i))
+				time.Sleep(100 * time.Millisecond) // wait-ok: a count over a time
+			}
+			if n := toRelay.Load() - before; n != 0 {
+				t.Errorf("%d packets to the relay after the move", n)
+			}
+			if established, offers := h.established(b.cid), len(h.offers(b.cid)); established != 1 || offers != 1 {
+				t.Errorf("established %d times after %d offers: the move took a restart", established, offers)
+			}
+		})
+	}
+}
+
 // By round trip and kind the library would leave such a browser on a relay close to it. The
 // planted order of the second: the relay's candidate comes once its address is already in use.
 func TestARelayedConnectionMovesToABrowserHiddenBehindAnMDNSName(t *testing.T) {
