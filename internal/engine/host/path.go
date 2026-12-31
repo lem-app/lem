@@ -37,8 +37,9 @@ type path struct {
 	// The browser's addresses that checks reached and data did not, until then. The restart that
 	// follows such a loss would take the path again.
 	deaf map[netip.Addr]bool
-	// How many checks and answers to one came from the pair in use.
-	heard atomic.Int64
+	// When a check, or the answer to one, last came from the pair in use, and since when they have
+	// come without a gap.
+	heard, unbroken atomic.Int64
 }
 
 type pathPair struct {
@@ -133,11 +134,10 @@ func (p *path) disconnected() {
 	p.until = p.since + p.wait
 }
 
-// lostData notes a direct path that no longer carries data. Where checks went silent too, as for a
-// phone that slept, the restart may find the path well again.
-func (p *path) lostData(checksPass bool) {
+// lostData notes a direct path that carries checks and no data.
+func (p *path) lostData() {
 	p.mu.Lock()
-	if checksPass && p.direct() && len(p.relays) > 0 {
+	if p.direct() && len(p.relays) > 0 {
 		if p.deaf == nil || p.now() >= p.until {
 			p.deaf = map[netip.Addr]bool{}
 		}
@@ -145,6 +145,18 @@ func (p *path) lostData(checksPass bool) {
 	}
 	p.mu.Unlock()
 	p.disconnected()
+}
+
+func (p *path) hears() {
+	now := time.Now().UnixNano()
+	if now-p.heard.Swap(now) > int64(directProof/2) {
+		p.unbroken.Store(now)
+	}
+}
+
+// checksPassSince says whether checks have come without a gap from then until now.
+func (p *path) checksPassSince(then time.Time) bool {
+	return p.unbroken.Load() <= then.UnixNano() && time.Since(time.Unix(0, p.heard.Load())) <= directProof/2
 }
 
 func (p *path) forgive() {
@@ -229,7 +241,7 @@ func (c *pathConn) ReadFromAddrPort(b []byte) (int, netip.AddrPort, error) {
 	n, from, err := c.ReadFromUDPAddrPort(b)
 	if err == nil && stun.IsMessage(b[:n]) {
 		if pair, _ := c.net.path.relayed(); pair.remote == plain(from) {
-			c.net.path.heard.Add(1)
+			c.net.path.hears()
 		}
 	}
 	return n, from, err
@@ -278,11 +290,15 @@ func (hc *hostConn) followPath(pc *webrtc.PeerConnection) {
 }
 
 // proveDirect has the browser acknowledge something in each directProof for as long as the pair is
-// in use, and asks for a restart when it does not.
+// in use, and asks for a restart when it does not though checks passed all the while. A path that was
+// silent for a part of that time may be well again before the lost data is repeated.
 func (hc *hostConn) proveDirect(pair pathPair) {
 	tick := time.NewTicker(directProof)
 	defer tick.Stop()
-	asked, acknowledged, heard := false, uint64(0), int64(0)
+	// The pair was chosen by a check that passed.
+	hc.path.hears()
+	var asked time.Time
+	acknowledged := uint64(0)
 	for {
 		hc.mu.Lock()
 		s := hc.sess
@@ -291,18 +307,20 @@ func (hc *hostConn) proveDirect(pair pathPair) {
 		hc.mu.Unlock()
 		if ready {
 			now, all := s.Acknowledged()
-			checks := hc.path.heard.Load()
-			if asked && !all && now == acknowledged {
+			if !asked.IsZero() && !all && now == acknowledged && hc.path.checksPassSince(asked) {
 				hc.a.logf("connection %s: nothing acknowledged on the direct path for %s", hc.cid, directProof)
-				hc.path.lostData(checks > heard)
+				hc.path.lostData()
 				hc.onDisconnected()
 			}
 			if all {
 				s.Probe()
 			}
-			acknowledged, heard = now, checks
+			acknowledged = now
 		}
-		asked = ready
+		asked = time.Time{}
+		if ready {
+			asked = time.Now()
+		}
 		select {
 		case <-hc.done:
 			return

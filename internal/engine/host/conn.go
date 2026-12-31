@@ -66,9 +66,9 @@ const (
 	directWait     = 30 * time.Second
 	directWaitMost = 5 * time.Minute
 	directHolds    = 5 * time.Minute
-	// How long output on a direct path may go unacknowledged before the path counts as lost. The
-	// library sees a loss only after 5 s without a check, and none where checks pass and data does
-	// not. The browser's or the engine's first repeat of a lost packet comes after 1 s.
+	// How long output on a direct path may go unacknowledged while checks still pass before the path
+	// counts as lost. A path gone silent is the library's to notice. The first repeat of a lost
+	// packet comes after 1 s.
 	directProof = 2 * time.Second
 	// Two checks of one pair closer than this are of one look. The library looks every 200 ms at
 	// the most.

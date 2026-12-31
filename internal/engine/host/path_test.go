@@ -474,7 +474,7 @@ func TestARelayedConnectionMovesToADirectPathBetweenTwoNATs(t *testing.T) {
 	}
 }
 
-// The library alone sees a path that dies after 5 s, and one whose checks pass never.
+// The library alone never sees a path whose checks pass and whose data does not.
 func TestALostDirectPathStopsTheOutputBriefly(t *testing.T) {
 	for _, nat := range []bool{false, true} {
 		for name, lose := range map[string]struct {
@@ -598,10 +598,9 @@ func TestABrowserThatSleptIsOnItsDirectPathAtOnce(t *testing.T) {
 	b := h.establish(browserOpts{res: trmA, net: wall, browserICE: countedRelayServer(t, "udp", &toRelay), mangleAnswer: withoutCandidates})
 	wall.open.Store(true)
 	waitFor(t, func() bool { return h.pathOf(b) == "pair host/host" }, "the direct path")
-	// A path that dies while an acknowledgment is awaited can be taken for one that drops data.
+	// The worst moment: the engine has asked, and no acknowledgment comes.
 	for controlType(b.next()) != "session.ping" {
 	}
-	waitFor(t, func() bool { _, all := h.engine.conn(b.cid).sess.Acknowledged(); return all }, "the acknowledgment")
 	wall.open.Store(false)
 	waitFor(t, func() bool { return h.disconnected(b.cid) }, "the loss")
 	wall.open.Store(true)
@@ -609,6 +608,85 @@ func TestABrowserThatSleptIsOnItsDirectPathAtOnce(t *testing.T) {
 	b.pong(b.ping())
 	waitFor(t, func() bool { return h.established(b.cid) == 2 }, "established after the restart")
 	waitFor(t, func() bool { return h.pathOf(b) == "pair host/host" }, "the direct path with no wait")
+}
+
+// The path drops data and then dies, so that the engine's proof fails and the library's silence is up
+// right after it. The other way round, a path that was silent passes checks again and no data.
+func TestOneLossAsksForOneRestart(t *testing.T) {
+	for _, silenceFirst := range []bool{false, true} {
+		t.Run(fmt.Sprint("silence first ", silenceFirst), func(t *testing.T) {
+			parallel(t)
+			var toRelay atomic.Int32
+			wall := walled(t)
+			h := newHarness(t, harnessOpts{cp: restartCP, fakeClock: true})
+			b := h.establish(browserOpts{res: trmA, net: wall, browserICE: countedRelayServer(t, "udp", &toRelay), mangleAnswer: withoutCandidates})
+			wall.open.Store(true)
+			waitFor(t, func() bool { return h.pathOf(b) == "pair host/host" }, "the direct path")
+			hc := h.engine.conn(b.cid)
+			silence := func() {
+				wall.open.Store(false)
+				waitFor(t, func() bool { return hc.pc.ICEConnectionState() == webrtc.ICEConnectionStateDisconnected }, "the library's silence")
+			}
+			proof := func() {
+				wall.dropsIn.Store(true)
+				wall.dropsOut.Store(true)
+				wall.open.Store(true)
+				waitFor(t, func() bool { return hc.path.keepsOff() }, "the engine's proof")
+			}
+			first, second := proof, silence
+			if silenceFirst {
+				first, second = silence, proof
+			}
+			first()
+			waitFor(t, func() bool { return h.losses(b.cid) == 1 }, "the loss")
+			told := time.Now()
+			second()
+			if took := time.Since(told); took < disconnectedEvery && h.losses(b.cid) != 1 {
+				t.Errorf("%d losses told within %v", h.losses(b.cid), took)
+			}
+			if _, wait := hc.path.waiting(); wait != directWait {
+				t.Errorf("the wait after one loss is %v", wait)
+			}
+			before := h.losses(b.cid)
+			h.askRestart(b, nil)
+			b.pong(b.ping())
+			waitFor(t, func() bool { return h.established(b.cid) == 2 && relayed(h.pathOf(b)) }, "the relay after one restart")
+			if n := h.losses(b.cid); n != before {
+				t.Errorf("%d more losses told during the restart", n-before)
+			}
+		})
+	}
+}
+
+func TestChecksPassOnlyWhereNoneWasMissedSince(t *testing.T) {
+	p := newPath()
+	p.hears()
+	asked := time.Now()
+	if p.hears(); !p.checksPassSince(asked) {
+		t.Error("two checks right after each other do not pass")
+	}
+	silent := func() { p.heard.Add(-int64(directProof/2 + time.Millisecond)) }
+	if silent(); p.checksPassSince(asked) {
+		t.Error("checks pass on a path gone silent")
+	}
+	if p.hears(); p.checksPassSince(asked) {
+		t.Error("checks pass though the path was silent for a part of the time")
+	}
+	if !p.checksPassSince(time.Now()) {
+		t.Error("checks do not pass once the path is heard from again")
+	}
+}
+
+func (p *path) keepsOff() bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return len(p.deaf) > 0
+}
+
+func (p *path) waiting() (until, wait time.Duration) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.until, p.wait
 }
 
 func pingOf(f swsp.Frame) string {
@@ -925,7 +1003,7 @@ func TestARestartAfterLostDataKeepsOffThePath(t *testing.T) {
 	elsewhere := netip.MustParseAddrPort("198.51.100.8:6000")
 	p := newPath()
 	p.direct()
-	p.lostData(true)
+	p.lostData()
 	p.none()
 	if p.looks() {
 		t.Error("the restart takes the path that lost data")
@@ -942,17 +1020,9 @@ func TestARestartAfterLostDataKeepsOffThePath(t *testing.T) {
 	}
 
 	p = newPath()
-	p.direct()
-	p.lostData(false)
-	p.none()
-	if !p.looks() {
-		t.Error("the restart keeps off a path that was silent for a while")
-	}
-
-	p = newPath()
 	p.path.relays = nil
 	p.direct()
-	p.lostData(true)
+	p.lostData()
 	p.none()
 	if !p.looks() {
 		t.Error("with no relay the restart has no path at all")
