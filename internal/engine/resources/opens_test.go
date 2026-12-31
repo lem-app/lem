@@ -775,9 +775,12 @@ func TestOpenIsForgottenAtItsTime(t *testing.T) {
 			}
 			<-p.out
 		}
+		later := func(d time.Duration) {
+			time.Sleep(d) // wait-ok: the bubble's own clock, which takes no time
+			synctest.Wait()
+		}
 		is := func(want int, when string) {
 			t.Helper()
-			synctest.Wait()
 			o.mu.Lock()
 			defer o.mu.Unlock()
 			if len(o.asks) != want {
@@ -785,15 +788,15 @@ func TestOpenIsForgottenAtItsTime(t *testing.T) {
 			}
 		}
 		ask()
-		time.Sleep(time.Minute)
+		later(time.Minute)
 		delete(o.asks, "one")
 		ask()
 		close(p.done)
-		time.Sleep(openKept - time.Minute)
+		later(openKept - time.Minute)
 		is(1, "ten minutes after the first")
-		time.Sleep(time.Minute - time.Second)
+		later(time.Minute - time.Second)
 		is(1, "a second before its end")
-		time.Sleep(time.Second)
+		later(time.Second)
 		is(0, "at its end")
 	})
 }
