@@ -39,7 +39,8 @@ shut() {
     echo "main-open: main is shut: $*."
     echo "  The issue \"main is red\" names what failed and which merges reach it. Revert first:"
     echo "    gh pr revert <the merge's number>, label that pull request $LABEL, and queue it"
-    echo "  A flake: gh run rerun <run> --failed, once. No run at all: gh workflow run full.yml"
+    echo "  A flake or a time limit: gh run rerun <run> --failed, once: what fails twice is no flake"
+    echo "  No run at all: gh workflow run full.yml"
   } >&2
   [ -z "${GITHUB_ACTIONS:-}" ] || echo "::error title=Main is shut::$*" >&2
   exit 1
@@ -47,16 +48,24 @@ shut() {
 
 # A run started again takes the place of what it ended as before: until its new
 # attempt is green it is not. On its first attempt one that has not ended, or that
-# a newer one replaced, says nothing.
+# a newer one replaced before any job ran, says nothing.
 runs="$(gh_retry gh api "repos/$REPO/actions/workflows/full.yml/runs?branch=main&per_page=50" --jq '.workflow_runs[]
   | select(.head_branch == "main" and .head_repository.full_name == "'"$REPO"'" and (.event == "push" or .event == "schedule" or .event == "workflow_dispatch"))
-  | select(.run_attempt > 1 or (.status == "completed" and .conclusion != "cancelled"))
+  | select(.run_attempt > 1 or .status == "completed")
   | [.id, .status, (if (.conclusion // "") == "" then "none" else .conclusion end), .run_attempt, .head_sha, .html_url] | @tsv')" ||
   shut "the runs of full.yml could not be read"
 runs="$(sort -rn <<<"$runs")"
-IFS=$'\t' read -r id status concl attempt sha url <<<"$runs"
+while IFS=$'\t' read -r id status concl attempt sha url; do
+  [ "$concl" = cancelled ] || break
+  ran="$(gh_retry jobs_ran "$REPO" "$id")" || shut "the jobs of its full run $id could not be read"
+  [ -z "$ran" ] && [ "$attempt" = 1 ] || break
+done <<<"$runs"
 [[ "$id" =~ ^[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ ]] || shut "no full run of it has ended"
 [ "$status" = completed ] || shut "its newest full run was started again and is $status on ${sha:0:9} ($url)"
+if [ "$concl" = cancelled ]; then
+  job="$(awk -F'\t' '$1 == "cancelled" {print $2; exit}' <<<"$ran")"
+  shut "its newest full run ended cancelled on ${sha:0:9} ($url): ${job:-a job} was stopped, at its time limit or by hand"
+fi
 [ "$concl" = success ] || shut "its newest full run ended $concl on ${sha:0:9} ($url)"
 [ "$attempt" -le 2 ] || shut "its newest full run is green only on attempt $attempt ($url): what fails twice is no flake"
 

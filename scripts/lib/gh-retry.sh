@@ -25,3 +25,10 @@ gh_retry() {
 run_jobs() {
   "${GH:-gh}" api --paginate "repos/$1/actions/runs/$2/jobs?filter=$3&per_page=50" "${@:4}"
 }
+
+# jobs_ran REPO RUN: the conclusion and the name of each job of a run that got a
+# runner. GitHub ends a run `cancelled` both where a newer one took its place
+# while it waited, which leaves none, and where a job hit its time limit.
+jobs_ran() {
+  run_jobs "$1" "$2" latest --jq '.jobs[] | select((.steps | length) > 0) | [.conclusion // "-", .name] | @tsv'
+}
