@@ -79,7 +79,7 @@ type laggedConn struct {
 
 func (c laggedConn) ReadFrom(b []byte) (int, net.Addr, error) {
 	n, from, err := c.PacketConn.ReadFrom(b)
-	time.Sleep(c.lag)
+	time.Sleep(c.lag) // wait-ok: the length of the path
 	return n, from, err
 }
 
@@ -394,6 +394,12 @@ func TestARelayedConnectionMovesToADirectPathBetweenTwoNATs(t *testing.T) {
 			var toRelay atomic.Int32
 			wall := walled(t)
 			wall.lag, wall.relayLag = lag.direct, lag.relay
+			var dies atomic.Bool
+			wall.arrived = func(b []byte) {
+				if nominates(b) && dies.CompareAndSwap(true, false) {
+					wall.open.Store(false)
+				}
+			}
 			ask := []wire.ICEServer{{URLs: []string{stunServer(t)}}}
 			h := newHarness(t, harnessOpts{cp: restartCP, fakeClock: true, hooks: hooks{onGathered: func(c *webrtc.ICECandidate) {
 				if c.Typ == webrtc.ICECandidateTypeSrflx && lag.pair == "pair srflx/srflx" {
@@ -415,14 +421,10 @@ func TestARelayedConnectionMovesToADirectPathBetweenTwoNATs(t *testing.T) {
 				}
 			}
 
-			// A direct path that answered once and no more is asked for and not taken. The library
-			// looks every 2 s.
-			checks := wall.checks.Load()
+			// A direct path that dies as it is asked for is not taken.
+			dies.Store(true)
 			wall.open.Store(true)
-			waitFor(t, func() bool { echo(); return wall.checks.Load() > checks }, "a check on the direct path")
-			// wait-ok: the answer is to arrive.
-			time.Sleep(2*lag.direct + 50*time.Millisecond)
-			wall.open.Store(false)
+			waitFor(t, func() bool { echo(); return !dies.Load() }, "the direct path asked for")
 			through(5*time.Second, func() {
 				if p := h.pathOf(b); !relayed(p) || h.disconnected(b.cid) {
 					t.Fatalf("%s, disconnected %v, by a direct path that stopped answering", p, h.disconnected(b.cid))
@@ -432,9 +434,9 @@ func TestARelayedConnectionMovesToADirectPathBetweenTwoNATs(t *testing.T) {
 			wall.open.Store(true)
 			waitFor(t, direct, "the move to the direct path")
 			taken := &h.engine.conn(b.cid).path
-			pair, _ := taken.relayed()
 			// wait-ok: what was under way at the move is to arrive before the count.
 			time.Sleep(500 * time.Millisecond)
+			pair, _ := taken.relayed()
 			before := toRelay.Load()
 			through(5*time.Second, func() {
 				if now, _ := taken.relayed(); now != pair {
