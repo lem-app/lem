@@ -75,6 +75,7 @@ export interface Overview {
     // -1 means unlimited.
     allowance_bytes: number;
     shared_allowance_bytes: number;
+    machines_allowance_bytes: number;
     budget_bytes: number | null;
     month: string;
     month_bytes: number;
@@ -152,6 +153,7 @@ export interface MonthBytes {
   month: string;
   bytes: number;
   shared_bytes: number;
+  machines_bytes: number;
 }
 
 export interface UserDetail {
@@ -175,7 +177,13 @@ export interface UserDetail {
   sessions: SessionRow[];
   machines: UserMachine[];
   // -1 means unlimited.
-  relay: { enabled: boolean; allowance_bytes: number; shared_allowance_bytes: number; months: MonthBytes[] };
+  relay: {
+    enabled: boolean;
+    allowance_bytes: number;
+    shared_allowance_bytes: number;
+    machines_allowance_bytes: number;
+    months: MonthBytes[];
+  };
   limits: Limit[];
   entitle_command: string;
   workspace: { revision: number; updated_ms: Ms } | null;
@@ -311,18 +319,20 @@ export interface Relay {
   // -1 means unlimited.
   allowance_bytes: number;
   shared_allowance_bytes: number;
+  machines_allowance_bytes: number;
   budget_bytes: number | null;
   month: string;
   months: string[];
   month_bytes: number;
   month_shared_bytes: number;
+  month_machines_bytes: number;
   projected_bytes: number | null;
   totals: { month: string; bytes: number; users: number }[];
   // share: bytes over the allowance, 1 = 100%, 0 when unlimited. allowance_bytes: -1 = unlimited.
   users: {
     user_id: string;
     user_email: string;
-    pool: 'own' | 'shared';
+    pool: 'own' | 'shared' | 'machines';
     bytes: number;
     share: number;
     allowance_bytes: number;
@@ -375,6 +385,7 @@ export interface System {
     turn_ttl_s: number;
     turn_allowance_bytes: number;
     turn_shared_allowance_bytes: number;
+    turn_machines_allowance_bytes: number;
     relay_budget_bytes: number | null;
     providers: Provider[];
   };

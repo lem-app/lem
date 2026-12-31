@@ -15,13 +15,17 @@ import (
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/cp/live"
 	"github.com/lem-app/lem/internal/cp/server"
+	"github.com/lem-app/lem/internal/cp/token"
+	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 type accessConn struct {
 	cid, jti string
 	ctl, sig *cptest.Socket
-	told     bool
+	// A machine's own: the machine that asked for it, which has no page.
+	asker *cptest.Socket
+	told  bool
 }
 
 // Every kind of connection there is, on three machines. No round of the control plane's runs but
@@ -33,6 +37,7 @@ type accessWorld struct {
 	view, typing     wire.ShareView
 	carols           wire.ShareView
 	conns            map[string]*accessConn
+	access           []wire.MachineGrantItem
 }
 
 const (
@@ -48,15 +53,18 @@ const (
 	bobTyping      = "bob's typing"
 	carolView      = "carol's view"
 	bobOwn         = "bob's, on his own machine"
+	machineIn      = "alice's other machine's, to this one"
+	machineOut     = "this machine's, to alice's other one"
 )
 
 var (
 	atDesk  = []string{aliceDesk, aliceOrphan, aliceHandshake, aliceUnopened, aliceTab, aliceOther}
 	alices  = append(slices.Clone(atDesk), alicePhone)
+	between = []string{machineIn, machineOut}
 	guests  = []string{bobView, bobTab, bobTyping, carolView}
 	theView = []string{bobView, bobTab}
 	bobs    = []string{bobView, bobTab, bobTyping, bobOwn}
-	onAlice = []string{aliceDesk, aliceOrphan, aliceHandshake, aliceUnopened, aliceTab, alicePhone, bobView, bobTab, bobTyping, carolView}
+	onAlice = []string{aliceDesk, aliceOrphan, aliceHandshake, aliceUnopened, aliceTab, alicePhone, bobView, bobTab, bobTyping, carolView, machineIn, machineOut}
 )
 
 func but(names []string, out ...string) []string {
@@ -81,6 +89,7 @@ func accessSetup(t *testing.T) *accessWorld {
 	w.typing = w.give(w.bob, trm2, "terminal.typist")
 	w.carols = w.give(carol, trm, "terminal.viewer")
 	w.snap(item(w.view), item(w.typing), item(w.carols))
+	w.reachEachOther(other)
 
 	desk, gone, bob := w.alice.Signal(), w.alice.Signal(), w.bob.Signal()
 	w.open(aliceDesk, w.ctl, desk, w.alice.Connections(w.m.ID, trm, "auto"), true)
@@ -89,7 +98,7 @@ func accessSetup(t *testing.T) *accessWorld {
 	w.open(aliceHandshake, w.ctl, desk, w.alice.Connections(w.m.ID, trm, "auto"), false)
 	unopened := cptest.Body[wire.ConnectionCreateResponse](t, w.alice.Connections(w.m.ID, trm, "auto"), "connection.create.response")
 	w.conns[aliceUnopened] = &accessConn{cid: unopened.CID, jti: jti(t, unopened.Permit), ctl: w.ctl}
-	w.open(aliceOther, otherCtl, desk, w.alice.Connections(other.ID, trm, "auto"), true)
+	w.open(aliceOther, w.otherCtl, desk, w.alice.Connections(other.ID, trm, "auto"), true)
 	w.open(alicePhone, w.ctl, w.phone.Signal(), w.phone.Connections(w.m.ID, trm, "auto"), true)
 	tab := land(t, w.h, mint(t, w.alice, w.aliceID, w.m.ID, trm, "", ""))
 	w.open(aliceTab, w.ctl, tab.socket(), tab.connectReq("auto"), true)
@@ -99,7 +108,53 @@ func accessSetup(t *testing.T) *accessWorld {
 	w.open(bobTab, w.ctl, guestTab.socket(), guestTab.connectReq("auto"), true)
 	w.open(carolView, w.ctl, carol.Signal(), carol.GuestConnection(w.carols.ID, w.m.ID, trm, "auto"), true)
 	w.open(bobOwn, bobCtl, bob, w.bob.Connections(own.ID, trm, "auto"), true)
+	w.reach(machineIn, w.otherCtl, w.ctl, w.m.ID, grant)
+	w.reach(machineOut, w.ctl, w.otherCtl, other.ID, grant2)
 	return w
+}
+
+// reachEachOther brings alice's two machines to the version of machines, each with access to the other.
+func (w *accessWorld) reachEachOther(other *cptest.Machine) {
+	w.t.Helper()
+	w.h.Core.Hub.SpeakMachines()
+	w.m.Proto, other.Proto = []int{wire.Version, wire.VersionMachines}, []int{wire.Version, wire.VersionMachines}
+	w.ctl.Close()
+	w.otherCtl.Close()
+	w.ctl, w.otherCtl = w.m.Connect(w.t, w.h), other.Connect(w.t, w.h)
+	w.access = []wire.MachineGrantItem{accessOf(w.h, grant, svc, other)}
+	w.reports(item(w.view), item(w.typing), item(w.carols))
+	cptest.Expect[wire.InventoryAck](w.t, w.ctl, wait)
+	w.otherCtl.Send(&wire.InventorySnapshot{Envelope: cptest.Env(), StateID: other.StateID, Seq: 2,
+		Resources: []wire.InventoryItem{cptest.Terminal(trm), service(svc)}, Grants: []wire.ShareItem{}, AttachedBy: []wire.Attachment{},
+		MachineGrants: []wire.MachineGrantItem{accessOf(w.h, grant2, svc, w.m)}})
+	cptest.Expect[wire.InventoryAck](w.t, w.otherCtl, wait)
+}
+
+func (w *accessWorld) reports(shares ...wire.ShareItem) {
+	w.seq++
+	w.ctl.Send(&wire.InventorySnapshot{Envelope: cptest.Env(), StateID: w.m.StateID, Seq: w.seq,
+		Resources: []wire.InventoryItem{cptest.Terminal(trm), cptest.Terminal(trm2), service(svc)},
+		Grants:    shares, AttachedBy: []wire.Attachment{}, MachineGrants: w.access})
+}
+
+func (w *accessWorld) reach(name string, asker, ctl *cptest.Socket, to, grant string) {
+	w.t.Helper()
+	asker.Send(&wire.PeerConnect{Envelope: cptest.Env(), RID: token.RandomID16(), Machine: to, Resource: svc, Grant: grant,
+		CNF: protocol.EncodeBase64URL(token.Random(32)), Transport: "auto"})
+	pc := cptest.Expect[wire.PeerConnection](w.t, asker, wait)
+	cptest.Expect[wire.ConnectionRequest](w.t, ctl, wait)
+	ctl.Send(&wire.ConnectionEstablished{Envelope: cptest.Env(), CID: pc.CID})
+	eventually(w.t, name+" to stand", func() bool { return w.h.Core.Hub.Established(pc.CID) })
+	w.conns[name] = &accessConn{cid: pc.CID, jti: jti(w.t, pc.Permit), ctl: ctl, asker: asker}
+}
+
+func (w *accessWorld) peerTold(v *wire.PeerClosed, ended []string) {
+	w.t.Helper()
+	i := slices.IndexFunc(ended, func(n string) bool { return w.conns[n].cid == v.CID })
+	if i < 0 || v.Reason != "revoked" {
+		w.t.Fatalf("a machine was told %+v, with %q ended", v, ended)
+	}
+	w.conns[ended[i]].told = true
 }
 
 func (w *accessWorld) open(name string, ctl, sig *cptest.Socket, r *cptest.Response, established bool) {
@@ -142,19 +197,23 @@ func (w *accessWorld) machinesTold(ended, shares []string) {
 				got, due = append(got, n), but(due, n)
 			}
 		}
+		hear := func(v any) {
+			switch v := v.(type) {
+			case *wire.PolicyRevoke:
+				take(v)
+			case *wire.PeerClosed:
+				w.peerTold(v, ended)
+			}
+		}
 		for len(due) > 0 || ctl == w.ctl && len(grants) < len(shares) {
 			v := ctl.Recv(wait)
 			if v == nil {
 				w.t.Fatalf("a machine was not told the end of %q; of shares %q, want %q", due, grants, shares)
 			}
-			if pr, ok := v.(*wire.PolicyRevoke); ok {
-				take(pr)
-			}
+			hear(v)
 		}
 		for v := ctl.Recv(0); v != nil; v = ctl.Recv(0) {
-			if pr, ok := v.(*wire.PolicyRevoke); ok {
-				take(pr)
-			}
+			hear(v)
 		}
 	}
 	slices.Sort(got)
@@ -167,7 +226,7 @@ func (w *accessWorld) machinesTold(ended, shares []string) {
 // of all of them. The sockets of the rest stay open.
 func (w *accessWorld) pagesTold(ended []string) {
 	w.t.Helper()
-	for _, n := range but(ended, aliceOrphan, aliceUnopened) {
+	for _, n := range but(ended, append(between, aliceOrphan, aliceUnopened)...) {
 		c := w.conns[n]
 		for deadline := time.Now().Add(wait); !c.told; {
 			if v, ok := c.sig.Recv(10 * time.Millisecond).(*wire.ConnectionClosed); ok {
@@ -186,7 +245,21 @@ func (w *accessWorld) pagesTold(ended []string) {
 			}
 		}
 	}
-	for _, n := range but(w.left(ended), aliceOrphan, aliceUnopened) {
+	for _, n := range between {
+		c := w.conns[n]
+		if !slices.Contains(ended, n) || c.asker.CloseCode(0) != 0 {
+			continue
+		}
+		for !c.told {
+			switch v := c.asker.Recv(wait).(type) {
+			case *wire.PeerClosed:
+				w.peerTold(v, ended)
+			case nil:
+				w.t.Fatalf("the machine of %s was never told", n)
+			}
+		}
+	}
+	for _, n := range but(w.left(ended), append(between, aliceOrphan, aliceUnopened)...) {
 		if code := w.conns[n].sig.CloseCode(0); code != 0 {
 			w.t.Fatalf("the socket of %s closed with %d", n, code)
 		}
@@ -276,12 +349,12 @@ func TestWhatEndsAccessEndsThatAndNoOther(t *testing.T) {
 		{name: "every session is revoked by the operator", event: func(w *accessWorld) { w.h.MustAdmin("revoke-sessions", "--all") },
 			round: (*accessWorld).leaseRound, ends: but(append(slices.Clone(alices), append(guests, bobOwn)...), aliceUnopened)},
 		{name: "the owner's account is disabled, at the session sweep", event: func(w *accessWorld) { w.removed(cptest.Alice.Subject) },
-			round: (*accessWorld).sweepSessions, ends: alices, later: guests},
+			round: (*accessWorld).sweepSessions, ends: alices, later: append(slices.Clone(guests), between...)},
 		{name: "the owner's account is disabled, at the share sweep", event: func(w *accessWorld) { w.removed(cptest.Alice.Subject) },
-			round: (*accessWorld).sweepShares, ends: guests, later: but(alices, aliceUnopened),
+			round: (*accessWorld).sweepShares, ends: guests, later: append(but(alices, aliceUnopened), between...),
 			shares: func(w *accessWorld) []string { return []string{w.view.ID, w.typing.ID, w.carols.ID} }},
 		{name: "the owner's account is disabled, at the lease round", event: func(w *accessWorld) { w.removed(cptest.Alice.Subject) },
-			round: (*accessWorld).leaseRound, ends: but(append(slices.Clone(alices), guests...), aliceUnopened)},
+			round: (*accessWorld).leaseRound, ends: append(but(append(slices.Clone(alices), guests...), aliceUnopened), between...)},
 		{name: "a guest's account is disabled, at the session sweep", event: func(w *accessWorld) { w.removed(cptest.Bob.Subject) },
 			round: (*accessWorld).sweepSessions, ends: bobs},
 		{name: "a guest's account is disabled, at the share sweep", event: func(w *accessWorld) { w.removed(cptest.Bob.Subject) },
@@ -298,10 +371,7 @@ func TestWhatEndsAccessEndsThatAndNoOther(t *testing.T) {
 		{name: "a share runs out, at the lease round", event: expireView, round: (*accessWorld).leaseRound, ends: theView},
 		{name: "the machine no longer has a share", event: func(w *accessWorld) {
 			w.h.Clock.Advance(time.Minute)
-			w.seq++
-			w.ctl.Send(&wire.InventorySnapshot{Envelope: cptest.Env(), StateID: w.m.StateID, Seq: w.seq,
-				Resources: []wire.InventoryItem{cptest.Terminal(trm), cptest.Terminal(trm2)},
-				Grants:    []wire.ShareItem{item(w.typing), item(w.carols)}, AttachedBy: []wire.Attachment{}})
+			w.reports(item(w.typing), item(w.carols))
 			eventually(w.t, "the share to end", func() bool { return w.stored(w.view.ID).State != "active" })
 			eventually(w.t, "its connections to end", func() bool { return slices.Equal(w.held(), w.left(theView)) })
 		}, ends: theView},
@@ -366,28 +436,27 @@ func TestARemovedMachineEndsWhatIsOnItAndNoOther(t *testing.T) {
 	}
 }
 
-// controlPlaneRestarts is the control plane started anew on the same database, with the machine back on it.
-func (w *sworld) controlPlaneRestarts() {
-	w.t.Helper()
-	old := w.h.Core
+// controlPlaneRestarts is the control plane started anew on the same database.
+func controlPlaneRestarts(t *testing.T, h *cptest.Harness) {
+	t.Helper()
+	old := h.Core
 	old.Hub.Close()
-	w.h.CP.Close()
+	h.CP.Close()
 	tm := cptest.FastTiming
-	s := &cptest.Setup{Config: old.Config, Server: &server.Options{HTTPClient: w.h.IdP.Client(), Now: w.h.Clock.Now, Timing: &tm}}
+	s := &cptest.Setup{Config: old.Config, Server: &server.Options{HTTPClient: h.IdP.Client(), Now: h.Clock.Now, Timing: &tm}}
 	noLeaseRounds(s)
 	core, err := server.Open(context.Background(), s.Config, *s.Server)
 	if err != nil {
-		w.t.Fatal(err)
+		t.Fatal(err)
 	}
-	w.h.Core, w.h.CP = core, httptest.NewServer(core)
-	cp := w.h.CP
-	w.t.Cleanup(func() {
+	cp := httptest.NewServer(core)
+	h.Core, h.CP = core, cp
+	t.Cleanup(func() {
 		core.Hub.Close()
 		cp.CloseClientConnections()
 		cp.Close()
 		_ = core.Close()
 	})
-	w.ctl = w.m.Connect(w.t, w.h)
 }
 
 func TestAControlPlaneRestartExtendsNothingFromBefore(t *testing.T) {
@@ -396,7 +465,8 @@ func TestAControlPlaneRestartExtendsNothingFromBefore(t *testing.T) {
 	s := w.share(trm2, "terminal.viewer")
 	before, _ := w.own(w.alice.Signal(), "auto")
 	guest := w.guest(w.bob.Signal(), s).CID
-	w.controlPlaneRestarts()
+	controlPlaneRestarts(t, w.h)
+	w.ctl = w.m.Connect(t, w.h)
 	w.snap(item(s))
 
 	sig := w.alice.Signal()

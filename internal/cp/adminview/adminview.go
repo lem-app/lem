@@ -91,14 +91,15 @@ type UserMachine struct {
 }
 
 type MonthBytes struct {
-	Month       string `json:"month"`
-	Bytes       int64  `json:"bytes"`
-	SharedBytes int64  `json:"shared_bytes"`
+	Month         string `json:"month"`
+	Bytes         int64  `json:"bytes"`
+	SharedBytes   int64  `json:"shared_bytes"`
+	MachinesBytes int64  `json:"machines_bytes"`
 }
 
 // -1 is unlimited.
 type Allowances struct {
-	Own, Shared int64
+	Own, Shared, Machines int64
 }
 
 type Workspace struct {
@@ -314,16 +315,17 @@ type MeterStream struct {
 }
 
 type Relay struct {
-	Months           []string
-	MonthBytes       int64
-	MonthSharedBytes int64
-	Totals           []RelayTotal
-	Users            []RelayUser
-	UsersMore        bool
-	Streams          []MeterStream
-	Over, Near       int
-	ActiveUsers      int
-	MonthQueried     string
+	Months             []string
+	MonthBytes         int64
+	MonthSharedBytes   int64
+	MonthMachinesBytes int64
+	Totals             []RelayTotal
+	Users              []RelayUser
+	UsersMore          bool
+	Streams            []MeterStream
+	Over, Near         int
+	ActiveUsers        int
+	MonthQueried       string
 }
 
 type Overview struct {

@@ -552,6 +552,60 @@ func TestOwnerAndGuestsTakeTurnsByBytes(t *testing.T) {
 	}
 }
 
+// The machines' line is one more: what they send each other costs the owner no more than the guests do.
+func TestMachinesTakeTheirTurnBesideTheOwnerAndGuests(t *testing.T) {
+	q := live.NewForwards()
+	for _, c := range []string{"m1", "m2", "m3"} {
+		q.Add(c, turn.Machines, strings.Repeat("m", 100))
+	}
+	q.Add("g", turn.Shared, strings.Repeat("g", 50))
+	for range 12 {
+		q.Add("own", turn.Own, strings.Repeat("o", 10))
+	}
+	var got []byte
+	for m := q.Next(); m != ""; m = q.Next() {
+		got = append(got, m[0])
+	}
+	if want := "ogmoooooooooomom"; string(got) != want {
+		t.Errorf("passed on in the order %s, want %s", got, want)
+	}
+	for range 9 << 10 {
+		q.Add("m", turn.Machines, strings.Repeat("m", 1<<10))
+	}
+	q.Add("own", turn.Own, "o")
+	q.Add("g", turn.Shared, "g")
+	n := map[byte]int{}
+	for m := q.Next(); m != ""; m = q.Next() {
+		n[m[0]]++
+	}
+	if n['o'] != 1 || n['g'] != 1 || n['m'] != live.ForwardedBytes>>10 {
+		t.Errorf("waited: %v, want the owner's and the guests' beside the machines' 8 MiB", n)
+	}
+}
+
+// What a line did not send while nothing waited in it is no credit: it takes turns from where the others are.
+func TestALineThatStartsLateTakesTurns(t *testing.T) {
+	for name, late := range map[string]turn.Pool{"guests": turn.Shared, "machines": turn.Machines} {
+		q := live.NewForwards()
+		for range 25 {
+			q.Add("own", turn.Own, "o")
+		}
+		for range 20 {
+			q.Next()
+		}
+		for range 5 {
+			q.Add("late", late, "l")
+		}
+		var got string
+		for m := q.Next(); m != ""; m = q.Next() {
+			got += m
+		}
+		if want := "lololololo"; got != want {
+			t.Errorf("%s: passed on in the order %s, want %s", name, got, want)
+		}
+	}
+}
+
 func TestWhatWasPassedOnIsFreed(t *testing.T) {
 	q := live.NewForwards()
 	held := q.AddHeld("a", turn.Shared, 64<<10)

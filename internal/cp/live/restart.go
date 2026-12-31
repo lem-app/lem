@@ -46,7 +46,15 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 			return
 		}
 	}
-	now := time.Now()
+	h.restartOn(ctx, c, b.p, func() { c.holder.open(b) }, func(ice []wire.ICEServer) any {
+		return &wire.ConnectionRestarting{Envelope: env(), CID: cid, ICEServers: ice}
+	}, refuse)
+}
+
+// c is marked as restarting. taken runs under h.mu, once nothing refuses it any more.
+func (h *Hub) restartOn(ctx context.Context, c *conn, asker *peer, taken func(), answer func(ice []wire.ICEServer) any,
+	refuse func(reason string)) {
+	now, cid := time.Now(), c.cid
 	a := h.engine(c.machineID)
 	if a == nil || !a.restartable() {
 		h.restartRefused(c)
@@ -79,19 +87,19 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 	// checks takes nothing back. enqueue, not send: closing a slow peer writes to
 	// its socket, never under h.mu.
 	h.mu.Lock()
-	if h.conns[cid] != c || b.p.closed() {
+	if h.conns[cid] != c || asker.closed() {
 		c.restarting = false
 		h.mu.Unlock()
 		refuse("ended")
 		return
 	}
-	c.holder.open(b)
+	taken()
 	c.ice = ice
 	c.round++
 	c.offers, c.answers, c.engineICE, c.browserICE = 0, 0, 0, 0
 	c.extended = time.Now()
 	transport := c.transport
-	_, bSlow := b.p.enqueue(&wire.ConnectionRestarting{Envelope: env(), CID: cid, ICEServers: ice})
+	_, askerSlow := asker.enqueue(answer(ice))
 	_, aSlow := a.p.enqueue(&wire.LeaseExtend{Envelope: env(), CID: cid})
 	if !aSlow {
 		a.rounds.begin(cid, time.Now())
@@ -99,8 +107,8 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 	}
 	h.mu.Unlock()
 	logRestart(cid, "accepted", "")
-	if bSlow {
-		b.p.close(wire.CloseReauth, "too slow")
+	if askerSlow {
+		asker.close(wire.CloseReauth, "too slow")
 	}
 	if aSlow {
 		a.p.close(wire.CloseReauth, "too slow")
@@ -142,11 +150,7 @@ func (h *Hub) restartGate(b *browserSession, cid string, probed bool) (*conn, *b
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	c := h.conns[cid]
-	ok := c != nil && c.holder.opened() && c.established && c.holder.is(b.identity()) &&
-		now.Sub(c.extended) < h.t.Lease &&
-		!(c.restarting && now.Sub(c.restartAt) < RestartInFlight) &&
-		now.Sub(c.restartAt) >= RestartEvery
-	if !ok {
+	if c == nil || !c.holder.is(b.identity()) || !h.mayRestart(c, now) {
 		return nil, nil, nil, false
 	}
 	if rival := c.holder.rival(b); rival != nil {
@@ -166,6 +170,13 @@ func (h *Hub) restartGate(b *browserSession, cid string, probed bool) (*conn, *b
 	c.restarting, c.restartAt = true, now
 	c.replaceUntil = now.Add(RestartInFlight + RestartEvery)
 	return c, nil, nil, false
+}
+
+// h.mu is held.
+func (h *Hub) mayRestart(c *conn, now time.Time) bool {
+	return c.holder.opened() && c.established && now.Sub(c.extended) < h.t.Lease &&
+		!(c.restarting && now.Sub(c.restartAt) < RestartInFlight) &&
+		now.Sub(c.restartAt) >= RestartEvery
 }
 
 // The silent holder's close runs apart, so a write stuck on its dead path
@@ -255,7 +266,7 @@ func (h *Hub) restartICE(ctx context.Context, c *conn) ([]wire.ICEServer, string
 	if err != nil || problem != "" {
 		return nil, "relay"
 	}
-	ice, _, problem, err := h.mintICE(ctx, c.holder.account(), pool, c.machineID, c.transport, state)
+	ice, _, problem, err := h.mintICE(ctx, c.holder.account(), pool, c.holder.relays(c), c.transport, state)
 	if problem == "rate_limited" {
 		return nil, "mint_limited"
 	}

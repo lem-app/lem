@@ -619,6 +619,18 @@
       "ok": true
     },
     {
+      "id": "relay.usage.response-machines",
+      "name": "relay.usage.response",
+      "json": "{\"own\":{\"used\":3200000000,\"allowance\":20000000000},\"machines\":{\"used\":900000000,\"allowance\":5000000000},\"resets_at\":1796083200000}",
+      "ok": true
+    },
+    {
+      "id": "relay.usage.response-machines-only",
+      "name": "relay.usage.response",
+      "json": "{\"machines\":{\"used\":0,\"allowance\":5000000000},\"resets_at\":1796083200000}",
+      "ok": true
+    },
+    {
       "id": "relay.usage.response-shared-only",
       "name": "relay.usage.response",
       "json": "{\"shared\":{\"used\":0,\"allowance\":5000000000},\"resets_at\":1796083200000}",
@@ -885,6 +897,12 @@
       "ok": true
     },
     {
+      "id": "machine.list.response-held",
+      "name": "machine.list.response",
+      "json": "{\"machines\":[{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"alias\":\"build box\",\"status\":\"active\",\"online\":true,\"key_version\":1,\"held\":true}]}",
+      "ok": true
+    },
+    {
       "id": "resource.list.response-ok",
       "name": "resource.list.response",
       "json": "{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"state_id\":\"c7lIiPWeHgV7prh2OFlMWw\",\"seq\":8,\"resources\":[{\"ref\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"label\":\"build\",\"created_at\":1795799950000,\"updated_at\":1795800010000,\"state\":\"running\",\"attached\":1,\"last_attached_at\":1795800009000},{\"ref\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"label\":\"vite dev ☃\",\"created_at\":1795799950000,\"updated_at\":1795800010000,\"upstream\":{\"kind\":\"loopback\",\"port\":5173,\"family\":\"v4\"},\"published\":true,\"reachability\":\"reachable\"}],\"unknown\":[{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VY\"}]}",
@@ -944,6 +962,12 @@
       "id": "resource.list.response-terminals",
       "name": "resource.list.response",
       "json": "{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"state_id\":\"c7lIiPWeHgV7prh2OFlMWw\",\"seq\":14,\"resources\":[{\"ref\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"label\":\"Terminal\",\"name\":\"1eF7bU2sNJnJmVlg9rJFV5Xx8zSftzsvCBorPE8tOcXMC2W4gf7i9sHMVOUfFWrVEnx9Tdm5thdC9JptsY_eZPK3ZUgHTGo8mv4fO_muIl47ycf1Fz35C1uewHs\",\"created_at\":1795799950000,\"updated_at\":1795800010000,\"state\":\"running\",\"attached\":1,\"last_attached_at\":1795800009000}],\"unknown\":[],\"terminals_lack\":[\"agents\",\"fronts\"]}",
+      "ok": true
+    },
+    {
+      "id": "resource.list.response-machines",
+      "name": "resource.list.response",
+      "json": "{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"state_id\":\"c7lIiPWeHgV7prh2OFlMWw\",\"seq\":15,\"resources\":[{\"ref\":{\"kind\":\"service\",\"id\":\"svc_01JDX5Q0Z8K3M4N5P6R7S8T9SV\"},\"label\":\"Service\",\"name\":\"Af3YFKxSY_K4an7cbSSMfFsxeVukrrMElHqAHaUoD3G82iH-JbYySGTDf_UuJU6UnUJDScKoStMwRrjNPhyZ50Or5fEivz1t8zAznn_TzT0MPbRZoUZR4hXrbcY\",\"created_at\":1795799950000,\"updated_at\":1795800010000,\"upstream\":{\"kind\":\"loopback\",\"port\":5432,\"family\":\"v4\"}}],\"unknown\":[],\"machine_grants\":[{\"id\":\"mgr_01JDX5Q0Z8K3M4N5P6R7S8T9MG\",\"resource\":\"svc_01JDX5Q0Z8K3M4N5P6R7S8T9SV\",\"grantee\":{\"kind\":\"machine\",\"machine\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MB\",\"key_version\":1,\"alg\":\"Ed25519\",\"key_id\":\"VWzQic4ZTS428IFX5akuAtU3MiBx0vECZz0QGWirfV4\"},\"not_after\":1803576010000,\"ending\":true}],\"links\":[{\"id\":\"mgr_01JDX5Q0Z8K3M4N5P6R7S8T9MH\",\"host\":{\"machine\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MB\",\"key_version\":1,\"alg\":\"Ed25519\",\"key_id\":\"VWzQic4ZTS428IFX5akuAtU3MiBx0vECZz0QGWirfV4\"},\"resource\":\"svc_01JDX5Q0Z8K3M4N5P6R7S8T9SV\",\"not_after\":1803576010000,\"name\":\"ZMmdl4i8XY2uG8uus_iKMWCZOoF5sNVkPnl74tXPrlfzhfVMF9HkpWbwUlQIt8kRQiSJCxeSNBq6a3_41nGWcVq3ZqsN881fhlW52UOZRW9LKUYakuPILnkPKek\"}]}",
       "ok": true
     },
     {
@@ -1053,6 +1077,18 @@
     {
       "id": "machine.revoke.request-ok",
       "name": "machine.revoke.request",
+      "json": "",
+      "ok": true
+    },
+    {
+      "id": "machine.grant.revoke.request-ok",
+      "name": "machine.grant.revoke.request",
+      "json": "",
+      "ok": true
+    },
+    {
+      "id": "machine.copy_seen.request-ok",
+      "name": "machine.copy_seen.request",
       "json": "",
       "ok": true
     },

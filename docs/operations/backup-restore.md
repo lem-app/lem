@@ -163,8 +163,10 @@ gone). About 30 minutes.
 
    The Route 53 key's policy allows `lem-cp-ip` only, and it moved with the instance, so
    `lem-renew` keeps working. Then `curl https://app.example.org/healthz`, sign in, open a terminal on a
-   machine. Every machine raises an expected `machine.clone_or_rollback`. Ask every
-   user to re-check their machine list. **Set `CP_INSTANCE="$NEW"` in the weekly-copy calendar entry
+   machine. Every machine raises an expected `machine.clone_or_rollback`, and is held on it: its
+   terminals and apps open as before, but it reaches no service on another machine until its owner has
+   confirmed it (`POST /v1/machines/{machine_id}/copy-seen`), each machine by itself. Ask every
+   user to re-check their machine list, and to confirm each machine that is theirs. **Set `CP_INSTANCE="$NEW"` in the weekly-copy calendar entry
    today.** The old instance: stop it, and delete it (and its `$CP_INSTANCE-network-out` alarm) only
    after a weekly copy of the new one's automatic snapshot exists (above).
 

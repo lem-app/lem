@@ -35,7 +35,7 @@ func (h hubLive) MachineConnections(id string) (int, int) { return h.hub.Machine
 
 func (h hubLive) Relay() adminweb.RelayState {
 	s := h.ledger.Status()
-	return adminweb.RelayState{Enabled: s.Enabled, Allowance: s.Allowance, SharedAllowance: s.SharedAllowance,
+	return adminweb.RelayState{Enabled: s.Enabled, Allowance: s.Allowance, SharedAllowance: s.SharedAllowance, MachinesAllowance: s.MachinesAllowance,
 		FailClosed: s.FailClosed, Alert: s.Alert,
 		LastReport: s.LastReport}
 }

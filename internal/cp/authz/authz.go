@@ -27,6 +27,7 @@ const (
 	MachineRename  Action = "machine.rename"
 	MachineShare   Action = "machine.share"
 	ShareConnect   Action = "share.connect"
+	MachineReach   Action = "machine.reach"
 )
 
 type Kind string
@@ -51,6 +52,8 @@ type Target struct {
 	Machine *store.Machine
 	// Tenant and Machine are then the owner's, never the grantee's.
 	Share *store.Share
+	// The machine that asks for Machine. No person does, so For holds for nobody.
+	Requester *store.Machine
 
 	action  Action
 	decided bool
@@ -200,6 +203,63 @@ func (g Grantee) Authorize(ctx context.Context, p auth.Principal, shareID, machi
 	}
 	return Target{Tenant: tenant, Machine: &m, Share: &s, action: ShareConnect, decided: true,
 		userID: user.ID, sid: p.Session.SID}, nil
+}
+
+type ReachStore interface {
+	Store
+	UserByID(ctx context.Context, id string) (store.User, error)
+}
+
+// Reach decides whether one machine may ask for another: both are active, in one tenant, and their
+// owner still owns it. What the other gave it is not decided here.
+type Reach struct{ DB ReachStore }
+
+func (r Reach) Authorize(ctx context.Context, from string, keyVersion uint32, to string) (Target, error) {
+	denied := from == to
+	a, err := r.DB.MachineByID(ctx, from)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		denied = true
+	case err != nil:
+		return Target{}, err
+	}
+	b, err := r.DB.MachineByID(ctx, to)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		denied = true
+	case err != nil:
+		return Target{}, err
+	}
+	denied = denied || a.Status != "active" || a.KeyVersion != keyVersion || b.Status != "active" || b.TenantID != a.TenantID
+	// The same lookups follow whatever the machines said.
+	tenant, err := r.DB.TenantByID(ctx, a.TenantID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		denied = true
+	case err != nil:
+		return Target{}, err
+	}
+	for _, id := range []string{a.OwnerUserID, b.OwnerUserID} {
+		owner, err := r.DB.UserByID(ctx, id)
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			denied = true
+		case err != nil:
+			return Target{}, err
+		}
+		role, err := r.DB.Role(ctx, tenant.ID, id)
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			denied = true
+		case err != nil:
+			return Target{}, err
+		}
+		denied = denied || !owner.Active() || role != "owner"
+	}
+	if denied {
+		return Target{}, ErrNotFound
+	}
+	return Target{Tenant: tenant, Machine: &b, Requester: &a, action: MachineReach, decided: true}, nil
 }
 
 func notFound(err error) error {

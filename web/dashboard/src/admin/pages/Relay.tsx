@@ -31,6 +31,7 @@ export function shareBadge(share: number): 'over' | 'near' | null {
 export const POOL: Record<Relay['users'][number]['pool'], string> = {
   own: 'Own machines',
   shared: 'Shared with them',
+  machines: 'Between their machines',
 };
 
 function userColumns(): Column<Relay['users'][number]>[] {
@@ -88,7 +89,7 @@ export function RelayPage() {
         title="Relay"
         description={
           d !== null && d.enabled
-            ? `Allowances per user a month, unless set for a user: ${allowance(d.allowance_bytes)} for their own machines, ${allowance(d.shared_allowance_bytes)} for what is shared with them`
+            ? `Allowances per user a month, unless set for a user: ${allowance(d.allowance_bytes)} for their own machines, ${allowance(d.shared_allowance_bytes)} for what is shared with them, ${allowance(d.machines_allowance_bytes)} between their machines`
             : undefined
         }
         loadedAt={res.loadedAt}
@@ -132,8 +133,9 @@ export function RelayPage() {
               <div className="flex flex-col gap-3">
                 <p className="text-3xl font-semibold tracking-tight tabular-nums">{bytes(d.month_bytes)}</p>
                 <p className="text-sm text-muted-foreground" data-testid="relay-month-pools">
-                  {bytes(d.month_bytes - d.month_shared_bytes)} own machines, {bytes(d.month_shared_bytes)}{' '}
-                  shared with them
+                  {bytes(d.month_bytes - d.month_shared_bytes - d.month_machines_bytes)} own machines,{' '}
+                  {bytes(d.month_shared_bytes)} shared with them, {bytes(d.month_machines_bytes)} between
+                  their machines
                 </p>
                 <p className="text-sm text-muted-foreground">
                   {d.projected_bytes !== null ? (
