@@ -1479,12 +1479,14 @@
     {
       "id": "human-device",
       "pub_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
-      "fingerprint": "EH7D-DX5B-KSRG-CYTL-7BKA"
+      "fingerprint": "EH7D-DX5B-KSRG-CYTL-7BKA",
+      "short_code": "EH7D-DX5B"
     },
     {
       "id": "human-other",
       "pub_hex": "131a989f07ff2556254cecc74a3583c6083cf5c4647263f4accc491fd6e48b4b",
-      "fingerprint": "U2WU-FTOQ-JZJ6-BLHN-BR3W"
+      "fingerprint": "U2WU-FTOQ-JZJ6-BLHN-BR3W",
+      "short_code": "U2WU-FTOQ"
     }
   ],
   "permit_hash": [

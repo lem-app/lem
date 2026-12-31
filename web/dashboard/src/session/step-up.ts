@@ -22,8 +22,9 @@ export interface Trip {
   trust?: string;
   what?: PressedFor;
   // The session in which Add was pressed, the machine's link it was pressed on, and the name
-  // the machine is to have.
-  add?: { session: string; rid: string; name: string };
+  // the machine is to have. remove: the machine whose removal was pressed on the question about Lock.
+  // secret: of an install line, which nothing else in the tab keeps.
+  add?: { session: string; rid: string; name: string; remove?: string; secret?: string };
 }
 
 // Leaves for a step-up. The nonce is this tab's secret, and the control plane goes back to the address with it

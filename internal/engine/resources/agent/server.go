@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net"
 	"os"
 	"sync"
@@ -103,7 +104,7 @@ func Serve(ctx context.Context, cfg Config) error {
 	if cfg.kernel == nil {
 		cfg.kernel = &peer.Real
 	}
-	s := &server{cfg: cfg, uid: uid, conns: map[net.Conn]func() bool{}, linked: map[peer.Process]struct{}{}}
+	s := &server{cfg: cfg, uid: uid, conns: map[net.Conn]func() bool{}, linked: map[peer.Process]struct{}{}, keys: map[peer.Process]string{}}
 	ctx, stop := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	defer func() {
@@ -125,6 +126,7 @@ func Serve(ctx context.Context, cfg Config) error {
 					cfg.Hub.off()
 				}
 				s.closeLeft()
+				s.forgetKeys()
 			}
 		}
 	}()
@@ -163,6 +165,29 @@ type server struct {
 	// could otherwise pass as the agent itself. It is no wall against the user's own programs: a
 	// server or a hook the agent starts before its plugin has linked may come first.
 	linked map[peer.Process]struct{}
+	// The key of each agent that has had a link, while its process runs (Live.Key).
+	keys map[peer.Process]string
+}
+
+// keyOf is the key of agent's session. It is made at random: made of the process's number it could
+// be guessed back.
+func (s *server) keyOf(agent peer.Process) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.keys[agent] == "" || s.cfg.apart {
+		s.keys[agent] = digits()
+	}
+	return s.keys[agent]
+}
+
+// forgetKeys forgets the keys of the agents whose process has ended.
+func (s *server) forgetKeys() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	maps.DeleteFunc(s.keys, func(agent peer.Process, _ string) bool {
+		_, start, ok := s.cfg.kernel.Status(agent.PID)
+		return !ok || start != agent.Start
+	})
 }
 
 // take gives agent its link, unless it or a process that started it has one: what an agent
@@ -278,7 +303,7 @@ func (s *server) serve(ctx context.Context, c *net.UnixConn, at uint64) {
 	}
 	s.cfg.Logf("agent: linked in terminal %s", term)
 	why := "closed"
-	if err := s.read(c, in, term, agent.PID, same); err != nil {
+	if err := s.read(c, in, term, agent, same); err != nil {
 		why = err.Error()
 	}
 	s.cfg.Logf("agent: link in terminal %s ended: %s", term, why)
@@ -329,11 +354,11 @@ var (
 )
 
 // read takes a link's lines. Its errors are fixed texts: none holds anything the link said.
-func (s *server) read(c net.Conn, in *bufio.Scanner, term string, pid int, same func() bool) error {
+func (s *server) read(c net.Conn, in *bufio.Scanner, term string, agent peer.Process, same func() bool) error {
 	// next is the account whose history is on its way, while cur is still the one shown.
 	var cur, next *session
 	down := newLink()
-	down.pid = pid
+	down.pid, down.key = agent.PID, s.keyOf(agent)
 	ended := make(chan struct{})
 	defer close(ended)
 	go s.act(c, down, same, ended)

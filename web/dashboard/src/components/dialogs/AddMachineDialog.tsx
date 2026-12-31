@@ -2,7 +2,16 @@
 // Copyright (c) 2025 Lem
 
 import { CheckIcon, CircleNotchIcon, KeyIcon } from '@phosphor-icons/react';
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
 import { CommandBox, Dot } from '@lem/design-system/react/brand';
 import { Button } from '@lem/design-system/react/button';
 import { Alert, Skeleton } from '@lem/design-system/react/card';
@@ -15,18 +24,20 @@ import {
   DialogTitle,
 } from '@lem/design-system/react/dialog';
 import { useLem, useLock } from '@/app-context';
-import { AddButton, NameField, useNewName, type NewName } from '@/components/AddForm';
+import { AddButton, CodeLine, NameField, useNewName, type NewName } from '@/components/AddForm';
 import { UnlockCard } from '@/components/lock/UnlockCard';
 import { browserName } from '@/machine/codec';
 import { ENROL_TEXT, EnrolFlow, type EnrolState } from '@/machine/link';
-import { useArming } from '@/lib/arming';
+import { GAVE_UP } from '@/lib/add-link';
 import { useInventory } from '@/lib/inventory';
-import { isTaken, machineNames } from '@/lib/names';
 import { machineUp } from '@/lib/resource-status';
 import { machinePath, navigate } from '@/lib/router';
 import { tabStorage } from '@/lib/sharing';
+import { afterLine, pressOnLine } from '@/session/add-press';
 import { stepUp } from '@/session/step-up';
-import { untold, UNTOLD } from '@/components/lock/standing';
+import { forget } from '@/session/waiting';
+import { untold } from '@/components/lock/standing';
+import { UNSURE_TITLE, UnsureButtons, UnsureText } from '@/components/UnsureCard';
 import { STANDING_TEXT } from '@/lock/keeper';
 import { useDialogs, type DialogProps } from './controller';
 
@@ -71,42 +82,43 @@ export function useEnrolFlow(
   return { flow, state };
 }
 
-// Back from a step-up the dialog asked for: it opens again, with a new line.
+// Back from a step-up the dialog asked for, it opens again: with the line of a machine that waits to be
+// added, whether the person signed in or gave up, else with a new one.
 export const ADD_MACHINE_RESUME = 'add=machine';
-
-// True when another machine of this account goes by the same name: the two then read the same, and the
-// new one is told apart by its key. self: the new machine's id once it is added.
-export function useSameName(hostname: string | null, self?: string): boolean {
-  const { machines } = useInventory();
-  return (
-    hostname !== null && machines.state === 'ok' && isTaken(hostname, machineNames(machines.value, self))
-  );
-}
 
 export function AddMachineResume() {
   const dialogs = useDialogs();
+  const { session, takeAddTrip } = useLem();
   useEffect(() => {
-    if (location.search !== `?${ADD_MACHINE_RESUME}`) return;
-    history.replaceState(history.state, '', location.pathname);
-    dialogs.open({ kind: 'add-machine' });
-  }, [dialogs]);
+    const back = afterLine(takeAddTrip(), session);
+    const asked = location.search === `?${ADD_MACHINE_RESUME}`;
+    if (asked) history.replaceState(history.state, '', location.pathname);
+    if (back !== null) dialogs.open({ kind: 'add-machine', back });
+    else if (asked) dialogs.open({ kind: 'add-machine' });
+  }, [dialogs, takeAddTrip, session]);
   return null;
 }
 
-export function AddMachineDialog({ close }: DialogProps<'add-machine'>) {
-  const { cfg } = useLem();
+export function AddMachineDialog({ request: { back }, close }: DialogProps<'add-machine'>) {
+  const { cfg, session } = useLem();
   const [round, setRound] = useState(0);
-  const { flow, state } = useEnrolFlow(round, (f) => f.start(cfg.installCommand));
+  const { flow, state } = useEnrolFlow(round, (f) =>
+    round === 0 && back !== undefined ? f.reopen(back.line) : f.start(cfg.installCommand),
+  );
+  // The press of before the sign-in, until the machine is read again.
+  const [going, setGoing] = useState(back?.press === 'goes-on');
   const added = state.s === 'added';
-  const unsure = state.s === 'unsure';
-  const asked = state.s === 'confirm' || state.s === 'adding';
+  const machine = state.s === 'confirm' || state.s === 'adding' ? state : null;
+  const asked = machine !== null || (state.s === 'opening' && going);
   const form = useId();
-  const sameName = useSameName(added || asked ? state.hostname : null, added ? state.machineId : undefined);
   const up = useNewUp(state);
-  const named = useNewName(asked ? state.hostname : null);
+  const named = useNewName(machine?.hostname ?? null, back?.name);
+  const [removing, setRemoving] = useState(back?.remove ?? null);
   const { machines, reload } = useInventory();
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(back?.press === 'gave-up' ? GAVE_UP : null);
   const again = () => {
+    setGoing(false);
+    setRemoving(null);
     named.setName(null);
     setNotice(null);
     setRound((n) => n + 1);
@@ -119,22 +131,50 @@ export function AddMachineDialog({ close }: DialogProps<'add-machine'>) {
     if (known) void flow?.add(named.name.trim());
     else void reload();
   };
+  const listed = machines.state;
+  const goOn = useEffectEvent(() => {
+    setGoing(false);
+    if (listed === 'error') setNotice(ENROL_TEXT.failed);
+    else if (named.wrong === null) void flow?.add(named.name.trim(), true);
+  });
+  useEffect(() => {
+    if (going && state.s === 'confirm' && listed !== 'loading') goOn();
+  }, [going, state.s, listed]);
+  const signIn = (remove: string) => {
+    const path = `${location.pathname}?${ADD_MACHINE_RESUME}`;
+    const line = flow?.line ?? null;
+    if (line === null || !pressOnLine(tabStorage(), session, path, line, named.name.trim(), remove))
+      stepUp(tabStorage(), path);
+  };
+  // Safari's Back shows the page as it was left, with its line.
+  useEffect(() => {
+    const shown = (e: PageTransitionEvent) => e.persisted && forget(tabStorage(), 'trip');
+    window.addEventListener('pageshow', shown);
+    return () => window.removeEventListener('pageshow', shown);
+  }, []);
+  // A press whose sign-in was stopped on its way holds the line: it goes with it.
+  useEffect(() => () => forget(tabStorage(), 'trip'), [round]);
   const retryable =
     state.s === 'expired' || state.s === 'bad' || state.s === 'failed' || state.s === 'claimed';
 
   return (
-    <Dialog open onOpenChange={(o) => !o && close()}>
+    <Dialog
+      open
+      onOpenChange={(o) => !o && close()}
+      // A machine waits for the answer: a click beside the dialog does not lose its line.
+      dismissOnBackdrop={!asked && state.s !== 'unlock' && state.s !== 'unsure'}
+    >
       <DialogHeader>
-        <DialogTitle>{unsure ? UNTOLD : asked ? 'Add this machine?' : 'Add machine'}</DialogTitle>
-        {!asked && (
+        <DialogTitle>
+          {state.s === 'unsure' ? UNSURE_TITLE : asked ? 'Add this machine?' : 'Add machine'}
+        </DialogTitle>
+        {!asked && state.s !== 'unsure' && (
           <DialogDescription>
             {added
               ? 'Its terminals and apps open from here.'
               : state.s === 'reauth'
                 ? 'Sign in again to add a machine.'
-                : unsure
-                  ? UNSURE_TEXT
-                  : 'Run this line in a terminal on the machine. It works once, for 10 minutes.'}
+                : 'Run this line in a terminal on the machine. It works once, for 10 minutes.'}
           </DialogDescription>
         )}
       </DialogHeader>
@@ -142,12 +182,24 @@ export function AddMachineDialog({ close }: DialogProps<'add-machine'>) {
         <DialogBody className="gap-4">
           <AddMachineBody
             state={state}
+            resumed={round === 0 && back !== undefined}
+            going={going}
             form={form}
             named={named}
             notice={notice}
-            sameName={sameName}
             up={up}
             onUnlocked={() => void flow?.resume()}
+          />
+        </DialogBody>
+      )}
+      {state.s === 'unsure' && (
+        <DialogBody>
+          <UnsureText
+            state={state}
+            flow={flow}
+            removing={removing}
+            setRemoving={setRemoving}
+            signIn={signIn}
           />
         </DialogBody>
       )}
@@ -177,8 +229,8 @@ export function AddMachineDialog({ close }: DialogProps<'add-machine'>) {
               Open machine
             </Button>
           </>
-        ) : unsure ? (
-          <UnsureButtons flow={flow} />
+        ) : state.s === 'unsure' ? (
+          <UnsureButtons state={state} flow={flow} />
         ) : (
           <Button variant="outline" onClick={close}>
             Close
@@ -189,7 +241,7 @@ export function AddMachineDialog({ close }: DialogProps<'add-machine'>) {
             form={form}
             name={named.name}
             wrong={named.wrong}
-            ready={state.s === 'confirm'}
+            ready={state.s === 'confirm' && !going}
             onAdd={add}
           />
         )}
@@ -200,27 +252,37 @@ export function AddMachineDialog({ close }: DialogProps<'add-machine'>) {
 
 function AddMachineBody({
   state,
+  resumed,
+  going,
   form,
   named,
   notice,
-  sameName,
   up,
   onUnlocked,
 }: {
   state: Exclude<EnrolState, { s: 'unsure' }>;
+  resumed: boolean;
+  going: boolean;
   form: string;
   named: NewName;
   notice: string | null;
-  sameName: boolean;
   up: Up;
   onUnlocked: () => void;
 }) {
+  const card = (code: string | null) => (
+    <form id={form} className="flex flex-col gap-4" onSubmit={(e) => e.preventDefault()}>
+      <NameField {...named} ready={state.s === 'confirm' && !going} />
+      {code !== null && <CodeLine code={code} />}
+      {notice !== null && <Alert>{notice}</Alert>}
+    </form>
+  );
   switch (state.s) {
     case 'opening':
+      if (going) return card(null);
       return (
         <div className="flex flex-col gap-3" aria-busy="true">
           <Skeleton className="h-11 rounded-lg" />
-          <Pending>Making a line…</Pending>
+          {!resumed && <Pending>Making a line…</Pending>}
         </div>
       );
     case 'waiting':
@@ -237,21 +299,11 @@ function AddMachineBody({
       return <UnlockCard bare onUnlocked={onUnlocked} />;
     case 'confirm':
     case 'adding':
-      return (
-        <form id={form} className="flex flex-col gap-4" onSubmit={(e) => e.preventDefault()}>
-          <NameField {...named} ready={state.s === 'confirm'} />
-          {sameName && (
-            <p className="font-mono text-sm text-muted-foreground" data-testid="add-fingerprint">
-              {state.fingerprint}
-            </p>
-          )}
-          {notice !== null && <Alert>{notice}</Alert>}
-        </form>
-      );
+      return card(state.code);
     case 'added':
       return (
         <>
-          <Added name={state.name} fingerprint={sameName ? state.fingerprint : null} />
+          <Added name={state.name} />
           <div className="flex flex-col gap-1">
             <NewUp up={up} />
             <NewLocked machineId={state.machineId} />
@@ -327,26 +379,6 @@ export function NewUp({ up }: { up: Up }) {
   );
 }
 
-export const UNSURE_TEXT =
-  'Not all of your machines could say whether Lock is on. Added without Lock, this one opens in any browser signed in to your account.';
-
-export function UnsureButtons({ flow }: { flow: EnrolFlow | null }) {
-  const { armed, guard, say } = useArming();
-  return (
-    <>
-      <Button
-        variant="outline"
-        data-arm="without"
-        aria-disabled={!armed}
-        onClick={guard('without', () => void flow?.withoutLock())}
-      >
-        {say('without', 'Add without Lock')}
-      </Button>
-      <Button onClick={() => void flow?.retry()}>Try again</Button>
-    </>
-  );
-}
-
 export const ASK_AGAIN_MS = 4_000;
 export const SLOW_MS = 20_000;
 export const NEW_TEXT = 'Waiting for the machine to answer';
@@ -380,7 +412,7 @@ export function NewLocked({ machineId }: { machineId: string }) {
   );
 }
 
-export function Added({ name, fingerprint }: { name: string; fingerprint: string | null }) {
+export function Added({ name }: { name: string }) {
   return (
     <div role="status" className="flex items-center gap-3 rounded-lg border border-border bg-subtle p-3.5">
       <span
@@ -391,11 +423,6 @@ export function Added({ name, fingerprint }: { name: string; fingerprint: string
       </span>
       <p className="min-w-0 text-sm">
         <bdi className="block truncate font-medium">{name}</bdi>
-        {fingerprint !== null && (
-          <span className="block font-mono text-xs" data-testid="added-fingerprint">
-            {fingerprint}
-          </span>
-        )}
         <span className="text-muted-foreground">Added to your machines</span>
       </p>
     </div>

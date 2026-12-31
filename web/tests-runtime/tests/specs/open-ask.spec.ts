@@ -8,7 +8,7 @@
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { shell } from '../lib/local-link.ts';
-import { answers, askOpen, noTabs, offerOpens, openButton, question, questionWhole, said, sayOpen } from '../lib/opens.ts';
+import { answers, askOpen, noTabs, offerOpens, openButton, question, questionWhole, returning, said, sayOpen } from '../lib/opens.ts';
 import { RES, cpSaw, cpWire, hostLog, hostPrint, needle, open, paneHead, resourceFrame, setGlobalHooks, signIn, tab } from '../lib/rt.ts';
 import { live, tabRt } from '../lib/tab-shell.ts';
 import { openAsViewer } from '../lib/viewer.ts';
@@ -74,6 +74,43 @@ test('the question shows the whole address, a press before it is ready opens not
   expect(await kept(page), 'the dashboard kept the address').not.toContain(token);
   expect(await kept(f), 'the terminal page kept the address').not.toContain(token);
   expect(logged.join('\n'), 'the address was logged').not.toContain(token);
+});
+
+test('a sign-in that returns to the machine: the address it ended on goes to the engine alone, and the question once the program has it', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const code = needle();
+  const back = 'http://localhost:54545/callback';
+  const logged: string[] = [];
+  page.on('console', (m) => logged.push(m.text()));
+  const t0 = Date.now();
+  const f = await shell(page);
+  const opened = await noTabs(page);
+  const address = `https://id.test/authorize?redirect_uri=${encodeURIComponent(back)}`;
+  const id = await askOpen(T, address);
+  await ready(page);
+  await openButton(page).click();
+  expect(await opened()).toEqual([[address, '_blank', 'noopener,noreferrer']]);
+  const field = page.getByLabel('Paste the address the sign-in ended on');
+  const finish = page.getByRole('button', { name: 'Finish' });
+  await field.fill(`http://localhost:9999/callback?code=${code}`);
+  await expect(page.getByRole('alert').filter({ hasText: 'This sign-in ends on' })).toHaveText(`This sign-in ends on ${back}`);
+  await questionWhole(page, returning(page));
+  await finish.click({ force: true });
+  await field.fill(`${back}?code=${code}#`);
+  await finish.click();
+  await expect.poll(() => answers(id)).toEqual(['shown', `return ${back}?code=${code}`]);
+  await sayOpen(T, `${JSON.stringify({ id, returned: false })}\n`);
+  await expect(returning(page)).toContainText('The program did not take it. Start the sign-in again.');
+  await finish.click();
+  await expect.poll(async () => (await answers(id)).length).toBe(3);
+  await sayOpen(T, `${JSON.stringify({ id, returned: true })}\n`);
+  await expect(returning(page)).toHaveCount(0);
+  await expect.poll(async () => (await answers(id)).at(-1)).toBe('closed');
+
+  expect(await cpSaw(t0, [code]), 'the code reached the control plane').toEqual([]);
+  expect(await kept(page), 'the dashboard kept the code').not.toContain(code);
+  expect(await kept(f), 'the terminal page kept the code').not.toContain(code);
+  expect(logged.join('\n'), 'the code was logged').not.toContain(code);
 });
 
 test('nothing a program prints asks', async ({ page }) => {
