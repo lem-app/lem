@@ -71,9 +71,11 @@ cat >"$MOP/bin/gh" <<'EOF2'
 #!/usr/bin/env bash
 set -o pipefail
 [ "$1" = api ] || exit 1
+[ "$2" != --paginate ] || shift
 case "$2" in
   repos/o/r/actions/workflows/full.yml/runs\?branch=main\&*) # as GitHub does, only the ended ones where it is asked for those
     if [[ "$2" == *"&status=completed&"* ]]; then jq '.workflow_runs |= map(select(.status == "completed"))' "$MOP/runs"; else cat "$MOP/runs"; fi | jq -r "$4" ;;
+  repos/o/r/actions/runs/*/jobs\?filter=latest\&*) r="${2#*/runs/}" && jq -r "$4" "$MOP/jobs.${r%%/*}" ;;
   repos/o/r/issues/9/labels) jq -r "$4" "$MOP/labels" ;;
   *) exit 1 ;;
 esac
@@ -104,6 +106,14 @@ mop_shut() { local rc=0; mop 9 || rc=$?; [ "$rc" = 1 ] && grep -qF -- "main is s
 mop_without() { # a sed that takes the rule out: then it is open
   sed "$1" scripts/main-open.sh >"$MOP/w/scripts/mutant.sh" && ! cmp -s scripts/main-open.sh "$MOP/w/scripts/mutant.sh" && MOP_SH=scripts/mutant.sh mop 9
 }
+# What GitHub answered for the jobs of run 52912167751, which a newer one replaced
+# while it waited, and of 52961152795, one job of which hit its time limit (cut to
+# what is read).
+MOP_REPLACED='{"total_count":0,"jobs":[]}'
+MOP_CUT='{"total_count":3,"jobs":[
+  {"id":163974043380,"name":"e2e / e2e (firefox:1/3 webkit:1/3)","conclusion":"cancelled","steps":[{"name":"Checkout","conclusion":"success"},{"name":"Run the end-to-end harness (scripts/e2e.sh, these lanes)","conclusion":"cancelled"}]},
+  {"id":164015987516,"name":"e2e / e2e verdict","conclusion":"skipped","steps":[]},
+  {"id":164022274430,"name":"full verdict","conclusion":"failure","steps":[{"name":"Every suite passed","conclusion":"failure"}]}]}'
 mop_runs "7 success $MOP_G"
 check "main open: its newest full run green, the merge after it a minute old" mop 9
 check "main open: the queue's own entry, told by its commit" mop
@@ -113,8 +123,16 @@ for c in failure timed_out startup_failure; do
   check "main shut: its newest full run ended $c" mop_shut "its newest full run ended $c on ${MOP_H:0:9}"
   check "main shut plant: ... and open without the rule" mop_without '/^\[ "\$concl" = success \]/d'
 done
-mop_runs "8 cancelled $MOP_H" "7 success $MOP_G"
-check "main open: a run that a newer one replaced says nothing" mop 9
+mop_runs "9 cancelled $MOP_H" "8 cancelled $MOP_H" "7 success $MOP_G"
+echo "$MOP_REPLACED" | tee "$MOP/jobs.8" >"$MOP/jobs.9"
+check "main open: runs that a newer one replaced say nothing" mop 9
+check "main open plant: ... and shut where a replaced run is read as red" not mop_without 's/\[ -z "\$ran" \] && \[ "\$attempt" = 1 \]/false/'
+echo "$MOP_CUT" >"$MOP/jobs.8"
+check "main shut: a run whose job hit its time limit, under a replaced one" mop_shut "its newest full run ended cancelled on ${MOP_H:0:9} (https://x/8): e2e / e2e (firefox:1/3 webkit:1/3) was stopped, at its time limit or by hand"
+check "... with the way on" grep -qF "A flake or a time limit: gh run rerun <run> --failed, once: what fails twice is no flake" "$MOP/out"
+check "main shut plant: ... and open where it is read as replaced" mop_without 's/\[ -z "\$ran" \] && //'
+rm "$MOP/jobs.8"
+check "main shut: a cancelled run's jobs cannot be read" mop_shut "the jobs of its full run 8 could not be read"
 mop_runs "8 success $MOP_H" "7 failure $MOP_G"
 check "main open: green again after a red run" mop 9
 mop_runs "8 success $MOP_H .run_attempt=2"
@@ -123,10 +141,11 @@ mop_runs "8 success $MOP_H .run_attempt=3"
 check "main shut: green only on a third attempt" mop_shut "its newest full run is green only on attempt 3"
 check "main shut plant: ... and open without the rule" mop_without '/^\[ "\$attempt" -le 2 \]/d'
 # A run's attempt takes the place of the one before it, a red one too.
+echo "$MOP_REPLACED" >"$MOP/jobs.8"
 for e in 'in_progress null' 'queued null' 'in_progress ""' 'completed "cancelled"'; do
   mop_runs "8 failure $MOP_H .run_attempt=2|.status=\"${e% *}\"|.conclusion=${e#* }" "7 success $MOP_G"
   check "main shut: its newest full run was started again, ${e% *} ${e#* }" mop_shut "its newest full run"
-  check "main shut plant: ... and open where a second attempt is let by as a first" mop_without 's/\.run_attempt > 1 or //'
+  check "main shut plant: ... and open where a second attempt is let by as a first" mop_without 's/\.run_attempt > 1 or //; s/ && \[ "\$attempt" = 1 \]//'
 done
 mop_runs "8 null $MOP_H .run_attempt=2|.status=\"in_progress\"|.conclusion=null" "7 success $MOP_G"
 check "main shut plant: ... and open where GitHub is asked for the ended runs alone" mop_without 's/branch=main&/branch=main\&status=completed\&/'

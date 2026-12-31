@@ -312,8 +312,39 @@ check "... the last green run's commit" mr_body "Merged since the last green ful
 mr_reaches() { [ "$(grep -A1 -F "$1" "$MRF/body.POST" | sed -n 's/^    reaches: //p')" = "$2" ]; }
 check "... each merge since with the failed jobs its paths reach" eval 'mr_reaches "the engine" "go / go -race (engine, installer)" && mr_reaches "words alone" "none of the failed jobs"'
 check "... and the job's failing test" mr_body "--- FAIL: TestEngine"
-mr_full_red cancelled; mr_issue; mr_in
-check "main red: a full run that a newer merge replaced says nothing: the green one before it decides" eval '! mr_wrote "body=@"'
+# What GitHub answered for the jobs of run 52912167751, which a newer one replaced
+# while it waited, and of 52961152795, one job of which hit its time limit (cut to
+# what is read).
+MR_REPLACED='{"total_count":0,"jobs":[]}'
+MR_CUT='{"total_count":3,"jobs":[
+  {"id":163974043380,"name":"e2e / e2e (firefox:1/3 webkit:1/3)","conclusion":"cancelled","steps":[{"name":"Checkout","conclusion":"success"},{"name":"Run the end-to-end harness (scripts/e2e.sh, these lanes)","conclusion":"cancelled"}]},
+  {"id":164015987516,"name":"e2e / e2e verdict","conclusion":"skipped","steps":[]},
+  {"id":164022274430,"name":"full verdict","conclusion":"failure","steps":[{"name":"Every suite passed","conclusion":"failure"}]}]}'
+mr_cancelled() { # the jobs of full.yml's newest run, which ended cancelled
+  mr_full_red cancelled
+  mrx "repos/lem-app/lem/actions/runs/20/jobs?filter=latest&per_page=50" "$1"
+  echo "2026-12-31T13:32:59.1Z ##[error]The operation was canceled." >"$MRF/$(mrp "repos/lem-app/lem/actions/jobs/163974043380/logs")"
+}
+mr_cut_told() { mr_cancelled "$MR_CUT"; mr_in; mr_wrote "^POST repos/lem-app/lem/issues title=main is red"; }
+mr_replaced_quiet() { mr_cancelled "$MR_REPLACED"; mr_issue; mr_in; mr_wrote "^PATCH repos/lem-app/lem/issues/7 state=closed" && ! mr_wrote "body=@"; }
+mr_without() { # a sed that takes the rule out, a test: then it fails
+  local rc=0
+  sed -i "$1" "$MRG/scripts/ci-main-red.sh" && ! cmp -s scripts/ci-main-red.sh "$MRG/scripts/ci-main-red.sh" && { "$2" && rc=1; true; } || rc=1
+  cp scripts/ci-main-red.sh "$MRG/scripts/"
+  return "$rc"
+}
+check "main red: a full run whose job hit its time limit, which ends cancelled: the issue opened" mr_cut_told
+check "... naming the job" mr_body "### e2e / e2e (firefox:1/3 webkit:1/3): cancelled"
+check "... with the way on" mr_body "gh run rerun 20 --failed\`, once: what fails twice is no flake"
+check "main red plant: ... and nobody is told where it is read as replaced" mr_without 's/ran="\$(jobs_ran .*$/ran=""/' mr_cut_told
+check "main red: a full run that a newer merge replaced says nothing: the green one before it decides" mr_replaced_quiet
+check "main red plant: ... and it is told where it is read as red" mr_without 's/ran="\$(jobs_ran .*$/ran=x/' mr_replaced_quiet
+mr_cancelled "${MR_CUT/e2e \/ e2e (firefox:1\/3 webkit:1\/3)/go \/ go -race (engine, installer)}"; mr_in
+check "main red: ... and the merge whose paths reach the job stopped" mr_reaches "the engine" "go / go -race (engine, installer)"
+mr_cancelled "$MR_CUT"; mr_full "20|push|cancelled|$MR_R|completed|2" "10|push|success|$MR_G"; mr_issue; mr_in
+check "main red: its second attempt cut short too: the issue updated" mr_wrote "^PATCH repos/lem-app/lem/issues/7 body=@"
+mr_cancelled "$MR_CUT"; mr_full "30|push|success|$MR_R" "20|push|cancelled|$MR_R"; mr_issue; mr_in
+check "main red: a green run after the one cut short closes the issue" mr_wrote "^PATCH repos/lem-app/lem/issues/7 state=closed"
 mr_full_red success; mr_issue; mr_in
 check "main red: full.yml green again closes the issue" mr_wrote "^PATCH repos/lem-app/lem/issues/7 state=closed"
 mr_full_red failure; mr_issue; mr_in
