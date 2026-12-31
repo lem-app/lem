@@ -167,6 +167,7 @@ type fakeResources struct {
 	// The real lists of the machines' access, and what runs between an operation on them and its entry in the lock.
 	access        atomic.Pointer[resources.Manager]
 	afterAccess   func()
+	beforeLink    atomic.Pointer[func()] // runs once, as the engine next looks up a service of another machine
 	sharesChanged func()
 	grants        []wire.ShareItem
 	attached      []wire.Attachment

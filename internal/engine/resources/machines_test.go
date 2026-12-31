@@ -18,6 +18,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/lock"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -49,8 +50,8 @@ func newAccessEnv(t *testing.T) *env {
 	return e
 }
 
-func pin(machine, alg string) wire.PinnedMachine {
-	return wire.PinnedMachine{Machine: machine, KeyVersion: 1, Alg: alg, KeyID: aKeyID}
+func pin(machine, alg string) wire.LinkedMachine {
+	return wire.LinkedMachine{Machine: machine, KeyVersion: 1, Alg: alg, KeyID: aKeyID}
 }
 
 func (e *env) access(kind resource.OpKind, target resource.Ref, args any) Outcome {
@@ -67,13 +68,13 @@ func (e *env) access(kind resource.OpKind, target resource.Ref, args any) Outcom
 	return e.m.applyOperation(e.t.Context(), e.grant(target, kind.Action()), []byte(raw), req, wire.MaxVersion, nil)
 }
 
-func (e *env) giveTo(service, id string, who wire.PinnedMachine) Outcome {
+func (e *env) giveTo(service, id string, who wire.LinkedMachine) Outcome {
 	e.t.Helper()
 	return e.access(resource.OpLinkGrant, svc(service), wire.LinkGrantArgs{Rev: e.m.AccessRev(), GrantID: id,
-		Grantee: wire.MachineGrantee{Kind: "machine", PinnedMachine: who}, NotAfter: e.now().Add(time.Hour).UnixMilli(), Display: "laptop"})
+		Grantee: wire.MachineGrantee{Kind: "machine", LinkedMachine: who}, NotAfter: e.now().Add(time.Hour).UnixMilli(), Display: "laptop"})
 }
 
-func (e *env) use(id string, host wire.PinnedMachine, machineName, name string) Outcome {
+func (e *env) use(id string, host wire.LinkedMachine, machineName, name string) Outcome {
 	e.t.Helper()
 	return e.access(resource.OpLinkSet, machine, wire.LinkSetArgs{Rev: e.m.AccessRev(), LinkID: id, Host: host, Resource: svcTwo,
 		Name: name, MachineName: machineName, NotAfter: e.now().Add(time.Hour).UnixMilli()})
@@ -110,8 +111,61 @@ func TestNoAccessUnderALabelThisEngineCannotCheck(t *testing.T) {
 	e.refusesAccess("a service there is not", resource.ErrNotFound, func() Outcome { return e.giveTo("svc_01ARZ3NDEKTSV4RRFFQ69G5FA9", mgrA, pin("m_laptop", "Ed25519")) })
 	e.refusesAccess("90 days and an hour", resource.ErrInvalidArgument, func() Outcome {
 		return e.access(resource.OpLinkGrant, svc(svcOne), wire.LinkGrantArgs{Rev: e.m.AccessRev(), GrantID: mgrA, Display: "laptop",
-			Grantee: wire.MachineGrantee{Kind: "machine", PinnedMachine: pin("m_laptop", "Ed25519")}, NotAfter: e.now().Add(90*24*time.Hour + time.Hour).UnixMilli()})
+			Grantee: wire.MachineGrantee{Kind: "machine", LinkedMachine: pin("m_laptop", "Ed25519")}, NotAfter: e.now().Add(90*24*time.Hour + time.Hour).UnixMilli()})
 	})
+}
+
+type network struct {
+	noLock
+	ms []lock.RosterMachine
+}
+
+func (n network) InNetwork() []lock.RosterMachine { return n.ms }
+
+// The network's grant is, for each that asks, what the list has of it then: nothing of it is kept in the grant.
+func TestAGrantToTheNetworkIsForWhoeverIsListedWhenAsked(t *testing.T) {
+	parallel(t)
+	e := newAccessEnv(t)
+	toAll := func(who wire.LinkedMachine) Outcome {
+		return e.access(resource.OpLinkGrant, svc(svcOne), wire.LinkGrantArgs{Rev: e.m.AccessRev(), GrantID: mgrA, Display: "All machines",
+			Grantee: wire.MachineGrantee{Kind: wire.GranteeNetwork, LinkedMachine: who}, NotAfter: e.now().Add(time.Hour).UnixMilli()})
+	}
+	succeeded(t, "a grant to the network", toAll(wire.LinkedMachine{}))
+	succeeded(t, "a grant to one", e.giveTo(svcOne, mgrB, pin("m_laptop", "Ed25519")))
+	for _, ms := range [][]lock.RosterMachine{
+		nil,
+		{{ID: "m_laptop", KeyVersion: 2, KeyAlg: "Ed25519", KeyID: protocol.KeyID{2}}},
+		{{ID: "m_laptop", KeyVersion: 3, KeyAlg: "Ed25519", KeyID: protocol.KeyID{3}}, {ID: "m_other", KeyVersion: 1, KeyAlg: "Ed25519", KeyID: protocol.KeyID{4}}},
+	} {
+		e.m.SetProven(network{ms: ms})
+		for _, asker := range []string{"m_laptop", "m_other", "m_stranger", ""} {
+			who, listed := lock.MachineIn(ms, asker)
+			g, ok := e.m.MachineGrant(mgrA, asker)
+			if ok != listed || ok && (lock.RosterMachine{ID: g.Machine, KeyVersion: g.KeyVersion, KeyAlg: g.KeyAlg, KeyID: g.KeyID}) != who {
+				t.Errorf("%q, of %+v: %v %+v", asker, ms, ok, g)
+			}
+		}
+		if g, ok := e.m.MachineGrant(mgrB, "m_other"); !ok || g.Machine != "m_laptop" || g.KeyVersion != 1 {
+			t.Errorf("a grant to one is %v %+v", ok, g)
+		}
+	}
+}
+
+func TestAMachineHeldWithNoKeyIsAnotherOneOfTheNetwork(t *testing.T) {
+	parallel(t)
+	e := newAccessEnv(t)
+	devbox := wire.LinkedMachine{Machine: "m_devbox"}
+	use := func(host wire.LinkedMachine) func() Outcome {
+		return func() Outcome { return e.use(mgrA, host, "devbox", "db") }
+	}
+	e.refusesAccess("with no list", resource.ErrInvalidArgument, use(devbox))
+	e.m.SetProven(network{ms: []lock.RosterMachine{{ID: "m_devbox", KeyVersion: 1}, {ID: machineID, KeyVersion: 1}}})
+	e.refusesAccess("not in the list", resource.ErrInvalidArgument, use(wire.LinkedMachine{Machine: "m_laptop"}))
+	e.refusesAccess("this machine", resource.ErrInvalidArgument, use(wire.LinkedMachine{Machine: machineID}))
+	succeeded(t, "one in the list", use(devbox)())
+	if l, ok := e.m.Link(mgrA); !ok || !l.Host.Listed() {
+		t.Errorf("held as %+v", l.Host)
+	}
 }
 
 func TestTheListsOfAccessAreBounded(t *testing.T) {
@@ -257,7 +311,7 @@ func TestAServiceTakesItsAccessWithIt(t *testing.T) {
 	}
 	var told atomic.Int32
 	e.m.OnSharesChanged(func() { told.Add(1) })
-	held := wire.LinkGrantArgs{Rev: e.m.AccessRev(), GrantID: mgrA, Grantee: wire.MachineGrantee{Kind: "machine", PinnedMachine: laptop},
+	held := wire.LinkGrantArgs{Rev: e.m.AccessRev(), GrantID: mgrA, Grantee: wire.MachineGrantee{Kind: "machine", LinkedMachine: laptop},
 		NotAfter: e.now().Add(time.Hour).UnixMilli(), Display: "laptop"}
 	if err := e.m.update(func(st *state.State) error {
 		i := st.Find(svcOne)
@@ -267,7 +321,7 @@ func TestAServiceTakesItsAccessWithIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	for id, there := range map[string]bool{mgrA: false, mgrB: false, mgrC: true} {
-		if _, ok := e.m.MachineGrant(id); ok != there {
+		if _, ok := e.m.MachineGrant(id, "m_laptop"); ok != there {
 			t.Errorf("%s is held: %t, want %t", id, ok, there)
 		}
 	}

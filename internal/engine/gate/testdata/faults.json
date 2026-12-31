@@ -481,5 +481,12 @@
     "Find": "\tcase g.shut() != nil:\n\t\treturn nil\n",
     "Put": "",
     "Test": "TestTheHostsListCountsOnlyWhileLockIsOff"
+  },
+  {
+    "ID": "network-known-while-the-disk-fails",
+    "File": "roster.go",
+    "Find": "\tcase g.shut() != nil:\n\t\treturn nil\n",
+    "Put": "\tcase g.content.Joining != nil:\n\t\treturn nil\n",
+    "Test": "TestNobodyIsInTheNetworkWhileTheLockCannotBeRead"
   }
 ]

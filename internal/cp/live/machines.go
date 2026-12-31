@@ -93,9 +93,10 @@ func (m *machine) allowed(ctx context.Context, h *Hub, c *conn, a *engineSession
 		return false
 	}
 	h.mu.Lock()
-	granted := m.grantedBy(h.access[c.machineID], h.now())
+	l := h.access[c.machineID]
+	granted, network := m.grantedBy(l, h.now()), l.network(m.grant)
 	h.mu.Unlock()
-	if !granted {
+	if !granted || network && a != nil && h.lacks(ctx, a, m.id, m.keyVersion) {
 		return false
 	}
 	t, err := authz.Reach{DB: h.db}.Authorize(ctx, m.id, m.keyVersion, c.machineID)
@@ -133,8 +134,12 @@ func (l *accessList) allows(grant, service, machineID string, keyVersion uint32,
 		return false
 	}
 	g, ok := l.grants[grant]
-	return ok && g.Resource == service && g.Grantee.Kind == wire.GranteeMachine && g.Grantee.Machine == machineID &&
-		g.Grantee.KeyVersion == keyVersion && at.UnixMilli() < g.NotAfter
+	one := g.Grantee.Kind == wire.GranteeMachine && g.Grantee.Machine == machineID && g.Grantee.KeyVersion == keyVersion
+	return ok && g.Resource == service && (one || g.Grantee.Kind == wire.GranteeNetwork) && at.UnixMilli() < g.NotAfter
+}
+
+func (l *accessList) network(grant string) bool {
+	return l != nil && l.grants[grant].Grantee.Kind == wire.GranteeNetwork
 }
 
 // takeAccess reads the lists of a's snapshot, whether or not sharing is on.

@@ -78,7 +78,7 @@ func (w *mworld) access(id, service string, to *mach) wire.MachineGrantItem {
 
 func accessOf(h *cptest.Harness, id, service string, to *cptest.Machine) wire.MachineGrantItem {
 	return wire.MachineGrantItem{ID: id, Resource: service, NotAfter: h.Clock.Now().Add(24 * time.Hour).UnixMilli(),
-		Grantee: wire.MachineGrantee{Kind: wire.GranteeMachine, PinnedMachine: wire.PinnedMachine{Machine: to.ID,
+		Grantee: wire.MachineGrantee{Kind: wire.GranteeMachine, LinkedMachine: wire.LinkedMachine{Machine: to.ID,
 			KeyVersion: to.KeyVersion, Alg: protocol.KeyAlgEd25519, KeyID: protocol.EncodeBase64URL(token.Random(32))}}}
 }
 
@@ -874,7 +874,7 @@ func TestWhatIsBetweenMachinesIsListedForAPageThatAsks(t *testing.T) {
 	parallel(t)
 	w := machinesSetup(t)
 	fp := sha256.Sum256([]byte("devbox"))
-	link := wire.LinkItem{ID: grant2, Host: wire.PinnedMachine{Machine: w.laptop.ID, KeyVersion: 1, Alg: protocol.KeyAlgEd25519,
+	link := wire.LinkItem{ID: grant2, Host: wire.LinkedMachine{Machine: w.laptop.ID, KeyVersion: 1, Alg: protocol.KeyAlgEd25519,
 		KeyID: protocol.EncodeBase64URL(fp[:])}, Resource: svc2, NotAfter: w.h.Clock.Now().Add(time.Hour).UnixMilli()}
 	item := w.access(grant, svc, w.laptop)
 	w.devbox.ctl.Send(snapshotOf(w.devbox, []wire.MachineGrantItem{item}, []wire.LinkItem{link}))

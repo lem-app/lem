@@ -537,6 +537,12 @@
       "note": "a member duplicated under ASCII case folding"
     },
     {
+      "id": "link.grant-network",
+      "name": "link.grant",
+      "json": "{\"key\":\"opkey-25\",\"not_after\":1795800070000,\"kind\":\"link.grant\",\"target\":{\"kind\":\"service\",\"id\":\"svc_01JDX5Q0Z8K3M4N5P6R7S8T9SV\"},\"args\":{\"rev\":\"XqZkgZyaE7iD3_4dClQSpQ\",\"grant_id\":\"mgr_01JDX5Q0Z8K3M4N5P6R7S8T9MG\",\"grantee\":{\"kind\":\"network\"},\"not_after\":1803576010000,\"display\":\"All machines\"}}",
+      "ok": true
+    },
+    {
       "id": "link.renew-ok",
       "name": "link.renew",
       "json": "{\"key\":\"opkey-19\",\"not_after\":1795800070000,\"kind\":\"link.renew\",\"target\":{\"kind\":\"service\",\"id\":\"svc_01JDX5Q0Z8K3M4N5P6R7S8T9SV\"},\"args\":{\"rev\":\"XqZkgZyaE7iD3_4dClQSpQ\",\"grant_id\":\"mgr_01JDX5Q0Z8K3M4N5P6R7S8T9MG\",\"not_after\":1803576010000}}",
@@ -696,6 +702,12 @@
       "id": "link.set-port",
       "name": "link.set",
       "json": "{\"key\":\"opkey-23\",\"not_after\":1795800070000,\"kind\":\"link.set\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"rev\":\"XqZkgZyaE7iD3_4dClQSpQ\",\"link_id\":\"mgr_01JDX5Q0Z8K3M4N5P6R7S8T9MG\",\"host\":{\"machine\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MB\",\"key_version\":1,\"alg\":\"Ed25519\",\"key_id\":\"VWzQic4ZTS428IFX5akuAtU3MiBx0vECZz0QGWirfV4\"},\"resource\":\"svc_01JDX5Q0Z8K3M4N5P6R7S8T9SV\",\"name\":\"postgres\",\"machine_name\":\"devbox\",\"not_after\":1803576010000,\"listen\":{\"port\":15432,\"kind\":\"tcp\"}}}",
+      "ok": true
+    },
+    {
+      "id": "link.set-listed",
+      "name": "link.set",
+      "json": "{\"key\":\"opkey-26\",\"not_after\":1795800070000,\"kind\":\"link.set\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"rev\":\"XqZkgZyaE7iD3_4dClQSpQ\",\"link_id\":\"mgr_01JDX5Q0Z8K3M4N5P6R7S8T9MG\",\"host\":{\"machine\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MB\"},\"resource\":\"svc_01JDX5Q0Z8K3M4N5P6R7S8T9SV\",\"name\":\"postgres\",\"machine_name\":\"devbox\",\"not_after\":1803576010000}}",
       "ok": true
     },
     {
@@ -913,11 +925,25 @@
       "version": 16
     },
     {
-      "id": "link-grant-network",
+      "id": "link-grant-network-one",
       "name": "link.grant",
-      "json": "{\"key\":\"k\",\"not_after\":1,\"kind\":\"link.grant\",\"target\":{\"kind\":\"service\",\"id\":\"svc_01JDX5Q0Z8K3M4N5P6R7S8T9SV\"},\"args\":{\"rev\":\"XqZkgZyaE7iD3_4dClQSpQ\",\"grant_id\":\"mgr_01JDX5Q0Z8K3M4N5P6R7S8T9MG\",\"grantee\":{\"kind\":\"network\"},\"not_after\":1,\"display\":\"laptop\"}}",
+      "json": "{\"key\":\"k\",\"not_after\":1,\"kind\":\"link.grant\",\"target\":{\"kind\":\"service\",\"id\":\"svc_01JDX5Q0Z8K3M4N5P6R7S8T9SV\"},\"args\":{\"rev\":\"XqZkgZyaE7iD3_4dClQSpQ\",\"grant_id\":\"mgr_01JDX5Q0Z8K3M4N5P6R7S8T9MG\",\"grantee\":{\"kind\":\"network\",\"machine\":\"m\"},\"not_after\":1,\"display\":\"laptop\"}}",
       "ok": false,
-      "note": "one machine by its key is the only grantee there is"
+      "note": "a grant to the network names no machine"
+    },
+    {
+      "id": "link-grant-no-key",
+      "name": "link.grant",
+      "json": "{\"key\":\"k\",\"not_after\":1,\"kind\":\"link.grant\",\"target\":{\"kind\":\"service\",\"id\":\"svc_01JDX5Q0Z8K3M4N5P6R7S8T9SV\"},\"args\":{\"rev\":\"XqZkgZyaE7iD3_4dClQSpQ\",\"grant_id\":\"mgr_01JDX5Q0Z8K3M4N5P6R7S8T9MG\",\"grantee\":{\"kind\":\"machine\",\"machine\":\"m\"},\"not_after\":1,\"display\":\"laptop\"}}",
+      "ok": false,
+      "note": "one machine is given access by its key"
+    },
+    {
+      "id": "link-set-half-key",
+      "name": "link.set",
+      "json": "{\"key\":\"k\",\"not_after\":1,\"kind\":\"link.set\",\"target\":{\"kind\":\"machine\",\"id\":\"m\"},\"args\":{\"rev\":\"XqZkgZyaE7iD3_4dClQSpQ\",\"link_id\":\"mgr_01JDX5Q0Z8K3M4N5P6R7S8T9MG\",\"host\":{\"machine\":\"m\",\"key_version\":1},\"resource\":\"svc_01JDX5Q0Z8K3M4N5P6R7S8T9SV\",\"name\":\"db\",\"machine_name\":\"devbox\",\"not_after\":1}}",
+      "ok": false,
+      "note": "the whole key or none of it"
     },
     {
       "id": "link-grant-share-id",

@@ -510,15 +510,17 @@ func (c *ctrl) keepalive() {
 				return
 			}
 			// lem lock off is another process, and tells this one nothing.
-			c.sendPlace()
+			if c.sendPlace() {
+				c.a.networkMoved()
+			}
 		}
 	}
 }
 
 // sendPlace says how far this machine has got with its lock, if that is not what it said last.
-func (c *ctrl) sendPlace() {
+func (c *ctrl) sendPlace() (moved bool) {
 	if c.version() < wire.VersionLockCopy {
-		return
+		return false
 	}
 	c.placeMu.Lock()
 	defer c.placeMu.Unlock()
@@ -527,15 +529,16 @@ func (c *ctrl) sendPlace() {
 		at.Roster = nil
 	}
 	if reflect.DeepEqual(at, c.placed) {
-		return
+		return false
 	}
 	m := at
 	m.Envelope = env()
 	if err := c.send(&m); err != nil {
 		c.a.logf("control: lock.place: %v", err)
-		return
+		return true
 	}
 	c.placed = at
+	return true
 }
 
 // takeNetwork takes the list of the account's machines. One that came while it counts for nothing is
@@ -550,7 +553,9 @@ func (c *ctrl) takeNetwork(m *wire.NetworkRoster) error {
 		ms = append(ms, lock.RosterMachine{ID: p.Machine, KeyVersion: p.KeyVersion, KeyAlg: p.Alg, KeyID: protocol.KeyID(id)})
 	}
 	taken := c.a.gate.TakeNetwork(ms)
-	if !taken {
+	if taken {
+		c.a.networkMoved()
+	} else {
 		c.placeMu.Lock()
 		c.placed = wire.LockPlace{}
 		c.placeMu.Unlock()

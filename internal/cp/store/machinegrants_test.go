@@ -36,7 +36,7 @@ func at24(t *testing.T, path string) *sql.DB {
 
 func accessTo(id, grantee string) wire.MachineGrantItem {
 	return wire.MachineGrantItem{ID: id, Resource: "svc_01JDX5Q0Z8K3M4N5P6R7S8T9S1", NotAfter: 1_900_000_000_000,
-		Grantee: wire.MachineGrantee{Kind: wire.GranteeMachine, PinnedMachine: wire.PinnedMachine{Machine: grantee, KeyVersion: 1,
+		Grantee: wire.MachineGrantee{Kind: wire.GranteeMachine, LinkedMachine: wire.LinkedMachine{Machine: grantee, KeyVersion: 1,
 			Alg: protocol.KeyAlgEd25519, KeyID: strings.Repeat("A", 43)}}}
 }
 

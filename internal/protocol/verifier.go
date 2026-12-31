@@ -781,7 +781,7 @@ func (v *PermitVerifier) checkMachine(c ConnectionClaims, scope Scope, now time.
 	case v.cfg.Grants == nil:
 		return reject(ReasonPrincipal, "this engine holds no machine grants")
 	}
-	g, ok := v.cfg.Grants.MachineGrant(c.Grant)
+	g, ok := v.cfg.Grants.MachineGrant(c.Grant, c.RequesterMachine)
 	if !ok || g.ID != c.Grant {
 		return reject(ReasonPrincipal, "no such machine grant")
 	}
@@ -797,7 +797,7 @@ func (v *PermitVerifier) grantLive(g Grant, keyVersion uint32) (MachineGrant, bo
 	if v.cfg.Grants == nil || len(g.Scopes) != 1 || len(g.Scopes[0].Actions) != 1 || !v.Machines() {
 		return MachineGrant{}, false
 	}
-	mg, ok := v.cfg.Grants.MachineGrant(g.Via)
+	mg, ok := v.cfg.Grants.MachineGrant(g.Via, g.Principal.Machine)
 	now, nowOK := v.CPNow()
 	return mg, ok && nowOK && mg.ID == g.Via &&
 		mg.Admits(g.Principal.Machine, keyVersion, g.Scopes[0].Resource, g.Scopes[0].Actions[0], now)
@@ -965,7 +965,10 @@ func (l *ConnectionLease) Asked() (asker Fingerprint, scope Scope, via string) {
 	return l.cnf, l.grant.Scopes[0], l.grant.Via
 }
 
-func (l *ConnectionLease) machine() bool { return l.grant.Principal.Machine != "" }
+// Requester is the machine that asks, and empty where a person does.
+func (l *ConnectionLease) Requester() string { return l.grant.Principal.Machine }
+
+func (l *ConnectionLease) machine() bool { return l.Requester() != "" }
 
 // viaLive is whether the share or the grant that a lease of anyone's but the owner stands on admits
 // it now.

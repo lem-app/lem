@@ -130,12 +130,12 @@ func TestAReportOfTheMachinesAccessSaysWhatItCut(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	host := wire.PinnedMachine{Machine: "m_01J00000000000000000000001", KeyVersion: 1, Alg: "Ed25519", KeyID: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}
+	host := wire.LinkedMachine{Machine: "m_01J00000000000000000000001", KeyVersion: 1, Alg: "Ed25519", KeyID: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}
 	name := protocol.EncodeBase64URL(make([]byte, protocol.SealedNameLen))
 	held := &MachineAccess{}
 	for i := range 256 {
 		held.Grants = append(held.Grants, wire.LockMachineGrant{MachineGrantItem: wire.MachineGrantItem{ID: id(i), Resource: "svc_01J00000000000000000000001",
-			Grantee: wire.MachineGrantee{Kind: "machine", PinnedMachine: host}, NotAfter: 1}})
+			Grantee: wire.MachineGrantee{Kind: "machine", LinkedMachine: host}, NotAfter: 1}})
 		held.Links = append(held.Links, wire.LockMachineLink{LinkItem: wire.LinkItem{ID: id(1000 + i), Host: host, Resource: "svc_01J00000000000000000000001",
 			Name: name, Listen: &wire.Listen{Port: 20000 + i, Kind: "tcp"}, NotAfter: 1}})
 	}

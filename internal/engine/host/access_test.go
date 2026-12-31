@@ -61,6 +61,9 @@ func (h *harness) keepAccess(store *state.Store, opened state.Opened) {
 }
 
 func (r *fakeResources) Link(id string) (state.Link, bool) {
+	if f := r.beforeLink.Swap(nil); f != nil {
+		(*f)()
+	}
 	if r.access.Load() == nil {
 		return state.Link{}, false
 	}
@@ -111,6 +114,7 @@ type linkRig struct {
 	*lockRig
 	device, host device
 	keys         int
+	rosters      uint32
 }
 
 func newLinkRig(t *testing.T, locked bool, o harnessOpts) *linkRig {
@@ -170,8 +174,8 @@ func (r *linkRig) make(kind protocol.Action, args string) made {
 }
 
 func (d device) grantArgs(rev, id string, until time.Time) string {
-	return fmt.Sprintf(`{"rev":%q,"grant_id":%q,"grantee":{"kind":"machine","machine":%q,"key_version":1,"alg":"Ed25519","key_id":%q},"not_after":%d,"display":"laptop"}`,
-		rev, id, deviceID, protocol.EncodeBase64URL(d.key[:]), until.UnixMilli())
+	return fmt.Sprintf(`{"rev":%q,"grant_id":%q,"grantee":{"kind":"machine","machine":%q,"key_version":%d,"alg":"Ed25519","key_id":%q},"not_after":%d,"display":"laptop"}`,
+		rev, id, d.id, d.version, protocol.EncodeBase64URL(d.key[:]), until.UnixMilli())
 }
 
 func (r *linkRig) hour() time.Time { return r.cp.cpNow().Add(time.Hour).Truncate(time.Millisecond) }
@@ -510,7 +514,7 @@ func TestOnlyWhatIsInForceIsRenewed(t *testing.T) {
 		}
 		rev := r.res.AccessRev()
 		r.does(r.renew(linkID, until.Add(time.Hour), false))
-		if g, ok := r.res.MachineGrant(linkID); !ok || !g.NotAfter.Equal(until.Add(time.Hour)) || r.res.AccessRev() != rev {
+		if g, ok := r.res.MachineGrant(linkID, deviceID); !ok || !g.NotAfter.Equal(until.Add(time.Hour)) || r.res.AccessRev() != rev {
 			t.Errorf("renewed: %+v %t, rev %q, was %q", g, ok, r.res.AccessRev(), rev)
 		}
 		r.back(3*time.Hour, 3*time.Hour)
@@ -674,7 +678,7 @@ func TestTheReportHasEachRowWhole(t *testing.T) {
 		}
 		rep := r.askMachines()
 		wantLink := wire.LockMachineLink{LinkItem: wire.LinkItem{ID: aLinkID, Resource: svcFar, NotAfter: until.UnixMilli(),
-			Host: wire.PinnedMachine{Machine: hostID, KeyVersion: 1, Alg: "Ed25519", KeyID: protocol.EncodeBase64URL(r.host.key[:])}}}
+			Host: wire.LinkedMachine{Machine: hostID, KeyVersion: 1, Alg: "Ed25519", KeyID: protocol.EncodeBase64URL(r.host.key[:])}}}
 		if len(rep.Links) != 1 || rep.Links[0].Listen == nil || *rep.Links[0].Listen != (wire.Listen{Port: 15432, Kind: "tcp"}) {
 			t.Fatalf("links: %+v", rep.Links)
 		}
@@ -687,7 +691,7 @@ func TestTheReportHasEachRowWhole(t *testing.T) {
 			t.Errorf("links: %+v, want %+v", rep.Links[0], wantLink)
 		}
 		want := wire.LockMachineGrant{MachineGrantItem: wire.MachineGrantItem{ID: linkID, Resource: svcA, NotAfter: until.UnixMilli(),
-			Grantee: wire.MachineGrantee{Kind: "machine", PinnedMachine: wire.PinnedMachine{Machine: deviceID, KeyVersion: 1, Alg: "Ed25519", KeyID: protocol.EncodeBase64URL(r.device.key[:])}}}}
+			Grantee: wire.MachineGrantee{Kind: "machine", LinkedMachine: wire.LinkedMachine{Machine: deviceID, KeyVersion: 1, Alg: "Ed25519", KeyID: protocol.EncodeBase64URL(r.device.key[:])}}}}
 		if len(rep.MachineGrants) != 1 || rep.MachineGrants[0] != want {
 			t.Errorf("grants: %+v, want %+v", rep.MachineGrants, want)
 		}

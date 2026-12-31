@@ -30,7 +30,9 @@ import (
 type twoMachines struct {
 	*linkRig
 	far *harness
-	ice []wire.ICEServer // of the asking machine
+	// This machine as the other one knows it.
+	asker device
+	ice   []wire.ICEServer // of the asking machine
 
 	mu   sync.Mutex
 	lost func(v any) bool // messages of either side that go no further
@@ -45,12 +47,13 @@ func newTwoMachines(t *testing.T, locked bool, o harnessOpts) *twoMachines {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.linkRig.host = device{t: t, key: key.ID()}
+	m.linkRig.host = device{t: t, id: hostID, version: 1, key: key.ID()}
 	pub = m.key.Public()
 	if key, err = protocol.ParseMachineKey(protocol.KeyAlgEd25519, pub[:]); err != nil {
 		t.Fatal(err)
 	}
 	asker := key.ID()
+	m.asker = device{t: t, id: testMachine, version: 1, key: asker}
 	if err := m.far.res.store.Update(func(st *state.State) error {
 		st.Resources = append(st.Resources, serviceRow(svcFar, "postgres"))
 		st.MachineGrants = append(st.MachineGrants, state.MachineGrant{ID: aLinkID, Resource: svcFar, NotAfter: m.cp.cpNow().Add(24 * time.Hour), Display: "test",

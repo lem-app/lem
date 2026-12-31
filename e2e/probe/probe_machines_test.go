@@ -48,7 +48,9 @@ import (
 const (
 	machinesChild   = "LEM_PROBE_MACHINES"
 	machinesService = "svc_01J0000000000000000000000E"
-	machinesAccess  = "mgr_01J0000000000000000000000F"
+	// For one machine by its key, and for all in the network.
+	machinesAccess = "mgr_01J0000000000000000000000F"
+	machinesToAll  = "mgr_01J0000000000000000000000G"
 )
 
 // The deployment under test offers no version at which machines reach each other, and nothing in it can be told to.
@@ -78,7 +80,9 @@ func TestMachinesReachEachOther(t *testing.T) {
 	until := time.Now().Add(time.Hour)
 	asker.starts(func(st *state.State) {
 		st.Links = append(st.Links, state.Link{ID: machinesAccess, Host: holder.pinned(), Resource: machinesService, Name: "postgres",
-			MachineName: "devbox", NotAfter: until, CreatedAt: time.Now().UTC()})
+			MachineName: "devbox", NotAfter: until, CreatedAt: time.Now().UTC()},
+			state.Link{ID: machinesToAll, Host: state.PinnedMachine{Machine: holder.enr.MachineID}, Resource: machinesService, Name: "postgres-of-all",
+				MachineName: "devbox", NotAfter: until, CreatedAt: time.Now().UTC()})
 	})
 	holder.starts(func(st *state.State) {
 		st.Resources = append(st.Resources, state.Resource{
@@ -86,29 +90,35 @@ func TestMachinesReachEachOther(t *testing.T) {
 			Service: &state.ServiceRecord{Spec: resource.AppSpec{Upstream: resource.Upstream{Kind: "loopback",
 				Addr: netip.MustParseAddrPort("127.0.0.1:5432")}}}})
 		st.MachineGrants = append(st.MachineGrants, state.MachineGrant{ID: machinesAccess, Resource: machinesService, NotAfter: until, Display: "laptop",
-			Grantee: state.MachineGrantee{Kind: "machine", PinnedMachine: asker.pinned()}, CreatedAt: time.Now().UTC()})
+			Grantee: state.MachineGrantee{Kind: "machine", PinnedMachine: asker.pinned()}, CreatedAt: time.Now().UTC()},
+			state.MachineGrant{ID: machinesToAll, Resource: machinesService, NotAfter: until, Display: "All machines",
+				Grantee: state.MachineGrantee{Kind: state.GranteeNetwork}, CreatedAt: time.Now().UTC()})
 	})
 
 	// Until services are served every stream is refused, and the refusal comes over the connection.
-	reaches := func() bool {
+	reaches := func(access string) bool {
 		ctx, done := context.WithTimeout(context.Background(), time.Minute)
 		defer done()
-		_, err := asker.engine.Dialer().Open(ctx, machinesAccess)
+		_, err := asker.engine.Dialer().Open(ctx, access)
 		var reset *dial.ResetError
 		if !errors.As(err, &reset) {
 			t.Logf("not yet: %v", err)
 			return false
 		}
-		return reset.Code == "not_found" && asker.engine.Dialer().State(machinesAccess) == dial.Connected
+		return reset.Code == "not_found" && asker.engine.Dialer().State(access) == dial.Connected
 	}
-	Eventually(t, 2*time.Minute, "one machine to reach the other", reaches)
-
-	made := func() int32 { return asker.made.Load() }
-	first := made()
+	both := []string{machinesAccess, machinesToAll}
+	first := map[string]int{}
+	for _, access := range both {
+		Eventually(t, 2*time.Minute, "one machine to reach the other under "+access, func() bool { return reaches(access) })
+		first[access] = asker.timesConnected(access)
+	}
 	lives := func(what string) {
 		t.Helper()
-		if !reaches() || made() != first {
-			t.Fatalf("%s: the connection ended, or another was made: %d", what, made())
+		for _, access := range both {
+			if n := first[access]; !reaches(access) || asker.timesConnected(access) != n {
+				t.Fatalf("%s: the connection under %s ended, or another was made: %d", what, access, asker.timesConnected(access))
+			}
 		}
 	}
 	lives("asked again")
@@ -120,21 +130,33 @@ func TestMachinesReachEachOther(t *testing.T) {
 	lives("the owner signed out everywhere")
 
 	r.b.Login("idp", cptest.Alice.Subject)
+	r.b.StepUp(cptest.Alice.Subject)
+	r.enrolls("192.0.2.3")
+	lives("another machine came into the network")
 	r.does("/v1/machines/" + holder.enr.MachineID + "/grants/" + machinesAccess + "/revoke")
 	Eventually(t, time.Minute, "the end of a connection whose access the owner took away", func() bool { return asker.engine.Dialer().State(machinesAccess) == dial.Idle })
-	if held := holder.store.Snapshot().MachineGrants; len(held) != 0 {
+	if held := holder.store.Snapshot().MachineGrants; len(held) != 1 || held[0].ID != machinesToAll {
 		t.Errorf("the machine still holds %+v", held)
 	}
-	if reaches() {
+	if reaches(machinesAccess) {
 		t.Error("reached once more")
 	}
+	both = []string{machinesToAll}
+	lives("the other access was taken away")
 
-	if err := asker.store.Update(func(st *state.State) error { st.Links = nil; return nil }); err != nil {
+	if err := asker.store.Update(func(st *state.State) error { st.Links = st.Links[1:]; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	asker.engine.Dialer().Recheck()
 	if _, err := asker.engine.Dialer().Open(context.Background(), machinesAccess); !errors.Is(err, dial.ErrEnded) {
 		t.Errorf("asked for again: %v", err)
+	}
+	lives("the other link was dropped")
+
+	r.does("/v1/machines/" + asker.enr.MachineID + "/revoke")
+	Eventually(t, time.Minute, "the end of a connection whose machine left the network", func() bool { return asker.engine.Dialer().State(machinesToAll) != dial.Connected })
+	if reaches(machinesToAll) {
+		t.Error("a machine that was removed reached the service")
 	}
 }
 
@@ -241,12 +263,24 @@ type probedMachine struct {
 	enr    *devstate.Enrollment
 	store  *state.Store
 	engine *host.Engine
-	made   atomic.Int32 // connections to other machines
+
+	mu   sync.Mutex
+	made map[string]int // connections to other machines, by the access
+}
+
+func (m *probedMachine) timesConnected(access string) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.made[access]
 }
 
 func (m *probedMachine) Write(line []byte) (int, error) {
-	if bytes.Contains(line, []byte("machine access "+machinesAccess+": connected")) {
-		m.made.Add(1)
+	for _, access := range []string{machinesAccess, machinesToAll} {
+		if bytes.Contains(line, []byte("machine access "+access+": connected")) {
+			m.mu.Lock()
+			m.made[access]++
+			m.mu.Unlock()
+		}
 	}
 	return os.Stderr.Write(line)
 }
@@ -282,7 +316,7 @@ func (r *machinesRig) enrolls(ip string) *probedMachine {
 	if err := dir.SaveEnrollment(enr); err != nil {
 		t.Fatal(err)
 	}
-	return &probedMachine{r: r, dir: dir, key: key, enr: enr}
+	return &probedMachine{r: r, dir: dir, key: key, enr: enr, made: map[string]int{}}
 }
 
 func (m *probedMachine) pinned() state.PinnedMachine {

@@ -104,10 +104,17 @@ func (a *Engine) recheckAll() {
 // lockMoved is for after whatever may have changed the lock.
 func (a *Engine) lockMoved() {
 	a.recheckAll()
-	a.dialer.Recheck()
-	if c := a.session(); c != nil {
-		c.sendPlace()
+	a.networkMoved()
+	// Another process may have changed the lock since, and what is said here the next ping does not see.
+	if c := a.session(); c != nil && c.sendPlace() {
+		a.networkMoved()
 	}
+}
+
+// networkMoved ends the connections of what is no longer in the owner's network, from there and to there.
+func (a *Engine) networkMoved() {
+	a.verifier.PolicyChanged()
+	a.dialer.Recheck()
 }
 
 func (a *Engine) lockTaken(from, refused string) {

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/lem-app/lem/internal/protocol"
@@ -691,6 +692,42 @@ func TestOnlyARosterThisMachineTookIsHandedOver(t *testing.T) {
 	}
 	if m := ask(id, none); m != nil {
 		t.Errorf("with Lock off: %+v", m)
+	}
+}
+
+// The list in memory is no list while the file behind it is not known.
+func TestNobodyIsInTheNetworkWhileTheLockCannotBeRead(t *testing.T) {
+	for _, locked := range []bool{false, true} {
+		t.Run(fmt.Sprintf("lock %v", locked), func(t *testing.T) {
+			r := newRig(t)
+			ms := machines("m_a", "m_b")
+			r.turnOn()
+			if locked {
+				if refused := r.bring(r.lock.Roster(r.passkey, 1, ms...)); refused != "" {
+					t.Fatal(refused)
+				}
+			} else {
+				// Only a machine that had a lock has a file that can fail to be read.
+				r.take(r.lock, "", r.lock.Change(r.passkey, locktest.TurnOff))
+				if !r.g.TakeNetwork(ms) {
+					t.Fatal("the control plane's list was not taken")
+				}
+			}
+			known := func(what string) {
+				t.Helper()
+				if got := r.g.InNetwork(); !slices.Equal(got, ms) {
+					t.Errorf("%s: %+v", what, got)
+				}
+			}
+			known("before")
+			t.Cleanup(func() { unread = nil })
+			unread, r.g.again = func() error { return syscall.EMFILE }, true
+			if got := r.g.InNetwork(); got != nil {
+				t.Errorf("while the disk fails: %+v", got)
+			}
+			unread = nil
+			known("once it does not")
+		})
 	}
 }
 

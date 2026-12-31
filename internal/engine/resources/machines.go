@@ -12,6 +12,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/lock"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -27,6 +28,8 @@ type Proven interface {
 	// Passed is the end that access listed to notAfter came to by that clock, or zero.
 	Passed(id string, notAfter int64) int64
 	Shorten(id string, notAfter int64) error
+	// InNetwork is the machines in the owner's network now, and none where that is not known.
+	InNetwork() []lock.RosterMachine
 }
 
 type noLock struct{}
@@ -37,6 +40,8 @@ func (noLock) ShareGood(string) bool       { return true }
 func (noLock) Over(int64) bool             { return false }
 func (noLock) Passed(string, int64) int64  { return 0 }
 func (noLock) Shorten(string, int64) error { return nil }
+
+func (noLock) InNetwork() []lock.RosterMachine { return nil }
 
 func (m *Manager) SetProven(p Proven) {
 	m.shMu.Lock()
@@ -54,8 +59,22 @@ func (m *Manager) theProven() Proven {
 	return m.proven
 }
 
-func (m *Manager) MachineGrant(id string) (protocol.MachineGrant, bool) {
-	return m.cfg.Store.MachineGrant(id)
+// MachineGrant is the grant under id for the machine that asks. The whole network's is that machine's by the key
+// the network's list has for it now, and nobody's where the list has it not.
+func (m *Manager) MachineGrant(id, machine string) (protocol.MachineGrant, bool) {
+	held, ok := m.cfg.Store.MachineGrant(id)
+	if !ok {
+		return protocol.MachineGrant{}, false
+	}
+	g := held.Protocol()
+	if held.Grantee.Kind == state.GranteeNetwork {
+		who, listed := lock.MachineIn(m.theProven().InNetwork(), machine)
+		if !listed {
+			return protocol.MachineGrant{}, false
+		}
+		g.Machine, g.KeyVersion, g.KeyAlg, g.KeyID = who.ID, who.KeyVersion, who.KeyAlg, who.KeyID
+	}
+	return g, true
 }
 
 // Link is the service of another machine that this one holds under id.
@@ -131,8 +150,8 @@ func (a access) end(ms int64) (time.Time, *resource.Error) {
 	return end, nil
 }
 
-func (a access) pinned(p wire.PinnedMachine) (state.PinnedMachine, *resource.Error) {
-	out := state.PinnedMachine{Machine: p.Machine, KeyVersion: p.KeyVersion, Alg: p.Alg, KeyID: p.KeyID}
+func (a access) pinned(p wire.LinkedMachine) (state.PinnedMachine, *resource.Error) {
+	out := state.PinnedMachine(p)
 	switch {
 	case p.Machine == a.self:
 		return out, refusal(resource.ErrInvalidArgument, "that is this machine")
@@ -142,16 +161,35 @@ func (a access) pinned(p wire.PinnedMachine) (state.PinnedMachine, *resource.Err
 	return out, nil
 }
 
+func (a access) host(p wire.LinkedMachine) (state.PinnedMachine, *resource.Error) {
+	out := state.PinnedMachine(p)
+	if !out.Listed() {
+		return a.pinned(p)
+	}
+	if _, ok := lock.MachineIn(a.proven.InNetwork(), p.Machine); !ok || p.Machine == a.self {
+		return out, refusal(resource.ErrInvalidArgument, "no key is given for a machine that is not another in this one's network")
+	}
+	return out, nil
+}
+
+func (a access) grantee(g wire.MachineGrantee) (state.MachineGrantee, *resource.Error) {
+	switch g.Kind {
+	case state.GranteeMachine:
+		who, e := a.pinned(g.LinkedMachine)
+		return state.MachineGrantee{Kind: g.Kind, PinnedMachine: who}, e
+	case state.GranteeNetwork:
+		return state.MachineGrantee{Kind: g.Kind}, nil
+	}
+	return state.MachineGrantee{}, refusal(resource.ErrInvalidArgument, "access is for a machine or for the network")
+}
+
 var errAccessChanged = refusal(resource.ErrChanged, "the access on this machine changed since: look again")
 
 func (a access) grant(st *state.State, d *wire.LinkGrantArgs) *resource.Error {
 	if d.Rev != st.AccessRev {
 		return errAccessChanged
 	}
-	if d.Grantee.Kind != state.GranteeMachine {
-		return refusal(resource.ErrInvalidArgument, "access is for a machine")
-	}
-	who, e := a.pinned(d.Grantee.PinnedMachine)
+	who, e := a.grantee(d.Grantee)
 	if e != nil {
 		return e
 	}
@@ -167,8 +205,7 @@ func (a access) grant(st *state.State, d *wire.LinkGrantArgs) *resource.Error {
 		return refusal(resource.ErrTooLarge, "too many machines have access")
 	}
 	st.MachineGrants = append(st.MachineGrants, state.MachineGrant{ID: d.GrantID, Resource: a.op.Target.ID,
-		Grantee:  state.MachineGrantee{Kind: state.GranteeMachine, PinnedMachine: who},
-		NotAfter: end, Display: d.Display, OpID: a.op.ID, CreatedAt: a.now})
+		Grantee: who, NotAfter: end, Display: d.Display, OpID: a.op.ID, CreatedAt: a.now})
 	return nil
 }
 
@@ -201,7 +238,7 @@ func (a access) set(st *state.State, d *wire.LinkSetArgs) *resource.Error {
 	if d.Rev != st.AccessRev {
 		return errAccessChanged
 	}
-	host, e := a.pinned(d.Host)
+	host, e := a.host(d.Host)
 	if e != nil {
 		return e
 	}
@@ -313,15 +350,11 @@ func (m *Manager) changeAccess(op resource.Operation, d args, rawArgs json.RawMe
 	return o
 }
 
-func pinnedItem(p state.PinnedMachine) wire.PinnedMachine {
-	return wire.PinnedMachine{Machine: p.Machine, KeyVersion: p.KeyVersion, Alg: p.Alg, KeyID: p.KeyID}
-}
-
 func machineGrantItems(st *state.State) []wire.MachineGrantItem {
 	out := make([]wire.MachineGrantItem, 0, len(st.MachineGrants))
 	for _, g := range st.MachineGrants {
 		out = append(out, wire.MachineGrantItem{ID: g.ID, Resource: g.Resource,
-			Grantee: wire.MachineGrantee{Kind: g.Grantee.Kind, PinnedMachine: pinnedItem(g.Grantee.PinnedMachine)}, NotAfter: g.NotAfter.UnixMilli()})
+			Grantee: wire.MachineGrantee{Kind: g.Grantee.Kind, LinkedMachine: wire.LinkedMachine(g.Grantee.PinnedMachine)}, NotAfter: g.NotAfter.UnixMilli()})
 	}
 	return out
 }
@@ -335,7 +368,7 @@ type NamedLink struct {
 func namedLinks(st *state.State) []NamedLink {
 	out := make([]NamedLink, 0, len(st.Links))
 	for _, l := range st.Links {
-		it := wire.LinkItem{ID: l.ID, Host: pinnedItem(l.Host), Resource: l.Resource, NotAfter: l.NotAfter.UnixMilli()}
+		it := wire.LinkItem{ID: l.ID, Host: wire.LinkedMachine(l.Host), Resource: l.Resource, NotAfter: l.NotAfter.UnixMilli()}
 		if l.Listen != nil {
 			it.Listen = &wire.Listen{Port: l.Listen.Port, Kind: l.Listen.Kind}
 		}

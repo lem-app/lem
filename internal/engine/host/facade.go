@@ -206,8 +206,8 @@ func (r managerResources) Snapshot() (Inventory, bool) {
 		AccessRev: s.AccessRev, MachineGrants: s.MachineGrants, Links: links}, ok
 }
 
-func (r managerResources) MachineGrant(id string) (protocol.MachineGrant, bool) {
-	return r.m.MachineGrant(id)
+func (r managerResources) MachineGrant(id, machine string) (protocol.MachineGrant, bool) {
+	return r.m.MachineGrant(id, machine)
 }
 func (r managerResources) Link(id string) (state.Link, bool) { return r.m.Link(id) }
 func (r managerResources) MachineAccess(id string) (int64, int64, bool) {

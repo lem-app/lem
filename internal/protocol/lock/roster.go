@@ -5,6 +5,7 @@ package lock
 
 import (
 	"crypto/sha256"
+	"slices"
 
 	"github.com/lem-app/lem/internal/protocol"
 )
@@ -34,6 +35,15 @@ type RosterMachine struct {
 	KeyVersion uint32
 	KeyAlg     string
 	KeyID      protocol.KeyID
+}
+
+// MachineIn is the machine of that ID as the list has it.
+func MachineIn(list []RosterMachine, id string) (RosterMachine, bool) {
+	i := slices.IndexFunc(list, func(m RosterMachine) bool { return m.ID == id })
+	if i < 0 {
+		return RosterMachine{}, false
+	}
+	return list[i], true
 }
 
 func (r Roster) check() error {

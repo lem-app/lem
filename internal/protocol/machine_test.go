@@ -240,7 +240,7 @@ type fakeGrants struct {
 	afterRead func()
 }
 
-func (s *fakeGrants) MachineGrant(id string) (MachineGrant, bool) {
+func (s *fakeGrants) MachineGrant(id, _ string) (MachineGrant, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	g, ok := s.m[id]

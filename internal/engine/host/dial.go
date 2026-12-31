@@ -15,7 +15,8 @@ import (
 	"github.com/pion/webrtc/v4"
 
 	"github.com/lem-app/lem/internal/engine/dial"
-	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/engine/resources/state"
+	"github.com/lem-app/lem/internal/protocol/lock"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -33,7 +34,8 @@ func (a *Engine) newDialer() (*dial.Dialer, error) {
 func (a *Engine) Dialer() *dial.Dialer { return a.dialer }
 
 // reaches is the service of another machine held under id, while its end has not come by the control
-// plane's time and, with Lock on, the owner has proven it and it has not come by this machine's own.
+// plane's time and, with Lock on, the owner has proven it and it has not come by this machine's own. One that names
+// no key is of the machine as it is in the owner's network now, and of none that is not.
 func (a *Engine) reaches(id string) (dial.Record, time.Duration, bool) {
 	mk, ok := a.cfg.Resources.(MachineKeeper)
 	if !ok {
@@ -41,15 +43,26 @@ func (a *Engine) reaches(id string) (dial.Record, time.Duration, bool) {
 	}
 	l, held := mk.Link(id)
 	now, timed := a.verifier.CPNow()
-	key, err := protocol.DecodeBase64URL(l.Host.KeyID)
-	if !held || !timed || !now.Before(l.NotAfter) || !a.gate.ShareGood(id) || err != nil || len(key) != len(protocol.KeyID{}) {
+	if !held || !timed || !now.Before(l.NotAfter) || !a.gate.ShareGood(id) {
+		return dial.Record{}, 0, false
+	}
+	host, ok := a.pinned(l.Host)
+	if !ok {
 		return dial.Record{}, 0, false
 	}
 	again := min(lockRecheck, l.NotAfter.Sub(now))
 	if own := l.NotAfter.Sub(a.cfg.WallClock()); own > 0 {
 		again = min(again, own)
 	}
-	return dial.Record{ID: l.ID, Machine: l.Host.Machine, KeyVersion: l.Host.KeyVersion, KeyID: protocol.KeyID(key), Resource: l.Resource}, again, true
+	return dial.Record{ID: l.ID, Machine: host.ID, KeyVersion: host.KeyVersion, KeyID: host.KeyID, Resource: l.Resource}, again, true
+}
+
+func (a *Engine) pinned(p state.PinnedMachine) (lock.RosterMachine, bool) {
+	if p.Listed() {
+		return lock.MachineIn(a.gate.InNetwork(), p.Machine)
+	}
+	id, ok := p.Key()
+	return lock.RosterMachine{ID: p.Machine, KeyVersion: p.KeyVersion, KeyAlg: p.Alg, KeyID: id}, ok
 }
 
 // dialNet is this machine's sockets for a connection it asks for.

@@ -568,6 +568,13 @@ the one with the service whom it lets in, by that machine's key, and the other w
 for the service. Both records come from operations sealed to the machine. With Lock on they are the owner's
 alone. With Lock off the control plane can get the machine's secret and make them itself.
 
+Access may also be for all [the machines in your network](#the-machines-in-your-network). That record names no
+machine. The one with the service looks up whoever asks in its own list, at each use, and holds it to the key and
+key version that the list has. The machine that asks may likewise hold the other one by ID alone, and then trusts
+the key that its own list has. A machine with no list lets nobody in on such a record. When the list changes, a
+connection ends unless its machine is in the new one under the same key and version. Access for one machine by its
+key does not depend on the list.
+
 Under Lock either record counts as a share does: under the lock and epoch it was proven in, and until the
 end the owner proved, by the machine's own clock. Turning Lock on and a new epoch end them all, and the
 owner proves again each they keep. No renewal does that unasked.

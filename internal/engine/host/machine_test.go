@@ -25,11 +25,11 @@ const (
 	otherLinkID = "mgr_01J0000000000000000000000G"
 )
 
-func (r *fakeResources) MachineGrant(id string) (protocol.MachineGrant, bool) {
+func (r *fakeResources) MachineGrant(id, machine string) (protocol.MachineGrant, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.access.Load() != nil {
-		return r.access.Load().MachineGrant(id)
+		return r.access.Load().MachineGrant(id, machine)
 	}
 	g, ok := r.links[id]
 	return g, ok
@@ -53,9 +53,11 @@ func (r *fakeResources) unlink(id string) {
 
 // Another machine of the owner's.
 type device struct {
-	t    *testing.T
-	priv ed25519.PrivateKey
-	key  protocol.KeyID
+	t       *testing.T
+	id      string
+	version uint32
+	priv    ed25519.PrivateKey
+	key     protocol.KeyID
 }
 
 func newDevice(t *testing.T) device {
@@ -68,11 +70,11 @@ func newDevice(t *testing.T) device {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return device{t: t, priv: priv, key: key.ID()}
+	return device{t: t, id: deviceID, version: 1, priv: priv, key: key.ID()}
 }
 
 func (d device) grant(id string, until time.Time) protocol.MachineGrant {
-	return protocol.MachineGrant{ID: id, Machine: deviceID, KeyVersion: 1, KeyAlg: protocol.KeyAlgEd25519, KeyID: d.key,
+	return protocol.MachineGrant{ID: id, Machine: d.id, KeyVersion: d.version, KeyAlg: protocol.KeyAlgEd25519, KeyID: d.key,
 		Resource: protocol.Ref{Kind: protocol.KindService, ID: svcA}, NotAfter: until}
 }
 
@@ -80,7 +82,7 @@ func (d device) grant(id string, until time.Time) protocol.MachineGrant {
 func (d device) unproven(link string) browserOpts {
 	return browserOpts{res: svcA, permitMut: func(c *protocol.ConnectionClaims) {
 		c.Version, c.SessionID, c.Action = protocol.PermitVersionMachine, "", protocol.ActServiceConnect
-		c.Grant, c.RequesterMachine, c.RequesterKeyVersion = link, deviceID, 1
+		c.Grant, c.RequesterMachine, c.RequesterKeyVersion = link, d.id, d.version
 	}}
 }
 
@@ -93,7 +95,7 @@ func (d device) asks(link string) browserOpts {
 			return nil
 		}
 		msg, err := protocol.PeerProof{CPOrigin: b.h.cp.origin, CID: b.cid, MachineID: testMachine, KeyVersion: 1,
-			RequesterMachine: deviceID, RequesterKeyVersion: 1, RequesterKeyAlg: protocol.KeyAlgEd25519, RequesterKeyID: d.key,
+			RequesterMachine: d.id, RequesterKeyVersion: d.version, RequesterKeyAlg: protocol.KeyAlgEd25519, RequesterKeyID: d.key,
 			PermitHash: sha256.Sum256([]byte(b.permit)), Grant: link, Resource: svcA, Action: protocol.ActServiceConnect,
 			HostFingerprint: fp, RequesterFingerprint: b.fp}.Encode()
 		if err != nil {
@@ -248,9 +250,10 @@ func TestMachinesSpendTheirOwnBudget(t *testing.T) {
 	}
 }
 
+// The machines at their limits leave a person all the connections there are for persons.
 func TestMachineConnectionsAreBounded(t *testing.T) {
 	parallel(t)
-	h, d := machineHarness(t, harnessOpts{})
+	h, d := machineHarness(t, harnessOpts{hooks: hooks{maxConns: 2}})
 	h.machinesOn()
 	waiting := func(o browserOpts) *browser {
 		o.noAnswer = true
@@ -267,32 +270,42 @@ func TestMachineConnectionsAreBounded(t *testing.T) {
 			t.Errorf("%s: %+v", what, e)
 		}
 	}
-	link := func(i int) string {
-		id := fmt.Sprintf("mgr_01J00000000000000000000%03d", i)
+	grants := 0
+	link := func(d device) string {
+		grants++
+		id := fmt.Sprintf("mgr_01J00000000000000000000%03d", grants)
 		h.res.link(d.grant(id, h.cp.cpNow().Add(time.Hour)))
 		return id
 	}
+	other, third := d, d
+	other.id, third.id = "m_requester_2", "m_requester_3"
 	var first *browser
-	for i := range maxMachineConns / maxConnsOfGrant {
-		id := link(i)
-		for range maxConnsOfGrant {
-			b := offered(waiting(d.unproven(id)))
-			if first == nil {
-				first = b
+	for _, m := range []device{d, other} {
+		for i := range maxConnsOfOne / maxConnsOfGrant {
+			id := link(m)
+			for range maxConnsOfGrant {
+				b := offered(waiting(m.unproven(id)))
+				if first == nil {
+					first = b
+				}
+			}
+			if i == 0 {
+				refused("one too many under a grant", waiting(m.unproven(id)))
 			}
 		}
-		if i == 0 {
-			refused("one too many under a grant", waiting(d.unproven(id)))
+		if m.id == d.id {
+			refused("one too many of a machine's", waiting(m.unproven(link(m))))
 		}
 	}
-	last := link(maxMachineConns)
-	refused("one machine's too many", waiting(d.unproven(last)))
+	last := link(third)
+	refused("one too many of all machines'", waiting(third.unproven(last)))
 	offered(waiting(browserOpts{res: trmA}))
 	offered(waiting(browserOpts{res: appA}))
+	refused("a person past the persons' limit", waiting(browserOpts{res: trmA}))
 	h.engine.conn(first.cid).close(closePeer)
-	offered(waiting(d.unproven(last)))
-	if maxMachineConns != 16 || maxConnsOfGrant != 2 {
-		t.Errorf("%d machines' connections and %d under one grant, want 16 and 2", maxMachineConns, maxConnsOfGrant)
+	offered(waiting(third.unproven(last)))
+	if maxMachineConns != 16 || maxConnsOfOne != 8 || maxConnsOfGrant != 2 {
+		t.Errorf("%d machines' connections, %d of one and %d under one grant, want 16, 8 and 2", maxMachineConns, maxConnsOfOne, maxConnsOfGrant)
 	}
 }
 

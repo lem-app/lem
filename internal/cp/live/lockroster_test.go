@@ -435,19 +435,19 @@ func TestTheListGoesWhereLockIsNotRelayedToo(t *testing.T) {
 	w.keepsRoster("where no lock is")
 }
 
-func TestARosterIsAskedOfAnEngineThatKnowsIt(t *testing.T) {
+func TestARosterAndMachinesToListAreAskedOfAnEngineThatKnowsThem(t *testing.T) {
 	parallel(t)
 	w := rosterWorldOf(t)
 	for proto, want := range map[int]*wire.RosterPlace{wire.VersionMachines: {Seq: 3, Head: b64(make([]byte, 32))}, wire.VersionLockCopy: nil} {
 		m := w.machineAt(w.alice, proto)
 		m.heard()
 		body := lockBody(t, m.ID, fmt.Sprint("r-", proto), 0)
-		body["roster"] = map[string]any{"seq": 3, "head": b64(make([]byte, 32))}
+		body["roster"], body["machines"] = map[string]any{"seq": 3, "head": b64(make([]byte, 32))}, true
 		if r := w.alice.Do(http.MethodPost, "/v1/locks", body); r.Status != http.StatusAccepted {
 			t.Fatalf("at %d: %d %s", proto, r.Status, r.Body)
 		}
-		if req := cptest.Expect[wire.LockRequestMsg](t, m.ctl, wait); !reflect.DeepEqual(req.Roster, want) {
-			t.Errorf("at %d asked %+v, want %+v", proto, req.Roster, want)
+		if req := cptest.Expect[wire.LockRequestMsg](t, m.ctl, wait); !reflect.DeepEqual(req.Roster, want) || req.Machines != (want != nil) {
+			t.Errorf("at %d asked %+v and for machines %v, want %+v", proto, req.Roster, req.Machines, want)
 		}
 	}
 }

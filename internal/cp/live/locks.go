@@ -89,7 +89,7 @@ func (h *Hub) createLock(w http.ResponseWriter, r *http.Request, p auth.Principa
 	ask := &wire.LockRequestMsg{Envelope: wire.Envelope{ID: requestID}, Request: req.Request, Permit: issued.Permit,
 		Names: req.Names && a.proto >= wire.VersionLockNames}
 	if a.machines() {
-		ask.Roster = req.Roster
+		ask.Machines, ask.Roster = req.Machines, req.Roster
 	}
 	if !a.p.send(ask) {
 		h.dropOp(o)

@@ -197,7 +197,7 @@ type InventorySnapshot struct {
 	Links         []LinkItem         `json:"links,omitempty"`
 }
 
-// A machine as another's record holds it: by the ID of its key.
+// A machine by the ID of its key.
 type PinnedMachine struct {
 	Machine    string `json:"machine"`
 	KeyVersion uint32 `json:"key_version"`
@@ -205,11 +205,24 @@ type PinnedMachine struct {
 	KeyID      string `json:"key_id"`
 }
 
-const GranteeMachine = "machine"
+// LinkedMachine is one at either end of a link: a PinnedMachine, or with its ID alone the machine under the key that
+// the network's list has for it.
+type LinkedMachine struct {
+	Machine    string `json:"machine,omitempty"`
+	KeyVersion uint32 `json:"key_version,omitempty"`
+	Alg        string `json:"alg,omitempty"`
+	KeyID      string `json:"key_id,omitempty"`
+}
 
+const (
+	GranteeMachine = "machine"
+	GranteeNetwork = "network"
+)
+
+// With GranteeNetwork the kind is all there is.
 type MachineGrantee struct {
 	Kind string `json:"kind"`
-	PinnedMachine
+	LinkedMachine
 }
 
 type MachineGrantItem struct {
@@ -222,7 +235,7 @@ type MachineGrantItem struct {
 // Name is protocol.LinkName's text, sealed.
 type LinkItem struct {
 	ID       string        `json:"id"`
-	Host     PinnedMachine `json:"host"`
+	Host     LinkedMachine `json:"host"`
 	Resource string        `json:"resource"`
 	Listen   *Listen       `json:"listen,omitempty"`
 	NotAfter int64         `json:"not_after"`
@@ -1077,6 +1090,7 @@ type LockCreateRequest struct {
 	Key       string `json:"key"`
 	Request   string `json:"request"`
 	Names     bool   `json:"names,omitempty"`
+	Machines  bool   `json:"machines,omitempty"`
 	// Which roster the browser holds.
 	Roster *RosterPlace `json:"roster,omitempty"`
 }
@@ -1959,7 +1973,7 @@ type LinkSet struct {
 type LinkSetArgs struct {
 	Rev         string        `json:"rev"`
 	LinkID      string        `json:"link_id"`
-	Host        PinnedMachine `json:"host"`
+	Host        LinkedMachine `json:"host"`
 	Resource    string        `json:"resource"`
 	Name        string        `json:"name"`
 	MachineName string        `json:"machine_name"`

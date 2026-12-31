@@ -137,6 +137,36 @@ func (h *Hub) networkChanged(ctx context.Context, tenantID string) {
 	}
 }
 
+// lacks is whether a machine with Lock on goes by a roster that does not name another, which it then refuses.
+// The machine decides: what its roster says is known here only where the copy has the same one. With Lock off
+// its list is the account's machines.
+func (h *Hub) lacks(ctx context.Context, a *engineSession, machineID string, keyVersion uint32) bool {
+	a.place.mu.Lock()
+	on, id, by := a.place.state == wire.LockOn, a.place.id, a.place.roster
+	a.place.mu.Unlock()
+	if !on || by == nil {
+		return false
+	}
+	if by.Seq == 0 {
+		return true
+	}
+	r, err := h.db.LockRoster(ctx, a.machineID, id)
+	if err != nil {
+		slog.Error("cp: a lock's list of machines", "machine", a.machineID, "err", err)
+		return false
+	}
+	if protocol.EncodeBase64URL(r.Head[:]) != by.Head {
+		return false
+	}
+	list, err := r.List()
+	if err != nil {
+		slog.Error("cp: a lock's list of machines", "machine", a.machineID, "err", err)
+		return false
+	}
+	m, named := lock.MachineIn(list.Machines, machineID)
+	return !named || m.KeyVersion != keyVersion
+}
+
 // allowLockPart is for what is checked by signatures before it is kept.
 func (h *Hub) allowLockPart(a *engineSession) bool {
 	now := time.Now()

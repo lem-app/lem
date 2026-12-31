@@ -30,9 +30,11 @@ func (g MachineGrant) Admits(machine string, keyVersion uint32, res Ref, act Act
 		res.Kind == KindService && act == ActServiceConnect && now.Before(g.NotAfter)
 }
 
-// Under the same rule as ShareStore.
+// GrantStore is called with a lease's lock held, so it must not call back into the verifier or wait for anything
+// that does. machine is the one that asks: a grant that is not one machine's alone is returned as that machine's, with
+// its key, and as nobody's where it is not among those the grant is for.
 type GrantStore interface {
-	MachineGrant(id string) (MachineGrant, bool)
+	MachineGrant(id, machine string) (MachineGrant, bool)
 }
 
 var ErrPeerProof = errors.New("protocol: requesting machine's identity check failed")

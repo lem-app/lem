@@ -25,20 +25,27 @@ type ServiceRecord struct {
 
 // A machine by its key, whose label and ID the owner gave.
 type PinnedMachine struct {
-	Machine    string `json:"machine"`
-	KeyVersion uint32 `json:"key_version"`
-	Alg        string `json:"alg"`
-	KeyID      string `json:"key_id"`
+	Machine    string `json:"machine,omitempty"`
+	KeyVersion uint32 `json:"key_version,omitempty"`
+	Alg        string `json:"alg,omitempty"`
+	KeyID      string `json:"key_id,omitempty"`
 }
 
 // Valid also refuses a label this release does not implement: no key could prove itself under it,
 // and the record would say what is not so.
 func (p PinnedMachine) Valid() bool {
-	_, ok := p.keyID()
-	return ok && p.Machine != "" && len(p.Machine) <= 255 && p.KeyVersion != 0 && p.Alg == protocol.KeyAlgEd25519
+	_, ok := p.Key()
+	return ok && validMachine(p.Machine) && p.KeyVersion != 0 && p.Alg == protocol.KeyAlgEd25519
 }
 
-func (p PinnedMachine) keyID() (id protocol.KeyID, ok bool) {
+// Listed is whether the machine is held to the key that the network's list has for it, for none is here.
+func (p PinnedMachine) Listed() bool {
+	return validMachine(p.Machine) && p == PinnedMachine{Machine: p.Machine}
+}
+
+func validMachine(id string) bool { return id != "" && len(id) <= 255 }
+
+func (p PinnedMachine) Key() (id protocol.KeyID, ok bool) {
 	b, err := protocol.DecodeBase64URL(p.KeyID)
 	if err != nil || len(b) != len(id) {
 		return id, false
@@ -46,7 +53,11 @@ func (p PinnedMachine) keyID() (id protocol.KeyID, ok bool) {
 	return protocol.KeyID(b), true
 }
 
-const GranteeMachine = "machine"
+const (
+	GranteeMachine = "machine"
+	// Every machine in the owner's network at the moment of use, so the grant names none.
+	GranteeNetwork = "network"
+)
 
 type MachineGrantee struct {
 	Kind string `json:"kind"`
@@ -67,8 +78,9 @@ type MachineGrant struct {
 	After int64 `json:"-"`
 }
 
+// Protocol names no machine where the grant is the whole network's.
 func (g MachineGrant) Protocol() protocol.MachineGrant {
-	id, _ := g.Grantee.keyID()
+	id, _ := g.Grantee.Key()
 	return protocol.MachineGrant{ID: g.ID, Machine: g.Grantee.Machine, KeyVersion: g.Grantee.KeyVersion, KeyAlg: g.Grantee.Alg,
 		KeyID: id, Resource: protocol.Ref{Kind: resource.KindService, ID: g.Resource}, NotAfter: g.NotAfter}
 }
@@ -104,13 +116,16 @@ func validService(id string) bool {
 	return resource.ValidRef(resource.Ref{Kind: resource.KindService, ID: id})
 }
 
+func (g MachineGrantee) valid() bool {
+	return g.Kind == GranteeMachine && g.Valid() || g == MachineGrantee{Kind: GranteeNetwork}
+}
+
 func validMachineGrant(g MachineGrant) bool {
-	return protocol.ValidMachineGrantID(g.ID) && validService(g.Resource) && g.Grantee.Kind == GranteeMachine &&
-		g.Grantee.Valid() && !g.NotAfter.IsZero()
+	return protocol.ValidMachineGrantID(g.ID) && validService(g.Resource) && g.Grantee.valid() && !g.NotAfter.IsZero()
 }
 
 func validLink(l Link) bool {
-	return protocol.ValidMachineGrantID(l.ID) && validService(l.Resource) && l.Host.Valid() && !l.NotAfter.IsZero() &&
+	return protocol.ValidMachineGrantID(l.ID) && validService(l.Resource) && (l.Host.Valid() || l.Host.Listed()) && !l.NotAfter.IsZero() &&
 		resource.ValidTypedName(l.Name) && resource.ValidTypedName(l.MachineName) &&
 		(l.Listen == nil || l.Listen.Port >= 1024 && l.Listen.Port <= 65535 && (l.Listen.Kind == "tcp" || l.Listen.Kind == "http"))
 }
@@ -239,14 +254,13 @@ func (st *State) decodeMachines(f file) (bad []string) {
 	return bad
 }
 
-// MachineGrant is under the same rule as Share.
-func (s *Store) MachineGrant(id string) (protocol.MachineGrant, bool) {
+func (s *Store) MachineGrant(id string) (MachineGrant, bool) {
 	st := s.cur.Load()
 	if st == nil {
-		return protocol.MachineGrant{}, false
+		return MachineGrant{}, false
 	}
 	if i := st.FindMachineGrant(id); i >= 0 {
-		return st.MachineGrants[i].Protocol(), true
+		return st.MachineGrants[i], true
 	}
-	return protocol.MachineGrant{}, false
+	return MachineGrant{}, false
 }

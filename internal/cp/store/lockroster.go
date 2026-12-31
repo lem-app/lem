@@ -68,7 +68,7 @@ func (d *DB) addRoster(ctx context.Context, owner, machineID, rpID string, lockI
 			return err
 		}
 		if held.Seq > 0 {
-			before, err := held.list()
+			before, err := held.List()
 			if err != nil {
 				return err
 			}
@@ -95,7 +95,7 @@ func (d *DB) addRoster(ctx context.Context, owner, machineID, rpID string, lockI
 	})
 }
 
-func (r LockRoster) list() (lock.Roster, error) {
+func (r LockRoster) List() (lock.Roster, error) {
 	signed, err := lock.DecodeSigned(r.Signed)
 	if err != nil {
 		return lock.Roster{}, err
@@ -133,7 +133,7 @@ func rejudgeRoster(ctx context.Context, tx *sql.Tx, owner string, lockID [32]byt
 	if err != nil || held.Seq == 0 {
 		return err
 	}
-	list, err := held.list()
+	list, err := held.List()
 	if err != nil {
 		return err
 	}
