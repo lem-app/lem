@@ -34,11 +34,14 @@ A value reaches each surface in its own way:
 | Agent view                       | `internal/control/web/agent.css`, `agent-*.js` beside it | Its light look copies the tokens. Buttons, cards, reds and greens are its own |
 | Terminal                         | `internal/control/web/term.css`                          | Not at all: the user chooses its theme, and its controls have their own grays |
 | Where a sign-in ends in an error | `internal/cp/auth/outcome.go`                            | Colors and logo are copies                                                    |
-| The website                      | A repository of its own                                  | Not yet. It can [install the package](#use-it)                                |
+| The website                      | A repository of its own                                  | Imports the colors, logo and icons, at a [pinned commit](#use-it)             |
 
 So a new color in `tokens.css` is in the dashboard at once, and a change to `react/button.tsx`
 never reaches the Agent view. A copy that no longer matches fails the dashboard's check, which names
 the file. The sign-in page itself is the dashboard's.
+
+The website takes a change when its pin moves to a newer commit. Its typeface, ABC Favorit, and its
+buttons are its own.
 
 ## Read a feature
 
@@ -172,6 +175,9 @@ another one, pin a commit of `main`:
 ```bash
 pnpm add 'github:lem-app/lem#<commit>&path:/web/design-system'
 ```
+
+Use pnpm 10.33.0, or 11 and later. Releases 10.33.4 to 10.34.11 leave the path out of the lockfile, and
+the next clean install then unpacks this whole repository in the package's place.
 
 An update is a new commit there, in a pull request that shows what changed.
 
