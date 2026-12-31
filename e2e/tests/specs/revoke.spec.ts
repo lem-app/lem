@@ -106,7 +106,7 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   expect(((await refused.json()) as { code: string }).code).toBe('reauth_required');
   await sp.goto(`${D}/machines`);
   await sp.getByRole('button', { name: 'Add machine' }).first().click();
-  const dialog = sp.getByRole('dialog', { name: 'Add machine' });
+  const dialog = sp.getByRole('dialog', { name: /^Add (this machine\?|machine)$/ });
   await expect(dialog.getByText('Sign in again to add a machine.')).toBeVisible();
   await expect(dialog.locator('code', { hasText: 'lem1_' }), 'the dialog showed a line past the window').toHaveCount(0);
   const cookieBefore = await sessionCookie(staleCtx);
@@ -124,6 +124,7 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
 
   const token = /lem1_[A-Za-z0-9_-]{43}/.exec((await line.textContent()) ?? '')?.[0] ?? '';
   await handLine('b', token);
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click({ timeout: 60_000 });
   await expect(dialog.getByText('Added to your machines')).toBeVisible({ timeout: 60_000 });
   await expect.poll(() => log('b-enroll.log'), { timeout: 60_000 }).toContain('Added to Lem by');
   await expect

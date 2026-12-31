@@ -49,11 +49,11 @@ async function nothingCarries(secrets: string[]): Promise<void> {
   for (const x of secrets) expect(all).not.toContain(x);
 }
 
-test('the install line: copied from the dialog, run on the machine, and the machine is added', async ({ page }) => {
+test('the install line: copied from the dialog, run on the machine, and the machine is added by the name given it there', async ({ page }) => {
   await signIn(page, 'u1', '/machines');
   expect((await page.request.post(`${D}/__rt/requests/reset`)).status()).toBe(204);
   await page.getByRole('button', { name: 'Add machine' }).first().click();
-  const dialog = page.getByRole('dialog', { name: 'Add machine' });
+  const dialog = page.getByRole('dialog', { name: /^Add (this machine\?|machine)$/ });
   const code = dialog.locator('code', { hasText: 'lem1_' });
   await expect(code).toBeVisible();
   const line = (await code.textContent()) ?? '';
@@ -65,13 +65,19 @@ test('the install line: copied from the dialog, run on the machine, and the mach
   const keys = enrollingKeys();
   await plant(rid, false, await machineHello(k, rid, keys, 'build-box'));
 
+  const name = dialog.getByLabel('Name');
+  await expect(name).toHaveValue('build-box');
+  await expect(dialog.getByRole('button', { name: 'Add', exact: true })).toBeEnabled();
+  expect((await cpState()).claims.filter((c) => c.rid === b64(rid))).toEqual([]);
+  await name.fill('studio');
+  await name.press('Enter');
   await expect(dialog.getByText('Added to your machines')).toBeVisible();
-  await expect(dialog.getByText('build-box')).toBeVisible();
+  await expect(dialog.getByText('studio')).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Open machine' })).toBeVisible();
   const r = await reply(rid);
   const read = await readReply(k, rid, keys, r);
   expect(read?.enrol).toEqual({ machine_id: r.machine.machine_id, key_version: 1, owner: U1, tenant: T1 });
-  expect((await cpState()).claims.at(-1)).toMatchObject({ user: 'u1', tenant: T1, alias: 'build-box' });
+  expect((await cpState()).claims.at(-1)).toMatchObject({ user: 'u1', tenant: T1, alias: 'studio' });
   // The line was shown and copied, never sent: the control plane learns rid alone.
   await nothingCarries(spellings(rid, secret));
 });

@@ -42,12 +42,14 @@ test('the machines are added: a by the link it shows, b and c by the dashboard l
   for (const m of ['b', 'c'] as const) {
     await page.goto(`${D}/machines`);
     await page.getByRole('button', { name: 'Add machine' }).first().click();
-    const dialog = page.getByRole('dialog', { name: 'Add machine' });
+    const dialog = page.getByRole('dialog', { name: /^Add (this machine\?|machine)$/ });
     const code = dialog.locator('code', { hasText: 'lem1_' });
     await expect(code).toBeVisible();
     const token = /lem1_[A-Za-z0-9_-]{43}/.exec((await code.textContent()) ?? '')?.[0] ?? '';
     await expect(dialog.getByRole('status').filter({ hasText: 'Waiting for the machine…' })).toBeVisible();
     await handLine(m, token);
+    await expect(dialog.getByLabel('Name')).toHaveValue(hostnameOf(m), { timeout: 60_000 });
+    await dialog.getByRole('button', { name: 'Add', exact: true }).click();
     await expect(dialog.getByText('Added to your machines')).toBeVisible({ timeout: 60_000 });
     await expect(dialog.getByText(hostnameOf(m), { exact: true })).toBeVisible();
     await addedBy(m);
