@@ -96,13 +96,15 @@ test('a page closed with a relay-only tab gives its relay allocations back withi
   test.setTimeout(240_000);
   await signIn(page);
   await relayIdle(page);
-  // Created on the other page so that this page holds no allocation.
+  const handle = await relayHandle(page);
+  // The one page of the account, so that every allocation counted is its own: this one's list of the
+  // sessions of machine c goes over the relay ten seconds after it loads.
+  await page.goto('about:blank');
   const other = await page.context().newPage();
   const t = await createTerminal(other, await machineId(other, 'a'));
   await relayOnly(other, t);
   await expect(tab(other, t)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
   await expect(tab(other, t)).toHaveAttribute('data-path', 'relay', { timeout: 30_000 });
-  const handle = await relayHandle(page);
   const before = relayHeld(handle);
   expect(before, 'the relay-only tab holds allocations').toBeGreaterThan(0);
   const from = log('coturn.log').length;

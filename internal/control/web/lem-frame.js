@@ -128,11 +128,10 @@ export const MAX_ICE_PER_CID = 100;
 export const RELAY_FALLBACK_MS = 2000;
 
 /**
- * How long at most a PeerConnection of a tier given up on stays open for
- * its gathering to end: an Allocate over UDP granted after the wait still
- * gets its relay candidate and is released when the PeerConnection closes,
- * rather than holding the user's relay quota until coturn's lifetime ends
- * (up to 600 s). As the engine's retireGrace.
+ * How long at most a PeerConnection given up on stays open for its
+ * gathering to end: no browser's close() gives back an allocation whose
+ * answer is still on its way, and it would hold the user's relay quota
+ * until coturn's lifetime ends (up to 600 s). As the engine's retireGrace.
  */
 export const RETIRE_GRACE_MS = 10000;
 
@@ -278,7 +277,7 @@ export class ResourceFrame {
         this.remoteSeen = [];      // remote candidates taken, for a fallback's new PC
         this.relayWait = null;     // a relay-only tier's wait for its first relay candidate
         this.tier = 0;             // the tier gathered on: 0 all, 1 UDP, 2 TCP and TLS (iceServersFor)
-        this.retired = new Set();  // PeerConnections of a tier given up on, closed after retireGraceMs
+        this.retired = new Map();  // PeerConnections given up on, each with its close (retire)
         this.answered = false;
         this.swsp = new SwspChannel();
         this.swsp.onSendFailed = (dc) => this.onSendFailed(dc);
@@ -309,6 +308,7 @@ export class ResourceFrame {
         w.addEventListener('pagehide', (event) => {
             if (event && event.persisted) return;
             this.teardown('closed');
+            for (const close of this.retired.values()) close();
         });
         // To each admitted parent origin, each exactly.
         for (const o of this.parents) w.parent.postMessage({ v: 1, t: 'ready', build: this.config.build }, o);
@@ -592,7 +592,9 @@ export class ResourceFrame {
             const queued = this.remoteQueue;
             this.remoteQueue = [];
             for (const c of queued) pc.addIceCandidate(iceCandidateInit(c)).catch(() => {});
-            await pc.setLocalDescription(await pc.createAnswer());
+            const answer = await pc.createAnswer();
+            if (pc !== this.pc) return;
+            await pc.setLocalDescription(answer);
             if (pc !== this.pc) return;
             // The answer waits for a relay candidate on its tier, as the
             // first round's; none within relayFallbackMs: the answer goes
@@ -675,11 +677,11 @@ export class ResourceFrame {
     retire(pc) {
         const close = () => {
             clearTimeout(timer);
-            if (!this.retired.delete(pc)) return;
+            this.retired.delete(pc);
             try { pc.close(); } catch (e) { /* already closed */ }
         };
         const timer = setTimeout(close, this.retireGraceMs);
-        this.retired.add(pc);
+        this.retired.set(pc, close);
         pc.onicecandidate = (e) => { if (!e.candidate) close(); };
         if (pc.iceGatheringState === 'complete') close();
     }
@@ -691,7 +693,9 @@ export class ResourceFrame {
         if (pc !== this.pc) return;
         for (const c of this.remoteSeen) pc.addIceCandidate(iceCandidateInit(c)).catch(() => {});
         this.remoteQueue = [];
-        await pc.setLocalDescription(await pc.createAnswer());
+        const answer = await pc.createAnswer();
+        if (pc !== this.pc) return;
+        await pc.setLocalDescription(answer);
     }
 
     // Whether a STUN server answers over UDP. An auto connection's restart
@@ -884,13 +888,9 @@ export class ResourceFrame {
         this.remoteSeen = [];
         this.tier = 0;
         if (this.relayWait) this.relayWait.done(false);
-        for (const r of this.retired) {
-            try { r.close(); } catch (e) { /* already closed */ }
-        }
-        this.retired.clear();
         this.swsp.detach();
         if (pc) {
-            try { pc.close(); } catch (e) { /* already closed */ }
+            this.retire(pc);
             this.post({ v: 1, t: 'state', cid, s });
         }
         if (hadSession && this.hooks.onSessionEnd) this.hooks.onSessionEnd();

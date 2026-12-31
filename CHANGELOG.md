@@ -31,6 +31,11 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   held for 5 minutes starts this over. A machine that has moved to another network offers its new addresses
   when a connection is restored.
 
+### Fixed
+
+- A browser whose connection a machine refuses, or that ends while it opens, gives its place on the relay
+  back. It could keep one of a person's 16 for up to 10 minutes.
+
 ### Security
 
 - When access to a shared terminal or app is removed, what it last showed is taken off the guest's screen.

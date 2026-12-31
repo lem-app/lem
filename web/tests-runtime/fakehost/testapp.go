@@ -508,9 +508,10 @@ func startTURN(publicIP string) {
 			return turn.GenerateAuthKey(username, realm, "rt-secret"), true
 		},
 		PacketConnConfigs: []turn.PacketConnConfig{{
-			PacketConn:            udp,
+			PacketConn:            lateRelay{udp},
 			RelayAddressGenerator: &turn.RelayAddressGeneratorStatic{RelayAddress: net.ParseIP(publicIP), Address: "0.0.0.0"},
 		}},
+		EventHandler: relayEvents,
 	})
 	if err != nil {
 		log.Fatalf("turn: %v", err)
@@ -574,6 +575,7 @@ func main() {
 	mux.HandleFunc("/snapshot", snapshotAPI)
 	mux.HandleFunc("/follow", followAPI)
 	mux.HandleFunc("/restart", restartAPI)
+	mux.HandleFunc("/relay", relayAPI)
 	mux.HandleFunc("/folder", folderAPI)
 	mux.HandleFunc("/agent", agentAPI)
 	mux.HandleFunc("/shell", shellAPI)
@@ -592,6 +594,7 @@ func main() {
 		ignorePong.Store(false)
 		otherFp.Store(false)
 		lateICE.Store(false)
+		refuseOnGrant.Store(false)
 		folderNow.Store(fakeFolder)
 		agentReset()
 		sessionsReset()
