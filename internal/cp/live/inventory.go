@@ -100,6 +100,7 @@ func (h *Hub) intake(ctx context.Context, a *engineSession, snap *wire.Inventory
 	}
 	a.setTerminalsLack(snap.TerminalsLack)
 	h.reconcile(ctx, a, snap, fresh)
+	h.takeAccess(ctx, a, snap)
 	a.p.send(&wire.InventoryAck{Envelope: env(), Seq: snap.Seq})
 }
 

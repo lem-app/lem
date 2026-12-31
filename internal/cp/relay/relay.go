@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// Fails closed: when the meter cannot be trusted no one relays. Two pools, own and shared, so a
-// hostile shared app spends the shared pool only; the caller names the pool from the authorisation.
+// Fails closed: when the meter cannot be trusted no one relays. Three pools, own, shared and
+// machines, so a hostile shared app or a machine's bulk transfer spends its own only; the caller names
+// the pool from the authorisation.
 package relay
 
 import (
@@ -107,12 +108,13 @@ func (l *Ledger) Enabled() bool { return l != nil && l.metered }
 
 // Reading it neither evaluates the triggers nor logs: the admin dashboard must not change it.
 type Status struct {
-	Enabled         bool
-	Allowance       int64
-	SharedAllowance int64
-	FailClosed      string
-	Alert           string
-	LastReport      time.Time
+	Enabled           bool
+	Allowance         int64
+	SharedAllowance   int64
+	MachinesAllowance int64
+	FailClosed        string
+	Alert             string
+	LastReport        time.Time
 }
 
 func (l *Ledger) Status() Status {
@@ -122,19 +124,22 @@ func (l *Ledger) Status() Status {
 	plan := l.ents.Plan(entitlements.Free)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return Status{Enabled: true, Allowance: plan.RelayBytes, SharedAllowance: plan.SharedRelayBytes,
+	return Status{Enabled: true, Allowance: plan.RelayBytes, SharedAllowance: plan.SharedRelayBytes, MachinesAllowance: plan.MachineRelayBytes,
 		FailClosed: l.closed, Alert: l.alerted, LastReport: l.seen}
 }
 
 func AllowanceOf(e entitlements.Entitlements, pool turn.Pool) int64 {
-	if pool == turn.Shared {
+	switch pool {
+	case turn.Shared:
 		return e.SharedRelayBytes
+	case turn.Machines:
+		return e.MachineRelayBytes
 	}
 	return e.RelayBytes
 }
 
 // Fail closed first: a meter that cannot be trusted cannot say who is under the allowance.
-// The other pool's usage never counts.
+// Another pool's usage never counts.
 func (l *Ledger) Decide(ctx context.Context, userID string, pool turn.Pool) (State, error) {
 	if !pool.Valid() {
 		return Unavailable, errors.New("relay: no such pool")
@@ -404,7 +409,12 @@ func (l *Ledger) Usage(w http.ResponseWriter, r *http.Request, p auth.Principal)
 		return
 	}
 	resp := wire.RelayUsageResponse{ResetsAt: NextMonth(now).UnixMilli()}
+	asked := r.URL.Query().Get("machines") == "1"
 	for _, pool := range turn.Pools {
+		// Only for a page that asks: one loaded before there was the pool refuses the whole answer over it.
+		if pool == turn.Machines && !asked {
+			continue
+		}
 		allowance := AllowanceOf(e, pool)
 		if allowance == entitlements.Unlimited {
 			continue
@@ -415,13 +425,16 @@ func (l *Ledger) Usage(w http.ResponseWriter, r *http.Request, p auth.Principal)
 			return
 		}
 		u := &wire.RelayPoolUsage{Used: used, Allowance: allowance}
-		if pool == turn.Shared {
+		switch pool {
+		case turn.Shared:
 			resp.Shared = u
-		} else {
+		case turn.Machines:
+			resp.Machines = u
+		default:
 			resp.Own = u
 		}
 	}
-	if resp.Own == nil && resp.Shared == nil {
+	if resp.Own == nil && resp.Shared == nil && resp.Machines == nil {
 		httpx.NotFound(w)
 		return
 	}

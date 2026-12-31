@@ -186,6 +186,10 @@ type Hub struct {
 	leaveKey         [32]byte
 	acks             atomic.Uint64
 
+	// accessWrite orders what is stored and what is remembered of the access between machines. It is
+	// taken before mu, and held across the write.
+	accessWrite sync.Mutex
+
 	mu       sync.Mutex
 	engines  map[string]*engineSession // machine ID → its routable session
 	signedIn map[*engineSession]bool   // from hello_ack on, routable or not yet
@@ -206,6 +210,7 @@ type Hub struct {
 	heldSeen          map[string]uint64
 	heldLocks         [64]sync.Mutex
 	presence          map[string][]wire.Attachment
+	access            map[string]*accessList // machine ID → its list, of this session or one before
 	beforeOpSend      atomic.Pointer[func(*engineSession)]
 	afterUpgrade      atomic.Pointer[func()]
 	beforeAttach      atomic.Pointer[func()]
@@ -213,6 +218,7 @@ type Hub struct {
 	beforeEnd         atomic.Pointer[func(shareID string)]
 	beforeActivate    atomic.Pointer[func(ctx context.Context, shareID string) context.Context]
 	guestMinted       atomic.Pointer[func()]
+	machineMinted     atomic.Pointer[func()]
 	beforeReplace     atomic.Pointer[func(cid string)]
 	ownerMinted       atomic.Pointer[func()]
 	beforeTabRegister atomic.Pointer[func()]
@@ -220,6 +226,7 @@ type Hub struct {
 	restartProbed     atomic.Pointer[func(start bool)]
 	restartChecked    atomic.Pointer[func()]
 	frameQueried      atomic.Pointer[func()]
+	speaks            atomic.Pointer[[]int] // in place of SupportedProto
 	serving           sync.WaitGroup
 	tabs              *tabs
 	tabMux            *http.ServeMux
@@ -304,6 +311,7 @@ func New(o Options) *Hub {
 	return &Hub{
 		cfg: o.Config, db: o.DB, az: o.Authz, signer: o.Signer, turn: o.TURN, relay: o.Relay, now: now, t: t,
 		ents: o.Entitlements, reports: o.Reports, stepUpFresh: o.StepUpFresh, sessionAs: o.SessionPrincipal,
+		access:           map[string]*accessList{},
 		inviteFails:      ratelimit.New(InvitationFailures, InvitationFailureWindow),
 		previews:         ratelimit.New(PreviewsPerAddr, time.Minute),
 		confirming:       map[string]confirmHold{},
@@ -351,6 +359,8 @@ func (h *Hub) Mount(r Router) {
 	r.HandleCookie("GET /v1/machines/{machine_id}/resources", h.listResources)
 	r.HandleCookie("POST /v1/machines/{machine_id}/revoke", h.revokeMachine)
 	r.HandleCookie("POST /v1/machines/{machine_id}/rename", h.renameMachine)
+	r.HandleCookie("POST /v1/machines/{machine_id}/copy-seen", h.copySeen)
+	r.HandleCookie("POST /v1/machines/{machine_id}/grants/{grant_id}/revoke", h.revokeMachineGrant)
 	if h.relay.Enabled() {
 		r.HandleEngine("POST /v1/relay/report", h.relay.Report)
 		r.HandleCookie("GET /v1/relay/usage", h.relay.Usage)
@@ -396,6 +406,9 @@ func (h *Hub) Run(ctx context.Context) {
 			return
 		case <-t.C:
 			h.extendLeases(ctx, "")
+			if err := h.db.DropOldMachineRevocations(ctx, h.now()); err != nil && ctx.Err() == nil {
+				slog.Error("cp: access of machines: old revocations", "err", err)
+			}
 		case <-sweep.C:
 			h.sweep()
 		case <-shares:
@@ -507,7 +520,7 @@ func (h *Hub) extendLeases(ctx context.Context, machineID string) {
 	h.mu.Lock()
 	var live []held
 	for _, c := range h.conns {
-		if c.holder.opened() && (machineID == "" || c.machineID == machineID) {
+		if c.holder.opened() && (machineID == "" || c.machineID == machineID || c.holder.askedBy(machineID)) {
 			live = append(live, held{c, !c.holder.live()})
 		}
 	}
@@ -714,6 +727,9 @@ func (h *Hub) MachineChanged(ctx context.Context, machineID string) {
 		if tell := c.holder.to(); tell != nil {
 			tell(&wire.ConnectionClosed{Envelope: env(), CID: c.cid, Reason: "revoked"})
 		}
+	}
+	if err != nil || m.Status != "active" {
+		h.endAskedBy(ctx, machineID)
 	}
 	if err == nil && m.Status != "active" {
 		h.endTabs(h.db.EndTabsOfMachine(ctx, machineID, h.now()))

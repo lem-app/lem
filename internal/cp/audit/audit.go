@@ -35,9 +35,11 @@ const (
 	MachineKeyReplaced   Type = "machine.key_replaced"
 	MachineRevoked       Type = "machine.revoked"
 	MachineRenamed       Type = "machine.renamed"
-	MachineCloneAlert    Type = "machine.clone_or_rollback" // an alert only: the machine is never suspended
+	MachineCloneAlert    Type = "machine.clone_or_rollback"
+	MachineCopySeen      Type = "machine.copy_seen" // its owner said that it was them
 	MachineDuplicate     Type = "machine.duplicate_session"
 	MachineAuthFailed    Type = "machine.auth_failed"
+	MachineAccessRevoked Type = "machine.access_revoked" // another machine's, to a service on this one
 	SigningKeyActivated  Type = "signing_key.activated"
 	SigningKeyWithdrawn  Type = "signing_key.withdrawn"
 	PermitRejectedByHost Type = "permit.rejected_by_host"
@@ -88,8 +90,8 @@ var known = map[Type]bool{
 	StepUpFailed: true, SessionTrusted: true, SessionUntrusted: true, SessionRevoked: true, EnrollmentStarted: true, EnrollmentApproved: true,
 	EnrollmentDenied: true, EnrollmentCodeLocked: true, EnrollmentBadConfirm: true,
 	EnrollmentCodeFlood: true, EnrollmentStartFlood: true,
-	MachineEnrolled: true, MachineKeyReplaced: true, MachineRevoked: true, MachineRenamed: true, MachineCloneAlert: true,
-	MachineDuplicate: true, MachineAuthFailed: true, SigningKeyActivated: true,
+	MachineEnrolled: true, MachineKeyReplaced: true, MachineRevoked: true, MachineRenamed: true, MachineCloneAlert: true, MachineCopySeen: true,
+	MachineDuplicate: true, MachineAuthFailed: true, MachineAccessRevoked: true, SigningKeyActivated: true,
 	SigningKeyWithdrawn: true, PermitRejectedByHost: true, ConnectionClientErr: true,
 	AllowlistAdded: true, AllowlistRemoved: true, AllowlistBound: true, SignUpRefused: true,
 	UserDisabled: true, UserEnabled: true, EpochRaised: true, NoticesAcknowledged: true,

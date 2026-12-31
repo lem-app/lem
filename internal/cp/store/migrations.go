@@ -731,6 +731,50 @@ CREATE TABLE lock_machines (
 ) STRICT;
 CREATE INDEX lock_machines_statement ON lock_machines (owner_user_id, lock_id, seq);
 `, "f49d2994709ac6649006402a1ded668b62b341f8caf373551e2042142c720c23"},
+	{25, "machines reaching each other: access to end, and a relay pool", `
+-- What each machine last said of the other machines' access to its services, so
+-- that its owner sees it, and takes it away, while the machine is off. item is
+-- the report's row as the wire contract admitted it, which names nothing in the
+-- clear. revoked_at is when the owner took it away: the machine may still hold it.
+-- It gives nobody access: the machine alone decides that.
+CREATE TABLE machine_grants (
+	machine_id         TEXT NOT NULL REFERENCES machines (id) ON DELETE CASCADE,
+	grant_id           TEXT NOT NULL,
+	grantee_machine_id TEXT NOT NULL,
+	item               TEXT NOT NULL,
+	revoked_at         INTEGER,
+	PRIMARY KEY (machine_id, grant_id)
+) STRICT;
+CREATE INDEX machine_grants_grantee ON machine_grants (grantee_machine_id);
+CREATE INDEX machine_grants_revoked ON machine_grants (revoked_at) WHERE revoked_at IS NOT NULL;
+-- A third pool, machines: what a user's machines relay to each other, apart from
+-- what the user's own connections need. SQLite changes no check in place, so both
+-- tables are made anew and their rows copied whole.
+CREATE TABLE relay_handles_pooled (
+	handle  TEXT PRIMARY KEY CHECK (length(handle) = 16),
+	user_id TEXT NOT NULL REFERENCES users (id),
+	pool    TEXT NOT NULL DEFAULT 'own' CHECK (pool IN ('own', 'shared', 'machines'))
+) STRICT;
+INSERT INTO relay_handles_pooled (handle, user_id, pool) SELECT handle, user_id, pool FROM relay_handles;
+DROP TABLE relay_handles;
+ALTER TABLE relay_handles_pooled RENAME TO relay_handles;
+CREATE INDEX relay_handles_user ON relay_handles (user_id);
+CREATE TABLE relay_usage_pooled (
+	user_id TEXT NOT NULL REFERENCES users (id),
+	pool    TEXT NOT NULL CHECK (pool IN ('own', 'shared', 'machines')),
+	month   TEXT NOT NULL CHECK (length(month) = 7),
+	bytes   INTEGER NOT NULL CHECK (bytes >= 0),
+	PRIMARY KEY (user_id, pool, month)
+) STRICT;
+INSERT INTO relay_usage_pooled (user_id, pool, month, bytes) SELECT user_id, pool, month, bytes FROM relay_usage;
+DROP TABLE relay_usage;
+ALTER TABLE relay_usage_pooled RENAME TO relay_usage;
+-- As migration 18 did for the shared pool: a user cut to relay=0 must not relay
+-- between machines at the plan's allowance. A row already there is kept.
+INSERT OR IGNORE INTO entitlement_overrides (user_id, key, value, set_at, note)
+	SELECT user_id, 'relay_machines', value, set_at, 'migration 25, from relay: ' || note
+	FROM entitlement_overrides WHERE key = 'relay';
+`, "fbf16c3b9a508b86b704d5764ace9cd494d4ff4c256f57b79a9a31a115989952"},
 }
 
 // Steps whose old values must not stay in the file's free pages either. Each can run twice.
