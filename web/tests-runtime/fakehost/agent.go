@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -51,6 +52,8 @@ type agentStream struct {
 	out  chan []byte
 	stop chan struct{}
 	st   *stream
+	// The terminal whose focused pane it follows; "" for one of a session by its key.
+	res string
 }
 
 type agentState struct {
@@ -71,7 +74,32 @@ type agentState struct {
 var (
 	agentMu sync.Mutex
 	agents  = map[string]*agentState{}
+	// By terminal, the key of the session in its focused pane. Said of a key, /agent speaks of that
+	// session, whatever has the focus.
+	agentFocus = map[string]string{}
 )
+
+var agentKey = regexp.MustCompile(`^[0-9a-f]{16}$`)
+
+// Under agentMu: what a reading of the terminal is shown.
+func agentShown(res string) *agentState {
+	if key, ok := agentFocus[res]; ok {
+		return agentOf(key)
+	}
+	return agentOf(res)
+}
+
+// Under agentMu: what the stream reads now.
+func agentRead(st *stream) *agentState {
+	for _, a := range agents {
+		for to := range a.streams {
+			if to.st == st {
+				return a
+			}
+		}
+	}
+	return nil
+}
 
 func newEpoch() string {
 	var b [8]byte
@@ -185,8 +213,18 @@ func (s *session) openAgent(id uint32, st *stream) {
 	if from != nil {
 		line["from"] = from
 	}
+	key, keyed := st.syn["session"].(string)
+	if keyed {
+		line["session"] = key
+	}
 	logbook.add("agent", line)
 	if !agentOn.Load() {
+		s.sendControl(map[string]any{"type": "stream_reset", "stream_id": id, "code": "not_found", "message": "not found"})
+		return
+	}
+	agentMu.Lock()
+	defer agentMu.Unlock()
+	if keyed && (agents[key] == nil || agents[key].session == nil) {
 		s.sendControl(map[string]any{"type": "stream_reset", "stream_id": id, "code": "not_found", "message": "not found"})
 		return
 	}
@@ -205,9 +243,13 @@ func (s *session) openAgent(id uint32, st *stream) {
 			}
 		}
 	}()
-	agentMu.Lock()
-	defer agentMu.Unlock()
-	a := agentOf(s.claims.Res)
+	var a *agentState
+	if keyed {
+		a = agentOf(key)
+	} else {
+		to.res = s.claims.Res
+		a = agentShown(to.res)
+	}
 	seq, _ := from["seq"].(float64)
 	resumed := from != nil && str(from, "epoch") == a.epoch
 	if !resumed {
@@ -223,7 +265,10 @@ func (s *session) agentData(st *stream, flags uint16, payload []byte) {
 	}
 	agentMu.Lock()
 	defer agentMu.Unlock()
-	a := agentOf(s.claims.Res)
+	a := agentRead(st)
+	if a == nil {
+		return
+	}
 	st.body.Write(payload)
 	for {
 		i := bytes.IndexByte(st.body.Bytes(), '\n')
@@ -291,7 +336,7 @@ func agentReset() {
 			close(to.stop)
 		}
 	}
-	agents = map[string]*agentState{}
+	agents, agentFocus = map[string]*agentState{}, map[string]string{}
 }
 
 // /agent?terminal=…&do=…:
@@ -304,6 +349,8 @@ func agentReset() {
 //	outcome   the body answers every action from now on; null answers none
 //	break     code: every open stream is reset with it; forget=1: in a new epoch, all still held
 //	end       every open stream ends, as with its terminal
+//	focus     the body, a session's key: the terminal's focused pane is that session's now; empty,
+//	          the terminal has no panes, and one session at a time
 func agentAPI(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 64<<20))
@@ -372,10 +419,29 @@ func agentAPI(w http.ResponseWriter, r *http.Request) {
 		finish(func(to *agentStream) {
 			to.s.sendControl(map[string]any{"type": "stream_reset", "stream_id": to.id, "code": code, "message": strings.ReplaceAll(code, "_", " ")})
 		})
+	case "focus":
+		was, key := agentShown(q.Get("terminal")), string(body)
+		if key == "" {
+			delete(agentFocus, q.Get("terminal"))
+			break
+		}
+		if !agentKey.MatchString(key) {
+			http.Error(w, "focus: a session's key", http.StatusBadRequest)
+			return
+		}
+		agentFocus[q.Get("terminal")] = key
+		now := agentShown(q.Get("terminal"))
+		for to := range was.streams {
+			if to.res == q.Get("terminal") && now != was {
+				delete(was.streams, to)
+				now.streams[to] = true
+				now.tell(to, agentLines(append([]map[string]any{now.start(false)}, now.since(0)...)...))
+			}
+		}
 	case "end":
 		finish(func(to *agentStream) { to.s.send(to.id, flagFIN, nil) })
 	default:
-		http.Error(w, "do: on, off, guest, session, can, say, chunk, outcome, break or end", http.StatusBadRequest)
+		http.Error(w, "do: on, off, guest, session, can, say, chunk, outcome, break, focus or end", http.StatusBadRequest)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

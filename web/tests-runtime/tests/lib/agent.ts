@@ -24,6 +24,7 @@ export const agent = {
   /** Terminals opened from now on carry no files, as the engine answers a guest who may type. */
   guest: () => host('guest'),
   off: async () => {
+    await host('focus', '');
     await host('session', 'null');
     await host('chunk', undefined, '&n=16384');
     await host('can', '[]');
@@ -87,6 +88,24 @@ export const STORY: Event[] = [
   says('a3', 'The login test passes. Nothing else has the same race.'),
   state('idle', { model: 'claude-opus-5-5' }),
 ];
+
+/** A herdr in termA with a session in each pane, by key; the first has the focus. None is told of on the
+ *  sessions stream until hostEveryPane does. */
+export const herdr = {
+  begin: async (sessions: readonly { key: string; id: string; story: Event[] }[]) => {
+    for (const { key, id, story } of sessions) {
+      await host('can', JSON.stringify(['send', 'queue', 'interrupt']), '', key);
+      await host('session', JSON.stringify({ ...SESSION, id, key }), '', key);
+      await host('say', story.map((e) => JSON.stringify(e)).join('\n'), '', key);
+    }
+    if (sessions[0] !== undefined) await herdr.focus(sessions[0].key);
+  },
+  /** Someone at the machine goes to that session's pane. */
+  focus: (key: string) => host('focus', key),
+  say: (key: string, ...events: Event[]) => host('say', events.map((e) => JSON.stringify(e)).join('\n'), '', key),
+  /** Its agent ends, and the machine forgets the key. */
+  end: (key: string) => host('session', 'null', '', key),
+};
 
 export const view = (f: Frame) => f.locator('.lem-agent');
 /** What was said and done, without the line that ends a turn. */

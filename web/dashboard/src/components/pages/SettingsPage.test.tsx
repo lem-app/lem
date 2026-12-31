@@ -18,6 +18,7 @@ import type { LockView } from '@/lock/keeper';
 import { newRendererOn, RENDERER_KEY } from '@/runtime/renderer-pref';
 import { notifierFor } from '@/runtime/notify';
 import { delegatedLine, markDelegated } from '@/lib/own-tab';
+import { panesMode, resetPanesMode } from '@/runtime/panes-mode';
 import { fakeLock, type FakeLock } from '@/test-lock';
 import { fakeApi } from '@/test-notify';
 import { at as standing, known, split } from '@/test-lock-screens';
@@ -420,6 +421,24 @@ describe('Settings', () => {
     const section = screen.getByRole('region', { name: 'Notifications' });
     expect(within(section).queryByRole('switch')).toBeNull();
     expect(within(section).getByText(NO_NOTIFICATIONS)).toBeTruthy();
+  });
+
+  it('herdr sessions: every pane until the focused one is chosen, kept in this browser alone', () => {
+    localStorage.clear();
+    resetPanesMode();
+    const asked = vi.spyOn(globalThis, 'fetch');
+    renderWith({ page: 'appearance', agentView: true });
+    const section = screen.getByRole('region', { name: 'Agent view' });
+    const choice = within(section).getByRole<HTMLSelectElement>('combobox', { name: 'herdr sessions' });
+    expect([...choice.options].map((o) => o.text)).toEqual(['Every pane', 'Focused pane']);
+    expect(choice.value).toBe('every');
+    asked.mockClear();
+    fireEvent.change(choice, { target: { value: 'focused' } });
+    expect([choice.value, panesMode()]).toEqual(['focused', 'focused']);
+    expect(asked).not.toHaveBeenCalled();
+    asked.mockRestore();
+    localStorage.clear();
+    resetPanesMode();
   });
 
   it('signs out everywhere only after it is confirmed, and says why it failed', async () => {

@@ -21,10 +21,13 @@ interface Box {
   element: HTMLElement;
   update(next: object): void;
   focus(): void;
+  leave(): { draft: string; files: unknown[] };
+  enter(files: unknown[]): void;
   destroy(): void;
 }
 interface BoxWindow {
   box: Box;
+  left: unknown[];
   acts: Action[];
   answers: ((o: unknown) => void)[];
   auto: unknown;
@@ -118,6 +121,19 @@ export async function mountBox(
     uploads: () => page.evaluate(() => (window as unknown as BoxWindow).uploads.map((u) => [u.name, u.into, u.type])),
     /** Ends upload i: a path where it arrived, or a code why it did not. */
     arrive: (i: number, r: string | { code: string }) => page.evaluate(([i, r]) => (window as unknown as BoxWindow).uploads[i as number]!.done(r as string), [i, r] as const),
+    /** The user goes to another session, and later back to this one; what was written comes back. */
+    leave: () =>
+      page.evaluate(() => {
+        const w = window as unknown as BoxWindow;
+        const { draft, files } = w.box.leave();
+        w.left = files;
+        return draft;
+      }),
+    comeBack: () =>
+      page.evaluate(() => {
+        const w = window as unknown as BoxWindow;
+        w.box.enter(w.left);
+      }),
     outside: () => page.evaluate(() => (window as unknown as BoxWindow).outside),
   };
 }

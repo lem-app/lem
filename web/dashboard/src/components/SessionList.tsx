@@ -10,13 +10,14 @@ import { cn } from '@lem/design-system/react/cn';
 import { useLem } from '@/app-context';
 import { Empty, Section } from '@/components/pages/Section';
 import { useDialogs } from '@/components/dialogs/controller';
+import { useAgentBar } from '@/components/workspace/agent-bar';
 import { STATE_ICON, STATE_WORD } from '@/components/workspace/TabSignals';
 import { useInventory } from '@/lib/inventory';
 import { useOpenSession } from '@/lib/open-session';
 import { navigate, useRoute } from '@/lib/router';
 import { firstRows, useSteadyOrder } from '@/lib/session-order';
 import { sessionAge, sessionFolder, sessionNotes, sessionTitle } from '@/lib/session-text';
-import { useSessions, type AgentSession, type SessionState } from '@/runtime/sessions';
+import { shownIn, useSessions, type AgentSession, type SessionState } from '@/runtime/sessions';
 
 const HOME_ROWS = 8;
 const SIDEBAR_ROWS = 6;
@@ -232,8 +233,9 @@ export function SidebarSessions() {
   const onView = useRoute().name === 'workspace';
   const { tabs, tiles } = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot);
   const { rows, hold } = useHeldRows(view?.sessions ?? NO_ROWS);
-  if (view === null || view.machines.length === 0) return null;
   const selected = onView ? tabs.find((t) => t.id === tiles?.selected) : undefined;
+  const bar = useAgentBar(selected?.host ?? null);
+  if (view === null || view.machines.length === 0) return null;
   const shown = firstRows(rows, SIDEBAR_ROWS);
   return (
     <>
@@ -251,7 +253,8 @@ export function SidebarSessions() {
                   selected !== undefined &&
                   selected.guest === undefined &&
                   selected.machineId === s.machine.machine_id &&
-                  selected.ref.id === s.terminal.ref.id
+                  s.terminals.some((t) => t.ref.id === selected.ref.id) &&
+                  shownIn(bar, s)
                 }
               />
             </li>
