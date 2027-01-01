@@ -410,18 +410,6 @@ func (p *fronts) FolderInFront(_ context.Context, id string) (string, string, in
 	return "/", "/", pid, nil
 }
 
-// inFolder has every terminal work in one folder, and says nothing of what is in front.
-type inFolder struct {
-	provider.TerminalProvider
-	folder string
-}
-
-func (p *inFolder) TakesFolders(context.Context) bool { return true }
-
-func (p *inFolder) Folder(context.Context, string) (string, string, error) {
-	return p.folder, "/", nil
-}
-
 // paned is an env whose terminals named have a client of herdr h in front, and a list being read.
 func paned(t *testing.T, h *fakeHerdr, names ...string) (e *env, ids []string, p *SessionsPage) {
 	t.Helper()

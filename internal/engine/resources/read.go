@@ -100,12 +100,10 @@ func (m *Manager) openRead(ctx context.Context, l lease, ref protocol.Ref, path 
 	if err != nil {
 		return nil, err
 	}
-	if front != 0 && relative(path) {
+	if relative(path) {
 		// A pane's folder replaces the terminal's only as the place a relative path starts
 		// from: whatever it says, the file is opened as an absolute path naming it would be.
-		if inner, ok := innerFolder(ctx, front, home); ok && typeable(inner) {
-			folder = inner
-		}
+		folder = shownFolder(ctx, folder, home, front)
 	}
 	abs, err := readTarget(path, folder, home)
 	if err != nil {

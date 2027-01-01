@@ -102,8 +102,8 @@ func TestTheListsPermitDoesNothingElse(t *testing.T) {
 	app := e.createApp(3000)
 	for _, ref := range []protocol.Ref{machine, trm(id)} {
 		l := e.lease(ref, protocol.ActSessionsList)
-		_, _, folder := e.m.terminalFolder(context.Background(), l, trm(id))
-		_, file := e.m.openFile(context.Background(), l, trm(id), IntoPaste, "", "a.txt", 1)
+		_, _, folder := e.m.terminalFolder(context.Background(), l, trm(id), "")
+		_, file := e.m.openFile(context.Background(), l, trm(id), "", IntoPaste, "", "a.txt", 1)
 		_, read := e.m.openRead(context.Background(), l, trm(id), "a.txt", false)
 		_, list := e.m.listFolder(context.Background(), l, trm(id), "/")
 		_, conversation := e.m.openAgent(l, trm(id), "", "", 0)

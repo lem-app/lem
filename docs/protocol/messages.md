@@ -193,7 +193,7 @@ Envelope: `t` (the message name), `v` `1`, beside the message's own members.
 
 | Name | Direction | When | Fields | Cap |
 |---|---|---|---|---|
-| `init` | D→frame | once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only. scroll (a terminal's): whether the machine's engine takes touch scroll (terminal DAT tag 5) by its version, absent when the version cannot tell; it only chooses between sending scrolls and showing a note. copy (a terminal's): whether this browser allows programs on the machine to copy to its clipboard (OSC 52); absent is not allowed. copy_off (a terminal's): true when this browser has program copy Off for the machine, so the frame's terminal SYN says "copy":false and the engine starts no watch for it; absent is not Off. look (a terminal's): the appearance this browser draws terminals in (term_look); absent, the page's own. rows (a terminal's): true when this browser has the new terminal renderer on, so the frame asks the engine for frames of the screen and draws them itself, and takes the byte stream where the engine has none; absent is off. path (an app's): the content frame's first path and query, sent only after the user chose it: by a tab's shell (its question about a link, or its own address restored on a reload in the same tab), or by D after the user's click on its question about a link pressed in a terminal; absent is /. hash (an app's, only with path): that page's fragment (app_hash); the frame takes path and hash from the origin it accepted init from, holds them to app_path and app_hash again, and opens the content frame there only when the browser's URL parser gives back exactly them at its own origin, else at /. It starts with / and not //, is printable ASCII without #, \ or whitespace, at most 2048 bytes; a % is always %XX, never %2e, %2f or %5c; no . or .. segment; its first segment never begins __bb, __bi or __lem in any case, nor with a % that could spell one | `user_id` `str16`; `machine_id` `str16`; and exactly one of {`kind` `"terminal"`; `resource_id` `terminal_id`; `scroll?` boolean; `copy?` boolean; `copy_off?` boolean; `rows?` boolean; `look?` `term_look`} \| {`kind` `"app"`; `resource_id` `app_id`; `upstream` {port: `port`, family: `family`}; `path?` `app_path`; `hash?` `app_hash`} | — |
+| `init` | D→frame | once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only. scroll (a terminal's): whether the machine's engine takes touch scroll (terminal DAT tag 5) by its version, absent when the version cannot tell; it only chooses between sending scrolls and showing a note. copy (a terminal's): whether this browser allows programs on the machine to copy to its clipboard (OSC 52); absent is not allowed. copy_off (a terminal's): true when this browser has program copy Off for the machine, so the frame's terminal SYN says "copy":false and the engine starts no watch for it; absent is not Off. look (a terminal's): the appearance this browser draws terminals in (term_look); absent, the page's own. rows (a terminal's): true when this browser has the new terminal renderer on, so the frame asks the engine for frames of the screen and draws them itself, and takes the byte stream where the engine has none; absent is off. path (an app's): the content frame's first path and query, sent only after the user chose it: by a tab's shell (its question about a link, or its own address restored on a reload in the same tab), or by D after the user's click on its question about a link pressed in a terminal; absent is /. hash (an app's, only with path): that page's fragment (app_hash); the frame takes path and hash from the origin it accepted init from, holds them to app_path and app_hash again, and opens the content frame there only when the browser's URL parser gives back exactly them at its own origin, else at /. It starts with / and not //, is printable ASCII without #, \ or whitespace, at most 2048 bytes; a % is always %XX, never %2e, %2f or %5c; no . or .. segment; its first segment never begins __bb, __bi or __lem in any case, nor with a % that could spell one. page_key (an app's, from D alone): 16 random bytes D made for this pane in this browser tab and keeps in its own sessionStorage, no ID of anything. The frame keeps the page its content frame is on in its own origin's sessionStorage under it, and opens that page first where init has no path, held to the same check as path; D is never told the page. D forgets the key when the pane closes, at sign-out and at another user's sign-in, and the page can then not be opened again. Absent, nothing is kept and the first page is path or / | `user_id` `str16`; `machine_id` `str16`; and exactly one of {`kind` `"terminal"`; `resource_id` `terminal_id`; `scroll?` boolean; `copy?` boolean; `copy_off?` boolean; `rows?` boolean; `look?` `term_look`} \| {`kind` `"app"`; `resource_id` `app_id`; `upstream` {port: `port`, family: `family`}; `path?` `app_path`; `hash?` `app_hash`; `page_key?` `id16`} | — |
 | `prepare` | D→frame | D decided to connect; the frame makes a fresh certificate and reports fp | none | — |
 | `offer` | D→frame | only after D verified HP. mode (a terminal's): view when the connection's permit only views (connection.create.response's mode is view, a guest's Can view share); absent, the connection controls (the owner's, or a guest's control permit). With view the frame opens its terminal stream as a view stream for this connection: it draws at the size the engine gives (SYN reply, terminal tag 7), scaled to fit, and sends nothing but history requests (tag 6), and on a snapshot stream nothing at all; no typing, paste, resize, scroll or program copy. Any other value is no offer; an app frame given mode makes no connection | `cid` `id16`; `sdp` `sdp`; `ice_servers` `ice_servers`; `transport` `transport`; `mode?` `"view"` | — |
 | `ice` | both | trickled candidates; at most 100 per cid, counted again from each restart | `cid` `id16`; `candidate` `candidate` | — |
@@ -760,12 +760,13 @@ A picture pasted into a terminal, or files dropped on it, go to the machine one 
 for the owner's own permit to type in that terminal: a guest's, one that may type included, is reset
 `not_found` before the engine looks further, as for a terminal that does not exist. No `mode`.
 
-SYN `{"type":"file","resource":<trm_ id>,"into":"paste"|"here","folder","name","size"}`, no
+SYN `{"type":"file","resource":<trm_ id>,"into":"paste"|"here"[,"session"],"folder","name","size"}`, no
 other member; `folder` with `here` only, and required there by an engine whose terminal SYN reply
 says `"folder_checked":true`; the page sends it to such an engine only, and to one without the
 marker today's SYN, which that engine takes. `paste` puts the file in
 `~/.lem/pasted`, named for when it came with the name's extension, deleted after seven days;
-`here` in the folder of the terminal's program in front, under its name without control or format
+`here` in the terminal's folder, that of its program in front or, where that is a multiplexer Lem
+follows (herdr) and says it, of its pane in focus, under its name without control or format
 characters, `/` or a leading dash or space. `folder` is the absolute path the page showed for the
 drop, as the folder stream gave it: the engine looks the terminal's folder up again and, when it
 is another, resets `folder_changed` and writes nothing, so a file never lands anywhere the user was
@@ -776,11 +777,16 @@ folder comes from the kernel with every link resolved), and must be a folder the
 its FIN is `{"path":<absolute path>}`. The file is written under a temporary name and given its
 own only when whole: a new file always, the first of name, name-2, name-3... that nothing has, a
 link included, and never with an execute bit. A reset either way, a short or long file, or the
-connection ending leaves nothing. A folder whose name has a control or format character is
-`unsupported`, since the page types the path; no permission to write there is
-`permission_denied`.
+connection ending leaves nothing. `session`, with `here` only, is the key of a session in this terminal
+(the agent stream's, below): for one in a pane the folder is then the one its agent works in,
+whatever has the focus, which the engine reads from the agent's process and holds `folder` to as it
+does the terminal's. A key that the agent stream would refuse resets `not_found`, and one that is
+no key `invalid_argument`, as `session` itself does at an engine of before it: the page then asks
+without it. An agent's folder that is gone or cannot be read is `unsupported`: no other takes its
+place. A folder whose name has a control or format character is `unsupported` too, since the page
+types the path; no permission to write there is `permission_denied`.
 
-SYN `{"type":"folder","resource":<trm_ id>}` asks where a dropped file would go: an empty SYN
+SYN `{"type":"folder","resource":<trm_ id>[,"session"]}` asks where a dropped file would go: an empty SYN
 and a FIN `{"folder","home"}`, both absolute, or a reset.
 
 SYN `{"type":"read","resource":<trm_ id>,"path"[,"whole":true]}`, no other member, reads one
@@ -799,7 +805,7 @@ connection holds under 128 KiB not yet sent, so the terminal's output waits behi
 
 SYN `{"type":"list","resource":<trm_ id>[,"path"]}`, no other member, lists one folder through
 the terminal, for the same permit only and only where the terminal's SYN reply said `"list":true`:
-the Files panel. No path is the folder of the terminal's program in front, `"~"` the user's home,
+the Files panel. No path is the terminal's folder, as for a drop, `"~"` the user's home,
 and any other path is absolute; one that has a control or format character, or U+FFFD, is
 `invalid_argument`. No link is followed anywhere on the way (home itself is opened as the system
 names it): a link is `unsupported`, as is anything but a folder; no permission is
@@ -886,8 +892,8 @@ for its lock, docs/protocol/lock.md) sealed to the browser (RFC 8291), under a t
 files, only where can names `attach`, are 1 to 16 absolute paths of at most 4 KiB each, files the page
 put on the machine first over the file stream; with files, text may be empty. Only the owner's
 permit may name any, and each must be a regular file in the paste folder under a name Lem gave it,
-or under the folder the terminal works in, or, in a reading by `session`, the one that session's
-agent works in, reached through no link: else the outcome is
+or under the folder the terminal works in or the one that the agent of the session read works in,
+reached through no link: else the outcome is
 `invalid`, `unsupported` for anyone but the owner or a terminal that is gone, `failed` when the
 terminal service does not say in time where the terminal works or that folder's name cannot be
 typed, and nothing is sent. The check keeps guests from handing the agent files and keeps the

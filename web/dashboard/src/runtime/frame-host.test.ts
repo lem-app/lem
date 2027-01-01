@@ -1225,6 +1225,25 @@ describe('a screen to keep', () => {
   });
 });
 
+describe("FrameHost: where an app's content frame is", () => {
+  it('is taken from an app’s frame after its init, and from no terminal’s', () => {
+    const said: unknown[] = [];
+    const at = { v: 1, t: 'at', path: '/a?b=1', hash: '#c' };
+    const app = frame('app');
+    app.host.onAt = (page) => said.push(page);
+    app.deliver(at);
+    expect(said, 'taken before init').toEqual([]);
+    const term = inited();
+    term.host.onAt = (page) => said.push(page);
+    term.deliver(at);
+    expect(said, 'taken from a terminal').toEqual([]);
+    app.host.post({ ...INIT, kind: 'app', upstream: { port: 80, family: 'v4' } });
+    app.deliver(at);
+    expect(said).toEqual([{ path: '/a?b=1', hash: '#c' }]);
+    expect([...app.got, ...term.got]).toEqual([]);
+  });
+});
+
 describe('FrameHost: the sessions of every pane', () => {
   const T = 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9T1';
   const [A, B] = ['a'.repeat(16), 'b'.repeat(16)];

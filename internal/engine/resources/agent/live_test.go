@@ -9,10 +9,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lem-app/lem/internal/engine/resources/internal/peer"
 )
 
 func (w *attn) named(term, id string) *session {
-	return w.h.begin(term, &link{pid: 7}, message{Session: &Session{ID: id, Cwd: "/w"}})
+	return w.h.begin(term, &link{agent: peer.Process{PID: 7}}, message{Session: &Session{ID: id, Cwd: "/w"}})
 }
 
 func (w *attn) goLive(s *session) {
@@ -23,7 +25,7 @@ func (w *attn) goLive(s *session) {
 }
 
 func liveAs(id, state string, since time.Time) Live {
-	return Live{Terminal: termA, In: termA, PID: 7, ID: id, Cwd: "/w", State: state, Since: since}
+	return Live{Terminal: termA, In: termA, Process: peer.Process{PID: 7}, ID: id, Cwd: "/w", State: state, Since: since}
 }
 
 func woken(c <-chan struct{}) bool {
