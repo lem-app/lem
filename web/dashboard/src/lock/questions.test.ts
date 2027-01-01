@@ -11,7 +11,7 @@ import type { LockReport } from '@/api/types';
 import type { OwnChain } from './chain';
 import { Machines, type Question, type Seen, type Which } from './machines';
 import * as q from './questions';
-import { sharesIn } from './report';
+import { toldIn } from './report';
 import type { KnownMachine } from './store';
 
 const bytes = (n: number) => Uint8Array.of(n);
@@ -36,7 +36,7 @@ const seen = (key = ITS): Seen => ({
   changes: [],
   from: 0,
   at: 5,
-  told: sharesIn(undefined),
+  told: toldIn(undefined),
 });
 
 /** A machine that is known, listed and online, and what became of it on this visit. */

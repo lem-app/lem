@@ -396,7 +396,11 @@ func (hc *hostConn) newPeerConnection(cert webrtc.Certificate, servers []wire.IC
 		}
 	}
 	se.SetSrflxAcceptanceMinWait(srflxAcceptanceMinWait)
-	se.SetPrflxAcceptanceMinWait(prflxAcceptanceMinWait)
+	prflxWait := prflxAcceptanceMinWait
+	if d := a.cfg.hooks.prflxWait; d > 0 {
+		prflxWait = d
+	}
+	se.SetPrflxAcceptanceMinWait(prflxWait)
 	se.SetICEMaxBindingRequests(iceMaxBindingRequests)
 	// No mDNS socket: nothing on the local network reaches the engine by a well-known port.
 	se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)

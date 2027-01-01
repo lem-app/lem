@@ -32,9 +32,10 @@ async function state(t: Trust): Promise<State> {
   return t as State;
 }
 
-const checkSigned = (s: State, signed: Signed) => verifyAssertion(s.passkeys, s.rpId, s.origins, signed);
+export const checkSigned = (s: State, signed: Signed) =>
+  verifyAssertion(s.passkeys, s.rpId, s.origins, signed);
 
-function checkMine(s: State, t: Pick<Trust, 'accountId' | 'lockId'>) {
+export function checkMine(s: State, t: Pick<Trust, 'accountId' | 'lockId'>) {
   if (t.accountId !== s.accountId) throw new LockError('other-account');
   if (!same(t.lockId, s.lockId)) throw new LockError('other-lock');
 }

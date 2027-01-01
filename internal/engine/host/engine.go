@@ -84,6 +84,7 @@ type hooks struct {
 	beforeServe                 func()
 	relayFallbackAfter          time.Duration
 	retireGrace                 time.Duration
+	prflxWait                   time.Duration
 	afterOfferWrite             func()
 	watchWoke                   func()
 

@@ -264,6 +264,25 @@ describe('HttpApi', () => {
     await expect(bound(fake(200, body)).resources('m_1')).rejects.toThrow('another machine');
   });
 
+  it('a service is no screen to open, and is left out of the list of them', async () => {
+    const [trm, svc] = ['trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW', 'svc_01JDX5Q0Z8K3M4N5P6R7S8T9SV'];
+    const at = { created_at: 1, updated_at: 1 };
+    const upstream = { kind: 'loopback', port: 5432, family: 'v4' };
+    const list = {
+      machine_id: 'm_1',
+      state_id: 'AAAAAAAAAAAAAAAAAAAAAA',
+      seq: 0,
+      resources: [
+        { ref: { kind: 'terminal', id: trm }, label: 'build', ...at, state: 'running', attached: 0 },
+        { ref: { kind: 'service', id: svc }, label: 'Service', name: 'A'.repeat(123), ...at, upstream },
+      ],
+      unknown: [{ kind: 'service', id: svc }],
+    };
+    const got = await bound(fake(200, JSON.stringify(list))).resources('m_1');
+    expect(got.resources.map((r) => r.ref.id)).toEqual([trm]);
+    expect(got.unknown).toEqual([]);
+  });
+
   it('every workspace write goes with keepalive, so one under way outlives the page', async () => {
     const seen: { url: string; init: RequestInit | undefined }[] = [];
     const api = bound(fake(200, '{"revision":4}', seen));

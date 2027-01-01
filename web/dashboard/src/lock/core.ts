@@ -39,6 +39,7 @@ import { Handover, type Lacking } from './handover';
 import { namesKeyId, newNamesKey, sealLabel } from './label';
 import { Leftovers } from './leftovers';
 import { NamesKey, readsNames } from './names-key';
+import { Network } from './network';
 import { PasskeyNames } from './passkey-names';
 import {
   LockStop,
@@ -103,8 +104,9 @@ import {
   upToDate,
 } from './questions';
 import { actionFor, NOTHING, writeHandover, type ConnectionAsk } from './tab';
-import { sharesIn } from './report';
-import { begin, join, newChange, newPass, passUnder, type Newcomer, type Touch } from './touch';
+import { toldIn } from './report';
+import { LAST_SEQ } from './roster';
+import { begin, join, newChange, newPass, newRoster, passUnder, type Newcomer, type Touch } from './touch';
 import { madeHere } from './transports';
 import { noteClear, noteTrust, passEnd, trustNow, watchReturn, type BrowserTrust, type Term } from './trust';
 import { delegate, type MachineIdentity } from './vouch';
@@ -208,6 +210,7 @@ export class LockKeeper implements Lock {
   private readonly leftovers: Leftovers;
   private readonly offers: Offers;
   private readonly handover: Handover;
+  private readonly network: Network;
   // Each lock.start under way, by its key: the chain that the machine was handed, and the pass that is good there.
   private readonly starting = new Map<string, Opens>();
   private stored: Stored;
@@ -231,6 +234,7 @@ export class LockKeeper implements Lock {
       now: this.now,
       isOver: () => this.over,
       chain: () => this.chain,
+      roster: () => this.network.place,
       judged: (id, s) => this.judged(id, s),
       sweep: () => this.sweep(),
       brought: (id) => this.brought(id),
@@ -263,6 +267,7 @@ export class LockKeeper implements Lock {
     this.reader = new NewsReader(d.accountId, page);
     this.leftovers = new Leftovers(d, this.machines, page);
     this.namesKey = new NamesKey(d, this.names, this.machines, page);
+    this.network = new Network(d, this.machines, page);
     this.snap = { ...OFF, offered: d.offered, kept: this.kept, account: this.stranger };
     this.loaded = this.load();
     const reload = () => this.reload();
@@ -351,10 +356,11 @@ export class LockKeeper implements Lock {
       // and never one that another tab made a moment ago.
       const waiting = await store.pending(accountId);
       const kept = await store.chain(accountId);
-      const [me, ended, machines] = await Promise.all([
+      const [me, ended, machines, roster] = await Promise.all([
         store.me(accountId),
         store.ended(accountId),
         store.machines(accountId),
+        store.roster(accountId),
       ]);
       const chain = kept && (await loadChain(kept.lockId, kept));
       const old = await Promise.all(ended.map((c) => loadChain(c.lockId, c)));
@@ -373,6 +379,7 @@ export class LockKeeper implements Lock {
       this.ended = old;
       this.reader.take(text);
       this.machines.load(machines);
+      this.network.load(roster);
       if (this.holdsUntrusted) {
         this.secretsToGo = false;
         void this.dropSecrets();
@@ -470,6 +477,7 @@ export class LockKeeper implements Lock {
         // Whatever is wrong with it, it opens nothing, and a touch makes the next one.
       }
     if (chain !== null) await this.names.open(chain, this.pending);
+    await this.network.follow();
     if (this.over) return;
     this.until = until;
     if (this.reader.isBehind) this.reload();
@@ -535,6 +543,7 @@ export class LockKeeper implements Lock {
       news,
       fresh: this.reader.fresh(passkeys),
       reviewing: this.reader.reviewing,
+      network: this.network.view,
     };
     for (const fn of [...this.listeners]) fn();
   }
@@ -569,6 +578,7 @@ export class LockKeeper implements Lock {
     const off = last === 'off';
     const placed = this.machines.placed(machineId);
     const split = m !== null && this.machines.forked(m);
+    const pinned = this.network.pinned(machineId);
     return {
       stands: this.word(machineId, where, off),
       off,
@@ -580,7 +590,9 @@ export class LockKeeper implements Lock {
       unwritable: placed === 'unwritable',
       branch: split && m.head !== null && m.branch ? { id: b64(m.head), passkeys: m.branch.passkeys } : null,
       other: where === 'other',
-      ...(s !== null && this.machines.believed(machineId) ? s.told : sharesIn(undefined)),
+      ...(s !== null && this.machines.believed(machineId) ? s.told : toldIn(undefined)),
+      inStep: this.network.hasNewest(machineId),
+      pinned: pinned && { keyVersion: pinned.keyVersion, keyId: b64(pinned.keyId) },
     };
   }
 
@@ -725,6 +737,7 @@ export class LockKeeper implements Lock {
     if (theirs !== null) await this.follow(ours, theirs);
     const branch = theirs === null ? await this.branch(machineId, s, ours) : undefined;
     await this.keep({ ...this.asReported(machineId, s), branch });
+    await this.network.hear(s);
   }
 
   // A machine this browser believes stands at theirs: the only way the chain kept here gets longer.
@@ -791,7 +804,14 @@ export class LockKeeper implements Lock {
   }
 
   private asReported(machineId: string, s: Seen): KnownMachine {
-    const { state, key, lock_id, head, reads, names_key } = s.report;
+    const { state, key, lock_id, head, reads, names_key, roster_seq: seq, roster_head } = s.report;
+    const { pin } = this.machines.at(machineId);
+    // Silence on its list is not "none". While its lock is on, what it signed before stands: it takes no older one.
+    const was = state === 'on' ? pin?.roster : undefined;
+    const roster =
+      seq === undefined
+        ? was
+        : { seq, head: roster_head === undefined ? null : decodeBase64Url(roster_head) };
     return {
       account: this.d.accountId,
       machineId,
@@ -799,12 +819,12 @@ export class LockKeeper implements Lock {
       keyVersion: s.keyVersion,
       lockKey: decodeBase64Url(key),
       state,
-      lockId:
-        lock_id === undefined ? (this.machines.at(machineId).pin?.lockId ?? null) : decodeBase64Url(lock_id),
+      lockId: lock_id === undefined ? (pin?.lockId ?? null) : decodeBase64Url(lock_id),
       head: head === undefined ? null : decodeBase64Url(head),
       at: s.at,
       reads,
       named: names_key !== undefined,
+      ...(roster !== undefined && { roster }),
     };
   }
 
@@ -939,7 +959,16 @@ export class LockKeeper implements Lock {
     if (stands === 'behind' || stands === 'joining' || (this.pending !== null && stands === 'locked'))
       await this.handover.handOver(machineId, () => this.lacking(machineId));
     await this.giveNames(machineId);
+    await this.giveNetwork(machineId);
     return this.machines.where(machineId);
+  }
+
+  private async giveNetwork(machineId: string): Promise<void> {
+    const m = this.machines.at(machineId).pin;
+    const { signed } = this.network;
+    if (!hasLockKey(m) || signed === null || !this.network.lacks(machineId)) return;
+    const take = { head: b64(m.head ?? NONE), changes: [], roster: b64(signed) };
+    await this.handover.ask(machineId, { lockKey: m.lockKey, keyVersion: m.keyVersion, take });
   }
 
   // Alone, once the machine has signed that it is on at this very state. It never goes with what turns Lock
@@ -1433,6 +1462,44 @@ export class LockKeeper implements Lock {
     return 'lost';
   }
 
+  async signNetwork(
+    shown: string | undefined,
+    ids: readonly string[],
+    k: Pick<Passkeys, 'touch'>,
+    machines: readonly MachineSummary[],
+  ): Promise<Outcome> {
+    await this.ready();
+    if (this.phase() !== 'held') return 'needs-unlock';
+    const there = machines.filter((m) => m.online).map((m) => m.machine_id);
+    if (this.pending !== null) await this.send(there);
+    if (this.pending !== null) return 'pending';
+    if (!(await this.newest(there))) return 'no-machine';
+    const { chain } = this;
+    if (chain === null || this.phase() !== 'held') return 'needs-unlock';
+    // Another browser signed one since: made from the list of before, this one would undo it unseen.
+    if (this.network.place.head !== shown) return 'lost';
+    if (this.network.view === null) return 'no-machine';
+    if (this.network.next > LAST_SEQ) throw new LockStop('refused');
+    const entries = this.network.entries(ids);
+    if (entries === null) throw new LockStop('identity');
+    let isOurs = false;
+    const outcome = await attempt(async () => {
+      const signed = await newRoster(chain, this.network.next, entries, k.touch);
+      isOurs = await saved(() => this.turn(() => this.addNetwork(chain, signed)));
+    });
+    if (outcome !== 'done') return outcome;
+    if (!isOurs) return 'lost';
+    await Promise.allSettled(there.map((id) => this.brought(id)));
+    return 'done';
+  }
+
+  private async addNetwork(chain: OwnChain, signed: Uint8Array): Promise<boolean> {
+    this.stillIn();
+    const added = await this.network.add(chain, signed);
+    await this.refresh();
+    return added;
+  }
+
   // A press waits for none that said nothing a moment ago, unless there is no other.
   private notSilent(there: readonly string[]): readonly string[] {
     const heard = there.filter((id) => this.machines.at(id).answered !== false);
@@ -1630,7 +1697,9 @@ export class LockKeeper implements Lock {
       this.away(up);
       const due = (id: string) =>
         !were.includes(id) || this.now() - (this.machines.at(id).askedAt ?? 0) >= AGAIN_S;
-      await this.send(this.wanted([...up]).filter(due));
+      const ids = [...up].filter(due);
+      const silent = ids.filter((id) => this.network.isSilent(id));
+      await this.send([...new Set([...this.wanted(ids), ...silent])]);
       await this.hark([...up]);
     };
     run().catch(() => {});
@@ -1662,7 +1731,10 @@ export class LockKeeper implements Lock {
           );
     return this.ids(of).filter(
       (id) =>
-        (all && this.machines.at(id).pin !== null) || this.namesKey.lacksNames(id) || lacks.includes(id),
+        (all && this.machines.at(id).pin !== null) ||
+        this.namesKey.lacksNames(id) ||
+        this.network.lacks(id) ||
+        lacks.includes(id),
     );
   }
 

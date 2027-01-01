@@ -1,0 +1,1251 @@
+{
+  "suite": [
+    "src/lock/roster.test.ts",
+    "src/lock/network.test.ts",
+    "src/lock/store.test.ts",
+    "src/lib/access.test.ts",
+    "src/components/lock/network.test.tsx"
+  ],
+  "faults": [
+    {
+      "id": "roster-other-epoch",
+      "file": "lock/roster.ts",
+      "find": "  if (!same(r.epoch, s.epoch)) throw new LockError('epoch');\n",
+      "put": "",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "the machines in the network > are nobody after a new epoch, and what they were is there to sign again"
+      }
+    },
+    {
+      "id": "roster-any-passkey",
+      "file": "lock/roster.ts",
+      "find": "  await checkSigned(s, d);\n",
+      "put": "",
+      "test": {
+        "file": "lock/roster.test.ts",
+        "name": "the list of the machines in a network (protocol/lock-corpus-v1.json) > judges a-stranger"
+      }
+    },
+    {
+      "id": "roster-any-lock",
+      "file": "lock/roster.ts",
+      "find": "  checkMine(s, r);\n",
+      "put": "",
+      "test": {
+        "file": "lock/roster.test.ts",
+        "name": "the list of the machines in a network (protocol/lock-corpus-v1.json) > judges another-account"
+      }
+    },
+    {
+      "id": "roster-while-off",
+      "file": "lock/roster.ts",
+      "find": "  if (!s.locked) throw new LockError('not-locked');\n",
+      "put": "",
+      "test": {
+        "file": "lock/roster.test.ts",
+        "name": "the list of the machines in a network (protocol/lock-corpus-v1.json) > judges lock-off"
+      }
+    },
+    {
+      "id": "roster-older",
+      "file": "lock/roster.ts",
+      "find": "  if (next.seq < held.seq) throw new LockError('sequence');\n",
+      "put": "  if (next.seq < held.seq) return true;\n",
+      "test": {
+        "file": "lock/roster.test.ts",
+        "name": "the list of the machines in a network (protocol/lock-corpus-v1.json) > judges the-one-before"
+      }
+    },
+    {
+      "id": "roster-fork-unseen",
+      "file": "lock/roster.ts",
+      "find": "  if (!same(encodeRoster(next), encodeRoster(held))) throw new LockError('fork');\n",
+      "put": "",
+      "test": {
+        "file": "lock/roster.test.ts",
+        "name": "the list of the machines in a network (protocol/lock-corpus-v1.json) > judges another-with-its-sequence"
+      }
+    },
+    {
+      "id": "roster-any-count",
+      "file": "lock/roster.ts",
+      "find": "if (r.machines.length > MAX_MACHINES)",
+      "put": "if (r.machines.length > 255)",
+      "test": {
+        "file": "lock/roster.test.ts",
+        "name": "the list of the machines in a network (protocol/lock-corpus-v1.json) > encodes 129-machines"
+      }
+    },
+    {
+      "id": "roster-any-order",
+      "file": "lock/roster.ts",
+      "find": "(before !== undefined && m.id <= before.id)",
+      "put": "false",
+      "test": {
+        "file": "lock/roster.test.ts",
+        "name": "the list of the machines in a network (protocol/lock-corpus-v1.json) > encodes out-of-order"
+      }
+    },
+    {
+      "id": "roster-kept-older",
+      "file": "lock/store.ts",
+      "find": "same(kept.epoch, next.epoch) && kept.seq >= next.seq",
+      "put": "same(kept.epoch, next.epoch) && kept.seq > next.seq",
+      "test": {
+        "file": "lock/store.test.ts",
+        "name": "what is kept of Lock > a list of machines gives way to a higher number of its epoch, and the first of two with one stays"
+      }
+    },
+    {
+      "id": "roster-dropped-forgotten",
+      "file": "lock/store.ts",
+      "find": "{ ...next, dropped: droppedBy(kept, next) }",
+      "put": "next",
+      "test": {
+        "file": "lock/store.test.ts",
+        "name": "what is kept of Lock > whom a list of this lock no longer names is kept, until one names them again"
+      }
+    },
+    {
+      "id": "network-names-planted",
+      "file": "lock/network.ts",
+      "find": "if (pin?.vouched === true) return own;",
+      "put": "if (own !== null) return own;",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "against the control plane > a machine that only it has named is in no list"
+      }
+    },
+    {
+      "id": "network-waiting-hidden",
+      "file": "lock/network.ts",
+      "find": "!this.isAtIt(this.machines.at(id).pin)\n",
+      "put": "false\n",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "the machines in the network > name who has yet to take the newest list, until that machine is there and signs for it"
+      }
+    },
+    {
+      "id": "network-in-step-by-number",
+      "file": "lock/network.ts",
+      "find": "head != null && same(head, this.held.head)",
+      "put": "head != null",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "the machines in the network > name who has yet to take the newest list, until that machine is there and signs for it"
+      }
+    },
+    {
+      "id": "network-signs-unseen",
+      "file": "lock/core.ts",
+      "find": "    if (this.network.place.head !== shown) return 'lost';\n",
+      "put": "",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "the machines in the network > are known to every browser from the machines, and none undoes a list it had not seen"
+      }
+    },
+    {
+      "id": "network-signs-last",
+      "file": "lock/core.ts",
+      "find": "    if (this.network.next > LAST_SEQ) throw new LockStop('refused');\n",
+      "put": "",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "the last number there is > names the passkey that took it, asks for no touch, and a new epoch undoes it"
+      }
+    },
+    {
+      "id": "network-shown-early",
+      "file": "lock/network.ts",
+      "find": "(held === null && !this.machines.some(KEEPS_LIST, ({ pin }) => pin?.roster !== undefined))",
+      "put": "false",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "where no machine keeps such a list > nobody hears of one and none is given a machine"
+      }
+    },
+    {
+      "id": "network-touch-early",
+      "file": "lock/core.ts",
+      "find": "    if (this.network.view === null) return 'no-machine';\n",
+      "put": "",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "where no machine keeps such a list > nobody hears of one and none is given a machine"
+      }
+    },
+    {
+      "id": "network-not-given",
+      "file": "lock/core.ts",
+      "find": "        this.network.lacks(id) ||\n",
+      "put": "",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "the machines in the network > name who has yet to take the newest list, until that machine is there and signs for it"
+      }
+    },
+    {
+      "id": "renews-too-early",
+      "file": "lib/access.ts",
+      "find": "83 * DAY",
+      "put": "90 * DAY",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "access near its end is renewed > not with 83 days left"
+      }
+    },
+    {
+      "id": "renews-ended",
+      "file": "lib/access.ts",
+      "find": "g.ended !== true && g.not_after > now",
+      "put": "g.not_after > now",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "access near its end is renewed > not one that Lock ended"
+      }
+    },
+    {
+      "id": "renews-over",
+      "file": "lib/access.ts",
+      "find": "g.ended !== true && g.not_after > now &&",
+      "put": "g.ended !== true &&",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "access near its end is renewed > not once it is over"
+      }
+    },
+    {
+      "id": "renews-behind",
+      "file": "lib/access.ts",
+      "find": "return lock.machines.get(at)?.inStep === true;",
+      "put": "return true;",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "to all machines, with Lock on > not at a machine that is behind on the list of them"
+      }
+    },
+    {
+      "id": "renews-without-list",
+      "file": "lib/access.ts",
+      "find": "  if (network === null || network.members.length === 0) return false;\n",
+      "put": "  if (network === null) return false;\n",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "to all machines, with Lock on > not where there is no list"
+      }
+    },
+    {
+      "id": "renews-unknown-kind",
+      "file": "lib/access.ts",
+      "find": "    default:\n      return false;",
+      "put": "    default:\n      return true;",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "access near its end is renewed > not to a kind that this page does not know"
+      }
+    },
+    {
+      "id": "renews-by-list",
+      "file": "lib/access.ts",
+      "find": "underLock(v, machineId) ? signed(v, machineId) : listed(list)",
+      "put": "listed(list)",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "access near its end is renewed > with Lock on by the machine's word, asked for now, and not by the list"
+      }
+    },
+    {
+      "id": "renews-untrusted",
+      "file": "lib/access-loop.ts",
+      "find": "this.d.trusted && !(await",
+      "put": "!(await",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "access near its end is renewed > by no browser that is not trusted"
+      }
+    },
+    {
+      "id": "renews-locked-out",
+      "file": "lib/access-loop.ts",
+      "find": "(view.state === 'open' && !needsTouch(view, id))",
+      "put": "true",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "access near its end is renewed > by none that has yet to use the passkey"
+      }
+    },
+    {
+      "id": "renews-once",
+      "file": "lib/access-loop.ts",
+      "find": "      this.looked.clear();\n",
+      "put": "",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "access near its end is renewed > every six hours while the page stays open"
+      }
+    },
+    {
+      "id": "renews-old-word",
+      "file": "lib/access-loop.ts",
+      "find": "    if (underLock(lock.view, id)) await report(lock, id);\n",
+      "put": "",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "access near its end is renewed > with Lock on by the machine's word, asked for now, and not by the list"
+      }
+    },
+    {
+      "id": "gone-removed-here",
+      "file": "lib/access.ts",
+      "find": "removed.has(m.machine) || lock.network",
+      "put": "lock.network",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "nothing is renewed for a machine that is gone > removed here, whatever the list says"
+      }
+    },
+    {
+      "id": "gone-dropped",
+      "file": "lib/access.ts",
+      "find": " || lock.network?.dropped.includes(m.machine) === true",
+      "put": "",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "nothing is renewed for a machine that is gone > dropped by the newest list"
+      }
+    },
+    {
+      "id": "gone-by-list",
+      "file": "lib/access.ts",
+      "find": "  if (!machines.some((x) => x.machine_id === m.machine && x.status === 'active')) return true;\n",
+      "put": "",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "nothing is renewed for a machine that is gone > that the account no longer has"
+      }
+    },
+    {
+      "id": "gone-other-key",
+      "file": "lib/access.ts",
+      "find": "pinned.keyVersion !== m.key_version || pinned.keyId !== m.key_id",
+      "put": "false",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "nothing is renewed for a machine that is gone > under another key"
+      }
+    },
+    {
+      "id": "gone-no-key",
+      "file": "lib/access.ts",
+      "find": "if (pinned === null) return underLock(lock, at);",
+      "put": "if (pinned === null) return false;",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "nothing is renewed for a machine that is gone > under a key nobody here knows"
+      }
+    },
+    {
+      "id": "removal-not-noted",
+      "file": "components/dialogs/remove.ts",
+      "find": "    noteRemoved(session.user.id, machineId);\n",
+      "put": "",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "a machine that is removed > is noted here whatever is pressed next"
+      }
+    },
+    {
+      "id": "removal-told-before-the-network-is-asked-about",
+      "file": "components/dialogs/RemoveMachineDialog.tsx",
+      "find": "      else setLeft(leaves);\n",
+      "put": "      else {\n        setLeft(leaves);\n        onRemoved?.();\n      }\n",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "a machine that is removed > tells who asked for its removal once the network was asked about, not while that is on the screen"
+      }
+    },
+    {
+      "id": "removal-by-list",
+      "file": "lib/access.ts",
+      "find": "const { grants, links } = accessOf(v, at, list);",
+      "put": "const { grants, links } = listed(list);",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "what names a machine that was removed here > is taken away by the machine's word"
+      }
+    },
+    {
+      "id": "removal-list-word",
+      "file": "lib/access.ts",
+      "find": "const { grants, links } = accessOf(v, at, list);",
+      "put": "const told = [signed(v, at), listed(list)];\n  const [grants, links] = [told.flatMap((t) => t.grants), told.flatMap((t) => t.links)];",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "what names a machine that was removed here > and with Lock on not by that of the control plane, which could give any access its name"
+      }
+    },
+    {
+      "id": "removal-keeps-links",
+      "file": "lib/access.ts",
+      "find": "    if (removed.has(l.host.machine))",
+      "put": "    if (false)",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "what names a machine that was removed here > is taken away by the machine's word"
+      }
+    },
+    {
+      "id": "removal-later",
+      "file": "lib/access-loop.ts",
+      "find": "this.looked.get(id) === removed",
+      "put": "this.looked.has(id)",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "what names a machine that was removed here > at once after it is removed"
+      }
+    },
+    {
+      "id": "removal-again",
+      "file": "lib/access-loop.ts",
+      "find": "      this.taken.add(what);\n",
+      "put": "",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "what names a machine that was removed here > with Lock off too, from a browser that is not trusted too, and once"
+      }
+    },
+    {
+      "id": "removal-no-touch",
+      "file": "components/dialogs/RemoveMachineDialog.tsx",
+      "find": "if (leaves.length === 0) done();\n      else setLeft(leaves);",
+      "put": "done();",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "a machine that is removed > leaves the account first, then the network by one touch, and says who has yet to hear"
+      }
+    },
+    {
+      "id": "removal-several-no-touch",
+      "file": "components/dialogs/ReviewMachinesDialog.tsx",
+      "find": "    if (leaves.length > 0) setLeft(leaves);\n",
+      "put": "",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "a machine that is removed > and so do several at once, by one touch"
+      }
+    },
+    {
+      "id": "removal-signs-them-in",
+      "file": "components/lock/LeaveNetwork.tsx",
+      "find": ".filter((id) => !gone.has(id));\n  const waiting",
+      "put": ";\n  const waiting",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "a machine that is removed > leaves the account first, then the network by one touch, and says who has yet to hear"
+      }
+    },
+    {
+      "id": "removal-waiting-unnamed",
+      "file": "components/lock/LeaveNetwork.tsx",
+      "find": "{isSigned && <MachineNames label=\"Waiting for a change\" ids={waiting} />}",
+      "put": "",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "a machine that is removed > leaves the account first, then the network by one touch, and says who has yet to hear"
+      }
+    },
+    {
+      "id": "keep-behind",
+      "file": "lib/keep-access.ts",
+      "find": "    if (grant.grantee.kind === 'network' && !takesAllMachines(known, at)) throw new LockStop('refused');\n",
+      "put": "",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "Keep access > not for all machines where the machine did not take the list"
+      }
+    },
+    {
+      "id": "keep-gone",
+      "file": "components/lock/KeepAccess.tsx",
+      "find": "ended.filter((e) => off.has(keyOf(e)) || !isLost(e))",
+      "put": "ended",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "Keep access > nothing is given to a machine that has another key, nor taken from it"
+      }
+    },
+    {
+      "id": "keep-unticked",
+      "file": "components/lock/KeepAccess.tsx",
+      "find": "const isOff = off.has(keyOf(e));",
+      "put": "const isOff = false;",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "Keep access > what is not ticked is not kept"
+      }
+    },
+    {
+      "id": "keep-without-touch",
+      "file": "components/lock/KeepAccess.tsx",
+      "find": "    if (isKept && !(await sign(ids, network))) return;",
+      "put": "    if (isKept) await sign(ids, network);",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "Keep access > nothing is kept without the touch"
+      }
+    },
+    {
+      "id": "keep-removed",
+      "file": "components/lock/use-network.ts",
+      "find": " && !removed.has(id)",
+      "put": "",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "Keep access > a machine that was removed here is not put back"
+      }
+    },
+    {
+      "id": "keep-another",
+      "file": "lib/keep-access.ts",
+      "find": "now === undefined || shownOf(now) !== shownOf(grant)",
+      "put": "now === undefined",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "Keep access > not what became access for another since it was shown"
+      }
+    },
+    {
+      "id": "switch-signs-at-once",
+      "file": "components/lock/LockNetwork.tsx",
+      "find": "onCheckedChange={(next) => set(id, next)}",
+      "put": "onCheckedChange={(next) => (set(id, next), void go())}",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "In your network > a switch a machine, and one touch for all that was switched"
+      }
+    },
+    {
+      "id": "switch-stale-draft",
+      "file": "components/lock/LockNetwork.tsx",
+      "find": "draft?.from === made ? draft.ids",
+      "put": "draft !== null ? draft.ids",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "In your network > what was switched goes when another browser signs a list"
+      }
+    },
+    {
+      "id": "switch-last-stays",
+      "file": "components/lock/LockNetwork.tsx",
+      "find": "(!on && ids.size >= MAX_MACHINES)",
+      "put": "(on ? ids.size === 1 : ids.size >= MAX_MACHINES)",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "In your network > the last one goes by a touch too"
+      }
+    },
+    {
+      "id": "switch-unverified",
+      "file": "components/lock/LockNetwork.tsx",
+      "find": "isUnknown && !on ?",
+      "put": "false ?",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "In your network > a machine whose key nobody vouched for is verified first"
+      }
+    },
+    {
+      "id": "split-unnamed",
+      "file": "components/lock/LockNetwork.tsx",
+      "find": "  if (network.split.includes(id)) return 'Has a different list';\n",
+      "put": "",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "In your network > names the machines that have not confirmed it, and those with another"
+      }
+    },
+    {
+      "id": "join-unasked",
+      "file": "components/lock/JoinNetwork.tsx",
+      "find": "    network.may.includes(machineId) &&\n",
+      "put": "",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "a machine that is added > is asked about once its own key is known here"
+      }
+    },
+    {
+      "id": "join-other-key",
+      "file": "components/lock/JoinNetwork.tsx",
+      "find": "    !isChanged &&\n",
+      "put": "",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "a machine that is added > is asked about once its own key is known here"
+      }
+    },
+    {
+      "id": "join-rekeyed-said-in",
+      "file": "components/lock/JoinNetwork.tsx",
+      "find": "{isRekeyed ? STANDING_TEXT.changed : 'In your network'}",
+      "put": "{'In your network'}",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "a machine that is added > is not said to be in it where the list has it under the key it had before"
+      }
+    },
+    {
+      "id": "switch-rekeyed-unsaid",
+      "file": "components/lock/LockNetwork.tsx",
+      "find": "isRekeyed ? KEY_CHANGED : statusOf(network, id)",
+      "put": "statusOf(network, id)",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "In your network > one whose key changed says what to do, and no other does"
+      }
+    },
+    {
+      "id": "switch-rekeyed-said-of-all",
+      "file": "components/lock/LockNetwork.tsx",
+      "find": "isRekeyed ? KEY_CHANGED : statusOf(network, id)",
+      "put": "KEY_CHANGED",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "In your network > one whose key changed says what to do, and no other does"
+      }
+    },
+    {
+      "id": "switch-rekeyed-out",
+      "file": "components/lock/LockNetwork.tsx",
+      "find": "useMemo(() => listedIn(network), [network])",
+      "put": "useMemo(() => [...network.members], [network])",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "In your network > one whose key in the list is another than the one known here stays until it is switched off"
+      }
+    },
+    {
+      "id": "leave-rekeyed-out",
+      "file": "components/lock/LeaveNetwork.tsx",
+      "find": "listedIn(network).filter(",
+      "put": "network.members.filter(",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "a machine that is removed > takes along no other whose key in the list is another than the one known here"
+      }
+    },
+    {
+      "id": "network-before-unlock",
+      "file": "components/lock/use-network.ts",
+      "find": "return state === 'open' ? network : null;",
+      "put": "return network;",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "until machines keep such a list, nobody hears of one > nor before this browser is unlocked"
+      }
+    },
+    {
+      "id": "network-silence-is-none",
+      "file": "lock/network.ts",
+      "find": "      this.held !== null &&\n",
+      "put": "      this.held !== null &&\n      this.machines.at(id).pin?.roster !== undefined &&\n",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "against the control plane > nor for one that never spoke of a list, and the list is there though only such machines are left"
+      }
+    },
+    {
+      "id": "network-silence-forgets",
+      "file": "lock/core.ts",
+      "find": "const was = state === 'on' ? pin?.roster : undefined;",
+      "put": "const was = undefined;",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "against the control plane > one that hides what a machine has of the list says nothing for that machine"
+      }
+    },
+    {
+      "id": "network-silence-after-off",
+      "file": "lock/core.ts",
+      "find": "const was = state === 'on' ? pin?.roster : undefined;",
+      "put": "const was = pin?.roster;",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "against the control plane > what a machine had signed before Lock was off there says nothing of now"
+      }
+    },
+    {
+      "id": "network-list-unshown",
+      "file": "lock/network.ts",
+      "find": "(held === null && !this",
+      "put": "(!this",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "against the control plane > nor for one that never spoke of a list, and the list is there though only such machines are left"
+      }
+    },
+    {
+      "id": "network-given-unasked",
+      "file": "lock/network.ts",
+      "find": "heard.report.roster_seq !== undefined && ",
+      "put": "",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "against the control plane > one that hides what a machine has of the list says nothing for that machine"
+      }
+    },
+    {
+      "id": "network-given-again",
+      "file": "lock/network.ts",
+      "find": " && heard.report.roster_refused === undefined;",
+      "put": ";",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "against the control plane > a list that a machine refuses is not handed to it again"
+      }
+    },
+    {
+      "id": "network-old-key-back-by-adding",
+      "file": "lock/network.ts",
+      "find": "    if (listed !== undefined) return listed;\n",
+      "put": "    if (listed !== undefined) {\n      const mine = this.pinned(id);\n      if (this.machines.at(id).pin?.vouched !== true || mine === null || mine.keyVersion <= listed.keyVersion) return listed;\n    }\n",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "against the control plane > a new key in the list, of an earlier version than the old one here > stays through a touch that adds a machine"
+      }
+    },
+    {
+      "id": "network-old-key-back-in-the-card",
+      "file": "lock/network.ts",
+      "find": "    if (listed !== undefined) return listed;\n",
+      "put": "    if (listed !== undefined) {\n      const mine = this.pinned(id);\n      if (this.machines.at(id).pin?.vouched !== true || mine === null || mine.keyVersion <= listed.keyVersion) return listed;\n    }\n",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "against the control plane > a new key in the list, of an earlier version than the old one here > stays through a touch in the card of the network"
+      }
+    },
+    {
+      "id": "network-old-key-back-by-removing",
+      "file": "lock/network.ts",
+      "find": "    if (listed !== undefined) return listed;\n",
+      "put": "    if (listed !== undefined) {\n      const mine = this.pinned(id);\n      if (this.machines.at(id).pin?.vouched !== true || mine === null || mine.keyVersion <= listed.keyVersion) return listed;\n    }\n",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "against the control plane > a new key in the list, of an earlier version than the old one here > stays through a touch for a machine that is removed"
+      }
+    },
+    {
+      "id": "network-compared-key-by-itself",
+      "file": "lock/network.ts",
+      "find": "    if (listed !== undefined) return listed;\n",
+      "put": "    if (listed !== undefined && this.machines.at(id).pin?.vouched !== true) return listed;\n",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "against the control plane > a key that the person has compared here gets in by off and on alone, at version 2"
+      }
+    },
+    {
+      "id": "network-key-before-the-epoch",
+      "file": "lock/network.ts",
+      "find": "(pin === null || isSame(was, own)) ? was : null",
+      "put": "true ? was : null",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "against the control plane > nor is it signed for one that was in the network before a new epoch"
+      }
+    },
+    {
+      "id": "network-epoch-before-compared",
+      "file": "lock/network.ts",
+      "find": "    if (pin?.vouched === true) return own;\n    const was = this.were.find(isIt);\n",
+      "put": "    const was = this.were.find(isIt);\n    if (pin?.vouched === true) return was ?? own;\n",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "against the control plane > and after a new epoch the key that was compared here comes before the one from before"
+      }
+    },
+    {
+      "id": "network-unmet-unnamed",
+      "file": "lock/network.ts",
+      "find": "...known, ...ids(listed), ...this.dropped",
+      "put": "...known, ...this.dropped",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "against the control plane > a machine that this browser never met is named, in the newest list or in one before"
+      }
+    },
+    {
+      "id": "network-unmet-dropped-unnamed",
+      "file": "lock/network.ts",
+      "find": "...known, ...ids(listed), ...this.dropped",
+      "put": "...known, ...ids(listed)",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "against the control plane > a machine that this browser never met is named, in the newest list or in one before"
+      }
+    },
+    {
+      "id": "network-gone-waits",
+      "file": "lock/network.ts",
+      "find": "      !(this.dropped.includes(id) && this.machines.isUnlisted(id)) &&\n",
+      "put": "",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "against the control plane > one that another browser took out of the list and the account is waited for no more"
+      }
+    },
+    {
+      "id": "network-gone-unsigned",
+      "file": "lock/network.ts",
+      "find": "this.dropped.includes(id) && this.machines.isUnlisted(id)",
+      "put": "this.machines.isUnlisted(id)",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "against the control plane > one that the control plane alone says is gone is waited for"
+      }
+    },
+    {
+      "id": "network-dropped-not-waited",
+      "file": "lock/network.ts",
+      "find": "this.dropped.includes(id) && this.machines.isUnlisted(id)",
+      "put": "this.dropped.includes(id)",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "against the control plane > and one that a list left out while it is in the account still, before that is known too"
+      }
+    },
+    {
+      "id": "network-unread-list-gone",
+      "file": "lock/machines.ts",
+      "find": "return this.hasList && !this.at(id).listed;",
+      "put": "return !this.at(id).listed;",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "against the control plane > and one that a list left out while it is in the account still, before that is known too"
+      }
+    },
+    {
+      "id": "network-off-waits",
+      "file": "lock/network.ts",
+      "find": "      !APART.includes(this.machines.placed(id)) &&\n",
+      "put": "",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "against the control plane > what a machine had signed before Lock was off there says nothing of now"
+      }
+    },
+    {
+      "id": "network-shown-late",
+      "file": "lock/core.ts",
+      "find": "    if (!(await this.newest(there))) return 'no-machine';\n    const { chain } = this;\n    if (chain === null || this.phase() !== 'held') return 'needs-unlock';\n    // Another",
+      "put": "    shown = this.network.place.head;\n    if (!(await this.newest(there))) return 'no-machine';\n    const { chain } = this;\n    if (chain === null || this.phase() !== 'held') return 'needs-unlock';\n    // Another",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "against the control plane > a list that comes as the person presses stops the press, and is there to see"
+      }
+    },
+    {
+      "id": "network-dropped-forgotten",
+      "file": "lock/network.ts",
+      "find": "      this.dropped = kept.dropped;\n",
+      "put": "",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "what a list left out > is still known after a new epoch"
+      }
+    },
+    {
+      "id": "network-of-another-lock",
+      "file": "lock/network.ts",
+      "find": "      if (!same(kept.lockId, chain.state.lockId)) return;\n",
+      "put": "",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "what a list left out > and whom one named is of its own lock alone"
+      }
+    },
+    {
+      "id": "network-while-pending",
+      "file": "lock/core.ts",
+      "find": "    if (this.pending !== null) return 'pending';\n    if (!(await this.newest(there))) return 'no-machine';\n    const { chain } = this;\n    if (chain === null || this.phase() !== 'held') return 'needs-unlock';\n    // Another",
+      "put": "    if (!(await this.newest(there))) return 'no-machine';\n    const { chain } = this;\n    if (chain === null || this.phase() !== 'held') return 'needs-unlock';\n    // Another",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "a press > waits for the Change that is on its way"
+      }
+    },
+    {
+      "id": "network-after-sign-out",
+      "file": "lock/core.ts",
+      "find": "    this.stillIn();\n    const added = await",
+      "put": "    const added = await",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "a press > writes nothing where the person signed out during the touch"
+      }
+    },
+    {
+      "id": "roster-under-another-history",
+      "file": "lock/store.ts",
+      "find": "        if (!sameHistory(chain ?? null, on)) return null;\n        const kept = (await request(s.get(rosterOf(account))))",
+      "put": "        const kept = (await request(s.get(rosterOf(account))))",
+      "test": {
+        "file": "lock/store.test.ts",
+        "name": "what is kept of Lock > a list of machines is written only under the history that it was checked under"
+      }
+    },
+    {
+      "id": "roster-left-behind",
+      "file": "lock/store.ts",
+      "find": "      await request(tx.objectStore(CHAINS).delete(rosterOf(account)));\n",
+      "put": "",
+      "test": {
+        "file": "lock/store.test.ts",
+        "name": "what is kept of Lock > of one account goes with its key and its pass, with a Change on its way: false"
+      }
+    },
+    {
+      "id": "switch-head-unsent",
+      "file": "components/lock/use-network.ts",
+      "find": "lock.signNetwork(shown.head,",
+      "put": "lock.signNetwork(undefined,",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "In your network > what is signed goes with the list that was on the screen"
+      }
+    },
+    {
+      "id": "switch-over-the-most",
+      "file": "components/lock/LockNetwork.tsx",
+      "find": "ids.size >= MAX_MACHINES)",
+      "put": "false)",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "In your network > no more than a list can hold, which it says once there is one too many"
+      }
+    },
+    {
+      "id": "switch-full-unsaid",
+      "file": "components/lock/LockNetwork.tsx",
+      "find": "{ids.size >= MAX_MACHINES && rows.length > ids.size && (",
+      "put": "{false && (",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "In your network > no more than a list can hold, which it says once there is one too many"
+      }
+    },
+    {
+      "id": "switch-full-always-said",
+      "file": "components/lock/LockNetwork.tsx",
+      "find": "ids.size >= MAX_MACHINES && rows.length > ids.size && (",
+      "put": "ids.size >= MAX_MACHINES && (",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "In your network > no more than a list can hold, which it says once there is one too many"
+      }
+    },
+    {
+      "id": "join-over-the-most",
+      "file": "components/lock/JoinNetwork.tsx",
+      "find": "listed.length >= MAX_MACHINES",
+      "put": "false",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "a machine that is added > is not where the list can hold no more, and that is said"
+      }
+    },
+    {
+      "id": "join-after-the-last",
+      "file": "components/lock/JoinNetwork.tsx",
+      "find": "    network.lastBy === null &&\n",
+      "put": "",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "a machine that is added > is not asked about while the list takes no more changes"
+      }
+    },
+    {
+      "id": "join-puts-others-out",
+      "file": "components/lock/JoinNetwork.tsx",
+      "find": "    !isToKeep &&\n",
+      "put": "",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "a machine that is added > is not asked about while the others wait to be kept"
+      }
+    },
+    {
+      "id": "removal-old-ones-named",
+      "file": "components/lock/LeaveNetwork.tsx",
+      "find": "...removedHere(account), ",
+      "put": "",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "a machine that is removed > names no machine that was removed here before as one that has yet to hear"
+      }
+    },
+    {
+      "id": "removal-forgets-the-first",
+      "file": "lib/removed.ts",
+      "find": "[...new Set([...removedHere(account), machineId])]",
+      "put": "[machineId]",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "a machine that is removed > is noted here beside those from before"
+      }
+    },
+    {
+      "id": "removal-counted-though-refused",
+      "file": "lib/access-loop.ts",
+      "find": "      if (out !== 'done') continue;\n",
+      "put": "",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "what names a machine that was removed here > again where that was refused"
+      }
+    },
+    {
+      "id": "keep-takes-what-is-gone",
+      "file": "components/lock/KeepAccess.tsx",
+      "find": "const rows = ended.filter((e) => off.has(keyOf(e)) || !isLost(e));",
+      "put": "const rows = ended.filter((e) => off.has(keyOf(e)) || !isLost(e));\n    await Promise.all(ended.filter(isLost).map((e) => dropAccess({ lem, reloadMachine, removed }, e)));",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "Keep access > nothing is given to a machine that was never met here, nor taken from it"
+      }
+    },
+    {
+      "id": "keep-armed-though-changed",
+      "file": "components/lock/KeepAccess.tsx",
+      "find": " ${isLost(e)}`;",
+      "put": "`;",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "Keep access > nor what the control plane has as removed since, and the press waits for the person to see it"
+      }
+    },
+    {
+      "id": "keep-without-the-list",
+      "file": "components/lock/KeepAccess.tsx",
+      "find": "const isRead = list.state === 'ok';",
+      "put": "const isRead = true;",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "Keep access > nor is there a press while the list of machines is not read"
+      }
+    },
+    {
+      "id": "keep-said-of-nothing",
+      "file": "components/lock/KeepAccess.tsx",
+      "find": "setDone(isKept);",
+      "put": "setDone(true);",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "Keep access > nor is anything said to be, where all of it was taken away"
+      }
+    },
+    {
+      "id": "keep-of-what-was-to-go",
+      "file": "components/lock/KeepAccess.tsx",
+      "find": "isOff ? 'Not removed. Try again.' : 'Not kept. Try again.'",
+      "put": "'Not kept. Try again.'",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "Keep access > what could not be taken away says so, and not that it was not kept"
+      }
+    },
+    {
+      "id": "keep-by-the-old-word",
+      "file": "lib/keep-access.ts",
+      "find": "    await report(lock, at, TAKEN_MS);\n",
+      "put": "",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "Keep access > goes by what the machine says after the press"
+      }
+    },
+    {
+      "id": "keep-once",
+      "file": "lib/keep-access.ts",
+      "find": "let left = 2",
+      "put": "let left = 1",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "Keep access > is tried once more where the access there changed since it was read"
+      }
+    },
+    {
+      "id": "keep-offers-again",
+      "file": "components/lock/use-network.ts",
+      "find": "network === null || network.head !== undefined",
+      "put": "network === null || network.members.length > 0",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "Keep access > no machine is offered where there is a list with nobody in it"
+      }
+    },
+    {
+      "id": "keep-offers-all",
+      "file": "components/lock/use-network.ts",
+      "find": ": isNew ? network.may : []",
+      "put": ": network.may",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "Keep access > no machine is offered where there was none before, but for a new Lock"
+      }
+    },
+    {
+      "id": "renews-for-one-removed",
+      "file": "lib/access.ts",
+      "find": "  if ([...network.members, ...network.rekeyed].some((id) => removed.has(id))) return false;\n",
+      "put": "",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "to all machines, with Lock on > not while the list has a machine that was removed here"
+      }
+    },
+    {
+      "id": "renews-for-one-removed-rekeyed",
+      "file": "lib/access.ts",
+      "find": "[...network.members, ...network.rekeyed].some",
+      "put": "network.members.some",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "to all machines, with Lock on > not while the list has a machine that was removed here, and there under another key"
+      }
+    },
+    {
+      "id": "renews-while-lock-is-read",
+      "file": "lock/shares.ts",
+      "find": "  if (v.kept === 'loading' || v.kept === 'unreadable') return true;\n  const m",
+      "put": "  const m",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "access near its end is renewed > not while what is kept of Lock is loading"
+      }
+    },
+    {
+      "id": "renews-after-the-page",
+      "file": "lib/access-loop.ts",
+      "find": "      clearInterval(timer);\n",
+      "put": "",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "access near its end is renewed > no more once the page is done with it"
+      }
+    },
+    {
+      "id": "renews-twice-at-once",
+      "file": "lib/access-loop.ts",
+      "find": "      this.running.add(id);\n",
+      "put": "",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "access near its end is renewed > once, though the page hears of more while it is under way"
+      }
+    },
+    {
+      "id": "renews-ending",
+      "file": "lib/access.ts",
+      "find": "?.filter((g) => g.ending !== true)",
+      "put": "",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "access near its end is renewed > not one that the control plane has as ending"
+      }
+    },
+    {
+      "id": "renews-later-version",
+      "file": "lib/access.ts",
+      "find": "pinned.keyVersion !== m.key_version || ",
+      "put": "",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "nothing is renewed for a machine that is gone > under a later version of its key"
+      }
+    },
+    {
+      "id": "renews-anywhere",
+      "file": "components/AccessDelivery.tsx",
+      "find": "useSignInEnd() === null",
+      "put": "true",
+      "test": {
+        "file": "components/AccessDelivery.test.tsx",
+        "name": "access is renewed in a browser that the person is signed in to for a while only: 0 times"
+      }
+    },
+    {
+      "id": "report-refusal-lost",
+      "file": "lock/report.ts",
+      "find": "    ...(roster_refused === undefined ? {} : { roster_refused }),\n",
+      "put": "",
+      "test": {
+        "file": "lock/report.test.ts",
+        "name": "that was refused what it was handed says so in one part, and that counts for all of them"
+      }
+    },
+    {
+      "id": "report-cut-unsaid",
+      "file": "lock/report.ts",
+      "find": "r.machine_grants_cut === true || r.links_cut === true",
+      "put": "false",
+      "test": {
+        "file": "lock/report.test.ts",
+        "name": "that has more access than it told says so: links_cut"
+      }
+    },
+    {
+      "id": "services-as-screens",
+      "file": "api/client.ts",
+      "find": "r.resources.filter(hasScreen)",
+      "put": "r.resources as InventoryItem[]",
+      "test": {
+        "file": "api/client.test.ts",
+        "name": "HttpApi > a service is no screen to open, and is left out of the list of them"
+      }
+    },
+    {
+      "id": "network-silent-unasked",
+      "file": "lock/core.ts",
+      "find": "...silent])",
+      "put": "])",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "against the control plane > and is asked again as the page reads its machines anew, when it can say so"
+      }
+    },
+    {
+      "id": "leave-last-stays",
+      "file": "components/lock/LeaveNetwork.tsx",
+      "find": "disabled={busy}",
+      "put": "disabled={busy || stay.length === 0}",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "a machine that is removed > is the last one: a touch takes it out too"
+      }
+    },
+    {
+      "id": "roster-never-empty",
+      "file": "lock/roster.ts",
+      "find": "if (r.machines.length > MAX_MACHINES)",
+      "put": "if (r.machines.length < 1 || r.machines.length > MAX_MACHINES)",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "a press > takes the last machine out"
+      }
+    },
+    {
+      "id": "network-silent-always-asked",
+      "file": "lock/core.ts",
+      "find": "const silent = ids.filter((id)",
+      "put": "const silent = [...up].filter((id)",
+      "test": {
+        "file": "lock/network.test.ts",
+        "name": "against the control plane > one that never says it is asked twice a minute at the most, however often the page reads its machines"
+      }
+    }
+  ]
+}
