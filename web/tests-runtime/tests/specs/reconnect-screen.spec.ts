@@ -27,9 +27,11 @@ async function host(q: string): Promise<void> {
 const rows = (f: Frame) => f.locator('.lem-test-rows');
 const terminal = (f: Frame) => f.locator('#terminal');
 const syns = async (t0: number) => (await hostLog('syn')).filter((l) => l.at >= t0 && l.resource === T.id && l.type === 'terminal').length;
+// What came from a page. What the engine answers for a stream of frames is not: the one of the test before
+// can still be there, its page gone.
 const heard = async (t0: number) => {
   const all = await Promise.all((['stdin', 'scroll', 'history'] as const).map((kind) => hostLog(kind)));
-  return all.flat().filter((l) => l.at >= t0 && l.terminal === T.id).map((l) => l.data ?? 'a scroll');
+  return all.flat().filter((l) => l.at >= t0 && l.terminal === T.id && l.by !== 'engine').map((l) => l.data ?? 'a scroll');
 };
 
 async function openTerminal(page: Page): Promise<Frame> {
