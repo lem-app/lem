@@ -2005,23 +2005,27 @@ test.describe('a browser the person does not trust', () => {
     const [me, next] = [await seat(), await seat()];
     const { context, page } = next;
     const t = await createTerminal(page, await machineId(page, 'a'));
-    const onDisk = () =>
+    const onDisk = (since = 0) =>
       page.evaluate(
-        () =>
+        (since) =>
           new Promise<number>((resolve, reject) => {
             const r = indexedDB.open('lem-screens');
             r.onerror = () => reject(r.error);
             r.onsuccess = () => {
-              const n = r.result.transaction('screens').objectStore('screens').count();
+              const all = r.result.transaction('screens').objectStore('screens').getAll();
               r.result.close();
-              n.onsuccess = () => resolve(n.result);
+              all.onsuccess = () => resolve((all.result as { at: number }[]).filter((s) => s.at >= since).length);
             };
           }),
+        since,
       );
     const typed = async (words: string) => {
       await open(page, t);
       await typeIn(page, await resourceFrame(page, t), `echo ${words}\r`, words);
-      await expect.poll(onDisk, { timeout: 30_000 }).toBe(1);
+      // The one on disk can be from before the words: one taken after a line more has them.
+      const shown = await page.evaluate(() => Date.now());
+      await page.keyboard.press('Enter');
+      await expect.poll(() => onDisk(shown), { timeout: 30_000 }).toBe(1);
     };
     const inFrame = async (words: string) => {
       const f = await resourceFrame(page, t);
@@ -2035,7 +2039,7 @@ test.describe('a browser the person does not trust', () => {
     await go(page, '/workspace');
     await page.reload();
     await expect(page.getByTestId('pane-locked').getByTestId('unlock-card')).toBeVisible({ timeout: 60_000 });
-    await expect.poll(onDisk).toBe(0);
+    await expect.poll(() => onDisk()).toBe(0);
 
     await me.device.syncTo(next.device);
     await unlock(next);
@@ -2051,7 +2055,7 @@ test.describe('a browser the person does not trust', () => {
     }, 31 * 86_400_000);
     await page.reload();
     await expect(page.getByTestId('unlock-card').first()).toBeVisible({ timeout: 60_000 });
-    await expect.poll(onDisk).toBe(0);
+    await expect.poll(() => onDisk()).toBe(0);
   });
 
   test('trusted again after an unlock, then no longer: that unlock is over too, in each of its tabs', async ({ owner, seat }) => {

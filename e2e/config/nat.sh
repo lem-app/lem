@@ -24,9 +24,14 @@
 #   nat.sh cut off       the cut undone.
 #   nat.sh direct on|off a direct path between the LAN and the browsers
 #                        (.30), and none again (the default).
+#   nat.sh direct stall  a direct path gone for 2.6 s and there again.
 #   nat.sh relayed       how many UDP packets passed so far between the
 #                        machine and relayed addresses on coturn: "OUT IN".
 #                        Its questions to coturn's STUN port are none.
+#   nat.sh browsers-udp blocked|open
+#                        run in coturn's network namespace: no UDP from the
+#                        browsers (.30) to it, which they then reach over TCP
+#                        (turns: on 443) only, and UDP again (the default).
 #   nat.sh delay MS      every packet through the router held MS ms each
 #                        way, so the machine's round trip grows by twice
 #                        that, as over a distant relay; 0 takes it away.
@@ -79,6 +84,14 @@ case "${1:-}" in
       *) echo "usage: nat.sh udp blocked|open" >&2; exit 2 ;;
     esac
     echo "nat: UDP from $LAN.0/24 $2"
+    ;;
+  browsers-udp)
+    case "${2:-}" in
+      blocked) iptables -C INPUT -p udp -s "$NET.30" -j DROP 2>/dev/null || iptables -A INPUT -p udp -s "$NET.30" -j DROP ;;
+      open) while iptables -D INPUT -p udp -s "$NET.30" -j DROP 2>/dev/null; do :; done ;;
+      *) echo "usage: nat.sh browsers-udp blocked|open" >&2; exit 2 ;;
+    esac
+    echo "nat: UDP from $NET.30 to coturn $2"
     ;;
   cut)
     # Machine c's media path, cut both ways at its router. Its
@@ -148,7 +161,11 @@ case "${1:-}" in
           iptables -I lem_peers 1 -s "$NET.30" -d "$LAN.0/24" -j DROP
         echo "nat: no direct path between $LAN.0/24 and $NET.30"
         ;;
-      *) echo "usage: nat.sh direct on|off" >&2; exit 2 ;;
+      stall)
+        # Gone for long enough to be taken for lost, and there again.
+        sh "$0" direct off && sleep 2.6 && sh "$0" direct on
+        ;;
+      *) echo "usage: nat.sh direct on|off|stall" >&2; exit 2 ;;
     esac
     ;;
   relayed)
@@ -169,7 +186,7 @@ case "${1:-}" in
     echo "nat: ${ms} ms each way"
     ;;
   *)
-    echo "usage: nat.sh router | route | udp blocked|open | cut on|all|off | direct on|off | relayed | delay MS" >&2
+    echo "usage: nat.sh router | route | udp blocked|open | browsers-udp blocked|open | cut on|all|off | direct on|off | relayed | delay MS" >&2
     exit 2
     ;;
 esac

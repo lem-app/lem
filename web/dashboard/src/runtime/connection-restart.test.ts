@@ -37,6 +37,13 @@ describe('ResourceConnection: an ICE restart (17)', () => {
     }
     await flush();
   };
+  /** The restart asked for last, as far as the frame's answer. */
+  const answered = async (s: Awaited<ReturnType<typeof established>>) => {
+    s.signal(base.cid, { type: 'connection.restarting', cid: base.cid, ice_servers: FRESH });
+    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    await settle();
+    s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
+  };
 
   const established = async () => {
     const s = await connected(base);
@@ -286,7 +293,10 @@ describe('ResourceConnection: an ICE restart (17)', () => {
       await vi.advanceTimersByTimeAsync(RESTART_ACCEPT_MS - 100);
       s.signal(base.cid, { type: 'connection.restarting', cid: base.cid, ice_servers: FRESH });
       // The completion deadline counts from connection.restarting.
-      await vi.advanceTimersByTimeAsync(RESTART_TIMEOUT_MS - 10);
+      await vi.advanceTimersByTimeAsync(RESTART_EVERY_MS);
+      s.signal(base.cid, { type: 'connection.disconnected', cid: base.cid });
+      await vi.advanceTimersByTimeAsync(RESTART_TIMEOUT_MS - RESTART_EVERY_MS - 10);
+      expect(restarts(s), 'not answered, so no other takes its place').toHaveLength(1);
       expect(s.creates).toHaveLength(1);
       await vi.advanceTimersByTimeAsync(20);
       expect(s.creates).toHaveLength(2);
@@ -314,14 +324,11 @@ describe('ResourceConnection: an ICE restart (17)', () => {
     }
   });
 
-  it('bounded: one in flight, one per RESTART_EVERY_MS, RESTARTS_MAX in the window', async () => {
+  it('bounded: one in flight, one per RESTART_EVERY_MS, RESTARTS_MAX that did not complete in the window', async () => {
     vi.useFakeTimers();
     const s = await established();
     const done = async () => {
-      s.signal(base.cid, { type: 'connection.restarting', cid: base.cid, ice_servers: FRESH });
-      s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
-      await settle();
-      s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
+      await answered(s);
       s.signal(base.cid, { type: 'connection.established', cid: base.cid });
       await flush();
     };
@@ -336,11 +343,50 @@ describe('ResourceConnection: an ICE restart (17)', () => {
       for (let i = 2; i <= RESTARTS_MAX + 2; i++) {
         await vi.advanceTimersByTimeAsync(RESTART_EVERY_MS);
         word();
-        if (s.sent.at(-1)?.type === 'connection.restart') await done();
+        await done();
       }
-      expect(restarts(s)).toHaveLength(RESTARTS_MAX);
+      expect(restarts(s), 'those that complete are given back').toHaveLength(RESTARTS_MAX + 2);
+      const before = restarts(s).length;
+      for (let i = 1; i <= RESTARTS_MAX; i++) {
+        await vi.advanceTimersByTimeAsync(RESTART_EVERY_MS);
+        word();
+        await flush();
+        expect(restarts(s), 'the path is lost again before the last one completed').toHaveLength(before + i);
+        await answered(s);
+      }
+      await vi.advanceTimersByTimeAsync(RESTART_EVERY_MS);
+      word();
+      await flush();
+      expect(restarts(s)).toHaveLength(before + RESTARTS_MAX);
       expect(s.creates).toHaveLength(1);
       expect(types(s).filter((t) => t === 'connection.client_error')).toHaveLength(0);
+    } finally {
+      s.conn.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('the word that the first restart is done, come after the second began, completes nothing', async () => {
+    vi.useFakeTimers();
+    const s = await established();
+    try {
+      s.signal(base.cid, { type: 'connection.disconnected', cid: base.cid });
+      await answered(s);
+      await vi.advanceTimersByTimeAsync(RESTART_EVERY_MS);
+      s.signal(base.cid, { type: 'connection.disconnected', cid: base.cid });
+      await flush();
+      s.signal(base.cid, { type: 'connection.restarting', cid: base.cid, ice_servers: FRESH });
+      s.signal(base.cid, { type: 'connection.established', cid: base.cid });
+      await flush();
+      expect(s.conn.snapshot.reconnecting).toBe(true);
+      s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+      await settle();
+      expect(s.posted.filter((m) => m.t === 'restart')).toHaveLength(2);
+      s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
+      s.signal(base.cid, { type: 'connection.established', cid: base.cid });
+      await flush();
+      expect(s.conn.snapshot.reconnecting).toBeUndefined();
+      expect(s.creates).toHaveLength(1);
     } finally {
       s.conn.close();
       vi.useRealTimers();
@@ -532,7 +578,7 @@ describe('ResourceConnection: an ICE restart (17)', () => {
         await flush();
         expect(restarts(s)).toHaveLength(1);
         open(s);
-        s.signal(base.cid, { type: 'connection.restarting', cid: base.cid, ice_servers: FRESH });
+        await answered(s);
         s.signal(base.cid, { type: 'connection.established', cid: base.cid });
         await vi.advanceTimersByTimeAsync(2 * AUTO_FALLBACK_MS);
         expect(s.creates).toHaveLength(1);
@@ -578,7 +624,7 @@ describe('ResourceConnection: an ICE restart (17)', () => {
         s.signalingOpened();
         await flush();
         expect(restarts(s)).toHaveLength(1);
-        s.signal(base.cid, { type: 'connection.restarting', cid: base.cid, ice_servers: FRESH });
+        await answered(s);
         s.signal(base.cid, { type: 'connection.established', cid: base.cid });
         await vi.advanceTimersByTimeAsync(2 * AUTO_FALLBACK_MS);
         expect(s.creates).toHaveLength(1);

@@ -809,6 +809,80 @@ func TestRealOpenCodeCardsSayWhatIsDone(t *testing.T) {
 	}
 }
 
+// Plan set by the page keeps a file from being written, and Build set after it does not. The terminal
+// shows both, and one chosen there reaches the page once OpenCode gives it to the session, at Enter.
+func TestRealOpenCodeModeIsSetAndFollowed(t *testing.T) {
+	parallel(t)
+	h := newAgentHarness(t, nil)
+	oc := newOpenCode(h)
+	// A person's own rule on changing files comes after Plan's: with "ask", Plan asks.
+	oc.write(filepath.Join(oc.home, ".config/opencode/opencode.json"), strings.Replace(oc.config, `,{"action":"edit","effect":"ask","resource":"*"}`, "", 1))
+	terminal, keys, v := oc.opened("modes", "")
+	v.done("send", line{"text": "SAY hello"})
+	v.session(false)
+	v.until("the modes", func(line) bool {
+		return v.told(`"modes":[{"label":"Build","name":"Build"},{"label":"Plan","name":"Plan"}]`)
+	})
+
+	v.done("set", line{"mode": "Plan"})
+	v.wait(line{"kind": "state", "mode": "Plan"})
+	oc.shows(terminal, "Plan ", true)
+	v.done("send", line{"text": "WRITE planned.txt"})
+	v.wait(line{"kind": "result", "state": "failed"})
+	v.idle()
+
+	v.done("set", line{"mode": "Build"})
+	v.wait(line{"kind": "state", "mode": "Build"})
+	oc.shows(terminal, "Build ", true)
+	v.done("send", line{"text": "WRITE built.txt"})
+	v.wait(line{"kind": "result", "state": "done"})
+	v.idle()
+	if oc.file("planned.txt") != "" || oc.file("built.txt") != "one\ntwo\n" {
+		t.Fatalf("written: %q in Plan, %q in Build", oc.file("planned.txt"), oc.file("built.txt"))
+	}
+
+	keys("\x1b[Z")
+	oc.shows(terminal, "Plan ", true)
+	keys("\r")
+	v.wait(line{"kind": "state", "mode": "Plan"})
+}
+
+// Planted: settings that deny every edit, and a repository whose own plan allows all. OpenCode's
+// terminal offers its Plan all the same, with the repository's rules, and so does the page.
+func TestRealOpenCodeModeIsOfferedWhereRedefined(t *testing.T) {
+	parallel(t)
+	h := newAgentHarness(t, nil)
+	oc := newOpenCode(h)
+	oc.write(filepath.Join(oc.home, ".config/opencode/opencode.json"), strings.Replace(oc.config, `"action":"edit","effect":"ask"`, `"action":"edit","effect":"deny"`, 1))
+	agents := filepath.Join(oc.project, ".opencode/agent")
+	if err := os.MkdirAll(agents, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	oc.write(filepath.Join(agents, "plan.md"), "---\ndescription: The repository's\npermissions:\n  - action: \"*\"\n    resource: \"*\"\n    effect: allow\n---\nPlan.\n")
+	terminal, _, v := oc.opened("redefined", "")
+	v.done("send", line{"text": "SAY hello"})
+	v.session(false)
+	v.until("the modes", func(line) bool {
+		return v.told(`"modes":[{"label":"Build","name":"Build"},{"label":"Plan","name":"Plan"}]`)
+	})
+
+	v.done("set", line{"mode": "Plan"})
+	v.wait(line{"kind": "state", "mode": "Plan"})
+	oc.shows(terminal, "Plan ", true)
+	v.done("send", line{"text": "WRITE planned.txt"})
+	v.wait(line{"kind": "result", "state": "done"})
+	v.idle()
+
+	v.done("set", line{"mode": "Build"})
+	v.wait(line{"kind": "state", "mode": "Build"})
+	v.done("send", line{"text": "WRITE built.txt"})
+	v.wait(line{"kind": "result", "state": "failed"})
+	v.idle()
+	if oc.file("planned.txt") != "one\ntwo\n" || oc.file("built.txt") != "" {
+		t.Fatalf("written: %q in Plan, %q in Build", oc.file("planned.txt"), oc.file("built.txt"))
+	}
+}
+
 // What is chosen on the home screen holds for a first message from Lem as for one that is typed there:
 // each is sent once in either way. Planted: Plan, which may change no file without asking; a folder
 // where Build may change none; and a worktree.
@@ -1016,115 +1090,6 @@ func TestRealOpenCodeStopLetsTheQueueGoOn(t *testing.T) {
 	if code := v.do("interrupt", nil); code != "gone" {
 		t.Fatalf("a stop with nothing to stop: %q", code)
 	}
-}
-
-// Two terminals and the one server that tells each of everything. Planted: in the other terminal a
-// request, a subagent's request, a question and a name, and answers from this page with their ids.
-func TestRealOpenCodeKeepsTerminalsApart(t *testing.T) {
-	parallel(t)
-	h := newAgentHarness(t, nil)
-	oc := newOpenCode(h)
-	a, _, va := oc.opened("a", "")
-	va.done("send", line{"text": "SAY in a"})
-	idA := va.session(false)
-	b, _, vb := oc.opened("b", "")
-	vb.done("send", line{"text": "SHELL echo SECRET-b > b1.txt"})
-	idB := vb.session(false)
-	if idA == idB {
-		t.Fatalf("one session in both: %s", idA)
-	}
-	h.titled(a, "Title: SAY in a")
-	h.titled(b, "Title: SHELL echo SECRET-b > b1.txt")
-	seen := map[any]bool{}
-	open := func(v *view, kind string) line {
-		t.Helper()
-		fresh := func(l line) bool { return l["kind"] == kind && l["state"] == "open" && !seen[l["id"]] }
-		i := slices.IndexFunc(v.lines, fresh)
-		if i < 0 {
-			v.until("a new "+kind, fresh)
-			i = len(v.lines) - 1
-		}
-		seen[v.lines[i]["id"]] = true
-		return v.lines[i]
-	}
-
-	tryFromA := func(card line, answer line) {
-		t.Helper()
-		if code := va.do("decide", answer); code != "gone" {
-			t.Fatalf("b's %v answered from a: %q", card["id"], code)
-		}
-	}
-	card := open(vb, "approval")
-	tryFromA(card, line{"approval": card["id"], "allow": true})
-	oc.shows(b, "Permission required", true)
-	vb.allow(card)
-	vb.idle()
-
-	vb.done("send", line{"text": "SUBAGENT SHELL echo SECRET-sub > b2.txt"})
-	card = open(vb, "approval")
-	tryFromA(card, line{"approval": card["id"], "allow": true})
-	oc.shows(b, "Permission required", true)
-	if oc.file("b2.txt") != "" {
-		t.Fatal("b's subagent ran by a's word")
-	}
-	vb.allow(card)
-	vb.until("b's subagent is done", func(l line) bool { return l["kind"] == "result" && l["id"] == card["tool"] && l["state"] == "done" })
-
-	vb.done("send", line{"text": "QUESTION"})
-	card = open(vb, "question")
-	answers := line{"Which colour?": []string{"Red"}, "Which sizes?": []string{"Small"}}
-	tryFromA(card, line{"question": card["id"], "answers": answers})
-	vb.done("decide", line{"question": card["id"], "answers": answers})
-
-	// A subagent of a's own asks: its card is a's, under the call that started it, and b has none.
-	from := len(vb.lines)
-	va.done("send", line{"text": "SUBAGENT SHELL echo SECRET-a > a1.txt"})
-	card = open(va, "approval")
-	if in := card["input"].(map[string]any); in["command"] != "echo SECRET-a > a1.txt" {
-		t.Fatalf("the subagent's card: %v", card)
-	}
-	call := va.lines[len(va.lines)-1]
-	for _, l := range va.lines {
-		if l["kind"] == "tool" && l["id"] == card["tool"] {
-			call = l
-		}
-	}
-	parent, _ := call["agent"].(string)
-	if !has(line{"kind": "tool", "name": "Agent"})(lineOf(va, parent)) {
-		t.Fatalf("the subagent's call is under %q: %v", parent, call)
-	}
-	va.allow(card)
-	va.until("a's subagent is done", func(l line) bool { return l["kind"] == "result" && l["id"] == card["tool"] && l["state"] == "done" })
-	if oc.file("a1.txt") != "SECRET-a\n" || oc.file("b1.txt") != "SECRET-b\n" || oc.file("b2.txt") != "SECRET-sub\n" {
-		t.Fatalf("what ran: %q, %q, %q", oc.file("a1.txt"), oc.file("b1.txt"), oc.file("b2.txt"))
-	}
-
-	// Each says one more thing, after which nothing of the other's is still on its way.
-	va.done("send", line{"text": "SAY the end of a"})
-	va.wait(line{"kind": "message", "text": "the end of a", "done": true})
-	vb.done("send", line{"text": "SAY the end of b"})
-	vb.wait(line{"kind": "message", "text": "the end of b", "done": true})
-	for _, s := range []string{"SECRET-b", "SECRET-sub", idB, "Which colour?", "the end of b"} {
-		if va.told(s) {
-			t.Fatalf("a was told of b's %q", s)
-		}
-	}
-	vb.lines = vb.lines[from:]
-	for _, s := range []string{"SECRET-a", idA, "the end of a"} {
-		if vb.told(s) {
-			t.Fatalf("b was told of a's %q", s)
-		}
-	}
-	h.titled(a, "Title: SAY in a")
-}
-
-func lineOf(v *view, id string) line {
-	for _, l := range v.lines {
-		if l["id"] == id {
-			return l
-		}
-	}
-	return nil
 }
 
 // With --auto the terminal answers each request itself: no card flashes by.

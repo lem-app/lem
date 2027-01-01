@@ -8,8 +8,10 @@ import type { SecretResult } from '@/api/signaling';
 import type { ResourceListResponse } from '@/api/types';
 import type { DashboardConfig } from '@/lib/config';
 import type { KeeperDeps } from '@/lock/keeper';
+import { setFlag } from '@/lock/store';
 import type { HeldAccount } from '@/machine/names';
 import { NAMES_DB } from '@/machine/names-store';
+import type { SealedDeps } from '@/machine/sealed-account';
 import { FakeIdb } from '@/test-idb';
 import { machine, terminal } from '@/test-layout';
 import { FakeMachine, must } from '@/test-machine';
@@ -287,6 +289,16 @@ describe('PageSignIn: once the person stopped trusting this browser', () => {
     page.end();
   });
 
+  it('nothing it kept of the account is left, nor said to be gone where it is', async () => {
+    const { page, untrusted } = await opened();
+    const drop = vi.spyOn(page.accounts, 'dropAccount');
+    expect(await untrusted('m_1')).toBe(true);
+    expect(drop).toHaveBeenCalledTimes(1);
+    drop.mockResolvedValue(false);
+    expect(await untrusted('m_1')).toBe(false);
+    page.end();
+  });
+
   it('its names are hidden as its secret goes, and read again once the page may ask it', async () => {
     const { page, untrusted } = await opened();
     const [hidden, told] = [vi.fn(), vi.fn()];
@@ -318,6 +330,8 @@ describe('PageSignIn: once the person stopped trusting this browser', () => {
     const { page, untrusted } = await opened();
     page.accounts.end();
     expect(await untrusted('m_1')).toBe(false);
+    expect(await page.accounts.dropNameKey('m_1')).toBe(false);
+    expect(await page.accounts.dropAccount()).toBe(false);
     page.end();
   });
 
@@ -352,6 +366,23 @@ describe('PageSignIn: once the person stopped trusting this browser', () => {
 
 describe('PageSignIn: the account keys', () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it('are for a lock while this browser reads whether it knows one, and where it cannot', async () => {
+    vi.stubGlobal('indexedDB', undefined);
+    const known = (page: PageSignIn) => {
+      const { d } = page.sealed as unknown as { d: SealedDeps };
+      return [page.lock.view.kept, page.lock.view.state, d.lockKnown()];
+    };
+    const without = new PageSignIn(CFG, new HttpApi(foreignCP([])), 'u_1', () => {}, null);
+    expect(known(without)).toEqual(['none', 'off', false]);
+    without.end();
+    setFlag('u_1', 'on');
+    const page = new PageSignIn(CFG, new HttpApi(foreignCP([])), 'u_1', () => {}, null);
+    expect(known(page)).toEqual(['loading', 'off', true]);
+    await vi.waitFor(() => expect(known(page)).toEqual(['unreadable', 'off', true]));
+    page.end();
+    localStorage.clear();
+  });
 
   it('are kept by a page signed in, and by none whose sign-in ended', async () => {
     const idb = new FakeIdb();

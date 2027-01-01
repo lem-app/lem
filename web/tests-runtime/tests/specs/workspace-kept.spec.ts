@@ -290,7 +290,10 @@ test('the session becoming another user while a page is open: that page ends, an
   await expect.poll(() => storedRefs(p1)).toEqual([RES.termA.id]);
   // Another user signs in in another tab, no sign-out: the cookie is theirs now.
   const p2 = await context.newPage();
+  // Its own page has read before theirs is stored: read after, it would write it anew as version 2.
+  const read = p2.waitForResponse(`${D}/v1/workspace`);
   await signIn(p2, 'u2', '/');
+  await (await read).finished();
   const theirs = { v: 1 as const, tabs: [{ id: 'tab_bobbobbob', machine_id: 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MG', kind: 'app', ref: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A4' }], layout: 'single', panes: ['tab_bobbobbob', ''] as [string, string], focus: 0 };
   await storeAs(p2, U2, theirs);
   const before = await stored(p2, 'u2');
@@ -367,8 +370,6 @@ test('the session becoming another user, then signaling drops: the page ends, sa
 });
 
 test('a stored workspace whose terminal has ended comes back without that tab, quietly', async ({ page }) => {
-  const errors: string[] = [];
-  page.on('pageerror', (e) => errors.push(e.message));
   await signIn(page);
   // Stored on another device: a terminal that has ended since, no longer listed.
   const gone = 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9ZZ';
@@ -382,6 +383,10 @@ test('a stored workspace whose terminal has ended comes back without that tab, q
     panes: ['tab_endedzzz', 'tab_shellaaa'],
     focus: 0,
   });
+  // WebKit logs what the sign-in's page still asks for as it is left: that is no error of the next one.
+  await page.goto('about:blank');
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(`${D}/workspaces`);
   await expect(tab(page, RES.termA)).toHaveCount(1);
   await expect(page.getByTestId(`tab-${gone}`)).toHaveCount(0, { timeout: 15_000 });

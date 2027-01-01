@@ -358,7 +358,7 @@ func (s *server) read(c net.Conn, in *bufio.Scanner, term string, agent peer.Pro
 	// next is the account whose history is on its way, while cur is still the one shown.
 	var cur, next *session
 	down := newLink()
-	down.pid, down.key = agent.PID, s.keyOf(agent)
+	down.agent, down.key = agent, s.keyOf(agent)
 	ended := make(chan struct{})
 	defer close(ended)
 	go s.act(c, down, same, ended)

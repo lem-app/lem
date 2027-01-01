@@ -790,6 +790,13 @@ func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
 		httpx.Internal(w, r, err)
 		return
 	}
+	sealedNames := s.cfg.SealedNames
+	if !sealedNames {
+		if sealedNames, err = s.db.HasSealed(r.Context(), store.SealedOwner{TenantID: p.Tenant.ID, UserID: p.User.ID}); err != nil {
+			httpx.Internal(w, r, err)
+			return
+		}
+	}
 	httpx.Reply(w, r, http.StatusOK, "me.response", wire.MeResponse{
 		User:                wire.MeUser{ID: p.User.ID, Issuer: p.User.Issuer, Email: email, Name: p.User.Name()},
 		Tenant:              wire.Tenant{ID: p.Tenant.ID, Name: p.Tenant.Name},
@@ -809,6 +816,7 @@ func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
 		ShortSession: shortSession(p.Session),
 		CanTrust:     canTrust(p.Session, s.now()),
 		ScreenHalf:   screenHalf,
+		SealedNames:  sealedNames,
 	})
 }
 

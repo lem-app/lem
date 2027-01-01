@@ -17,6 +17,7 @@ import {
   verifyOffer,
   ProtocolError,
 } from '@lem/runtime/lem-protocol.js';
+import { relayTiers, udpAnswers } from '@lem/runtime/lem-frame.js';
 import { ProblemError, type Api } from '@/api/client';
 import { newerEngineNeeded } from '@/lib/engine-features';
 import { parseVersion } from '@/lib/engine-version';
@@ -177,6 +178,8 @@ export interface ConnectionDeps {
   path?: string;
   // The first page's fragment, only with path.
   hash?: string;
+  // Under which the app's frame keeps its page, in its own origin (app-pages.ts).
+  pageKey?: string;
   // The frame is asked whether it still runs, and loaded again when it is silent. For a pane of
   // the dashboard: a resource's own tab has no words for it.
   liveness?: true;
@@ -229,6 +232,9 @@ export const guestText = (kind: 'terminal' | 'app'): GuestWords =>
 interface Attempt {
   cid: string;
   resp: ConnectionCreateResponse;
+  // What the frame gathers on: fewer than resp's once UDP is known to work.
+  servers: IceServer[];
+  asked: Promise<void>;
   fpB: Uint8Array;
   offerSent: boolean;
   answered: boolean;
@@ -248,7 +254,9 @@ interface Attempt {
   paths: { reflexive: number; localDone: boolean; remoteDone: boolean };
   fpH: Uint8Array | null;
   restart: Restart | null;
+  /** Of the last RESTARTS_WINDOW_MS, but for those that completed. */
   restarts: number[];
+  restartAt: number;
   noRestart: boolean;
   givenUp: boolean;
 }
@@ -278,6 +286,16 @@ function sawCandidate(a: Attempt, side: 'local' | 'remote', candidate: string): 
   if (t === 'srflx' || t === 'relay') a.paths.reflexive++;
 }
 
+// How long an offer that came first waits for the answer over UDP before the frame gets every server:
+// the Resolution Delay of RFC 8305, which prefers one path over another in the same way.
+const UDP_GRACE_MS = 50;
+
+// Asked while the host makes its offer, so that the wait is mostly over when that comes.
+async function askUdp(a: Attempt): Promise<void> {
+  const tiers = a.transport === 'auto' ? relayTiers(a.servers) : null;
+  if (tiers !== null && (await udpAnswers(RTCPeerConnection, a.servers))) a.servers = tiers[0];
+}
+
 function noPath(a: Attempt): boolean {
   return a.offerSent && a.answered && a.paths.localDone && a.paths.remoteDone && a.paths.reflexive === 0;
 }
@@ -286,7 +304,7 @@ function noPath(a: Attempt): boolean {
 // relay-only reconnect right after a CP restart can be refused (486) by the old allocations.
 export const RELAY_RETRY_MS = 2_000;
 
-// The host nominates a relayed path 3 s after its checks start; this leaves a slow network 7 s more.
+// The host takes a relayed path once a direct one had its chance: this is far longer, for a slow network.
 export const AUTO_FALLBACK_MS = 10_000;
 
 export const RELAY_NOTE = {
@@ -534,7 +552,7 @@ export class ResourceConnection {
   private initMessage(): FrameInit {
     const r = this.d.resource;
     if (r.ref.kind === 'app' && 'upstream' in r) {
-      // The first init's alone: a frame loaded again opens the app at /.
+      // The first init's alone: a frame loaded again opens the page it was on.
       const path = this.path;
       const hash = this.hash;
       this.path = undefined;
@@ -549,6 +567,7 @@ export class ResourceConnection {
         upstream: { port: r.upstream.port, family: r.upstream.family },
         ...(path === undefined ? {} : { path }),
         ...(path === undefined || hash === undefined ? {} : { hash }),
+        ...(this.d.pageKey === undefined ? {} : { page_key: this.d.pageKey }),
       };
     }
     const scroll = touchScrollByVersion(this.d.engineVersion);
@@ -818,6 +837,8 @@ export class ResourceConnection {
       const a: Attempt = {
         cid: resp.cid,
         resp,
+        servers: resp.ice_servers,
+        asked: Promise.resolve(),
         fpB: decodeBase64Url(fp),
         offerSent: false,
         answered: false,
@@ -837,10 +858,13 @@ export class ResourceConnection {
         fpH: null,
         restart: null,
         restarts: [],
+        restartAt: 0,
         noRestart: false,
         givenUp: false,
       };
       this.attempt = a;
+      // Chromium refuses a new RTCPeerConnection while some 500 closed ones wait to be collected.
+      a.asked = askUdp(a).catch(() => {});
       const note = relayNote(a, this.d.guest !== undefined);
       if (note !== '') this.set({ detail: note });
       a.off = this.d.signaling.onCid(resp.cid, (m) => void this.onSignal(a, m));
@@ -965,8 +989,10 @@ export class ResourceConnection {
     switch (m.type) {
       case 'connection.disconnected':
         if (!a.established) return;
+        // The path that the restart in flight found is lost again: another trouble, and another restart.
+        if (a.restart?.answered === true) this.firstSign = null;
         this.sawSign();
-        this.tryRestart(a);
+        this.tryRestart(a, false, a.restart?.answered === true);
         return;
       case 'connection.restarting':
         return;
@@ -996,6 +1022,7 @@ export class ResourceConnection {
           this.set({ status: 'identity_failed', detail: 'Host identity check failed.' });
           return;
         }
+        await Promise.race([a.asked, new Promise((r) => setTimeout(r, UDP_GRACE_MS))]);
         if (a !== this.attempt) return;
         a.offerSent = true;
         // Every restart offer must carry this fp_H.
@@ -1005,7 +1032,7 @@ export class ResourceConnection {
           t: 'offer',
           cid: a.cid,
           sdp: m.sdp,
-          ice_servers: a.resp.ice_servers,
+          ice_servers: a.servers,
           transport: a.transport,
           ...offerMode(this.d.guest !== undefined, a.resp.mode, this.d.resource.ref.kind),
         });
@@ -1188,7 +1215,7 @@ export class ResourceConnection {
     if (this.firstSign === null || stale) this.firstSign = now;
   }
 
-  private mayRestart(a: Attempt): boolean {
+  private mayRestart(a: Attempt, instead: boolean): boolean {
     const now = Date.now();
     a.restarts = a.restarts.filter((t) => now - t < RESTARTS_WINDOW_MS);
     return (
@@ -1197,19 +1224,21 @@ export class ResourceConnection {
       a.established &&
       a.fpH !== null &&
       a.viewEnd === null &&
-      a.restart === null &&
+      (a.restart === null || instead) &&
       !a.noRestart &&
       this.signalingOpen &&
       this.firstSign !== null &&
       now - this.firstSign <= RESTART_START_MS &&
-      (a.restarts.length === 0 || now - (a.restarts.at(-1) ?? 0) >= RESTART_EVERY_MS) &&
+      now - a.restartAt >= RESTART_EVERY_MS &&
       a.restarts.length < RESTARTS_MAX
     );
   }
 
-  private tryRestart(a: Attempt, soft = false): boolean {
-    if (!this.mayRestart(a)) return false;
-    a.restarts.push(Date.now());
+  private tryRestart(a: Attempt, soft = false, instead = false): boolean {
+    if (!this.mayRestart(a, instead)) return false;
+    if (a.restart !== null) clearTimeout(a.restart.timer);
+    a.restartAt = Date.now();
+    a.restarts.push(a.restartAt);
     const r: Restart = {
       phase: 'asking',
       soft,
@@ -1276,9 +1305,11 @@ export class ResourceConnection {
         this.restartFailed(a, r);
         return true;
       case 'connection.established':
-        if (r.phase !== 'restarting') return true;
+        // One from before the answer is of the restart that this one took the place of.
+        if (r.phase !== 'restarting' || !r.answered) return true;
         clearTimeout(r.timer);
         a.restart = null;
+        a.restarts.pop();
         this.firstSign = null;
         if (a.opened) this.stopFallback(a);
         this.stopWaiting();

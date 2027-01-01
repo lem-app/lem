@@ -93,6 +93,12 @@ test('models, modes and context as they are shown', () => {
     // Another agent's are shown as it calls them, though one is spelled as Claude's.
     assert.deepEqual(choices('model', 'pi', 'claude-opus-5-5', given).list[0], ['claude-opus-5-5', 'claude-opus-5-5', 'claude-opus-5-5']);
     assert.deepEqual(choices('mode', 'opencode', 'plan', null).list, [['plan', 'plan', 'plan']]);
+    const two = { models: [], modes: ['Build', 'Plan'].map((name) => ({ name, label: name })) };
+    assert.deepEqual(choices('mode', 'opencode', 'Plan', two), { list: [['Build', 'Build', 'Build'], ['Plan', 'Plan', 'Plan']], at: 1, offered: true });
+    // Another agent's id, which its plugin quotes: what is cut off leaves the quote it begins with.
+    assert.deepEqual(choices('mode', 'opencode', `“Plan${' '.repeat(80)}mine”`, two).list.map(([, label]) => label), ['“Plan', 'Build', 'Plan']);
+    // From an engine or a plugin before those that let it be set.
+    assert.deepEqual(choices('mode', 'opencode', 'Plan', { models: [], modes: [] }), { list: [['Plan', 'Plan', 'Plan']], at: 0, offered: false });
     assert.deepEqual(choices('mode', 'constructor', 'x'), { list: [['x', 'x', 'x']], at: 0, offered: false });
     assert.deepEqual(choices('mode', 'codex', undefined, { modes: 'x' }), { list: [], at: -1, offered: false });
     // Claude Code names its modes and gives no label but the name.

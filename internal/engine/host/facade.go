@@ -39,10 +39,11 @@ type Resources interface {
 	// A connection to service ref, for the machine whose access l is made under.
 	OpenServiceStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref) (ServiceStream, error)
 	// A file the owner's typing permit puts on the machine through terminal ref (resources.OpenFile);
-	// folder is the one the page showed for a drop, "" for a paste.
-	OpenFile(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, into, folder, name string, size int64) (FileWrite, error)
-	// Where a file dropped on terminal ref would go, and the user's home; the owner's alone, as OpenFile.
-	TerminalFolder(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref) (folder, home string, err error)
+	// folder is the one the page showed for a drop, "" for a paste, and session the key of the
+	// session it was dropped on, "" for the terminal.
+	OpenFile(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, session, into, folder, name string, size int64) (FileWrite, error)
+	// Where a file dropped on terminal ref, or on that session in it, would go, and the user's home; the owner's alone, as OpenFile.
+	TerminalFolder(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, session string) (folder, home string, err error)
 	// A file the owner's typing permit reads through terminal ref (resources.OpenRead).
 	OpenRead(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, path string, whole bool) (FileRead, error)
 	// A folder the owner's typing permit lists through terminal ref (resources.ListFolder): the
@@ -288,16 +289,16 @@ func (r managerResources) ApplyOperation(ctx context.Context, op protocol.Verifi
 	return r.m.ApplyOperation(ctx, op, version).Reply()
 }
 
-func (r managerResources) OpenFile(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, into, folder, name string, size int64) (FileWrite, error) {
-	w, err := r.m.OpenFile(ctx, l, ref, resources.FileInto(into), folder, name, size)
+func (r managerResources) OpenFile(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, session, into, folder, name string, size int64) (FileWrite, error) {
+	w, err := r.m.OpenFile(ctx, l, ref, session, resources.FileInto(into), folder, name, size)
 	if err != nil {
 		return nil, err
 	}
 	return w, nil
 }
 
-func (r managerResources) TerminalFolder(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref) (string, string, error) {
-	return r.m.TerminalFolder(ctx, l, ref)
+func (r managerResources) TerminalFolder(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, session string) (string, string, error) {
+	return r.m.TerminalFolder(ctx, l, ref, session)
 }
 
 func (r managerResources) ListFolder(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, path string) ([]byte, error) {

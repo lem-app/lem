@@ -90,6 +90,8 @@ export interface MeResponse {
   short_session?: { ends_at: number };
   // The control plane's half of the key the last screens are kept under. Only while signed in, in a trusted browser.
   screen_half?: string;
+  // The names of machines and workspaces and the layout go to it sealed (machine/sealed-account.ts).
+  sealed_names?: boolean;
 }
 
 export type SharingLimit =
@@ -913,6 +915,7 @@ export type FrameInit =
       upstream: { port: number; family: Family };
       path?: string;
       hash?: string;
+      page_key?: string;
     };
 
 // How this browser draws terminals (schema type term_look).

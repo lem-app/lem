@@ -199,9 +199,9 @@ func (c *conn) reanswer(m *wire.PeerOffer) error {
 }
 
 // pong says that the connection carries data again: the end of a round, at which the other machine
-// asks once.
+// asks once. A session.ping with no n is its proof of the path and no question.
 func (c *conn) pong(n string) error {
-	if c.restart.waits != restartAnswered {
+	if n == "" || c.restart.waits != restartAnswered {
 		return nil
 	}
 	b, err := json.Marshal(map[string]string{"type": "session.pong", "n": n})

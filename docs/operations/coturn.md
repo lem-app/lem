@@ -33,7 +33,7 @@ other credential of the same user. The template bounds what they can do together
 
 | Setting | Template | Why |
 |---|---|---|
-| `user-quota` | 16 | Allocations per relay handle (a user has two: their own machines, and what is shared with them). A relay-only connection holds 2, so 8 relay-only tabs, or 5-8 `auto` ones, at once. A hostile app holds at most one handle's 16. |
+| `user-quota` | 16 | Allocations per relay handle (a user has two: their own machines, and what is shared with them). A relay-only connection holds 2, so 8 relay-only tabs at once. An `auto` one holds the browser's alone: 1 where it reaches the relay over UDP, so 16 at once, and up to 3 where it does not. A hostile app holds at most one handle's 16. |
 | `total-quota` | 160 | `user-quota` × the handles active at once (10 here). Keep it at least 6 × `user-quota` (96), so no single person can deny the rest, and under the relay port range (840). The bundle's entrypoint refuses below 48 or above 840, and warns at every start between 48 and 95 (`docker logs lem-turn-coturn-1`). |
 | `max-bps` | 625 000 B/s | Per socket and per direction (5 Mbit/s). Past it coturn drops packets, the ICE checks that keep a connection too, so each end of a relayed connection sends its data at 500 000 B/s at most, a rate fixed in Lem (`RelayRate`). A higher `max-bps` makes a relayed connection no faster; a lower one brings the drops back. |
 | no `bps-capacity` | unset | It would be a second admission limit hidden behind `total-quota`. |
@@ -108,6 +108,33 @@ can **start** an allocation. Re-run the measurement at every coturn bump:
 E2E_CONTROL_CONFIG=control-ttl1m.json LEM_E2E_TURN_MEASURE=13 E2E_PHASES="probe" \
   scripts/e2e.sh -test.run TestTURNExpiry
 ```
+
+## The patched relay
+
+[`deploy/coturn/Dockerfile`](../../deploy/coturn/Dockerfile) builds the pinned image with
+`bandwidth-counters.patch` beside it, two corrections to how `max-bps` is counted. Both of a relay
+socket's byte counters are set back each second, where one was not. And that second is counted by a
+relay thread's ticks: it was read from the clock, and could last two when the thread began at a
+second's edge. `max-bps` limits as before. The end-to-end tests run this image. The bundle runs the
+pinned one as it is, until an instance is given this:
+
+```sh
+# On the workstation, in a clean checkout:
+. deploy/pins.env
+docker buildx build --load --platform linux/amd64 --build-arg COTURN_IMAGE="$COTURN_IMAGE" \
+  --tag lem-coturn --file deploy/coturn/Dockerfile .
+docker save lem-coturn | gzip >/tmp/lem-coturn.tar.gz && sha256sum /tmp/lem-coturn.tar.gz
+# On the instance, once the tar is there and its SHA-256 is the same:
+gunzip -c /tmp/lem-coturn.tar.gz | sudo docker load
+sudo docker image inspect --format '{{.Id}}' lem-coturn     # sha256:...
+```
+
+Put that id in the instance's own settings, never in `pins.env`: on the bundle's TURN instance
+`COTURN_IMAGE=sha256:...` in `/etc/lem/lem.env`, which goes before `pins.env`, then
+`sudo /opt/lem/deploy/bin/lem-up`; for a relay outside the bundle, as staging's is, the image its own
+compose file names. coturn restarts, and every relayed tab reconnects once. At every coturn bump,
+rebuild this image or take the line out: until then the instance stays on the old coturn, without the
+new one's security fixes. To go back, take the line out (or put the pinned image back) and do the same.
 
 ## Checking it
 

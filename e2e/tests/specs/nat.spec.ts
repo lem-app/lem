@@ -4,7 +4,7 @@
 // Machine c sits behind a router that carries nothing to the browser, so every connection is
 // relayed. With its UDP blocked only a relay of the machine's own over TCP 443 works, which
 // 'auto' reaches by falling back to relay only after 10 s. Either way 'auto' must open within
-// AUTO_OPEN_MS, and over the browser's relay within RELAYED_OPEN_MS.
+// AUTO_OPEN_MS, and the browser's relay be taken within RELAYED_MS of its answer.
 
 import { answeredIn, cpAnswered } from '../lib/answered.ts';
 import { test, expect } from '../lib/fixtures.ts';
@@ -13,23 +13,28 @@ import {
   MACHINES,
   ask,
   createTerminal,
+  listRequests,
   machineId,
   machines,
+  permitRequests,
+  relayHandle,
+  relayHeldSince,
   relayIdle,
   relayOnly,
+  relaySessions,
   resourceFrame,
   signIn,
   showPane,
   tab,
+  tapSignaling,
   typeIn,
 } from '../lib/lem.ts';
 import type { Page } from '@playwright/test';
 
 /** The fallback's 10 s plus the relay-only attempt, which took up to 4 s more on a loaded runner. */
 const AUTO_OPEN_MS = 18_000;
-/** The engine's 3 s wait for a direct path before it takes the relay, and the rest of an opening:
- * up to 5 s on a loaded runner, against about 9 s with the 8 s wait it had before. */
-const RELAYED_OPEN_MS = 8_000;
+/** The engine's half a second for a direct path before it takes the relay, and 2 s for a loaded runner. */
+const RELAYED_MS = 2_500;
 
 async function onlineC(page: Page): Promise<string> {
   await expect
@@ -55,6 +60,8 @@ test("the edge's log says which addresses were answered, wholly and since when",
 for (const udp of ['open', 'blocked'] as const) {
   test(`a VM behind NAT out of the browser's reach, its UDP ${udp}: an auto terminal opens over the relay by itself`, async ({ page, browserName }) => {
     test.setTimeout(300_000);
+    const lists = listRequests(page);
+    const { seen } = await tapSignaling(page);
     await signIn(page);
     await relayIdle(page);
     const m = await onlineC(page);
@@ -69,9 +76,16 @@ for (const udp of ['open', 'blocked'] as const) {
     const ms = Date.now() - start;
     const path = await tab(page, t).getAttribute('data-path');
     console.log(`MEASURE nat: ${browserName}, machine c's UDP ${udp}: the auto tab opened over ${path} after ${ms} ms`);
-    const within = udp === 'open' ? RELAYED_OPEN_MS : AUTO_OPEN_MS;
-    expect(ms, `the auto tab opened within ${within} ms`).toBeLessThanOrEqual(within);
+    expect(ms, `the auto tab opened within ${AUTO_OPEN_MS} ms`).toBeLessThanOrEqual(AUTO_OPEN_MS);
     expect(path, 'no direct path exists to machine c').toBe('relay');
+    if (udp === 'open') {
+      await Promise.all(lists.map((l) => l.read));
+      const own = seen.filter((s) => !lists.some((l) => l.cid === s.cid));
+      const at = (type: string) => own.find((s) => s.type === type)?.at ?? NaN;
+      const taken = at('connection.established') - at('connection.answer');
+      console.log(`MEASURE nat: ${browserName}: the relay was taken ${taken} ms after the browser's answer`);
+      expect(taken, `the relay was taken within ${RELAYED_MS} ms of the browser's answer`).toBeLessThanOrEqual(RELAYED_MS);
+    }
     await showPane(page, t);
     await typeIn(page, await resourceFrame(page, t), 'echo behind-nat-ok\r', 'behind-nat-ok');
   });
@@ -92,4 +106,32 @@ test('a VM behind NAT with its UDP blocked: a relay-only terminal opens', async 
   console.log(`MEASURE nat: ${browserName}, machine c's UDP blocked: relay only opened ${Date.now() - start} ms after the click`);
   await showPane(page, t);
   await typeIn(page, await resourceFrame(page, t), 'echo relay-only-ok\r', 'relay-only-ok');
+});
+
+// The browser's relay is then the one over TLS, and the machine reaches it over UDP.
+test("the browser's own UDP to the relay dropped: an auto terminal and a relay-only one open over TLS", async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', "only Chromium reaches this run's relay over TLS");
+  test.setTimeout(300_000);
+  await signIn(page);
+  await relayIdle(page);
+  const m = await onlineC(page);
+  const handle = await relayHandle(page);
+  await ask('udp-block browsers');
+  try {
+    for (const only of [false, true]) {
+      const seen = relaySessions(handle).seen;
+      const permits = permitRequests(page);
+      const start = Date.now();
+      const t = await createTerminal(page, m, undefined, { wait: false });
+      if (only) await relayOnly(page, t);
+      await expect(tab(page, t)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
+      await expect(tab(page, t)).toHaveAttribute('data-path', 'relay');
+      if (!only) expect(permits, 'opened at the first try, not by falling back to relay only').toHaveLength(1);
+      console.log(`MEASURE nat: ${browserName}, the browser's UDP dropped: ${only ? 'relay only' : 'auto'} opened after ${Date.now() - start} ms`);
+      await typeIn(page, await resourceFrame(page, t), 'echo over-tls-ok\r', 'over-tls-ok');
+      expect(relayHeldSince(handle, seen), 'precondition: the relay is what carries it').toBeGreaterThan(0);
+    }
+  } finally {
+    await ask('udp-open browsers');
+  }
 });

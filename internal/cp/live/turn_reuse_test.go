@@ -44,6 +44,7 @@ func TestADozenPanesAndTheirRestartsMintOnce(t *testing.T) {
 			askRestart(sig, cid)
 			rs, _ := w.restarted(sig, cid)
 			names[relayUsername(rs.ICEServers)] = true
+			w.answers(sig, cid)
 			w.ctl.Send(&wire.ConnectionEstablished{Envelope: cptest.Env(), CID: cid})
 			cptest.Expect[wire.ConnectionEstablished](t, sig, wait)
 			w.h.Core.Hub.RestartedAgo(cid, live.RestartEvery+time.Second)

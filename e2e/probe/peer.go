@@ -911,7 +911,7 @@ func (c *Conn) RestartWith(s2 *Signal, o RestartOpts) error {
 			Type string `json:"type"`
 			N    string `json:"n"`
 		}
-		if json.Unmarshal(f.Payload, &m) != nil || m.Type != "session.ping" {
+		if json.Unmarshal(f.Payload, &m) != nil || m.Type != "session.ping" || m.N == "" {
 			continue
 		}
 		if o.NoPong {

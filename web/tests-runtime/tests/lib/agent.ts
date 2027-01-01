@@ -92,10 +92,10 @@ export const STORY: Event[] = [
 /** A herdr in termA with a session in each pane, by key; the first has the focus. None is told of on the
  *  sessions stream until hostEveryPane does. */
 export const herdr = {
-  begin: async (sessions: readonly { key: string; id: string; story: Event[] }[]) => {
-    for (const { key, id, story } of sessions) {
+  begin: async (sessions: readonly { key: string; id: string; cwd?: string; story: Event[] }[]) => {
+    for (const { key, id, cwd = SESSION.cwd, story } of sessions) {
       await host('can', JSON.stringify(['send', 'queue', 'interrupt']), '', key);
-      await host('session', JSON.stringify({ ...SESSION, id, key }), '', key);
+      await host('session', JSON.stringify({ ...SESSION, id, key, cwd }), '', key);
       await host('say', story.map((e) => JSON.stringify(e)).join('\n'), '', key);
     }
     if (sessions[0] !== undefined) await herdr.focus(sessions[0].key);
