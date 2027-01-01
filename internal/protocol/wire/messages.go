@@ -1444,6 +1444,7 @@ type FrameInit struct {
 	Look       *TermLook      `json:"look,omitempty"`
 	Path       string         `json:"path,omitempty"`
 	Hash       string         `json:"hash,omitempty"`
+	PageKey    string         `json:"page_key,omitempty"`
 }
 
 // TermLook is how this browser draws a terminal (schema type term_look).

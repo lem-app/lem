@@ -19,11 +19,13 @@ import (
 // A stream of type "file" puts one file on the machine through a terminal, for the owner's
 // typing permit only (router.go). Its SYN says where it goes and what it is:
 //
-//	{"type":"file","resource":"trm_…","into":"paste"|"here","folder":"/abs","name":"shot.png","size":1234}
+//	{"type":"file","resource":"trm_…","into":"paste"|"here"[,"session":"fedcba9876543210"],"folder":"/abs","name":"shot.png","size":1234}
 //
 // folder, for "here" alone and required there, is the folder the page showed the user for the
 // drop: the engine writes in it only while it is still the terminal's, and refuses the file with
 // "folder_changed" when it is not, so a file never lands where the user was not told.
+// session, for "here" alone, is the key of the session it was dropped on: the folder is then that
+// session's, which the engine finds itself.
 // An empty SYN answers that the file was taken; the page then sends its bytes as DATs, and a
 // FIN once all of them are sent. The engine's FIN carries {"path":"/abs/path"} where the file
 // now is; a reset says it is not, and nothing of it is left.
@@ -50,8 +52,8 @@ func (h *fileHandler) Type() string           { return string(StreamFile) }
 func (h *fileHandler) OnConnect(string) error { return nil }
 
 type fileOpen struct {
-	into, folder, name string
-	size               int64
+	session, into, folder, name string
+	size                        int64
 }
 
 func parseFileSYN(payload []byte) (f fileOpen, ok bool) {
@@ -61,7 +63,7 @@ func parseFileSYN(payload []byte) (f fileOpen, ok bool) {
 	}
 	for k := range m {
 		switch k {
-		case "type", "resource", "into", "folder", "name", "size":
+		case "type", "resource", "into", "session", "folder", "name", "size":
 		default:
 			return fileOpen{}, false
 		}
@@ -70,6 +72,9 @@ func parseFileSYN(payload []byte) (f fileOpen, ok bool) {
 		return fileOpen{}, false
 	}
 	if (f.into != string(resources.IntoPaste) && f.into != string(resources.IntoHere)) || len(f.name) > maxFileSYNName || f.size < 0 {
+		return fileOpen{}, false
+	}
+	if f.session, ok = sessionIn(m); !ok || f.session != "" && f.into != string(resources.IntoHere) {
 		return fileOpen{}, false
 	}
 	raw, has := m["folder"]
@@ -82,13 +87,19 @@ func parseFileSYN(payload []byte) (f fileOpen, ok bool) {
 	return f, true
 }
 
+// sessionIn is the key m names a session by, "" for none; not ok for what is no key.
+func sessionIn(m map[string]json.RawMessage) (key string, ok bool) {
+	raw, there := m["session"]
+	return key, !there || json.Unmarshal(raw, &key) == nil && agentEpoch.MatchString(key)
+}
+
 func (h *fileHandler) OnSYN(s streamtype.Stream, payload []byte, final bool) error {
 	f, ok := parseFileSYN(payload)
 	if !ok {
 		return &session.Refusal{Code: "invalid_argument", Message: stepSixMessages["invalid_argument"]}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), openTimeout)
-	w, err := h.hc.a.cfg.Resources.OpenFile(ctx, h.hc.lease, h.ref, f.into, f.folder, f.name, f.size)
+	w, err := h.hc.a.cfg.Resources.OpenFile(ctx, h.hc.lease, h.ref, f.session, f.into, f.folder, f.name, f.size)
 	cancel()
 	if errors.Is(err, resources.ErrFolderChanged) {
 		return refuseFolderChanged
@@ -154,7 +165,8 @@ func (h *fileHandler) OnReset(streamtype.Stream, string, string) {
 }
 
 // A stream of type "folder" asks where a file dropped on the terminal would go, so the page
-// can say so before the drop: {"type":"folder","resource":"trm_…"}. The engine answers with an
+// can say so before the drop: {"type":"folder","resource":"trm_…"[,"session":"fedcba9876543210"]},
+// session as a file's. The engine answers with an
 // empty SYN and a FIN of {"folder":"/abs","home":"/abs"}, or a reset.
 type folderHandler struct {
 	hc  *hostConn
@@ -166,11 +178,12 @@ func (h *folderHandler) OnConnect(string) error { return nil }
 
 func (h *folderHandler) OnSYN(s streamtype.Stream, payload []byte, _ bool) error {
 	m, err := protocol.ParseStrictObject(payload)
-	if err != nil || len(m) != 2 {
+	key, ok := sessionIn(m)
+	if n := len(m); err != nil || !ok || key == "" && n != 2 || key != "" && n != 3 {
 		return &session.Refusal{Code: "invalid_argument", Message: stepSixMessages["invalid_argument"]}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), openTimeout)
-	folder, home, err := h.hc.a.cfg.Resources.TerminalFolder(ctx, h.hc.lease, h.ref)
+	folder, home, err := h.hc.a.cfg.Resources.TerminalFolder(ctx, h.hc.lease, h.ref, key)
 	cancel()
 	if err != nil {
 		return refusalFor(err)

@@ -12,6 +12,9 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ### Added
 
+- After a refresh, an app in a pane is on the page it was last on, and not on its start page. That page is
+  remembered in that browser tab alone and never told to Lem's servers, and is forgotten when you close the
+  pane or sign out.
 - With herdr in a terminal, Sessions has the agent session of every pane, and each opens as a conversation
   of its own. Settings, Appearance, **herdr sessions** has it follow the focused pane instead. Update the
   machine with `lem update`.
@@ -51,6 +54,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 - The Agent view's Changes list has the files that OpenCode changes with its patch tool, as GPT models do:
   each file that a patch adds, changes, moves or deletes. Update the machine with `lem update`, then
   restart OpenCode.
+- A terminal or app opened in Chrome takes one place on the relay, not three. With six or more open, some
+  did not come back when their direct path was lost.
 - Removing a machine ends its sessions and its open connections at once, and "unless seen since" counts
   only a machine that is online.
 - The relay could drop data that was under its rate limit, which could end a large transfer. Self-hosters:
@@ -60,6 +65,9 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   minutes, and is no longer listed as online.
 - The Agent view and the list of sessions keep an agent in a herdr pane when the pane is moved to another
   workspace, and find it again after herdr updated in place. Until now it went missing.
+- A file dropped on a herdr session goes to the folder that session works in, and one dropped on a terminal
+  with herdr in front to its focused pane's. Until now both went to the folder herdr was started in. The Files
+  panel opens in the focused pane's folder too. Update the machine with `lem update`.
 - A terminal or app opened in Chrome or Edge, from a session's row on Home or anywhere else, has the keyboard
   each time. Now and then it opened without it, and what you typed was lost until you clicked in the pane.
 
