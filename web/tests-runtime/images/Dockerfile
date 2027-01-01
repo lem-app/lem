@@ -7,11 +7,14 @@ ENV GOTOOLCHAIN=local GOFLAGS=-mod=readonly CGO_ENABLED=0
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download && go mod verify
+# The standard library and the modules that take longest to compile: where the
+# builds' cache below starts from.
+RUN go build -trimpath std github.com/pion/webrtc/v4 github.com/tetratelabs/wazero
 
 FROM go-deps AS go-build
 COPY internal ./internal
 COPY web/tests-runtime/fakehost ./web/tests-runtime/fakehost
-RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
+RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build,from=go-deps,source=/root/.cache/go-build \
     go build -trimpath -o /out/fakehost ./web/tests-runtime/fakehost
 
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS fakehost

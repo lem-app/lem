@@ -10,6 +10,10 @@ ENV GOTOOLCHAIN=local GOFLAGS=-mod=readonly CGO_ENABLED=0
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download && go mod verify
+# The standard library and the modules that take longest to compile: where the
+# builds' cache below starts from.
+RUN go build -trimpath std github.com/pion/webrtc/v4 modernc.org/sqlite \
+    github.com/coreos/go-oidc/v3/oidc github.com/gorilla/websocket github.com/tetratelabs/wazero
 
 FROM go-deps AS go-build
 COPY cmd ./cmd
@@ -18,7 +22,7 @@ COPY e2e/probe ./e2e/probe
 COPY e2e/userd ./e2e/userd
 COPY e2e/termload ./e2e/termload
 COPY e2e/oldlock ./e2e/oldlock
-RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
+RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build,from=go-deps,source=/root/.cache/go-build \
     go build -trimpath -o /out/lem ./cmd/lem \
  && go build -trimpath -o /out/lem-control ./cmd/lem-control \
  && go build -trimpath -o /out/fakeoidc ./internal/cp/oidctest/fakeoidc \
@@ -29,7 +33,7 @@ RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
 # An engine that offers control versions 1 to 3 only, as v0.1.8 does, for
 # the protocol suite. The sed must change exactly the one line, or the build
 # fails.
-RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
+RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build,from=go-deps,source=/root/.cache/go-build \
     f=internal/engine/host/control.go \
  && [ "$(grep -c '^var supportedProto = \[\]int{wire.Version, wire.VersionSealed, wire.VersionLock, wire.VersionNames, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList, wire.VersionLockCopy}$' "$f")" = 1 ] \
  && sed 's/^\(var supportedProto = \[\]int{wire.Version\), wire.VersionSealed, wire.VersionLock, wire.VersionNames, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList, wire.VersionLockCopy}$/\1, wire.VersionSharing, wire.VersionDiscovery}/' "$f" >/tmp/control-proto3.go \
@@ -37,7 +41,7 @@ RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
  && printf '{"Replace":{"%s":"/tmp/control-proto3.go"}}' "$PWD/$f" >/tmp/proto3.json \
  && go build -trimpath -overlay /tmp/proto3.json -o /out/lem-proto3 ./cmd/lem
 # Likewise one from before a lock's passkeys had names, for the lock lane.
-RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
+RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build,from=go-deps,source=/root/.cache/go-build \
     f=internal/engine/host/control.go \
  && [ "$(grep -c '^var supportedProto = .*, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList, wire.VersionLockCopy}$' "$f")" = 1 ] \
  && sed '/^var supportedProto = /s/, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList, wire.VersionLockCopy}$/}/' "$f" >/tmp/control-proto12.go \
@@ -46,7 +50,7 @@ RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
  && go build -trimpath -overlay /tmp/proto12.json -o /out/lem-proto12 ./cmd/lem
 # And one from before the control plane kept a copy of a lock, so that two machines can still take
 # different Changes.
-RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
+RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build,from=go-deps,source=/root/.cache/go-build \
     f=internal/engine/host/control.go \
  && [ "$(grep -c '^var supportedProto = .*, wire.VersionLockCopy}$' "$f")" = 1 ] \
  && sed '/^var supportedProto = /s/, wire.VersionLockCopy}$/}/' "$f" >/tmp/control-proto15.go \
@@ -55,7 +59,7 @@ RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
  && go build -trimpath -overlay /tmp/proto15.json -o /out/lem-proto15 ./cmd/lem
 # And an engine and a control plane that offer the version for machines that reach each other, which none
 # does yet, for the lock lane. A hello has room for eight versions, so the engine leaves out an old one.
-RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
+RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build,from=go-deps,source=/root/.cache/go-build \
     f=internal/engine/host/control.go c=internal/cp/live/engine.go \
  && [ "$(grep -c '^var supportedProto = .*, wire.VersionSealed, .*, wire.VersionLockCopy}$' "$f")" = 1 ] \
  && sed '/^var supportedProto = /{s/, wire.VersionSealed//;s/, wire.VersionLockCopy}$/, wire.VersionLockCopy, wire.VersionMachines}/}' "$f" >/tmp/control-proto17.go \
@@ -67,7 +71,7 @@ RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
  && go build -trimpath -overlay /tmp/proto17.json -o /out/lem-proto17 ./cmd/lem \
  && go build -trimpath -overlay /tmp/proto17.json -o /out/lem-control-proto17 ./cmd/lem-control
 COPY e2e/testapp /testapp
-RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
+RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build,from=go-deps,source=/root/.cache/go-build \
     cd /testapp && go build -trimpath -o /out/testapp .
 
 # The engine machines ran before operations were sealed (v0.2.3, control versions 1 to 7), from
@@ -82,7 +86,7 @@ RUN curl -fsSL --proto '=https' -o /v023-src.tar.gz "$V023_SRC_URL" \
  && echo "$V023_SRC_SHA256  /v023-src.tar.gz" | sha256sum -c - >/dev/null \
  && mkdir /v023 && tar -xzf /v023-src.tar.gz -C /v023 --strip-components=1
 WORKDIR /v023
-RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
+RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build,from=go-deps,source=/root/.cache/go-build \
     f=cmd/lem/engine.go \
  && [ "$(grep -c '^[[:blank:]]*if v := releaseVersion(); v != "" {$' "$f")" = 1 ] \
  && cp "$f" /tmp/engine.go.orig \
