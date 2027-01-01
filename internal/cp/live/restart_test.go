@@ -207,6 +207,7 @@ func TestDisconnectedToAnOrphanSpendsNothing(t *testing.T) {
 	sig2 := w.alice.Signal()
 	askRestart(sig2, cid)
 	w.restarted(sig2, cid)
+	w.answers(sig2, cid)
 	w.ctl.Send(&wire.ConnectionEstablished{Envelope: cptest.Env(), CID: cid})
 	cptest.Expect[wire.ConnectionEstablished](t, sig2, wait)
 	w.ctl.Send(&wire.ConnectionDisconnected{Envelope: cptest.Env(), CID: cid})
@@ -353,6 +354,7 @@ func TestReplacesOnlyWithinTheRestartsWindow(t *testing.T) {
 	open(r)
 
 	cid, jti = fresh() // completed
+	w.answers(sig, cid)
 	w.ctl.Send(&wire.ConnectionEstablished{Envelope: cptest.Env(), CID: cid})
 	cptest.Expect[wire.ConnectionEstablished](t, sig, wait)
 	r = connReq(w.alice, w.aliceID, w.m.ID, trm, "", cid)
@@ -366,18 +368,16 @@ func TestReplacesOnlyWithinTheRestartsWindow(t *testing.T) {
 	open(r)
 }
 
-// Each restart mints servers outside the limits a new connection passes.
+// Each restart mints servers outside the limits a new connection passes: a machine and a page that
+// together ask for one after the other, none completed, are stopped.
 func TestRestartBudgetPerConnection(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t, noLeaseRounds)
 	sig := w.alice.Signal()
 	cid, jti := w.own(sig, "auto")
 	for i := 0; i < live.RestartsPerConn; i++ {
-		askRestart(sig, cid)
-		w.restarted(sig, cid)
-		w.ctl.Send(&wire.ConnectionEstablished{Envelope: cptest.Env(), CID: cid})
-		cptest.Expect[wire.ConnectionEstablished](t, sig, wait)
-		w.h.Core.Hub.RestartedAgo(cid, live.RestartEvery+time.Second)
+		w.answered(sig, cid)
+		w.lostAgain(sig, cid)
 	}
 	askRestart(sig, cid)
 	w.refusedRestart(sig, cid, "a restart past the connection's budget")
@@ -394,6 +394,11 @@ func (w *sworld) answered(sig *cptest.Socket, cid string) {
 	w.t.Helper()
 	askRestart(sig, cid)
 	w.restarted(sig, cid)
+	w.answers(sig, cid)
+}
+
+func (w *sworld) answers(sig *cptest.Socket, cid string) {
+	w.t.Helper()
 	sig.Send(cptest.Answer(cid))
 	cptest.Expect[wire.ConnectionAnswer](w.t, w.ctl, wait)
 }
@@ -431,18 +436,20 @@ func TestARestartGivesWayOnlyToALossOfThePathItFound(t *testing.T) {
 	w.refusedRestart(sig, cid, "a third on the word that the second was for")
 }
 
-// A machine and a page that together ask for restart after restart.
-func TestRestartsThatNeverCompleteEndWithTheBudget(t *testing.T) {
+func TestTheFirstRestartsEstablishedDoesNotEndTheSecond(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t, noLeaseRounds)
 	sig := w.alice.Signal()
 	cid, _ := w.own(sig, "auto")
-	for range live.RestartsPerConn {
-		w.answered(sig, cid)
-		w.lostAgain(sig, cid)
-	}
+	w.answered(sig, cid)
+	w.lostAgain(sig, cid)
 	askRestart(sig, cid)
-	w.refusedRestart(sig, cid, "a restart past the budget, each lost before it completed")
+	w.restarted(sig, cid)
+	w.ctl.Send(&wire.ConnectionEstablished{Envelope: cptest.Env(), CID: cid})
+	sig.Quiet(200 * time.Millisecond)
+	w.h.Core.Hub.RestartedAgo(cid, live.RestartEvery)
+	askRestart(sig, cid)
+	w.refusedRestart(sig, cid, "a third while the second is unanswered")
 }
 
 func TestRestartsThatCompleteSpendTheMachinesBudgetAlone(t *testing.T) {
@@ -867,8 +874,7 @@ func TestRestartIsPaced(t *testing.T) {
 	w := restartSetup(t, noLeaseRounds)
 	sig := w.alice.Signal()
 	cid, _ := w.own(sig, "auto")
-	askRestart(sig, cid)
-	w.restarted(sig, cid)
+	w.answered(sig, cid)
 	w.h.Core.Hub.RestartedAgo(cid, live.RestartEvery)
 	askRestart(sig, cid)
 	w.refusedRestart(sig, cid, "a second restart in flight")
@@ -1053,8 +1059,7 @@ func TestRestartCompletesForAnOrphan(t *testing.T) {
 	w := restartSetup(t, noLeaseRounds)
 	sig := w.alice.Signal()
 	cid, _ := w.own(sig, "auto")
-	askRestart(sig, cid)
-	w.restarted(sig, cid)
+	w.answered(sig, cid)
 	w.orphaned(sig, cid)
 	w.ctl.Send(&wire.ConnectionEstablished{Envelope: cptest.Env(), CID: cid})
 	eventually(t, "the restart completed", func() bool { return !w.h.Core.Hub.Restarting(cid) })

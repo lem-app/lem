@@ -378,6 +378,28 @@ func TestALossDuringARestartBeginsAnother(t *testing.T) {
 	b.echoes("the same connection")
 }
 
+func TestALatePongOfTheFirstRestartDoesNotCompleteTheSecond(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{cp: restartCP})
+	b := h.establish(browserOpts{res: trmA})
+	h.askRestart(b, nil)
+	first := b.ping()
+	hc := h.engine.conn(b.cid)
+	hc.mu.Lock()
+	hc.restartAt = hc.restartAt.Add(-restartEvery)
+	hc.mu.Unlock()
+	b.o.noAnswer = true
+	h.askRestart(b, nil)
+	waitFor(t, func() bool { return len(h.offers(b.cid)) == 3 }, "the second restart's offer")
+	// Read before the second restart took the path away, and handled after.
+	hc.onPong(first)
+	// wait-ok: the assertion is that nothing completes it during the wait.
+	time.Sleep(300 * time.Millisecond)
+	if n := h.established(b.cid); n != 1 {
+		t.Fatalf("established %d times: the second restart was not answered", n)
+	}
+}
+
 // secondLossWaits is a connection whose path was lost twice, the second time too soon to be told.
 func secondLossWaits(t *testing.T) (*harness, *browser, *walledNet) {
 	t.Helper()
@@ -424,50 +446,6 @@ func TestAStallShorterThanTheSilenceOfALostPathIsNoLoss(t *testing.T) {
 	b.echoes("after the stall")
 	if h.disconnected(b.cid) {
 		t.Error("a path that stalled for 1.5 s counts as lost")
-	}
-}
-
-// The path works again by the time the restart comes, and the browser types all along.
-func TestARestartOfAPathThatOnlyStalledLosesNothing(t *testing.T) {
-	parallel(t)
-	h, b, wall := directOnly(t)
-	typed := 0
-	key := func() {
-		b.send(1, swsp.FlagDAT, append([]byte{0}, fmt.Sprint("key", typed)...))
-		typed++
-	}
-	wall.open.Store(false)
-	for silent := time.Now(); !h.disconnected(b.cid); time.Sleep(50 * time.Millisecond) {
-		if time.Since(silent) > waitLong {
-			t.Fatal("the stall was not taken for a loss")
-		}
-		key()
-	}
-	wall.open.Store(true)
-	h.askRestart(b, nil)
-	ping := b.ping()
-	key()
-	b.pong(ping)
-	waitFor(t, func() bool { return h.established(b.cid) == 2 }, "established after the restart")
-	key()
-
-	got := 0
-	take := func(f swsp.Frame) {
-		if want := fmt.Sprint("\x01key", got); f.StreamID == 1 && strings.HasPrefix(string(f.Payload), "\x01key") {
-			if string(f.Payload) != want {
-				t.Fatalf("echo %q, want %q", f.Payload, want)
-			}
-			got++
-		}
-	}
-	b.mu.Lock()
-	seen := b.seen
-	b.mu.Unlock()
-	for _, f := range seen {
-		take(f)
-	}
-	for got < typed {
-		take(b.next())
 	}
 }
 

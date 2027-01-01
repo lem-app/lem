@@ -176,7 +176,8 @@ func TestRestartRefusedEndsTheConnection(t *testing.T) {
 		}
 	})
 	t.Run("before the answer", func(t *testing.T) {
-		h := newHarness(t, harnessOpts{cp: restartCP})
+		var logs lockedBuf
+		h := newHarness(t, harnessOpts{cp: restartCP, logTo: &logs})
 		b := h.establish(browserOpts{res: trmA})
 		b.o.noAnswer = true
 		h.askRestart(b, nil)
@@ -188,6 +189,9 @@ func TestRestartRefusedEndsTheConnection(t *testing.T) {
 		h.askRestart(b, nil)
 		if got := h.waitClosed(b.cid); got != "closed:failed" {
 			t.Fatalf("a second restart before the first was answered: %s", got)
+		}
+		if !strings.Contains(logs.String(), "restart refused (in_flight)") {
+			t.Fatalf("not refused as in flight:\n%s", logs.String())
 		}
 		if n := len(h.offers(b.cid)); n != 2 {
 			t.Fatalf("%d offers", n)

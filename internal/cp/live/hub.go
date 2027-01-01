@@ -77,8 +77,8 @@ const (
 	// Each restart mints servers, and passes none of the limits a new connection does. One that
 	// completes is given back here, not in the machine's.
 	RestartsPerConn = 6
-	// Of its owner's connections, and as many of its guests' together, in the same window: all that
-	// the 64 connections an engine holds may ask for.
+	// Of its owner's connections, and as many of its guests' together, in the same window: what the
+	// 64 connections an engine holds may ask for if no restart completes.
 	RestartsPerMachine = 64 * RestartsPerConn
 	RestartProbe       = 2 * time.Second
 	// Repeated probes would keep the socket's connections' extension suspended, and fish for a late pong.
