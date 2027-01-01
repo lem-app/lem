@@ -61,8 +61,9 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   stood still for good where the path still let the connection's checks through.
 - A page you come back to, after a locked phone or a tab in the background, no longer shows **Couldn't connect**
   for a moment before it connects again by itself. A terminal, an app and the Agent view stay as you left them,
-  with the quiet **Connecting** until they are live, and the page reconnects sooner. The message is there once
-  nothing more is tried: after 30 seconds without a word from the machine, or at once when only you can mend it.
+  with the quiet **Connecting** until they are live, and the page reconnects sooner. If that takes 30 seconds, the
+  message is there, with **Try again**, while the page goes on trying. What only you can mend, a machine the page
+  finds offline and a device without a network are said at once.
 - An app that is slow to load says so from the moment it is connected, on the page's own background. Its pane
   was white and empty for up to 8 seconds.
 - A browser whose connection a machine refuses, or that ends while it opens, gives its place on the relay

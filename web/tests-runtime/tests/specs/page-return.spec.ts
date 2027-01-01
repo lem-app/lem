@@ -30,6 +30,12 @@ const visibility = (page: Page, v: 'hidden' | 'visible') =>
     document.dispatchEvent(new Event('visibilitychange'));
   }, v);
 
+const network = (page: Page, on: boolean) =>
+  page.evaluate((on) => {
+    Object.defineProperty(navigator, 'onLine', { value: on, configurable: true });
+    window.dispatchEvent(new Event(on ? 'online' : 'offline'));
+  }, on);
+
 /** The browser gives the frame's connection up, as it does once a phone is unlocked. */
 const pathDied = (f: Frame) =>
   f.evaluate(() => {
@@ -102,6 +108,22 @@ test('a terminal in a tab of its own comes back without a word of failure', asyn
   } finally {
     await setGlobalHooks([]);
   }
+});
+
+test('this device is offline: it says so, and connects by itself once it is back', async ({ page }) => {
+  await signIn(page);
+  await open(page, RES.termA);
+  const f = await resourceFrame(page, RES.termA);
+  await page.route('**/v1/**', (r) => r.abort());
+  await network(page, false);
+  await dropSignaling();
+  await pathDied(f);
+  const card = workspace(page).getByText('This device is offline: it connects once the device is back.');
+  await expect(card).toBeVisible();
+  await page.unroute('**/v1/**');
+  await network(page, true);
+  await expect(card).toHaveCount(0);
+  await expect(page.locator('[data-testid^="tab-"][data-status]').first()).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
 });
 
 test('connecting again fails, and nothing is to be tried after it: it says so, with Try again', async ({ page }) => {

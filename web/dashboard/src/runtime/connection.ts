@@ -40,13 +40,19 @@ import type { FrameHostLike } from './frame-host';
 import { Liveness } from './liveness';
 import type { StartQueue, Turn } from './pacing';
 import type { ProgramCopy } from './program-copy';
-import { ReconnectLimiter, resourceKey } from './reconnect';
+import { MACHINE_OFFLINE, ReconnectLimiter, resourceKey } from './reconnect';
 import type { FrameScreen, TerminalScreen } from './saved-screens';
 import { currentLook } from './term-look';
 
 export const MAX_ICE = 100;
 // A pane that waits for nothing more: what it shows now is its own words.
-const STOPPED: ReadonlySet<ConnStatus> = new Set(['closed', 'failed', 'identity_failed', 'limited']);
+const STOPPED: ReadonlySet<ConnStatus> = new Set([
+  'closed',
+  'failed',
+  'identity_failed',
+  'limited',
+  'offline',
+]);
 const FP_TIMEOUT_MS = 10_000;
 const READY_TIMEOUT_MS = 15_000;
 // How often a frame that made no certificate is loaded again before the pane says so.
@@ -62,6 +68,8 @@ export const CHECK_TIMEOUT_MS = 5_000;
 export const OPEN_JITTER_MS = 2_000;
 // A page shown this recently, or back online, is no part of that crowd.
 export const BACK_MS = 10_000;
+// A phone just unlocked says it is offline until its radio is up.
+export const WAKE_MS = 2_000;
 const SHARE_MS = 1_000;
 // 12 + 4 + 10 s stays inside the host's ICE failure (about 30 s) and Firefox's DTLS close (about 25
 // s).
@@ -84,6 +92,7 @@ export type ConnStatus =
   | 'failed'
   | 'identity_failed'
   | 'limited'
+  | 'offline'
   | 'stale'
   | 'stopped';
 
@@ -263,6 +272,14 @@ interface Attempt {
   givenUp: boolean;
 }
 
+// A connection that is gone while this page has another coming: Connecting until end is due.
+interface Held {
+  end: Partial<ConnSnapshot>;
+  timer: ReturnType<typeof setTimeout> | null;
+  // Said in place of Connecting; the page goes on trying behind it.
+  told: 'end' | 'offline' | null;
+}
+
 interface Restart {
   phase: 'asking' | 'restarting';
   soft: boolean;
@@ -273,6 +290,13 @@ interface Restart {
 }
 
 export const NO_PATH = 'No network path to this machine.';
+export const DEVICE_OFFLINE = 'This device is offline: it connects once the device is back.';
+const FAILED: Partial<ConnSnapshot> = {
+  status: 'failed',
+  path: null,
+  reconnecting: undefined,
+  detail: 'The connection failed.',
+};
 
 export function candidateType(candidate: string): string {
   return / typ ([a-z]+)(?: |$)/.exec(candidate)?.[1] ?? '';
@@ -354,8 +378,7 @@ export class ResourceConnection {
   private firstSign: number | null = null;
   private hintAt = 0;
   private hintTimer: ReturnType<typeof setTimeout> | null = null;
-  // The frame said its connection is gone, and another is to come: what to say if none does.
-  private held: { timer: ReturnType<typeof setTimeout>; end: Partial<ConnSnapshot> } | null = null;
+  private held: Held | null = null;
   private backAt = -Infinity;
   private readonly liveness: Liveness;
   private pongs = 0;
@@ -420,7 +443,10 @@ export class ResourceConnection {
       if (document.visibilityState === 'visible') this.back();
     };
     document.addEventListener('visibilitychange', onVisible);
-    const onOffline = () => this.sawSign();
+    const onOffline = () => {
+      this.sawSign();
+      if (this.held?.told === null) this.hold(this.held.end);
+    };
     const onOnline = () => this.onOnline();
     const win = typeof window === 'undefined' ? null : window;
     win?.addEventListener('offline', onOffline);
@@ -775,10 +801,15 @@ export class ResourceConnection {
     const gen = ++this.generation;
     const fallingBack = this.relayed && this.snap.transport === 'auto';
     this.firstSign = null;
-    this.set({
+    const trying = {
       status: 'connecting',
       path: null,
       detail: fallingBack ? 'No direct path; trying the relay.' : '',
+    } as const;
+    // What was told stays until there is a permit, or it would come and go with every try.
+    const told = recovery && this.held?.told != null;
+    this.set({
+      ...(told ? {} : trying),
       needsRelay: fallingBack || this.snap.transport === 'relay' ? true : undefined,
       reauth: undefined,
       viewSize: undefined,
@@ -788,6 +819,7 @@ export class ResourceConnection {
       lock: undefined,
       refused: undefined,
     });
+    if (recovery && this.held === null) this.hold(FAILED);
     // Set while the connection create is in flight: only its refusal can make the pane wait.
     let asked = false;
     try {
@@ -838,7 +870,11 @@ export class ResourceConnection {
         return;
       }
       this.set({ view: 'mode' in mode ? true : undefined });
-      if (recovery) this.stopWaiting();
+      if (recovery) {
+        this.stopWaiting();
+        this.letGo();
+        this.set(trying);
+      }
       const a: Attempt = {
         cid: resp.cid,
         resp,
@@ -914,6 +950,7 @@ export class ResourceConnection {
         if (turn) this.d.queue?.refund(this.key);
         if (isReconnect && !retry) this.d.limiter.refund(this.key);
         this.stopWaiting();
+        this.letGo();
         this.limitedSince = null;
         const ms = wait * 1000 * (1 + 0.2 * Math.random());
         if (this.mintWaited + ms > MINT_WAIT_MAX_MS) {
@@ -961,11 +998,19 @@ export class ResourceConnection {
         // A burst of reconnects after a restart, or an engine not yet routable: not spent.
         this.d.limiter.refund(this.key);
         l.busy = false;
-        this.set({ status: 'connecting', path: null, detail: 'Waiting to reconnect.' });
+        if (this.held?.told == null)
+          this.set({ status: 'connecting', path: null, detail: 'Waiting to reconnect.' });
+        this.recheckLater();
+        return;
+      }
+      if (this.d.list === undefined && asked && e instanceof TypeError && !navigator.onLine) {
+        if (isReconnect && !retry) this.d.limiter.refund(this.key);
+        this.startWaiting('');
         this.recheckLater();
         return;
       }
       this.stopWaiting();
+      this.letGo();
       if (this.d.guest !== undefined && e instanceof ProblemError) {
         const code = e.problem.code;
         if (code === 'not_found') {
@@ -1216,14 +1261,20 @@ export class ResourceConnection {
   // Nothing waits out a delay that was set while the person, or the network, was away.
   private back(): void {
     this.backAt = Date.now();
-    if (this.held !== null) this.hold(this.held.end);
+    const h = this.held;
+    if (h !== null && h.told !== 'offline' && (h.told === null || navigator.onLine)) this.holdAnew(h);
     if (!this.signalingOpen && (this.attempt !== null || this.lost !== null))
       this.d.signaling.ready().catch(() => {});
     this.recheckIn(0);
+    void this.look();
+  }
+
+  private get justBack(): boolean {
+    return Date.now() - this.backAt < BACK_MS;
   }
 
   private jitter(): number {
-    return Date.now() - this.backAt < BACK_MS ? 0 : Math.random() * OPEN_JITTER_MS;
+    return this.justBack ? 0 : Math.random() * OPEN_JITTER_MS;
   }
 
   // Whether this page connects again by itself now that a's connection is gone: on the host's word, on the
@@ -1235,22 +1286,57 @@ export class ResourceConnection {
     return a.retry;
   }
 
-  // HINT_MAX_MS at most, as for the frame's other word: its host has given the connection up by then. Not
-  // counted while the page is hidden, where nobody waits and timers run late.
+  // Connecting for HINT_MAX_MS at most, whatever is still tried: a host has given a lost connection up by
+  // then. Not counted while the page is hidden, where nobody waits and timers run late.
   private hold(end: Partial<ConnSnapshot>): void {
     this.letGo();
-    const timer = setTimeout(() => {
+    const h: Held = { end, timer: null, told: null };
+    this.held = h;
+    const tell = () => {
       if (document.visibilityState !== 'visible') return;
-      this.held = null;
-      // Each of these has an end of its own.
-      if (this.lost === null && this.attempt?.restart == null) this.set(end);
-    }, HINT_MAX_MS);
-    this.held = { timer, end };
+      h.told = 'end';
+      this.set(navigator.onLine ? end : { ...FAILED, detail: DEVICE_OFFLINE });
+    };
+    if (navigator.onLine) h.timer = setTimeout(tell, HINT_MAX_MS);
+    else if (this.justBack) h.timer = setTimeout(tell, WAKE_MS);
+    else tell();
+  }
+
+  private holdAnew(h: Held): void {
+    this.set({ status: 'connecting', path: null, detail: '' });
+    this.hold(h.end);
   }
 
   private letGo(): void {
-    if (this.held !== null) clearTimeout(this.held.timer);
+    const h = this.held;
     this.held = null;
+    if (h?.timer != null) clearTimeout(h.timer);
+  }
+
+  // With signaling up, a machine that lost its power sends no word. Asked for as the page comes back, never
+  // on the frame's word: what follows from it is a reconnect.
+  private async look(): Promise<void> {
+    const a = this.attempt;
+    if (a?.established !== true || this.lost !== null || !this.signalingOpen || this.d.list !== undefined)
+      return;
+    const m = await this.machine().catch(() => undefined);
+    if (a !== this.attempt || this.lost !== null || this.closed) return;
+    if (m?.status !== 'active' || m.online) return;
+    this.startWaiting(this.snap.detail);
+    this.recheckIn(0);
+  }
+
+  // The control plane's word. A connection that is up may outlive it.
+  private sayOffline(): void {
+    if (this.snap.status === 'open') return;
+    if (this.held === null) this.hold(FAILED);
+    const h = this.held as Held | null;
+    if (h === null) return;
+    if (h.timer !== null) clearTimeout(h.timer);
+    h.timer = null;
+    if (h.told === 'offline') return;
+    h.told = 'offline';
+    this.set({ status: 'offline', path: null, reconnecting: undefined, detail: MACHINE_OFFLINE });
   }
 
   private sawSign(): void {
@@ -1476,10 +1562,15 @@ export class ResourceConnection {
       timer: null,
       busy: false,
     };
-    // A failure already shown is not the last word any more.
-    const gone = STOPPED.has(this.snap.status) && this.d.limiter.left(this.key) > 0;
-    if (this.attempt === null || gone) this.set({ status: 'connecting', path: null, detail });
-    else if (this.held === null) this.set({ detail });
+    if (this.snap.status === 'open') this.set({ detail });
+    else if (this.held === null) {
+      // A failure already shown is not the last word any more.
+      const { status, detail: why } = this.snap;
+      const stopped = STOPPED.has(status);
+      if (stopped && this.d.limiter.left(this.key) === 0) return;
+      this.set({ status: 'connecting', path: null, detail });
+      this.hold(stopped ? { ...FAILED, status, detail: why } : FAILED);
+    }
   }
 
   private onSignalingOpen(): void {
@@ -1513,6 +1604,11 @@ export class ResourceConnection {
     l.timer = setTimeout(() => void this.recheck(), ms);
   }
 
+  private async machine(): Promise<Presence | undefined> {
+    if (this.d.guest !== undefined) return guestCheck(this.d.api, this.d.guest.shareId);
+    return (await machineList(this.d.api)).machines.find((m) => m.machine_id === this.d.machineId);
+  }
+
   private async recheck(): Promise<void> {
     const l = this.lost;
     if (l === null || this.closed || l.busy) return;
@@ -1527,12 +1623,9 @@ export class ResourceConnection {
     }
     l.busy = true;
     const opens = this.opens;
-    let machine: Pick<MachineSummary, 'status' | 'online'> | undefined;
+    let machine: Presence | undefined;
     try {
-      machine =
-        this.d.guest === undefined
-          ? (await machineList(this.d.api)).machines.find((m) => m.machine_id === this.d.machineId)
-          : await guestCheck(this.d.api, this.d.guest.shareId);
+      machine = await this.machine();
     } catch (e) {
       l.busy = false;
       if (this.lost !== l || this.closed) return;
@@ -1559,18 +1652,28 @@ export class ResourceConnection {
       else this.set({ status: 'closed', path: null, detail: 'Access was revoked.', revoked: true });
       return;
     }
+    if (!machine.online) this.sayOffline();
+    else if (this.held?.told === 'offline') this.holdAnew(this.held);
     if (!machine.online || (this.attempt !== null && !this.signalingOpen)) {
       this.recheckLater();
       return;
     }
     if (this.d.limiter.left(this.key) === 0) {
-      this.set({ detail: 'Signaling lost; over the reconnect limit, this connection ends with its lease.' });
+      if (this.snap.status === 'open')
+        this.set({
+          detail: 'Signaling lost; over the reconnect limit, this connection ends with its lease.',
+        });
       this.recheckLater();
       return;
     }
     // With an attempt in hand the connection may well be up: signaling dropped, nothing died.
     // Only a pane with no connection left is the page's to put away here.
     if (this.attempt === null && !this.again()) return;
+    // What was told emptied a frame that had shown only a saved screen.
+    if (this.noFrame) {
+      void this.reloadFrame();
+      return;
+    }
     l.busy = true;
     await this.connect(true, true);
     if (this.lost === l && l.busy) {
@@ -1774,8 +1877,8 @@ export class ResourceConnection {
             this.set(end);
             return;
           }
-          this.hold(end);
           this.set({ status: 'connecting', path: null, reconnecting: undefined, detail: '' });
+          this.hold(end);
         }
         return;
       }
@@ -1907,10 +2010,12 @@ export class ResourceConnection {
     const a = this.attempt;
     // A prepare in flight stays awaited: its fp goes to the next connect, or by the generation to
     // nobody.
-    if (!keepWaiting) this.stopWaiting();
+    if (!keepWaiting) {
+      this.stopWaiting();
+      this.letGo();
+    }
     if (a === null) return;
     this.attempt = null;
-    this.letGo();
     if (a.fallback !== null) clearTimeout(a.fallback);
     a.fallback = null;
     if (a.restart !== null) clearTimeout(a.restart.timer);
@@ -1955,10 +2060,9 @@ export function touchScrollByVersion(engineVersion: string | undefined): boolean
   return newerEngineNeeded('touchScrollback', engineVersion) === null;
 }
 
-async function guestCheck(
-  api: ConnectionApi,
-  shareId: string,
-): Promise<Pick<MachineSummary, 'status' | 'online'> | undefined> {
+type Presence = Pick<MachineSummary, 'status' | 'online'>;
+
+async function guestCheck(api: ConnectionApi, shareId: string): Promise<Presence | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error('the share did not answer')), CHECK_TIMEOUT_MS);
