@@ -22,9 +22,9 @@ const NEEDS = [
   'data.session.message.list', 'data.session.message.sync', 'data.session.pending.list', 'data.session.pending.sync',
   'data.session.permission.list', 'data.session.permission.sync', 'data.session.form.list', 'data.session.form.sync',
   'data.location.default', 'data.location.command.list', 'data.location.command.sync', 'data.location.skill.list', 'data.location.skill.sync',
-  'data.location.model.list', 'data.location.provider.list', ...['agent', 'model', 'provider', 'config'].flatMap(kind => [`data.location.${kind}.sync`, `data.location.${kind}.invalidate`]),
+  'data.location.agent.list', 'data.location.model.list', 'data.location.provider.list', ...['agent', 'model', 'provider', 'config'].flatMap(kind => [`data.location.${kind}.sync`, `data.location.${kind}.invalidate`]),
   'client.plugin.list', 'client.message.list', 'client.permission.reply', 'client.session.prompt', 'client.session.interrupt',
-  'client.session.command', 'client.session.switchModel', 'client.session.message.get',
+  'client.session.command', 'client.session.switchAgent', 'client.session.switchModel', 'client.session.message.get',
   'client.session.form.reply', 'client.session.inbox.update',
   'ui.router.current', 'ui.model.current', 'ui.slot', 'keymap.dispatch', 'keymap.mode.current',
 ]
@@ -53,6 +53,18 @@ const SOON = 500
 const MAX_FIRST = 120000
 // The outcome comes when the message's turn does.
 const LATER = Symbol('later')
+
+// The agents that OpenCode has for its modes, by what each is called in the page. The person's settings
+// or the repository's may give either other rules: it is offered all the same, as in the terminal. An
+// agent by any other id is shown, and chosen in the terminal alone.
+const MODES = { Build: 'build', Plan: 'plan' }
+
+// modeName is an agent's id as the page shows it: quoted unless it is plain lower-case
+// ASCII, which cannot be taken for one of the two.
+function modeName(id) {
+  const name = Object.keys(MODES).find(k => MODES[k] === id)
+  return name ?? (/^[a-z][a-z0-9_.\/-]*$/.test(id) ? id : `“${id}”`)
+}
 
 // OpenCode's tools in the page's words: the name, and what the members each acts on are called there.
 const TOOLS = {
@@ -281,7 +293,7 @@ function adapter(context) {
       // The home screen has nothing that a lost connection could have changed.
       return root === HOME && link.live() ? tell() : begin()
     }
-    if (/^(command|skill|model|provider)\.updated$/.test(e.type)) return later()
+    if (/^(agent|command|skill|model|provider)\.updated$/.test(e.type)) return later()
     const id = sessionOf(e)
     if (id === undefined || !link.live() || root === null || root === HOME) return
     if (id === 'global') return global(e)
@@ -639,7 +651,8 @@ function adapter(context) {
         return tell()
       case 'session.step.started':
         if (!main) return
-        status.mode = d.agent
+        // One chosen as the step began is the session's by now, and the step's is not.
+        status.mode = data.session.get(id)?.agent ?? d.agent
         status.model = modelName(d.model.providerID, d.model.id)
         return tell()
       case 'session.step.ended':
@@ -776,7 +789,7 @@ function adapter(context) {
       .map(p => ({ id: itemID(lemAction(p.payload.metadata) ?? p.id), text: (p.payload.text ?? '').slice(0, 1000) }))
     return {
       kind: 'state', status: waiting ? 'waiting' : status.busy ? 'busy' : 'idle', waiting_for: waiting, model: status.model,
-      mode: status.mode && named(status.mode[0].toUpperCase() + status.mode.slice(1)), context: usage(), queue: queue.length ? queue : undefined,
+      mode: status.mode && named(modeName(status.mode)), context: usage(), queue: queue.length ? queue : undefined,
     }
   }
 
@@ -887,10 +900,10 @@ function adapter(context) {
     if (!link.live() || root === HOME) return
     const now = run
     const here = data.location
-    await Promise.allSettled([here.command.sync(at), here.skill.sync(at), here.model.sync(at), here.provider.sync(at)])
+    await Promise.allSettled([here.command.sync(at), here.skill.sync(at), here.agent.sync(at), here.model.sync(at), here.provider.sync(at)])
     if (now !== run || !link.live()) return
     offer('commands', { kind: 'commands', commands: commandsNow() })
-    offer('choices', { kind: 'choices', models: modelsNow().slice(0, MAX_CHOICES).map(({ name, label }) => ({ name, label })), modes: [] })
+    offer('choices', { kind: 'choices', models: modelsNow().slice(0, MAX_CHOICES).map(({ name, label }) => ({ name, label })), modes: modesNow().map(name => ({ name, label: name })) })
     tell()
   }
 
@@ -925,6 +938,12 @@ function adapter(context) {
       .filter(m => m.name && m.label)
     const used = all.findIndex(m => m.name === status.model)
     return used < MAX_CHOICES ? all : [all[used], ...all.slice(0, used), ...all.slice(used + 1)]
+  }
+
+  // Those that OpenCode's own terminal lets be chosen: either can be turned off or hidden.
+  function modesNow() {
+    const agents = (data.location.agent.list(at) ?? []).filter(a => a.mode !== 'subagent' && !a.hidden).map(a => a.id)
+    return Object.keys(MODES).filter(name => agents.includes(MODES[name]))
   }
 
   // --- what the user asks for in Lem ---
@@ -966,6 +985,11 @@ function adapter(context) {
       case 'decide':
         return a.approval !== undefined ? decide(a) : answer(a)
       case 'set': {
+        if (a.mode !== undefined) {
+          if (!modesNow().includes(a.mode)) return 'unsupported'
+          await session.switchAgent({ sessionID: id, agent: MODES[a.mode] })
+          return
+        }
         const m = modelsNow().slice(0, MAX_CHOICES).find(m => m.name === a.model)
         if (!m) return 'unsupported'
         await session.switchModel({ sessionID: id, model: m.model })

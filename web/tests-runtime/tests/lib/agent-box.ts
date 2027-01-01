@@ -96,7 +96,8 @@ export async function mountBox(
         files: files
           ? {
               can: () => true,
-              send: (file: File, into: string, progress: (p: number) => void) =>
+              to: () => ({ session: null }),
+              send: (file: File, into: string, to: object, progress: (p: number) => void) =>
                 new Promise((resolve, reject) => {
                   progress(0.5);
                   w.uploads.push({ name: file.name, into, type: file.type, done: (r) => (typeof r === 'string' ? resolve(r) : reject(r)) });

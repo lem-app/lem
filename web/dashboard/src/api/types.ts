@@ -915,6 +915,7 @@ export type FrameInit =
       upstream: { port: number; family: Family };
       path?: string;
       hash?: string;
+      page_key?: string;
     };
 
 // How this browser draws terminals (schema type term_look).

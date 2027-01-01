@@ -412,8 +412,9 @@ let boxes = 0;
 // act(action, sent, files) resolves to the action's outcome; sent is told the id it went out with,
 // which the session's queue names it by; files are what went with it, { name, path, file, into }.
 // dropped(id) is told of a row let go of that is not in the conversation.
-// files, where the page may send them: { can() whether it may now, send(file, into, progress)
-// resolving to the file's path on the machine or rejecting with { code }, why(code, name, done)
+// files, where the page may send them: { can() whether it may now, to() where one added now goes,
+// send(file, into, to, progress) resolving to the file's path on the machine or rejecting with
+// { code }, why(code, name, done)
 // the words for a failure, dropped(dataTransfer) the { files, folders } of a drop }.
 // wrote() is told of each change of what the box holds while the agent asks (update's asked): the
 // box is then one line that sends nothing, and its words go with an answer given above it.
@@ -496,8 +497,9 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, typed = (
         pick.tabIndex = -1;
         pick.setAttribute('aria-hidden', 'true');
         pick.addEventListener('change', () => {
-            attach(Array.from(pick.files ?? []));
             pick.remove();
+            if (pickFile !== pick) return;
+            attach(Array.from(pick.files ?? []));
             back();
         });
         pick.addEventListener('cancel', () => pick.remove());
@@ -702,7 +704,8 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, typed = (
 
     // Each file goes to the machine at once, one after another, and the message names it once it
     // is there. A failure keeps it in the shelf, to send again or remove; the draft is never touched.
-    function attach(list) {
+    // Where it goes is settled as it is added: another session may be shown by the time it is sent.
+    function attach(list, to = uploads?.to()) {
         if (!attachable()) {
             if (list.length > 0) tell('The session takes no files now');
             return;
@@ -712,7 +715,7 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, typed = (
                 tell(`At most ${MAX_FILES} files go with a message`);
                 break;
             }
-            const a = { file, name: typeof file.name === 'string' && file.name !== '' ? file.name : 'Picture', into: fileInto(file), state: 'sending', path: null, why: '', done: 0, node: null, stop: null };
+            const a = { file, name: typeof file.name === 'string' && file.name !== '' ? file.name : 'Picture', into: fileInto(file), to, state: 'sending', path: null, why: '', done: 0, node: null, stop: null };
             attached.push(a);
             draw(a);
             upload(a);
@@ -729,7 +732,7 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, typed = (
             if (!attached.includes(a)) return;
             a.stop = new AbortController();
             try {
-                a.path = await uploads.send(a.file, a.into, (p) => {
+                a.path = await uploads.send(a.file, a.into, a.to, (p) => {
                     a.done = p;
                     draw(a);
                 }, a.stop.signal);
@@ -1135,6 +1138,7 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, typed = (
         // The user goes to another session: what was not sent stays with this one, and nothing of it
         // can be sent there. enter() puts back the files, and the messages the session may have taken.
         leave() {
+            pickFile = null;
             const back = [...outbox].filter((x) => x.again !== null && !x.unsure);
             const unsure = [...outbox].filter((x) => !back.includes(x) && !x.came && !waits(x));
             const files = [...back.flatMap((x) => x.files), ...takeFiles()];
@@ -1172,10 +1176,10 @@ export function createBox({ act, dropped = () => {}, wrote = () => {}, typed = (
         came,
         focus,
         attach,
-        // The files of a drop; a folder is said to be none.
-        drop(dt) {
+        // The files of a drop, for to where the page said where they go; a folder is said to be none.
+        drop(dt, to) {
             const { files, folders } = uploads?.dropped?.(dt) ?? { files: [], folders: 0 };
-            attach(files);
+            attach(files, to);
             if (folders > 0) tell('Only files can be dropped, not folders');
         },
         // Whether files may go with a message now: the owner's page, where the session takes them.

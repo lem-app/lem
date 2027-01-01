@@ -16,20 +16,28 @@ import {
   log,
   machineId,
   machines,
+  permitRequests,
+  relayHandle,
+  relayHeld,
   relayIdle,
   resourceFrame,
+  showPane,
   signIn,
   tab,
   tapSignaling,
   typeIn,
+  type Res,
 } from '../lib/lem.ts';
 import type { Frame, Page } from '@playwright/test';
 
-/** Longer than either end lets a path go unanswered before it says disconnected (5 s). */
+/** Longer than either end lets a path go unanswered before it says disconnected (at most 5 s). */
 const WINDOW_MS = 10_000;
+/** The longest time without output when a direct path is lost: 2 s of silence, one look and the restart. */
+const LOST_MS = 5_000;
 /** From the loss of a direct path until the next is tried (directWait in internal/engine/host). */
 const WAIT_MS = 30_000;
-/** A keepalive every 2 s from either end, and its answer, with room for the page's own traffic. */
+/** The machine's check every 500 ms, the browser's every 2 s or so and the answers, with room for the
+ * page's own traffic. */
 const IDLE_RELAY_PACKETS = 60;
 /** Chromium and WebKit go on checking the relayed pair a few times by themselves. */
 const BROWSERS_OWN_CHECKS = 5;
@@ -111,6 +119,7 @@ test.afterEach(async ({}, testInfo) => {
     for (const name of ['c-engine.log', 'coturn.log']) await testInfo.attach(name, { body: log(name), contentType: 'text/plain' });
   }
   await ask('nodirect c');
+  await ask('delay c 0');
 });
 
 test('a terminal works over the relay, moves to a direct path that opens later and leaves the relay, comes back to it when that path dies, and is on a direct path again after a wait', async ({
@@ -174,6 +183,7 @@ test('a terminal works over the relay, moves to a direct path that opens later a
     await expect(path).toHaveAttribute('data-path', 'relay', { timeout: 40_000 });
   });
   console.log(`MEASURE path: ${browserName}: the direct path died: ${gone} ms without output`);
+  expect(gone, 'ms without output').toBeLessThan(LOST_MS);
   expect(await signalled('connection.restart'), 'one restart brought it back').toBe(restarts + 1);
 
   let back = 0;
@@ -192,6 +202,39 @@ test('a terminal works over the relay, moves to a direct path that opens later a
   expect(await signalled('connection.open'), 'no new connection was opened').toBe(opened);
 });
 
+for (const [when, during] of [['soon after its restart', false], ['during its restart', true]] as const) test(`a direct path that stalls, works again and is lost ${when}: the same connection comes back over the relay, with every key typed meanwhile`, async ({
+  page,
+  browserName,
+}) => {
+  test.setTimeout(240_000);
+  const lists = listRequests(page);
+  const { seen } = await tapSignaling(page);
+  await signIn(page);
+  await relayIdle(page);
+  await ask('direct c');
+  const t = await createTerminal(page, await onlineC(page));
+  const path = tab(page, t);
+  await expect(path).toHaveAttribute('data-path', 'direct', { timeout: 15_000 });
+  const f = await resourceFrame(page, t);
+  const signalled = async (type: string) => {
+    await Promise.all(lists.map((l) => l.read));
+    return seen.filter((s) => s.type === type && !lists.some((l) => l.cid === s.cid)).length;
+  };
+  const opened = await signalled('connection.open');
+  const established = await signalled('connection.established');
+  const quiet = await bothWaysThrough(page, f, async () => {
+    await ask('stall c');
+    // wait-ok: the path works for half a second, which is shorter than its restart takes.
+    if (during) await page.waitForTimeout(500);
+    else await expect.poll(() => signalled('connection.established'), { timeout: 20_000, intervals: [50], message: 'the restart after the stall' }).toBe(established + 1);
+    await ask('nodirect c');
+    await expect(path).toHaveAttribute('data-path', 'relay', { timeout: 40_000 });
+  });
+  console.log(`MEASURE path: ${browserName}: the direct path stalled, then died: ${quiet} ms without output`);
+  expect(await signalled('connection.restart'), 'a restart for each loss').toBe(2);
+  expect(await signalled('connection.open'), 'no new connection was opened').toBe(opened);
+});
+
 test('a terminal whose direct path opens only after about 2 s ends on it', async ({ page, browserName }) => {
   test.setTimeout(240_000);
   await signIn(page);
@@ -206,4 +249,37 @@ test('a terminal whose direct path opens only after about 2 s ends on it', async
   console.log(`MEASURE path: ${browserName}: opened over ${await tab(page, t).getAttribute('data-path')} with a direct path about 2 s late`);
   await expect(tab(page, t)).toHaveAttribute('data-path', 'direct', { timeout: 15_000 });
   await typeIn(page, await resourceFrame(page, t), 'echo late-path-ok\r', 'late-path-ok');
+});
+
+// The relay gives one person 16 places. A direct terminal keeps what it took there, and takes another as
+// it restarts.
+test('eight terminals hold one relay allocation each while direct, and lose their direct path at once: every one comes back over the relay', async ({ page, browserName }) => {
+  test.setTimeout(300_000);
+  await signIn(page);
+  await relayIdle(page);
+  const handle = await relayHandle(page);
+  await ask('direct c');
+  // Or the direct path is there before the browser has asked the relay for anything.
+  await ask('delay c 20');
+  const c = await onlineC(page);
+  const terminals: Res[] = [];
+  for (let i = 0; i < 8; i++) {
+    const t = await createTerminal(page, c);
+    await expect(tab(page, t)).toHaveAttribute('data-path', 'direct', { timeout: 15_000 });
+    terminals.push(t);
+  }
+  const held = relayHeld(handle);
+  expect(held, "one for each, and one for the page's list of the machine's sessions").toBeLessThanOrEqual(terminals.length + 1);
+  const at = log('coturn.log').length;
+  const permits = permitRequests(page);
+  await ask('nodirect c');
+  const lost = Date.now();
+  for (const [i, t] of terminals.entries()) {
+    await showPane(page, t);
+    await expect(tab(page, t)).toHaveAttribute('data-path', 'relay', { timeout: Math.max(5_000, lost + 40_000 - Date.now()) });
+    await typeIn(page, await resourceFrame(page, t), `echo back-${i}\r`, `back-${i}`);
+  }
+  const refused = log('coturn.log').slice(at).split('\n').filter((l) => l.includes('error 486')).length;
+  expect(permits, 'none had to connect anew').toEqual([]);
+  console.log(`MEASURE path: ${browserName}: eight direct terminals hold ${held} allocations; back over the relay within ${Date.now() - lost} ms of losing their direct path, ${refused} allocations refused`);
 });

@@ -31,6 +31,7 @@ import { SHORT_LIFE } from '@/lock/statements';
 import { knewAny } from '@/lock/store';
 import { ADD_PATH } from '@/lib/add-link';
 import { clock } from '@/lib/utils';
+import { forgetPageKeys } from '@/runtime/app-pages';
 import { forgetWorkspaces } from '@/runtime/persist';
 import { AccountStore, forgetAccounts } from '@/machine/names-store';
 import type { Names } from '@/machine/open-names';
@@ -522,6 +523,7 @@ export function App({
         forgetBrowser(localStorage);
       }
       forgetWorkspaces(localStorage, session.user.id);
+      forgetPageKeys(tabStorage(), session.user.id);
       // Unmounted meanwhile: no workspace (nor its sync) outlives this run.
       if (!live) return;
       // The browser's session became another user's: this page's sign-in ends, and the other user's

@@ -15,6 +15,11 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 - The dashboard can encrypt the names of your machines and workspaces and the layout of your workspaces, so
   that the control plane stores them without being able to read them. Off by default: `sealed_names` in the
   control plane's configuration, or `LEM_SEALED_NAMES=true`. Names stored before stay stored readable.
+- The Agent view sets OpenCode's mode, Build or Plan, beside the model. The machine needs
+  this release; from an older one the mode is only shown, as before.
+- After a refresh, an app in a pane is on the page it was last on, and not on its start page. That page is
+  remembered in that browser tab alone and never told to Lem's servers, and is forgotten when you close the
+  pane or sign out.
 - With herdr in a terminal, Sessions has the agent session of every pane, and each opens as a conversation
   of its own. Settings, Appearance, **herdr sessions** has it follow the focused pane instead. Update the
   machine with `lem update`.
@@ -44,6 +49,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 - Where Lock is offered, adding a machine in a browser that does not know your lock now asks first while any of
   your machines is offline: **Check again** once it is on, or **Add without Lock**. A machine you added a moment
   ago is given time to connect before Lem asks.
+- A terminal whose connection goes quiet comes back about 3 seconds sooner. Update the machine with
+  `lem update`.
 
 ### Fixed
 
@@ -54,6 +61,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 - The Agent view's Changes list has the files that OpenCode changes with its patch tool, as GPT models do:
   each file that a patch adds, changes, moves or deletes. Update the machine with `lem update`, then
   restart OpenCode.
+- A terminal or app opened in Chrome takes one place on the relay, not three. With six or more open, some
+  did not come back when their direct path was lost.
 - Removing a machine ends its sessions and its open connections at once, and "unless seen since" counts
   only a machine that is online.
 - The relay could drop data that was under its rate limit, which could end a large transfer. Self-hosters:
@@ -63,6 +72,9 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   minutes, and is no longer listed as online.
 - The Agent view and the list of sessions keep an agent in a herdr pane when the pane is moved to another
   workspace, and find it again after herdr updated in place. Until now it went missing.
+- A file dropped on a herdr session goes to the folder that session works in, and one dropped on a terminal
+  with herdr in front to its focused pane's. Until now both went to the folder herdr was started in. The Files
+  panel opens in the focused pane's folder too. Update the machine with `lem update`.
 - A terminal or app opened in Chrome or Edge, from a session's row on Home or anywhere else, has the keyboard
   each time. Now and then it opened without it, and what you typed was lost until you clicked in the pane.
 

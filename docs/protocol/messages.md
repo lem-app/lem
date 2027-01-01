@@ -63,8 +63,8 @@ Envelope: `type` (the message name), `v` integer 1..17 except 8 except 9, `id` `
 | `connection.error` | engine→cp | the host refused connection.request or closed during the handshake; reason is for the CP's audit and is never relayed; lock, a lock_code, is, when the browser's answer had lock | `cid` `id16`; `code` `"rejected"`; `reason` `audit_reason`; `lock?` `"pass_required"` \| `"pass_ended"` \| `"machine_behind"` \| `"browser_behind"` \| `"clock"` \| `"ask_again"` \| `"unreadable"` \| `"unwritable"`, from v11 | — |
 | `connection.established` | engine→cp | after the post-DTLS certificate check passes. After a restart (v5), only once the certificate is still cnf, a relay-only connection's pair is still relayed, and a stream-0 session.ping has had its session.pong: never on ICE alone | `cid` `id16` | — |
 | `connection.closed` | engine→cp | the host ended an established connection (lease end, revocation, peer close). lock, a lock_code, when Lock ended it and the browser's answer had lock | `cid` `id16`; `reason` `"lease"` \| `"revoked"` \| `"peer"` \| `"failed"`; `lock?` `"pass_required"` \| `"pass_ended"` \| `"machine_behind"` \| `"browser_behind"` \| `"clock"` \| `"ask_again"` \| `"unreadable"` \| `"unwritable"`, from v11 | — |
-| `connection.restart`, from v5 | cp→engine | an ICE restart of an established connection: the browser asked for it (signaling connection.restart) and the CP re-checked the connection's authorisation and re-homed it to the asking socket; ice_servers are given as for a new connection, as the host gets them on connection.request (the STUN entries alone unless the connection is relay only). The engine restarts only a connection it holds established, whose lease grants now, with no restart in flight and none in the last 5 s; it keeps the connection's certificate and ICE transport policy, sends a new connection.offer with the same fp_H and a fresh hp, and takes one connection.answer whose fp_B is cnf. A restart it refuses ends the connection | `cid` `id16`; `ice_servers` `ice_servers` | 16 KiB |
-| `connection.disconnected`, from v5 | engine→cp | an established connection's ICE went disconnected on the host, at most once per connection in 5 s and never during a restart: the browser's word to ask for a restart (trigger c). It ends nothing and grants nothing | `cid` `id16` | — |
+| `connection.restart`, from v5 | cp→engine | an ICE restart of an established connection: the browser asked for it (signaling connection.restart) and the CP re-checked the connection's authorisation and re-homed it to the asking socket; ice_servers are given as for a new connection, as the host gets them on connection.request (the STUN entries alone unless the connection is relay only). The engine restarts only a connection it holds established, whose lease grants now, with no restart in flight that waits for its answer and none in the last 5 s; it keeps the connection's certificate and ICE transport policy, sends a new connection.offer with the same fp_H and a fresh hp, and takes one connection.answer whose fp_B is cnf. A restart it refuses ends the connection | `cid` `id16`; `ice_servers` `ice_servers` | 16 KiB |
+| `connection.disconnected`, from v5 | engine→cp | an established connection's ICE went disconnected on the host, at most once per connection in 5 s, and during a restart only once the restart's answer is in and the path it found is lost again: the browser's word to ask for a restart (trigger c). It ends nothing and grants nothing | `cid` `id16` | — |
 | `peer.connect`, from v17 | engine→cp | this machine asks to reach a service of another of the owner's. rid is its own, 16 random bytes; cnf the fingerprint of the certificate it made for this connection; transport relay after a direct attempt failed | `rid` `id16`; `machine` `str16`; `resource` `service_id`; `grant` `machine_grant_id`; `cnf` `b64_32`; `transport` `transport` | — |
 | `peer.connection`, from v17 | cp→engine | the CP took peer.connect: it minted the permit for the other machine and asked it for its offer. host_key is that machine's key, which this one takes only if its record names it | `rid` `id16`; `cid` `id16`; `permit` `permit`; `host_key` {alg: `key_alg`, key: string base64url 2..5462 B, key_version: `key_version`}; `transport` `transport`; `ice_servers` `ice_servers` | 16 KiB |
 | `peer.offer`, from v17 | cp→engine | the other machine's connection.offer, relayed; once more per restart | `cid` `id16`; `sdp` `sdp`; `hp` `b64_64` | — |
@@ -92,7 +92,7 @@ Envelope: `type` (the message name), `v` `1`, `id` `ulid`, beside the message's 
 | `connection.established` | cp→browser | the host reported the connection established | `cid` `id16` | — |
 | `connection.closed` | cp→browser | the host ended the connection; a reconnect is the dashboard's decision (3 per resource per 5 min). lock when Lock ended it, under the same rule as connection.error's | `cid` `id16`; `reason` `"lease"` \| `"revoked"` \| `"peer"` \| `"failed"`; `lock?` `lock_code` | — |
 | `connection.client_error` | browser→cp | the browser aborted: host identity check failed, or the answer's fingerprint was not fp_B | `cid` `id16`; `code` `"host_identity_check_failed"` \| `"answer_fingerprint_mismatch"` | — |
-| `connection.restart` | browser→cp | the dashboard asks for an ICE restart of an established connection it opened: its signaling socket reopened, the browser came online, or the host said the connection's ICE went disconnected. The CP takes the connection back on this socket only for the same user, sign-in session and tab session and key (none for the dashboard's), established, within its lease, with no restart in flight and none in the last 5 s, on an engine session at version 5, and only after every check of the lease's extension passes again; then it answers connection.restarting and sends the host connection.restart. Anything else gets the uniform connection.error, the same for an unknown cid; a connection that is no longer allowed is also revoked | `cid` `id16` | — |
+| `connection.restart` | browser→cp | the dashboard asks for an ICE restart of an established connection it opened: its signaling socket reopened, the browser came online, or the host said the connection's ICE went disconnected. The CP takes the connection back on this socket only for the same user, sign-in session and tab session and key (none for the dashboard's), established, within its lease, with no restart in flight, unless the host said since that the path is lost again, and none in the last 5 s, on an engine session at version 5, and only after every check of the lease's extension passes again; then it answers connection.restarting and sends the host connection.restart. Anything else gets the uniform connection.error, the same for an unknown cid; a connection that is no longer allowed is also revoked | `cid` `id16` | — |
 | `connection.restarting` | cp→browser | the CP accepted connection.restart: the ICE servers for the restart (given as for a new connection; STUN only, as for a new connection, when the relay allowance is used up or unavailable and the connection is not relay only). The host's new connection.offer follows, then the same answer, ICE and established as on the first round, each at most as often | `cid` `id16`; `ice_servers` `ice_servers` | — |
 | `connection.disconnected` | cp→browser | the host said an established connection's ICE went disconnected (control connection.disconnected), relayed only to the socket that holds the connection, at most once per connection in 5 s. A hint for the dashboard to ask for a restart; it ends nothing | `cid` `id16` | — |
 | `operation.result` | cp→browser | the engine's operation.result, relayed to the session that requested the operation and to no other, under the key that request named. A sealed answer (sealed and sig) the browser opens only when sig verifies under the machine key the CP gave it, for a request it sent. An answer in the clear (state, with op_id, target and error) comes only for a machine.update sent in the clear to an engine below v10: error.message comes from the engine, rendered as text, never as markup. lock alone: a machine with Lock on did not take the request, signed by nobody, so the browser does what the code says and asks again, or keeps waiting | `machine_id` `str16`; `key` `str16`; and exactly one of {`sealed` `sealed`; `sig` `reply_sig`} \| {`op_id?` `op_id`; `state` `op_state`; `target?` `target`; `error?` `op_error`} \| {`lock` `lock_code`} | — |
@@ -193,11 +193,11 @@ Envelope: `t` (the message name), `v` `1`, beside the message's own members.
 
 | Name | Direction | When | Fields | Cap |
 |---|---|---|---|---|
-| `init` | D→frame | once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only. scroll (a terminal's): whether the machine's engine takes touch scroll (terminal DAT tag 5) by its version, absent when the version cannot tell; it only chooses between sending scrolls and showing a note. copy (a terminal's): whether this browser allows programs on the machine to copy to its clipboard (OSC 52); absent is not allowed. copy_off (a terminal's): true when this browser has program copy Off for the machine, so the frame's terminal SYN says "copy":false and the engine starts no watch for it; absent is not Off. look (a terminal's): the appearance this browser draws terminals in (term_look); absent, the page's own. rows (a terminal's): true when this browser has the new terminal renderer on, so the frame asks the engine for frames of the screen and draws them itself, and takes the byte stream where the engine has none; absent is off. path (an app's): the content frame's first path and query, sent only after the user chose it: by a tab's shell (its question about a link, or its own address restored on a reload in the same tab), or by D after the user's click on its question about a link pressed in a terminal; absent is /. hash (an app's, only with path): that page's fragment (app_hash); the frame takes path and hash from the origin it accepted init from, holds them to app_path and app_hash again, and opens the content frame there only when the browser's URL parser gives back exactly them at its own origin, else at /. It starts with / and not //, is printable ASCII without #, \ or whitespace, at most 2048 bytes; a % is always %XX, never %2e, %2f or %5c; no . or .. segment; its first segment never begins __bb, __bi or __lem in any case, nor with a % that could spell one | `user_id` `str16`; `machine_id` `str16`; and exactly one of {`kind` `"terminal"`; `resource_id` `terminal_id`; `scroll?` boolean; `copy?` boolean; `copy_off?` boolean; `rows?` boolean; `look?` `term_look`} \| {`kind` `"app"`; `resource_id` `app_id`; `upstream` {port: `port`, family: `family`}; `path?` `app_path`; `hash?` `app_hash`} | — |
+| `init` | D→frame | once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only. scroll (a terminal's): whether the machine's engine takes touch scroll (terminal DAT tag 5) by its version, absent when the version cannot tell; it only chooses between sending scrolls and showing a note. copy (a terminal's): whether this browser allows programs on the machine to copy to its clipboard (OSC 52); absent is not allowed. copy_off (a terminal's): true when this browser has program copy Off for the machine, so the frame's terminal SYN says "copy":false and the engine starts no watch for it; absent is not Off. look (a terminal's): the appearance this browser draws terminals in (term_look); absent, the page's own. rows (a terminal's): true when this browser has the new terminal renderer on, so the frame asks the engine for frames of the screen and draws them itself, and takes the byte stream where the engine has none; absent is off. path (an app's): the content frame's first path and query, sent only after the user chose it: by a tab's shell (its question about a link, or its own address restored on a reload in the same tab), or by D after the user's click on its question about a link pressed in a terminal; absent is /. hash (an app's, only with path): that page's fragment (app_hash); the frame takes path and hash from the origin it accepted init from, holds them to app_path and app_hash again, and opens the content frame there only when the browser's URL parser gives back exactly them at its own origin, else at /. It starts with / and not //, is printable ASCII without #, \ or whitespace, at most 2048 bytes; a % is always %XX, never %2e, %2f or %5c; no . or .. segment; its first segment never begins __bb, __bi or __lem in any case, nor with a % that could spell one. page_key (an app's, from D alone): 16 random bytes D made for this pane in this browser tab and keeps in its own sessionStorage, no ID of anything. The frame keeps the page its content frame is on in its own origin's sessionStorage under it, and opens that page first where init has no path, held to the same check as path; D is never told the page. D forgets the key when the pane closes, at sign-out and at another user's sign-in, and the page can then not be opened again. Absent, nothing is kept and the first page is path or / | `user_id` `str16`; `machine_id` `str16`; and exactly one of {`kind` `"terminal"`; `resource_id` `terminal_id`; `scroll?` boolean; `copy?` boolean; `copy_off?` boolean; `rows?` boolean; `look?` `term_look`} \| {`kind` `"app"`; `resource_id` `app_id`; `upstream` {port: `port`, family: `family`}; `path?` `app_path`; `hash?` `app_hash`; `page_key?` `id16`} | — |
 | `prepare` | D→frame | D decided to connect; the frame makes a fresh certificate and reports fp | none | — |
 | `offer` | D→frame | only after D verified HP. mode (a terminal's): view when the connection's permit only views (connection.create.response's mode is view, a guest's Can view share); absent, the connection controls (the owner's, or a guest's control permit). With view the frame opens its terminal stream as a view stream for this connection: it draws at the size the engine gives (SYN reply, terminal tag 7), scaled to fit, and sends nothing but history requests (tag 6), and on a snapshot stream nothing at all; no typing, paste, resize, scroll or program copy. Any other value is no offer; an app frame given mode makes no connection | `cid` `id16`; `sdp` `sdp`; `ice_servers` `ice_servers`; `transport` `transport`; `mode?` `"view"` | — |
 | `ice` | both | trickled candidates; at most 100 per cid, counted again from each restart | `cid` `id16`; `candidate` `candidate` | — |
-| `restart` | D→frame | an ICE restart of the frame's open connection: the host's new offer for cid, after D verified HP again and that its fp_H is the original offer's, with the fresh ice_servers of signaling connection.restarting. The frame takes it only for its own cid, with its session open and no restart of its own in flight, and only when the offer's fp_H (strict grammar) is the one of the offer it opened the connection with; anything else ends the connection. It keeps its certificate and its ICE transport policy (relay only stays relay only, and its candidate filter applies), takes the fresh servers, and answers with answer (fp_b unchanged) and ice, at most 100 candidates each way again. Then it answers the host's stream-0 session.ping once with session.pong | `cid` `id16`; `sdp` `sdp`; `ice_servers` `ice_servers` | — |
+| `restart` | D→frame | an ICE restart of the frame's open connection: the host's new offer for cid, after D verified HP again and that its fp_H is the original offer's, with the fresh ice_servers of signaling connection.restarting. The frame takes it only for its own cid, with its session open and no restart still to answer, and only when the offer's fp_H (strict grammar) is the one of the offer it opened the connection with; anything else ends the connection. It keeps its certificate and its ICE transport policy (relay only stays relay only, and its candidate filter applies), takes the fresh servers, and answers with answer (fp_b unchanged) and ice, at most 100 candidates each way again. Then it answers the host's stream-0 session.ping once with session.pong | `cid` `id16`; `sdp` `sdp`; `ice_servers` `ice_servers` | — |
 | `close` | D→frame | D ends the connection | `cid` `id16`; `reason` `"user"` \| `"host"` \| `"revoked"` \| `"signout"` \| `"error"` | — |
 | `copy` | D→frame | a terminal's: this browser's decision for the machine changed (Allow in the dashboard's own chrome, or the machine's page); allow false also drops a write the frame holds. off true: program copy is Off for the machine, which the frame's next terminal SYN says ("copy":false); absent is not Off. The frame takes it only as it takes every D message (source window.parent, origin D). paused true: an own tab's Program copy switch is off: the frame writes and asks nothing, while allow and off still give the mode underneath, so the switch turned on again (paused absent) gives back exactly that mode and never more; absent is not paused | `allow` boolean; `off?` boolean; `paused?` boolean | — |
 | `focus` | D→frame | D gives the frame the keys (a press on the pane's cover, its Type in, a tab the user shows): the frame focuses itself (a terminal its grid, an app its content frame). It grants nothing and carries nothing; D marks the give before it sends, and a frame that takes the keys without one is struck. On Chromium and WebKit the keys D moves into a frame with its own iframe.focus() can be taken by a sibling frame with no change D can read (measured), so D does not move them itself | none | — |
@@ -654,12 +654,13 @@ channel stay, nothing in flight is lost and no permit is spent. The host stays t
   takes them back; revocation still finds them.
 - The CP takes one back only for the same user, sign-in, tab session and key, from the connection's
   own socket or one whose socket closed; established, within its lease, no restart in flight (10 s)
+  but one whose path the host has said is lost again, which the new one takes the place of,
   and none in the last 5 s, on an engine session at v5. It re-checks what a lease extension
   checks and revokes on the host a connection that fails. Anything else gets the uniform
   `connection.error {code: rejected}`, as an unknown `cid` does.
 - Accepted, the CP mints fresh ICE servers charged as a new connection's (relay only with no relay to
   give is refused), extends the lease, answers `connection.restarting` and sends the host
-  `connection.restart`.
+  `connection.restart`. A connection has 6 in 5 minutes; one that completes is given back.
 - The host paces restarts a second shorter (9 s, 4 s), so it never refuses one the CP accepted; any
   refusal ends the connection. It keeps its certificate and transport policy, and sends a new
   `connection.offer` with the same fp_H and a fresh `hp`. The dashboard checks both; the host takes
@@ -668,8 +669,9 @@ channel stay, nothing in flight is lost and no permit is spent. The host stays t
 - The host then sends stream-0 `session.ping`; on its `session.pong` it checks again that the
   peer's certificate is `cnf` and, for relay only, that the selected pair is relayed, and only then
   sends `connection.established`. ICE alone never does.
-- `connection.disconnected` is at most once per connection in 5 s, never during a restart, and ends
-  nothing.
+- `connection.disconnected` is at most once per connection in 5 s, and ends nothing. During a
+  restart it is sent only once the answer is in. A loss that comes sooner is told once those 5 s
+  are over, if the path is still lost.
 
 ## Display text
 
@@ -758,12 +760,13 @@ A picture pasted into a terminal, or files dropped on it, go to the machine one 
 for the owner's own permit to type in that terminal: a guest's, one that may type included, is reset
 `not_found` before the engine looks further, as for a terminal that does not exist. No `mode`.
 
-SYN `{"type":"file","resource":<trm_ id>,"into":"paste"|"here","folder","name","size"}`, no
+SYN `{"type":"file","resource":<trm_ id>,"into":"paste"|"here"[,"session"],"folder","name","size"}`, no
 other member; `folder` with `here` only, and required there by an engine whose terminal SYN reply
 says `"folder_checked":true`; the page sends it to such an engine only, and to one without the
 marker today's SYN, which that engine takes. `paste` puts the file in
 `~/.lem/pasted`, named for when it came with the name's extension, deleted after seven days;
-`here` in the folder of the terminal's program in front, under its name without control or format
+`here` in the terminal's folder, that of its program in front or, where that is a multiplexer Lem
+follows (herdr) and says it, of its pane in focus, under its name without control or format
 characters, `/` or a leading dash or space. `folder` is the absolute path the page showed for the
 drop, as the folder stream gave it: the engine looks the terminal's folder up again and, when it
 is another, resets `folder_changed` and writes nothing, so a file never lands anywhere the user was
@@ -774,11 +777,16 @@ folder comes from the kernel with every link resolved), and must be a folder the
 its FIN is `{"path":<absolute path>}`. The file is written under a temporary name and given its
 own only when whole: a new file always, the first of name, name-2, name-3... that nothing has, a
 link included, and never with an execute bit. A reset either way, a short or long file, or the
-connection ending leaves nothing. A folder whose name has a control or format character is
-`unsupported`, since the page types the path; no permission to write there is
-`permission_denied`.
+connection ending leaves nothing. `session`, with `here` only, is the key of a session in this terminal
+(the agent stream's, below): for one in a pane the folder is then the one its agent works in,
+whatever has the focus, which the engine reads from the agent's process and holds `folder` to as it
+does the terminal's. A key that the agent stream would refuse resets `not_found`, and one that is
+no key `invalid_argument`, as `session` itself does at an engine of before it: the page then asks
+without it. An agent's folder that is gone or cannot be read is `unsupported`: no other takes its
+place. A folder whose name has a control or format character is `unsupported` too, since the page
+types the path; no permission to write there is `permission_denied`.
 
-SYN `{"type":"folder","resource":<trm_ id>}` asks where a dropped file would go: an empty SYN
+SYN `{"type":"folder","resource":<trm_ id>[,"session"]}` asks where a dropped file would go: an empty SYN
 and a FIN `{"folder","home"}`, both absolute, or a reset.
 
 SYN `{"type":"read","resource":<trm_ id>,"path"[,"whole":true]}`, no other member, reads one
@@ -797,7 +805,7 @@ connection holds under 128 KiB not yet sent, so the terminal's output waits behi
 
 SYN `{"type":"list","resource":<trm_ id>[,"path"]}`, no other member, lists one folder through
 the terminal, for the same permit only and only where the terminal's SYN reply said `"list":true`:
-the Files panel. No path is the folder of the terminal's program in front, `"~"` the user's home,
+the Files panel. No path is the terminal's folder, as for a drop, `"~"` the user's home,
 and any other path is absolute; one that has a control or format character, or U+FFFD, is
 `invalid_argument`. No link is followed anywhere on the way (home itself is opened as the system
 names it): a link is `unsupported`, as is anything but a folder; no permission is
@@ -863,7 +871,7 @@ acted.
 | interrupt | id, epoch | stops the turn that runs |
 | decide | id, epoch, approval, allow, comment? | answers an open approval, with words for the agent when it is not allowed |
 | decide | id, epoch, question, answers | answers an open question: answers has each of its questions, by its words, with one label or the person's own words, or for a question with multi as many as it has; for one with only, nothing but its labels, byte for byte and each once, else `invalid` |
-| set | id, epoch, model or mode | changes the session's model to one of those its last choices named; mode is a member of the form, and no mode is offered (below) |
+| set | id, epoch, model or mode | changes the session's model or mode to one of those its last choices named |
 | command | id, epoch, name, args? | runs one of the slash commands its last commands named, without the slash; args, at most 16 KiB, is handed to the agent's own command runner as data: Lem types nothing and runs no shell, and a command does with its args what it does when typed |
 | push | id, endpoint, p256dh, auth, key | gives the machine a browser of the owner's to tell, by a push notification, that an agent waits or has finished, or that the machine's lock changed: the browser's own push subscription |
 | unpush | id, endpoint | the machine forgets that browser |
@@ -884,8 +892,8 @@ for its lock, docs/protocol/lock.md) sealed to the browser (RFC 8291), under a t
 files, only where can names `attach`, are 1 to 16 absolute paths of at most 4 KiB each, files the page
 put on the machine first over the file stream; with files, text may be empty. Only the owner's
 permit may name any, and each must be a regular file in the paste folder under a name Lem gave it,
-or under the folder the terminal works in, or, in a reading by `session`, the one that session's
-agent works in, reached through no link: else the outcome is
+or under the folder the terminal works in or the one that the agent of the session read works in,
+reached through no link: else the outcome is
 `invalid`, `unsupported` for anyone but the owner or a terminal that is gone, `failed` when the
 terminal service does not say in time where the terminal works or that folder's name cannot be
 typed, and nothing is sent. The check keeps guests from handing the agent files and keeps the
@@ -896,7 +904,9 @@ file dropped on it; a path that would begin the message is quoted, as a message 
 would be a command.
 
 set and command are the terminal owner's alone too, and name what the session offered byte for byte:
-anything else is `unsupported`. No permission mode is offered: choices' modes is always empty, and a
+anything else is `unsupported`. The only modes offered are `Build` and `Plan`, OpenCode's agents `build`
+and `plan`, with whatever rules the person's settings or the repository's give them: choices' modes is
+empty for any other coding agent, and never names another of OpenCode's agents. A
 command that lets the agent do more without asking (`plan`, `sandbox`) is left out of commands and is
 `unsupported`, with or without its slash, in any case, whatever its arguments.
 

@@ -74,10 +74,11 @@ const (
 	MaxSDPPerCID    = 1
 	RestartEvery    = 5 * time.Second
 	RestartInFlight = 10 * time.Second
-	// Each restart mints servers, and passes none of the limits a new connection does.
+	// Each restart mints servers, and passes none of the limits a new connection does. One that
+	// completes is given back here, not in the machine's.
 	RestartsPerConn = 6
-	// Of its owner's connections, and as many of its guests' together, in the same window: all that
-	// the 64 connections an engine holds may ask for.
+	// Of its owner's connections, and as many of its guests' together, in the same window: what the
+	// 64 connections an engine holds may ask for if no restart completes.
 	RestartsPerMachine = 64 * RestartsPerConn
 	RestartProbe       = 2 * time.Second
 	// Repeated probes would keep the socket's connections' extension suspended, and fish for a late pong.
@@ -257,7 +258,9 @@ type conn struct {
 	// never longer than RestartInFlight + RestartEvery.
 	restarting   bool
 	restartAt    time.Time
-	round        int // how many of its restarts were admitted
+	admitting    bool // the restart begun last is still being checked
+	lostAgain    bool // the host said so of the restart in flight
+	round        int  // how many of its restarts were admitted
 	replaceUntil time.Time
 	disconnected time.Time
 }

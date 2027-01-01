@@ -88,13 +88,13 @@ func (h *Hub) restartOn(ctx context.Context, c *conn, asker *peer, taken func(),
 	// its socket, never under h.mu.
 	h.mu.Lock()
 	if h.conns[cid] != c || asker.closed() {
-		c.restarting = false
+		c.restarting, c.admitting = false, false
 		h.mu.Unlock()
 		refuse("ended")
 		return
 	}
 	taken()
-	c.ice = ice
+	c.ice, c.admitting = ice, false
 	c.round++
 	c.offers, c.answers, c.engineICE, c.browserICE = 0, 0, 0, 0
 	c.extended = time.Now()
@@ -115,7 +115,7 @@ func (h *Hub) restartOn(ctx context.Context, c *conn, asker *peer, taken func(),
 	}
 }
 
-// No other restart of c runs: it is marked as restarting.
+// No other restart of c is being checked: it is marked as admitting.
 func (h *Hub) allowRestart(c *conn, now time.Time) bool {
 	if h.restartsConn.Exceeded(c.cid, now) || !h.restartsMachine.Allow(c.machineID+"/"+string(c.holder.pool(c)), now) {
 		return false
@@ -167,17 +167,28 @@ func (h *Hub) restartGate(b *browserSession, cid string, probed bool) (*conn, *b
 	if !c.holder.openedBy(b) && h.guestOpenRefused(c) {
 		return nil, nil, nil, false
 	}
-	c.restarting, c.restartAt = true, now
+	c.beginRestart(now)
 	c.replaceUntil = now.Add(RestartInFlight + RestartEvery)
 	return c, nil, nil, false
 }
 
-// h.mu is held.
+// h.mu is held. A restart in flight gives way to another only on the host's word that the path it
+// found is lost again: a browser alone cannot have one restart after the other.
 func (h *Hub) mayRestart(c *conn, now time.Time) bool {
 	return c.holder.opened() && c.established && now.Sub(c.extended) < h.t.Lease &&
-		!(c.restarting && now.Sub(c.restartAt) < RestartInFlight) &&
-		now.Sub(c.restartAt) >= RestartEvery
+		(!c.inFlight(now) || c.lostAgain) && now.Sub(c.restartAt) >= RestartEvery
 }
+
+func (c *conn) beginRestart(now time.Time) {
+	c.restarting, c.restartAt, c.admitting, c.lostAgain = true, now, true, false
+}
+
+func (c *conn) inFlight(now time.Time) bool {
+	return c.restarting && now.Sub(c.restartAt) < RestartInFlight
+}
+
+// Both ends then have the restart's descriptions, and only the round trip is owed.
+func (c *conn) restartAnswered() bool { return c.restarting && !c.admitting && c.answers > 0 }
 
 // The silent holder's close runs apart, so a write stuck on its dead path
 // never adds to the wait.
@@ -218,7 +229,7 @@ func (h *Hub) restartProbe() time.Duration {
 // naming this connection, which must end it.
 func (h *Hub) restartRefused(c *conn) {
 	h.mu.Lock()
-	c.restarting = false
+	c.restarting, c.admitting = false, false
 	h.mu.Unlock()
 }
 
@@ -281,10 +292,10 @@ func (h *Hub) disconnected(a *engineSession, cid string) {
 	h.mu.Lock()
 	c := h.conns[cid]
 	ok := c != nil && c.machineID == a.machineID && c.holder.to() != nil && c.established &&
-		!(c.restarting && now.Sub(c.restartAt) < RestartInFlight) && now.Sub(c.disconnected) >= DisconnectedEvery
+		(!c.inFlight(now) || c.restartAnswered()) && now.Sub(c.disconnected) >= DisconnectedEvery
 	var tell func(msg any) bool
 	if ok {
-		c.disconnected, tell = now, c.holder.to()
+		c.disconnected, c.lostAgain, tell = now, c.inFlight(now), c.holder.to()
 	}
 	h.mu.Unlock()
 	if ok {

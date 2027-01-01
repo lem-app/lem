@@ -3,7 +3,11 @@
 
 package agent
 
-import "time"
+import (
+	"time"
+
+	"github.com/lem-app/lem/internal/engine/resources/internal/peer"
+)
 
 // What a live session does, in the words the dashboard has for a terminal's program.
 const (
@@ -22,7 +26,7 @@ type Live struct {
 	// runs, whatever conversation it has and however often its link is made anew.
 	Key string
 	// The agent's own process, by the kernel's word.
-	PID int
+	peer.Process
 	// Which agent it is, its own id of the conversation, the folder it began in, and what it calls
 	// it, "" where it sent no title: its words, not cleaned.
 	Agent, ID, Cwd, Title string
@@ -50,7 +54,7 @@ func (h *Hub) Apart() []Live {
 func (h *Hub) live(shown func(*terminal) *session) (out []Live) {
 	for id, t := range h.terms {
 		if s := shown(t); s != nil {
-			out = append(out, Live{Terminal: id, In: s.term, Key: s.key, PID: s.pid, Agent: s.who.Agent, ID: s.who.ID, Cwd: s.who.Cwd, Title: s.title, State: s.does, Since: s.since})
+			out = append(out, Live{Terminal: id, In: s.term, Key: s.key, Process: s.agent, Agent: s.who.Agent, ID: s.who.ID, Cwd: s.who.Cwd, Title: s.title, State: s.does, Since: s.since})
 		}
 	}
 	return out

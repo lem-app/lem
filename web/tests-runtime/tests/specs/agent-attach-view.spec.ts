@@ -8,9 +8,9 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, activateFrame, hostLog, resourceFrame } from '../lib/rt.ts';
+import { HOST_API, RES, activateFrame, hostLog, resourceFrame } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
-import { agent, layoutButton, says, sent, state, terminal, units } from '../lib/agent.ts';
+import { SESSION, agent, host, layoutButton, says, sent, state, terminal, units } from '../lib/agent.ts';
 
 test.beforeEach(async () => {
   await agent.on();
@@ -97,6 +97,114 @@ test('files dropped anywhere on the conversation go with the next message, and i
   await expect(again.locator('.lem-agent-plain')).toHaveText('what is wrong here? /home/rt/dev/api/notes.txt');
   await expect(again.getByRole('list', { name: 'Files' }).getByRole('listitem')).toHaveText(['paste-20261217-101010.png']);
   await expect(again.getByRole('list', { name: 'Files' }).locator('canvas')).toBeHidden();
+});
+
+const keyed = (key: string) => ({ ...SESSION, key, cwd: '/home/rt/dev/web' });
+
+test('a file dropped on a session with a key goes to that session\'s folder, not the terminal\'s', async ({ page }) => {
+  await agent.session(keyed('fedcba9876543210'));
+  await agent.say(says('a1', 'Ready.'), state('idle'));
+  const f = await inView(page, await terminal(page));
+  expect(await drag(f, '.lem-agent-scroll', ['dragover', 'drop'])).toEqual([true, true]);
+  await expect(shelf(f).getByRole('listitem').filter({ hasText: 'notes.txt' })).not.toContainText('Sending');
+  await expect(shelf(f).getByRole('listitem').filter({ hasText: 'shot.png' })).not.toContainText('Sending');
+  const t0 = Date.now();
+  await f.locator('.lem-box-field').fill('look');
+  await f.locator('.lem-box-field').press('Enter');
+  await expect.poll(() => agent.actions(t0)).toEqual([expect.objectContaining({ text: 'look', files: ['/home/rt/dev/web/notes.txt', PASTED] })]);
+});
+
+/** What drag() carries from now on: text files of these names. */
+const carries = (f: Frame, ...names: string[]) =>
+  f.evaluate((names) => {
+    const dt = new DataTransfer();
+    for (const n of names) dt.items.add(new File([n], n, { type: 'text/plain' }));
+    (window as unknown as { __drop?: DataTransfer }).__drop = dt;
+  }, names);
+
+test.describe('the session a file was dropped on', () => {
+  const [A, B] = ['fedcba9876543210', '0123456789abcdef'];
+  const showing = async (key: string) => {
+    await agent.session(keyed(key));
+    await agent.say(says('a1', `Ready, ${key}.`), state('idle'));
+  };
+  // A runs on where termA's page does not show it.
+  const elsewhere = (s: object | null) => host('session', JSON.stringify(s), '', RES.termB.id);
+  test.afterEach(() => elsewhere(null));
+  const file = (f: Frame, name: string) => shelf(f).getByRole('listitem').filter({ hasText: name });
+
+  /** Two files dropped on A, and B shown while the first is on its way. */
+  async function movedMidway(page: Page): Promise<Frame> {
+    await showing(A);
+    const f = await inView(page, await terminal(page));
+    await carries(f, 'one.txt', 'two.txt');
+    await f.evaluate(() => {
+      const w = window as unknown as { rtLet?: () => void };
+      const read = Blob.prototype.arrayBuffer;
+      const let_ = new Promise<void>((r) => { w.rtLet = r; });
+      Blob.prototype.arrayBuffer = async function (this: Blob) {
+        await let_;
+        return read.call(this);
+      };
+    });
+    await drag(f, '.lem-agent-scroll', ['dragover', 'drop']);
+    await expect(file(f, 'one.txt')).toContainText('Sending');
+    await showing(B);
+    await expect(units(f)).toContainText([B]);
+    return f;
+  }
+  const letGo = (f: Frame) => f.evaluate(() => (window as unknown as { rtLet: () => void }).rtLet());
+
+  test('is where each goes, whatever is shown by the time it is sent', async ({ page }) => {
+    const t0 = Date.now();
+    await elsewhere(keyed(A));
+    const f = await movedMidway(page);
+    await letGo(f);
+    await expect.poll(async () => (await filesSince(t0)).map((l) => [l['name'], l['session']])).toEqual([['one.txt', A], ['two.txt', A]]);
+  });
+
+  test('has ended: the file is refused, and sent again goes to no other', async ({ page }) => {
+    const t0 = Date.now();
+    const f = await movedMidway(page);
+    await letGo(f);
+    await expect(file(f, 'two.txt')).toContainText('two.txt could not be sent');
+    const again = file(f, 'two.txt').getByRole('button', { name: 'Send again' });
+    await again.click();
+    await expect(file(f, 'two.txt')).toContainText('two.txt could not be sent');
+    expect((await filesSince(t0)).filter((l) => l['name'] === 'two.txt')).toEqual([]);
+    await elsewhere(keyed(A));
+    await again.click();
+    await expect.poll(async () => (await filesSince(t0)).filter((l) => l['name'] === 'two.txt').map((l) => l['session'])).toEqual([A]);
+  });
+
+  test('has its folder named before the drop', async ({ page }) => {
+    await showing(A);
+    const f = await inView(page, await terminal(page));
+    await carries(f, 'one.txt');
+    await drag(f, '.lem-agent-scroll', ['dragover']);
+    await expect(dropping(f)).toHaveText('Drop into ~/dev/web');
+    await drag(f, '.lem-agent-scroll', ['drop']);
+    await expect(file(f, 'one.txt')).not.toContainText('Sending');
+    await expect(file(f, 'one.txt').getByRole('button', { name: 'Send again' })).toBeHidden();
+  });
+
+  test('works elsewhere by the time of the drop: the file does not go where the page did not say', async ({ page }) => {
+    // Without a key the drop is the terminal's, whose folder a spec can move.
+    await agent.session();
+    await agent.say(says('a1', 'Ready.'), state('idle'));
+    const f = await inView(page, await terminal(page));
+    const moveTo = async (to: string) => expect((await fetch(`${HOST_API}/folder?to=${encodeURIComponent(to)}`)).status).toBe(204);
+    await carries(f, 'one.txt');
+    try {
+      await drag(f, '.lem-agent-scroll', ['dragover']);
+      await expect(dropping(f)).toHaveText('Drop into ~/dev/api');
+      await moveTo('/home/rt/dev/web');
+      await drag(f, '.lem-agent-scroll', ['drop']);
+      await expect(file(f, 'one.txt')).toContainText("The terminal's folder changed: drop again");
+    } finally {
+      await moveTo('/home/rt/dev/api');
+    }
+  });
 });
 
 test('a guest’s drop on the conversation shows nothing and does nothing, and never opens the file', async ({ page }) => {
