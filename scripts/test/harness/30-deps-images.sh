@@ -152,9 +152,9 @@ hashes="$(while read -r f s a; do
   h_of "$f" "$s" $a || echo FAIL
 done <<<"$(specs)")"
 check "deps: every dependency stage hashes (pinned bases, named files only)" \
-  bash -c '! grep -q FAIL <<<"$1" && [ "$(grep -cE "^[0-9a-f]{64}$" <<<"$1")" = 7 ]' _ "$hashes"
+  bash -c '! grep -q FAIL <<<"$1" && [ "$(grep -cE "^[0-9a-f]{64}$" <<<"$1")" = 8 ]' _ "$hashes"
 check "deps: each spec is an image of its own (each Dockerfile's .dockerignore differs)" \
-  bash -c '[ "$(sort -u <<<"$1" | grep -c .)" = 7 ]' _ "$hashes"
+  bash -c '[ "$(sort -u <<<"$1" | grep -c .)" = 8 ]' _ "$hashes"
 h_pw="$(h_of $E2E playwright-deps)"
 h_rtpw="$(h_of $RTF playwright-deps)"
 h_go="$(h_of $E2E go-deps)"

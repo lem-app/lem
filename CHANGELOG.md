@@ -53,6 +53,9 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   restart OpenCode.
 - Removing a machine ends its sessions and its open connections at once, and "unless seen since" counts
   only a machine that is online.
+- The relay could drop data that was under its rate limit, which could end a large transfer. Self-hosters:
+  [the patched relay](./docs/operations/coturn.md#the-patched-relay) corrects it. The relay image in the
+  bundle is unchanged.
 - A machine an admin removes with `lem-admin revoke-machine` has its sessions ended too, within about 2
   minutes, and is no longer listed as online.
 - The Agent view and the list of sessions keep an agent in a herdr pane when the pane is moved to another

@@ -175,9 +175,20 @@ COPY e2e/config/nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY e2e/config/evil /srv/evil
 RUN rm -f /etc/nginx/conf.d/default.conf
 
+# As deploy/coturn/Dockerfile.
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS turnserver
+COPY deploy/coturn/build-turnserver.sh deploy/coturn/bandwidth-counters.patch /build/
+RUN sh /build/build-turnserver.sh /build/bandwidth-counters.patch /turnserver
+
+FROM turnserver AS coturn-clock
+COPY e2e/config/coturn-clock.c /build/
+RUN "$(uname -m)-linux-gnu-gcc" -Wall -Werror -shared -fPIC -o /coturn-clock.so /build/coturn-clock.c
+
 FROM ${COTURN_IMAGE} AS coturn
+COPY --from=turnserver /turnserver /usr/bin/turnserver
+COPY --from=coturn-clock /coturn-clock.so /usr/local/lib/
 COPY deploy/coturn/turnserver.conf /etc/coturn/turnserver.conf.template
-COPY e2e/config/coturn.sh e2e/config/relay-cancel.sh /usr/local/bin/
+COPY e2e/config/coturn.sh e2e/config/coturn-edge.sh e2e/config/relay-cancel.sh /usr/local/bin/
 ENTRYPOINT ["sh", "/usr/local/bin/coturn.sh"]
 
 # @playwright/test in e2e/tests/package.json must match this version.
