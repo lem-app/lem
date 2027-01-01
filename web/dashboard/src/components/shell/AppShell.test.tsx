@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Api } from '@/api/client';
 import type { MachineSummary } from '@/api/types';
@@ -12,6 +12,7 @@ import { START_MS } from '@/runtime/machine-channel';
 import { aMachine, aTerminal } from '@/runtime/test-sessions';
 import { Workspaces } from '@/runtime/workspace';
 import { FakeLink, setVisible } from '@/test-channel';
+import { L, layoutOf } from '@/test-layout';
 import { fakeLock } from '@/test-lock';
 import { list, machine, renderSignedIn } from '@/test-utils';
 import { CFG } from '@/test-workspace';
@@ -60,6 +61,21 @@ it('warns of a pass about to end once on every page, a workspace included', asyn
     expect(rows[0]?.textContent, page).toMatch(/^Passkey due by .*Use passkey/);
     unmount();
   }
+});
+
+it('a menu opened before the workspaces are read stays open as they come', async () => {
+  history.replaceState(null, '', '/settings/security');
+  const workspace = new Workspaces(CFG as unknown as DashboardConfig, {} as never, {} as never, 'u_1');
+  const api = new Proxy({} as Partial<Api>, {
+    get: (_, what) => (what === 'machines' ? async () => ({ machines: [] }) : () => new Promise(() => {})),
+  });
+  const Shell = () => <AppShell lem={useLem()} />;
+  renderSignedIn(<Shell />, { api, lem: { lock: fakeLock(), workspace } });
+  fireEvent.click((await screen.findAllByRole('button', { name: /^Account menu/ }))[0] as HTMLElement);
+  expect(screen.queryByTestId('panes')).toBeNull();
+  act(() => workspace.adoptLayout(layoutOf(L(1))));
+  expect(screen.getByTestId('panes')).toBeTruthy();
+  expect(screen.queryByRole('menu', { name: 'Account' })).not.toBeNull();
 });
 
 it('takes the names a machine sealed off the page when told, and asks nobody', async () => {
