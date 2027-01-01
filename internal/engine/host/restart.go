@@ -27,6 +27,9 @@ const (
 	restartEvery      = 4 * time.Second
 	restartInFlight   = 9 * time.Second
 	disconnectedEvery = 5 * time.Second
+	// The control plane and the page refuse what arrives within 5 s of the last: the same second, so
+	// that a word delayed less on its way than the last is not refused.
+	disconnectedAgain = disconnectedEvery + (disconnectedEvery - restartEvery)
 )
 
 var errRestartRefused = errors.New("not an established connection free to restart")
@@ -57,7 +60,7 @@ func (hc *hostConn) restart(servers []wire.ICEServer) (string, error) {
 	switch {
 	case !hc.established || hc.sess == nil || hc.closed || hc.pc == nil:
 		reason = "not_established"
-	case hc.restarting && now.Sub(hc.restartAt) < restartInFlight:
+	case hc.restarting && !hc.remoteSet && now.Sub(hc.restartAt) < restartInFlight:
 		reason = "in_flight"
 	case now.Sub(hc.restartAt) < restartEvery:
 		reason = "too_soon"
@@ -79,7 +82,7 @@ func (hc *hostConn) restart(servers []wire.ICEServer) (string, error) {
 		}
 	}
 	hc.mu.Lock()
-	hc.restarting, hc.restartAt, hc.pingN = true, now, ""
+	hc.restarting, hc.restartAt = true, now
 	hc.offerSent, hc.offerGoing, hc.localICE, hc.remoteSet, hc.pendingICE = false, false, nil, false, nil
 	hc.iceIn, hc.iceOut, hc.remoteDone = 0, 0, false
 	hc.mu.Unlock()
@@ -196,16 +199,20 @@ func turnHostPort(u string) string {
 	return net.JoinHostPort(strings.Trim(rest, "[]"), "3478")
 }
 
-// Only the session.pong says the association carries data again.
+// Only the session.pong says the association carries data again. The ping of a restart that another
+// took the place of still comes, before the new one, and the browser answers one of the two: they
+// are the same.
 func (hc *hostConn) ping() {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		hc.close(closeFailed)
 		return
 	}
-	n := protocol.EncodeBase64URL(b[:])
 	hc.mu.Lock()
-	hc.pingN = n
+	if hc.pingN == "" {
+		hc.pingN = protocol.EncodeBase64URL(b[:])
+	}
+	n := hc.pingN
 	s := hc.sess
 	hc.mu.Unlock()
 	msg, _ := json.Marshal(struct {
@@ -244,12 +251,12 @@ func pongOf(data []byte) (string, bool) {
 func (hc *hostConn) onPong(n string) {
 	hc.mu.Lock()
 	ok := hc.restarting && hc.pingN != "" && n == hc.pingN
-	round := hc.restartAt
+	round, answered := hc.restartAt, hc.remoteSet
 	if ok {
 		hc.pingN = ""
 	}
 	hc.mu.Unlock()
-	if ok {
+	if ok && answered {
 		go hc.restarted(round)
 	}
 }
@@ -357,18 +364,32 @@ func pairWords(pair *webrtc.ICECandidatePair, err error) string {
 	return "pair " + pair.Local.Typ.String() + "/" + pair.Remote.Typ.String()
 }
 
+// onDisconnected asks the browser for a restart, whoever noticed that the path is lost. One that
+// comes too soon after the last waits, since pion tells of each loss once, and is dropped if pion no
+// longer calls the path lost by then.
 func (hc *hostConn) onDisconnected() {
-	now := time.Now()
-	hc.mu.Lock()
-	ok := hc.established && !hc.closed &&
-		!(hc.restarting && now.Sub(hc.restartAt) < restartInFlight) &&
-		now.Sub(hc.disconnectedAt) >= disconnectedEvery
-	if ok {
-		hc.disconnectedAt = now
-	}
-	hc.mu.Unlock()
-	if ok && hc.a.controlVersion() >= wire.VersionRestart {
-		hc.a.send(&wire.ConnectionDisconnected{Envelope: env(), CID: hc.cid})
+	for waited := false; ; waited = true {
+		now := time.Now()
+		hc.mu.Lock()
+		last := hc.disconnectedAt
+		if hc.restartAt.After(last) {
+			last = hc.restartAt
+		}
+		wait := last.Add(disconnectedAgain).Sub(now)
+		lost := hc.established && !hc.closed &&
+			(!waited || hc.pc.ICEConnectionState() == webrtc.ICEConnectionStateDisconnected)
+		tell := lost && wait <= 0 && !(hc.restarting && !hc.remoteSet && now.Sub(hc.restartAt) < restartInFlight)
+		if tell {
+			hc.disconnectedAt = now
+		}
+		hc.mu.Unlock()
+		if tell && hc.a.controlVersion() >= wire.VersionRestart {
+			hc.a.send(&wire.ConnectionDisconnected{Envelope: env(), CID: hc.cid})
+		}
+		if !lost || wait <= 0 {
+			return
+		}
+		time.Sleep(wait)
 	}
 }
 

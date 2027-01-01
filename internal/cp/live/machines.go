@@ -426,7 +426,7 @@ func (h *Hub) peerRestart(ctx context.Context, a *engineSession, cid string) {
 	c := h.conns[cid]
 	ok := c != nil && c.holder.askedBy(a.machineID) && h.engines[a.machineID] == a && h.mayRestart(c, now)
 	if ok {
-		c.restarting, c.restartAt = true, now
+		c.beginRestart(now)
 	}
 	h.mu.Unlock()
 	if !ok {

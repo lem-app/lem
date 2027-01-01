@@ -276,13 +276,14 @@ serve_requests() {
           if "${COMPOSE[@]}" run --rm --no-deps -T relay-door browsers-udp "$([ "${action% browsers}" = udp-block ] && echo blocked || echo open)" >/dev/null 2>&1; then
             res=ok
           else res="failed"; fi ;;
-        "cut c" | "outage c" | "uncut c" | "direct c" | "nodirect c")
+        "cut c" | "outage c" | "uncut c" | "direct c" | "nodirect c" | "stall c")
           say "asked: $action"
           case "$action" in
             "cut c") how="cut on" ;;
             "outage c") how="cut all" ;;
             "direct c") how="direct on" ;;
             "nodirect c") how="direct off" ;;
+            "stall c") how="direct stall" ;;
             *) how="cut off" ;;
           esac
           # shellcheck disable=SC2086 # two words

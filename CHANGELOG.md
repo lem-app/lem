@@ -12,6 +12,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ### Added
 
+- The Agent view sets OpenCode's mode, Build or Plan, beside the model. The machine needs
+  this release; from an older one the mode is only shown, as before.
 - After a refresh, an app in a pane is on the page it was last on, and not on its start page. That page is
   remembered in that browser tab alone and never told to Lem's servers, and is forgotten when you close the
   pane or sign out.
@@ -44,6 +46,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 - Where Lock is offered, adding a machine in a browser that does not know your lock now asks first while any of
   your machines is offline: **Check again** once it is on, or **Add without Lock**. A machine you added a moment
   ago is given time to connect before Lem asks.
+- A terminal whose connection goes quiet comes back about 3 seconds sooner. Update the machine with
+  `lem update`.
 
 ### Fixed
 
