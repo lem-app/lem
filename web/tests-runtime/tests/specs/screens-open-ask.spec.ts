@@ -35,19 +35,24 @@ for (const w of WIDTHS)
       await page.screenshot({ path: `${OUT}/open-ask-${w}-${name}.png` });
     });
 
+const SITES = {
+  '': 'id.example',
+  '-long': `bank.example.${'login.'.repeat(15)}accounts.region-1.id-provider.example`,
+};
+
 for (const w of WIDTHS)
-  test(`a sign-in that returns to the machine at ${w} px`, async ({ page }) => {
+  for (const [name, site] of Object.entries(SITES)) test(`a sign-in${name} that returns to the machine at ${w} px`, async ({ page }) => {
     await page.setViewportSize({ width: w, height: w < 600 ? 640 : 800 });
     const f = await shell(page);
     await hostPrint(RES.termA, 'claude\r\n');
     await expect(f.locator('.lem-test-rows')).toContainText('claude');
     await noTabs(page);
-    await askOpen(RES.termA, 'https://id.example/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A54545%2Fcallback');
+    await askOpen(RES.termA, `https://${site}/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A54545%2Fcallback`);
     await expect(openButton(page)).toHaveAttribute('aria-disabled', 'false', { timeout: 10_000 });
     await openButton(page).click();
     await expect(returning(page)).toBeVisible();
-    await page.screenshot({ path: `${OUT}/open-return-${w}.png` });
+    await page.screenshot({ path: `${OUT}/open-return-${w}${name}.png` });
     await returning(page).getByRole('textbox').fill('http://localhost:9999/');
     await questionWhole(page, returning(page));
-    await page.screenshot({ path: `${OUT}/open-return-${w}-wrong.png` });
+    await page.screenshot({ path: `${OUT}/open-return-${w}${name}-wrong.png` });
   });

@@ -11,7 +11,7 @@ import { Button } from '@lem/design-system/react/button';
 import { FieldError, Input, Label } from '@lem/design-system/react/card';
 import { useLem } from '@/app-context';
 import { useArming, useOnScreen, useSeenToEnd } from '@/lib/arming';
-import { OPEN_ASKS, openPage, pastedReturn, type OpenPage } from '@/runtime/open-ask';
+import { hostEnds, OPEN_ASKS, openPage, pastedReturn, type OpenPage } from '@/runtime/open-ask';
 import { signalsOf } from '@/runtime/terminal-signals';
 import type { Tab } from '@/runtime/workspace';
 import { useConn, type TabStatus } from './conn';
@@ -163,6 +163,7 @@ function CancelButton({ onCancel }: { onCancel: () => void }) {
 // The browser went to back, which is the machine's own and nothing on this device. The address it
 // has there holds the sign-in's code: it is in this field and goes to the program alone.
 export function SignInReturn({
+  site,
   signIn,
   connected,
   label,
@@ -170,6 +171,8 @@ export function SignInReturn({
   onGive,
   onCancel,
 }: {
+  // The host of the page that was opened, in ASCII.
+  site: string;
   signIn: SignIn;
   connected: boolean;
   label: string;
@@ -178,6 +181,7 @@ export function SignInReturn({
   onCancel: () => void;
 }) {
   const field = useId();
+  const [start, end] = hostEnds(site);
   const [text, setText] = useState('');
   const address = pastedReturn(signIn.back, text);
   const ready = address !== null && connected && signIn.is !== 'sent';
@@ -189,7 +193,7 @@ export function SignInReturn({
         : null;
   return (
     <form
-      aria-label={`Sign-in: ${label}`}
+      aria-label={`Sign-in at ${site}: ${label}`}
       className={BOX}
       data-testid="open-return"
       autoComplete="off"
@@ -200,6 +204,18 @@ export function SignInReturn({
     >
       <div>
         <Label htmlFor={field}>Paste the address the sign-in ended on</Label>
+        <p className="flex font-medium" data-testid="open-return-site">
+          <span className="shrink-0 whitespace-pre">Sign-in at </span>
+          {start !== '' && <span className="min-w-6 shrink-9999 truncate">{start}</span>}
+          {/* A line starts at a label, or the end of notbank.example could stand there as bank.example. */}
+          <span className="min-w-0">
+            {end.split(/(?<=\.)/).map((l, i) => (
+              <span key={i} className="inline-block break-all">
+                {l}
+              </span>
+            ))}
+          </span>
+        </p>
         <Asker label={label} machine={machine} />
       </div>
       <Input

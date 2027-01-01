@@ -7,7 +7,7 @@ import { ProblemError } from '@/api/client';
 import type { FrameOut } from '@/api/types';
 import { CHECK_TIMEOUT_MS, LOST_MAX_MS, OPEN_JITTER_MS, RECHECK_MS, ResourceConnection } from './connection';
 import type { FrameHostLike } from './frame-host';
-import { BUILD, flush, FP, sdpWith, terminal, connected, base } from '@/test-connection';
+import { BUILD, flush, FP, sdpWith, setup, terminal, connected, base } from '@/test-connection';
 
 describe('ResourceConnection: signaling lost', () => {
   beforeEach(() => {
@@ -316,5 +316,32 @@ describe('ResourceConnection: signaling lost, over the cap and refused', () => {
     document.dispatchEvent(new Event('visibilitychange'));
     await vi.advanceTimersByTimeAsync(1);
     expect(s.listed()).toBe(before + 1);
+  });
+});
+
+describe('ResourceConnection: signaling opens with the pane', () => {
+  const starting = (ready: () => Promise<void>) => {
+    const s = setup(base);
+    const asked = vi.fn(ready);
+    s.deps.signaling.ready = asked;
+    void s.conn.start(document.createElement('div'));
+    return { s, asked };
+  };
+
+  it('while the frame loads, before anything is asked of the control plane', async () => {
+    const { s, asked } = starting(async () => {});
+    await flush();
+    expect(asked).toHaveBeenCalledOnce();
+    expect(s.posted, 'the frame has not loaded').toEqual([]);
+    expect(s.creates).toEqual([]);
+    s.conn.close();
+  });
+
+  it('a socket that would not open then leaves the opening to the send', async () => {
+    const { s } = starting(() => Promise.reject(new Error('no socket')));
+    s.frame({ v: 1, t: 'ready', build: BUILD });
+    await flush();
+    expect(s.sent.map((m) => m.type)).toEqual(['connection.open']);
+    s.conn.close();
   });
 });

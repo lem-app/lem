@@ -574,6 +574,8 @@ export class ResourceConnection {
   }
 
   async start(parent: HTMLElement): Promise<void> {
+    // Its round trips pass while the frame loads. One that fails says nothing here: the send opens another.
+    this.d.signaling.ready().catch(() => {});
     this.d.host.mount(parent);
     const screen = this.d.screen?.open();
     let build: string | null;

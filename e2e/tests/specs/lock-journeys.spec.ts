@@ -2102,6 +2102,43 @@ test.describe('a machine added from a browser that never met the lock', () => {
     await locks('c', 'on');
     expect(await lockId('c')).toBe(await lockId('a'));
   });
+
+  test('asks while a machine is offline, then the new machine joins the lock', async ({ seat }) => {
+    test.setTimeout(400_000);
+    const me = await seat();
+    const isOnline = (m: MachineName, online: boolean) =>
+      expect
+        .poll(async () => (await machines(me.page)).find((x) => x.alias === MACHINES[m])?.online, { timeout: 60_000 })
+        .toBe(online);
+    await ask('stop b-engine');
+    await isOnline('b', false);
+    await turnOn(me);
+    await locks('a', 'on');
+    await ask('stop a-engine');
+    await ask('start b-engine');
+    await isOnline('a', false);
+    await isOnline('b', true);
+    expect(await lockOf('b')).toBe('off');
+
+    const next = await seat();
+    await me.device.syncTo(next.device);
+    const { page } = next;
+    const dialog = await runLine(page, 'c');
+    const added = dialog.getByText('Added to your machines');
+    const unchecked = dialog.getByRole('heading', { name: 'Is Lock on?' });
+    await expect(unchecked.or(added)).toBeVisible({ timeout: 60_000 });
+    await expect(added, 'asks first').toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'Add without Lock' })).toBeVisible();
+    expect(await machines(page), 'the machines of the account').toHaveLength(2);
+
+    await ask('start a-engine');
+    await isOnline('a', true);
+    await dialog.getByRole('button', { name: 'Check again' }).click();
+    await dialog.getByRole('button', { name: 'Use passkey', exact: true }).click({ timeout: 60_000 });
+    await expect(added).toBeVisible({ timeout: 60_000 });
+    await locks('c', 'on');
+    expect(await lockId('c')).toBe(await lockId('a'));
+  });
 });
 
 // What happens at the same time in two places. The passkey is a prompt that a person answers when they
