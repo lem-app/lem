@@ -5,13 +5,13 @@
 // browser.
 
 import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
-import type { LockTake } from '@/api/types';
+import type { LockTake, RosterPlace } from '@/api/types';
 import { askLock, OUTDATED, type AskDeps, type Hand } from './ask';
 import { headOf, indexOf, type Chain } from './chain';
 import { madeOn } from './changes';
 import { LockError, same } from './codec';
 import type { Machines, Seen } from './machines';
-import { joined, sharesIn } from './report';
+import { joined, toldIn } from './report';
 import type { KnownMachine } from './store';
 
 // The Changes of one part, as text. All of it is sealed and written as text once more, and has to stay below
@@ -28,6 +28,7 @@ export interface Page {
   now(): number;
   isOver(): boolean;
   chain(): Chain | null;
+  roster(): RosterPlace;
   judged(machineId: string, s: Seen | null): Promise<void>;
   // For the passkeys that open nothing any more, by what the machines say now.
   sweep(): void;
@@ -133,13 +134,18 @@ export class Handover {
   private async read(machineId: string, from: number, hand?: Hand): Promise<Seen | null> {
     let whole: Seen | null = null;
     for (let n = 0, at = from; n < MAX_PARTS && !this.page.isOver(); n++) {
-      const a = await askLock(this.d, machineId, at, n === 0 ? hand : undefined);
+      const a = await askLock(
+        this.d,
+        machineId,
+        { from: at, roster: this.page.roster() },
+        n === 0 ? hand : undefined,
+      );
       this.machines.setOutdated(machineId, a === OUTDATED);
       if (a === OUTDATED || a === null) return null;
       const changes = (a.report.changes ?? []).map(decodeBase64Url);
       if (whole === null) {
         const { report, machineKey, keyVersion } = a;
-        const told = sharesIn(undefined);
+        const told = toldIn(undefined);
         whole = { machineKey, keyVersion, report, changes, from, at: this.page.now(), told };
       } else {
         // Each part is a report of its own, and what it says must be the word of one machine. The last
@@ -148,7 +154,7 @@ export class Handover {
         whole.changes.push(...changes);
         whole.report = joined(whole.report, a.report);
       }
-      if (a.report.more !== true) return { ...whole, told: sharesIn(whole.report) };
+      if (a.report.more !== true) return { ...whole, told: toldIn(whole.report) };
       const next = Math.max(at, 1) + changes.length;
       if (next <= at) return null;
       at = next;

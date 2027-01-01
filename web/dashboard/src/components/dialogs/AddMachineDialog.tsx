@@ -25,6 +25,7 @@ import {
 } from '@lem/design-system/react/dialog';
 import { useLem, useLock } from '@/app-context';
 import { AddButton, CodeLine, NameField, useNewName, type NewName } from '@/components/AddForm';
+import { useJoinNetwork } from '@/components/lock/JoinNetwork';
 import { UnlockCard } from '@/components/lock/UnlockCard';
 import { browserName } from '@/machine/codec';
 import { ENROL_TEXT, EnrolFlow, type EnrolState } from '@/machine/link';
@@ -112,6 +113,7 @@ export function AddMachineDialog({ request: { back }, close }: DialogProps<'add-
   const asked = machine !== null || (state.s === 'opening' && going);
   const form = useId();
   const up = useNewUp(state);
+  const join = useJoinNetwork(added ? state.machineId : null);
   const named = useNewName(machine?.hostname ?? null, back?.name);
   const [removing, setRemoving] = useState(back?.remove ?? null);
   const { machines, reload } = useInventory();
@@ -190,6 +192,7 @@ export function AddMachineDialog({ request: { back }, close }: DialogProps<'add-
             up={up}
             onUnlocked={() => void flow?.resume()}
           />
+          {join.text}
         </DialogBody>
       )}
       {state.s === 'unsure' && (
@@ -216,19 +219,21 @@ export function AddMachineDialog({ request: { back }, close }: DialogProps<'add-
           </Button>
         )}
         {state.s === 'added' ? (
-          <>
-            <Button variant="outline" onClick={close}>
-              Done
-            </Button>
-            <Button
-              onClick={() => {
-                close();
-                navigate(machinePath(state.machineId));
-              }}
-            >
-              Open machine
-            </Button>
-          </>
+          (join.buttons ?? (
+            <>
+              <Button variant="outline" onClick={close}>
+                Done
+              </Button>
+              <Button
+                onClick={() => {
+                  close();
+                  navigate(machinePath(state.machineId));
+                }}
+              >
+                Open machine
+              </Button>
+            </>
+          ))
         ) : state.s === 'unsure' ? (
           <UnsureButtons state={state} flow={flow} />
         ) : (

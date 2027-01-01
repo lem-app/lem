@@ -5,13 +5,17 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { FakeIdb } from '@/test-idb';
+import { concat, prefixed } from './codec';
+import { encodeRoster } from './roster';
 import {
   IdbLockStore,
   later,
   longer,
+  newer,
   putAway,
   replaced,
   type KeptChain,
+  type KeptRoster,
   type KnownMachine,
   type Me,
 } from './store';
@@ -35,6 +39,14 @@ const machine = (key: number, keyVersion: number): KnownMachine => ({
   head: null,
   at: 0,
 });
+
+// As the store has it: it counts no signature, for each was checked before it came here.
+const roster = (lock: number, epoch: number, seq: number, ...ids: string[]): KeptRoster => {
+  const of = { lockId: bytes(lock), epoch: bytes(epoch), seq };
+  const machines = ids.map((id) => ({ id, keyVersion: 1, alg: 'Ed25519', keyId: bytes(3) }));
+  const parts = [encodeRoster({ ...of, accountId: 'u_1', machines }), ...[1, 1, 1, 1].map(bytes)];
+  return { ...of, signed: concat(...parts.map(prefixed)), dropped: [] };
+};
 
 describe('what is kept of Lock', () => {
   it('a history is only ever made longer', () => {
@@ -78,6 +90,24 @@ describe('what is kept of Lock', () => {
     expect(ended.at(-1)?.changes).toHaveLength(1);
   });
 
+  it('a list of machines gives way to a higher number of its epoch, and the first of two with one stays', () => {
+    const kept = roster(1, 1, 5, 'm_a');
+    expect(newer(null, kept)).toBe(kept);
+    for (const other of [roster(1, 1, 4, 'm_b'), roster(1, 1, 5, 'm_b')])
+      expect(newer(kept, other)).toBe(kept);
+    expect(newer(kept, roster(1, 1, 6, 'm_a')).seq).toBe(6);
+    expect(newer(kept, roster(1, 2, 1, 'm_a')).seq).toBe(1);
+    expect(newer(kept, roster(2, 2, 1, 'm_b'))).toMatchObject({ seq: 1, dropped: [] });
+  });
+
+  it('whom a list of this lock no longer names is kept, until one names them again', () => {
+    const two = newer(roster(1, 1, 1, 'm_a', 'm_b'), roster(1, 1, 2, 'm_a'));
+    expect(two.dropped).toEqual(['m_b']);
+    const epoch = newer(two, roster(1, 2, 1, 'm_c'));
+    expect(epoch.dropped).toEqual(['m_b', 'm_a']);
+    expect(newer(epoch, roster(1, 2, 2, 'm_b', 'm_c')).dropped).toEqual(['m_a']);
+  });
+
   it('is on the disk before a machine is given it: a lock, and a Change', async () => {
     const asked: unknown[] = [];
     const transaction = (_: string[], mode: string, how?: IDBTransactionOptions) => {
@@ -99,6 +129,19 @@ describe('what is kept of Lock', () => {
     ]);
   });
 
+  it('a list of machines is written only under the history that it was checked under', async () => {
+    vi.stubGlobal('indexedDB', new FakeIdb().asFactory());
+    const store = new IdbLockStore();
+    await store.keepChain(chain(1, 1));
+    const [one, two] = [roster(1, 1, 1, 'm_a'), roster(1, 1, 2, 'm_a', 'm_b')];
+    expect(await store.keepRoster('u_1', one, chain(1, 1))).toEqual(one);
+    // Another page has taken the lock further since.
+    await store.keepChain(chain(1, 1, 2));
+    expect(await store.keepRoster('u_1', two, chain(1, 1))).toBeNull();
+    expect(await store.roster('u_1')).toEqual(one);
+    vi.unstubAllGlobals();
+  });
+
   it.each([false, true])(
     'of one account goes with its key and its pass, with a Change on its way: %s',
     async (waits) => {
@@ -114,10 +157,13 @@ describe('what is kept of Lock', () => {
       for (const account of ['u_1', 'u_2']) {
         await store.keepChain({ ...chain(1), account });
         await store.keepMe(account, me, chain(1));
+        await store.keepRoster(account, roster(1, 1, 1, 'm_a'), chain(1));
       }
       if (waits) await store.keepPending('u_1', bytes(3), chain(1));
       expect(await store.forget('u_1')).toBe(waits);
       expect(await store.me('u_1')).toBeNull();
+      expect(await store.roster('u_1')).toBeNull();
+      expect(await store.roster('u_2')).not.toBeNull();
       expect(await store.chain('u_1')).toEqual(waits ? chain(1) : null);
       expect(await store.me('u_2')).toEqual(me);
       vi.unstubAllGlobals();

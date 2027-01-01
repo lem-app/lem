@@ -92,6 +92,11 @@ const view = (shares: MachineShare[] | null, over: Partial<MachineView> = {}): M
   other: false,
   shares,
   sharesCut: false,
+  grants: null,
+  links: null,
+  accessCut: false,
+  inStep: false,
+  pinned: null,
   ...over,
 });
 const locked = (shares: MachineShare[] | null, over: Partial<MachineView> = {}) =>

@@ -1885,7 +1885,7 @@ func examples() map[string][]example {
 			ex("terminals", wire.ResourceListResponse{MachineID: machineID, StateID: id16("state"), Seq: 14,
 				Resources: []wire.InventoryItem{sealedTerm}, Unknown: []wire.Ref{}, TerminalsLack: []string{"agents", "fronts"}}),
 			ex("machines", wire.ResourceListResponse{MachineID: machineID, StateID: id16("state"), Seq: 15,
-				Resources: []wire.InventoryItem{service}, Unknown: []wire.Ref{},
+				Resources: []wire.InventoryItem{service}, Unknown: []wire.Ref{}, AccessRev: id16("rev"),
 				MachineGrants: []wire.ListedMachineGrant{{MachineGrantItem: wire.MachineGrantItem{ID: machineGrantID, Resource: serviceID,
 					Grantee: wire.MachineGrantee{Kind: wire.GranteeMachine, LinkedMachine: wire.LinkedMachine(laptop)}, NotAfter: now + 90*86400000}, Ending: true}},
 				Links: []wire.LinkItem{{ID: "mgr_01JDX5Q0Z8K3M4N5P6R7S8T9MH", Host: wire.LinkedMachine(laptop), Resource: serviceID,
