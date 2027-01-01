@@ -12,6 +12,9 @@
 #       exit 0 when the files differ in more than comments and blank lines.
 #   scripts/burn-in.sh [--project <engine>] [--shard <i>/<n>] [--repeat <n>] <spec>...
 #
+# In Chromium, unless told: the nightly flake watch repeats every spec in the
+# other two as well (flake-watch.yml).
+#
 # A sweep (more than SWEEP specs) is not new tests: with a base to compare
 # against, it repeats only the specs whose code changed.
 
@@ -27,6 +30,7 @@ cd "$REPO_ROOT"
 SPEC_RE='^web/tests-runtime/tests/specs/.+\.spec\.ts$'
 SPECS_DIR=web/tests-runtime/tests/specs
 ENGINES="chromium webkit firefox"
+ASKED=chromium
 # WebKit's mean test, the slowest engine's, plus the page set-up between tests.
 SECS_PER_TEST=8
 # Two runners of three minutes a machine.
@@ -171,7 +175,7 @@ if [ "${1:-}" = --plan ]; then
     echo "burn-in: the changed specs' code is unchanged: nothing to repeat" >&2
   fi
   matrix=""
-  for e in $ENGINES; do
+  for e in $ASKED; do
     for ((i = 1; i <= jobs; i++)); do matrix+="${matrix:+,}{\"engine\":\"$e\",\"shard\":$i}"; done
   done
   echo "specs=${specs[*]}"
@@ -181,7 +185,7 @@ if [ "${1:-}" = --plan ]; then
   exit 0
 fi
 
-engines="$ENGINES" shard="" repeat="$REPEAT"
+engines="$ASKED" shard="" repeat="$REPEAT"
 specs=()
 while [ "$#" -gt 0 ]; do
   case "$1" in

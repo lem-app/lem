@@ -27,15 +27,15 @@ mx() { # engines, jobs an engine: the matrix line
   for e in $1; do for ((i = 1; i <= $2; i++)); do m+="${m:+,}{\"engine\":\"$e\",\"shard\":$i}"; done; done
   echo "matrix={\"include\":[$m]}"
 }
-check "burn-in --plan: a small spec, ten repeats, three jobs (one an engine)" \
-  test "$(bip "$FS/small.spec.ts" docs/x.md | paste -sd' ')" = "specs=specs/small.spec.ts repeat=10 jobs=1 $(mx "chromium webkit firefox" 1)"
+check "burn-in --plan: a small spec, ten repeats, one job" \
+  test "$(bip "$FS/small.spec.ts" docs/x.md | paste -sd' ')" = "specs=specs/small.spec.ts repeat=10 jobs=1 $(mx chromium 1)"
 for i in $(seq 1 20); do printf "  test('t%s', () => {});\n" "$i"; done >"$FS/large.spec.ts"
-# 20 tests: 1600 s of ten repeats, five machines of 360 s an engine.
-check "burn-in --plan: a large spec, more machines an engine" \
-  test "$(bip "$FS/large.spec.ts" | paste -sd' ')" = "specs=specs/large.spec.ts repeat=10 jobs=5 $(mx "chromium webkit firefox" 5)"
+# 20 tests: 1600 s of ten repeats, five machines of 360 s.
+check "burn-in --plan: a large spec, more machines" \
+  test "$(bip "$FS/large.spec.ts" | paste -sd' ')" = "specs=specs/large.spec.ts repeat=10 jobs=5 $(mx chromium 5)"
 # 60 tests: 480 s a repeat, four repeats fill six machines of 360 s.
 check "burn-in --plan: a bigger spec, fewer repeats on six machines" \
-  test "$(bip "$FS/big.spec.ts" | paste -sd' ')" = "specs=specs/big.spec.ts repeat=4 jobs=6 $(mx "chromium webkit firefox" 6)"
+  test "$(bip "$FS/big.spec.ts" | paste -sd' ')" = "specs=specs/big.spec.ts repeat=4 jobs=6 $(mx chromium 6)"
 for i in $(seq 1 12); do cp "$FS/big.spec.ts" "$FS/big$i.spec.ts"; done
 check "burn-in --plan: many specs, never fewer than three repeats nor more than six machines" \
   bash -c 'o="$(printf "%s\n" "$1"/big*.spec.ts >"$2/files"; bash scripts/burn-in.sh --plan --files "$2/files")" && grep -qx repeat=3 <<<"$o" && grep -qx jobs=6 <<<"$o"' _ "$FS" "$BF"
@@ -109,7 +109,7 @@ check "burn-in: no spec named is refused" bash -c 'bash scripts/burn-in.sh 2>/de
 # scripts/gate.sh: the burn-in in its plan, with the specs.
 printf '%s\n' "$FS/small.spec.ts" >"$BF/gate-files"
 check "gate --dry-run: a changed spec: the burn-in, named" \
-  bash -c 'o="$(bash scripts/gate.sh --dry-run --files "$1")" && grep -q "^==> gate: classes spec: .*burn_in" <<<"$o" && grep -qx "==> burn-in: specs/small.spec.ts, each test x10 on chromium, webkit and firefox, no retry" <<<"$o"' _ "$BF/gate-files"
+  bash -c 'o="$(bash scripts/gate.sh --dry-run --files "$1")" && grep -q "^==> gate: classes spec: .*burn_in" <<<"$o" && grep -qx "==> burn-in: specs/small.spec.ts, each test x10 on chromium, no retry" <<<"$o"' _ "$BF/gate-files"
 printf 'docs/x.md\n' >"$BF/gate-docs"
 check "gate --dry-run: no spec changed: no burn-in" bash -c '! bash scripts/gate.sh --dry-run --files "$1" | grep -q burn' _ "$BF/gate-docs"
 

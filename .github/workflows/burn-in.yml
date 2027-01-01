@@ -2,8 +2,9 @@
 # Copyright (c) 2025 Lem
 #
 # The runtime specs a pull request adds or edits, every test ten times with
-# no retry, on each engine: a new test that fails one run in ten is caught
-# here, not by the next change's Gate or main's full run.
+# no retry, in Chromium: a new test that fails one run in ten is caught here,
+# not by the next change's Gate or main's full run. In Firefox and WebKit the
+# nightly flake watch repeats it.
 
 name: Burn-in
 

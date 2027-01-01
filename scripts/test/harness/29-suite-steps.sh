@@ -123,12 +123,20 @@ dashboard
     node scripts/check-rules.mjs --self-test
     node scripts/check-rules.mjs
 == lock-net.yml
+lock-net:     strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        part: [1, 2, 3]
 lock-net
 - name: The tests see each fault (scripts/faults.sh)
+  env:
+    LEM_FAULTS_PART: ${{ matrix.part }}/3
+    LEM_FAULTS_SINCE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
   run: ./scripts/faults.sh
 lock-net
 - name: The page does what it did (scripts/lock-same.sh)
-  if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+  if: ${{ !cancelled() && github.event_name == 'pull_request' && matrix.part == 1 }}
   env:
     LEM_LOCK_SAME_SEEDED: 4000
     LEM_LOCK_SAME_JOURNEYS: 300
@@ -457,6 +465,8 @@ check "suite steps guard: e2e.yml's lanes swapped for one fail" ss_plant e2e 's/
 check "suite steps guard: ... the runtime's shard" ss_plant runtime-e2e 's/^( +RT_SHARD: ).*/\11\/99/'
 check "suite steps guard: ... the bundle's part" ss_plant bundle 's/^( +BUNDLE_PART: ).*/\11/'
 check "suite steps guard: ... a job standing on another's result" ss_plant bundle "s/part \{0\}\)', matrix.part/part 1)', matrix.part/"
+check "suite steps guard: ... a part of the planted faults" ss_plant lock-net 's/^( +LEM_FAULTS_PART: ).*/\11\/3/'
+check "suite steps guard: ... main's planted faults cut to those of a change" ss_plant lock-net 's/^( +LEM_FAULTS_SINCE: ).*/\1HEAD^1/'
 check "suite steps guard: a shard left out of e2e.yml's matrix fails" ss_plant e2e 's/^      matrix:$/&\n        exclude:\n          - lanes: cut/'
 check "suite steps guard: ... or of the runtime's" ss_plant runtime-e2e 's/^      matrix:$/&\n        exclude:\n          - part: webkit 1\/6/'
 check "suite steps guard: ... or of the bundle's" ss_plant bundle 's/^      matrix:$/&\n        exclude:\n          - part: 1/'

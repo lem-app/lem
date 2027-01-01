@@ -129,7 +129,7 @@ bash scripts/merged-build.sh	VITEST_MAX_WORKERS	$s/^exit "$rc"$/exit 0/
 bash scripts/merged-build.sh	--name lem-go-test-	s/^  rc=1$/  :/
 bash scripts/faults.sh	--env LEM_FAULTS_AT_ONCE	s/ "${page\[@\]}" || bad=1$/ "${page[@]}" || :/
 bash scripts/faults.sh	--env LEM_FAULTS_AT_ONCE	$s/^exit "$bad"$/exit 0/
-bash scripts/burn-in.sh --repeat 3 specs/a.spec.ts	--project=webkit	$s/^exit "$rc"$/exit 0/
+bash scripts/burn-in.sh --repeat 3 specs/a.spec.ts	--project=chromium	$s/^exit "$rc"$/exit 0/
 bash /tmp/se/bundle.sh	.	/^  \[ "$rc" = 0 \] || code=1$/d
 RUNS
 rm -rf "$SE"

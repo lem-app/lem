@@ -63,7 +63,8 @@ while read -r kind a b c d; do
           if [ "$browsers" = no ]; then
             c=",$c," c="${c//,page-ffwk,/,}" c="${c//,ffwk,/,}"
             c="${c#,}" c="${c%,}"
-          fi ;;
+          fi
+          c="${c//ffwk!/ffwk}" ;;
       esac
       for s in ${c//,/ }; do [[ "$known" == *" $s "* ]] || bad "$TABLE: class $a asks for $s, which is no suite of a pull request"; done
       class_name+=("$a") class_kind+=("$b") class_suites+=("${c//,/ }") class_re+=("$d") ;;
