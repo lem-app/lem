@@ -228,7 +228,7 @@ calls_ok() { # gate.yml
 }
 check "gate.yml: the Go, runtime and e2e calls get the jobs the plan asks for" calls_ok "$GY"
 for c in go runtime e2e bundle installer; do
-  check "gate.yml: $c is told which of its jobs stand" eval 'sed -n "/^  $c:\$/,/^  [a-z]/p" "$GY" | grep -qxF "      stands: \${{ needs.static.outputs.stands }}"'
+  check "gate.yml: $c is told which of its jobs stand" eval 'sed -n "/^  $c:\$/,/^  [a-z]/p" "$GY" | grep -xF "      stands: \${{ needs.static.outputs.stands }}" >/dev/null'
 done
 check "full.yml: main's run is told of none: it tests everything" not grep -q "stands" .github/workflows/full.yml
 for c in only parts lanes; do

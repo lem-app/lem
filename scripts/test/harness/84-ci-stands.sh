@@ -47,7 +47,7 @@ st_jobs() { # RUN, then "conclusion name" ...; every job of the plan green besid
   local c names
   names="$(sed -nE 's/^job (both|pull) +[^ ]+ +//p' scripts/ci-table.txt)"
   { for c in "${@:2}"; do printf '%s\t%s\n' "${c%% *}" "${c#* }"; done
-    while IFS= read -r c; do printf '%s\n' "${@:2}" | cut -d' ' -f2- | grep -qxF -- "$c" || printf 'success\t%s\n' "$c"; done <<<"$names"; } |
+    while IFS= read -r c; do printf '%s\n' "${@:2}" | cut -d' ' -f2- | grep -xF -- "$c" >/dev/null || printf 'success\t%s\n' "$c"; done <<<"$names"; } |
     jq -Rnc '{jobs: [inputs | split("\t") | {name: .[1], conclusion: .[0]}]}' >"$ST/gh/jobs.$1"
 }
 st_runs() { # RUN COMMIT ...: the pull request's earlier runs, the newest first
