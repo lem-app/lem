@@ -87,6 +87,9 @@ type ctrl struct {
 	dialed bool // the asking for other machines over this session is over
 }
 
+// Offered is the control versions that this build names in its hello.
+func Offered() []int { return slices.Clone(supportedProto) }
+
 func (a *Engine) offered() []int {
 	if o := a.cfg.hooks.offers; o != nil {
 		return o

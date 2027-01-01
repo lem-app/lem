@@ -24,6 +24,7 @@ import { defaultName } from '@/lock/passkey-kind';
 import { LockStop, passkeys, STANDING_TEXT, STOP_TEXT, type LockView, type Standing } from '@/lock/keeper';
 import { onThisDevice } from '@/lock/transports';
 import { FAILED, failure, OUTCOME_TEXT, useAttempt } from './attempt';
+import { KeepAccess } from './KeepAccess';
 import { KeepShares, useKeepShares } from './KeepShares';
 import { Names } from './Names';
 import { OwnDeviceQuestion, useOwnDevice } from './OwnDevice';
@@ -272,6 +273,7 @@ export function TurnOnDialog({ close }: DialogProps<'lock-on'>) {
         >
           <KeepShares machineIds={ends} {...keep.props} />
         </fieldset>
+        {over && <KeepAccess isNew />}
         {savedHere && (over || step.s === 'created' || step.s === 'using') && (
           <Alert variant="warning">{SAVED_HERE}</Alert>
         )}

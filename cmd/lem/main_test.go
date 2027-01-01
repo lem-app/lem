@@ -280,3 +280,15 @@ func TestNoApproveCommand(t *testing.T) {
 		t.Fatalf("usage names approve: %q", out)
 	}
 }
+
+// The check of a built release asks for the versions with no engine there, no network and no account.
+func TestUsageNamesTheVersions(t *testing.T) {
+	stateHome(t)
+	code, usage, _ := lem(t, "help")
+	if code != 0 || !strings.Contains(usage, "\n  lem version [--keys | --formats | --protocol]\n") {
+		t.Fatalf("lem help: %d %q", code, usage)
+	}
+	if code, out, stderr := lem(t, "version", "--protocol", "17"); code != 2 || out != "" || !strings.HasPrefix(stderr, "usage:") {
+		t.Fatalf("lem version --protocol 17: %d %q %q", code, out, stderr)
+	}
+}
