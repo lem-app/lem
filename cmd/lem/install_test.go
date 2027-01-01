@@ -12,6 +12,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"math/big"
 	"net/http"
@@ -303,6 +304,10 @@ func TestVersion(t *testing.T) {
 	_, keys, _ := lem(t, "version", "--keys")
 	if got := strings.Fields(keys); !slices.Equal(got, release.Pinned().IDs()) && !(len(got) == 0 && len(release.Pinned().IDs()) == 0) {
 		t.Fatalf("--keys %q", keys)
+	}
+	_, offered, _ := lem(t, "version", "--protocol")
+	if !strings.HasPrefix(offered, "1\n") || !strings.HasSuffix(offered, fmt.Sprintf("\n%d\n", wire.NewestOffered)) {
+		t.Fatalf("--protocol %q", offered)
 	}
 	_, formats, _ := lem(t, "version", "--formats")
 	// state stays 1, what every engine writes and the consent compares;

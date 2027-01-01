@@ -19,6 +19,11 @@ const at = (stands: MachineView['stands'], off: boolean): MachineView => ({
   other: false,
   shares: null,
   sharesCut: false,
+  grants: null,
+  links: null,
+  accessCut: false,
+  inStep: false,
+  pinned: null,
 });
 
 describe('what a page may ask of a machine by itself', () => {

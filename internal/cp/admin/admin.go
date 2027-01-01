@@ -371,10 +371,10 @@ func (c *run) revokeMachine(ctx context.Context, args []string) error {
 		fmt.Fprintf(c.out, "machine %s was already removed\n", id)
 		return nil
 	}
-	// Another process cannot reach the running server: its lease check ends the
-	// machine's connections within about 2 minutes.
+	// Another process cannot reach the running server: its lease round ends the
+	// machine's sessions and connections within about 2 minutes.
 	fmt.Fprintf(c.out, "removed machine %s (%s); its key is refused from now on. A running control plane "+
-		"ends its connections within about 2 minutes and refuses it at its next connect\n", id, m.Alias)
+		"ends its sessions and its connections within about 2 minutes and refuses it at its next connect\n", id, m.Alias)
 	return nil
 }
 

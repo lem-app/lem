@@ -24,7 +24,7 @@ type Roster struct {
 	AccountID string
 	Epoch     [32]byte
 	Seq       uint32
-	// In ascending order of ID.
+	// In ascending order of ID. None is a list like any other: with it the last machine is taken out.
 	Machines []RosterMachine
 }
 
@@ -59,7 +59,7 @@ func (r Roster) check() error {
 	if r.Seq == 0 {
 		return ErrNumber
 	}
-	if len(r.Machines) < 1 || len(r.Machines) > MaxRosterMachines {
+	if len(r.Machines) > MaxRosterMachines {
 		return ErrMachines
 	}
 	for i, m := range r.Machines {

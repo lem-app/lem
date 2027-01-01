@@ -10,6 +10,7 @@ import { verifyAssertion } from './assertion';
 import { edited, extend, openChain, type Chain, type Edit, type History, type OwnChain } from './chain';
 import { LockError, same } from './codec';
 import { decodeSigned, getOptions, lockOf, MAX_STATEMENT, signedStatement, type Asserted } from './passkey';
+import { encodeRoster, rosterUnder, verifyRoster, type RosterMachine } from './roster';
 import { keepsAll, verifyPass, type State } from './state';
 import {
   challenge,
@@ -119,6 +120,20 @@ export async function newChange(
   const statement = next.locked ? encodeChangeWithPass(next, passUnder(next, who, term)) : encodeChange(next);
   const { signed } = await ask(next, statement, touch, stay);
   await extend(c, [signed]);
+  return signed;
+}
+
+// One touch for the machines in the owner's network, as a list with this number.
+export async function newRoster(
+  c: OwnChain,
+  seq: number,
+  machines: readonly RosterMachine[],
+  touch: Touch,
+): Promise<Uint8Array> {
+  const { state } = c;
+  if (!state.locked) throw new LockError('not-locked');
+  const { signed } = await ask(state, encodeRoster(rosterUnder(state, seq, machines)), touch, state.passkeys);
+  await verifyRoster(state, signed);
   return signed;
 }
 

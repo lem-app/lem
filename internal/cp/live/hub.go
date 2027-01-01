@@ -406,7 +406,7 @@ func (h *Hub) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			h.extendLeases(ctx, "")
+			h.leaseRound(ctx)
 			if err := h.db.DropOldMachineRevocations(ctx, h.now()); err != nil && ctx.Err() == nil {
 				slog.Error("cp: access of machines: old revocations", "err", err)
 			}
@@ -512,6 +512,26 @@ func (h *Hub) sweep() {
 	}
 }
 
+func (h *Hub) leaseRound(ctx context.Context) {
+	h.endRemoved(ctx)
+	h.extendLeases(ctx, "")
+}
+
+// An admin's removal is another process's write to the database: nothing else tells the hub of it.
+func (h *Hub) endRemoved(ctx context.Context) {
+	h.mu.Lock()
+	machines := map[string]bool{}
+	for a := range h.signedIn {
+		machines[a.machineID] = true
+	}
+	h.mu.Unlock()
+	for id := range machines {
+		if m, err := h.db.MachineByID(ctx, id); err == nil && m.Status != "active" {
+			h.MachineChanged(ctx, id)
+		}
+	}
+}
+
 // A machine without a routable session gets nothing now; attach extends its connections.
 func (h *Hub) extendLeases(ctx context.Context, machineID string) {
 	type held struct {
@@ -558,7 +578,7 @@ func (h *Hub) extendLeases(ctx context.Context, machineID string) {
 		}
 		h.mu.Unlock()
 		if slow {
-			a.p.close(wire.CloseReauth, "too slow")
+			a.p.hangUp(wire.CloseReauth, "too slow")
 		}
 	}
 }
@@ -695,7 +715,7 @@ func (h *Hub) SessionRevoked(ctx context.Context, s store.Session) {
 		h.revokePermits(m, ids)
 	}
 	for _, b := range socks {
-		b.p.close(wire.SignalingSessionEnded, "session ended")
+		b.p.hangUp(wire.SignalingSessionEnded, "session ended")
 	}
 }
 
@@ -720,11 +740,25 @@ func (h *Hub) MachineChanged(ctx context.Context, machineID string) {
 	for _, c := range h.conns {
 		if c.machineID == machineID {
 			cs = append(cs, c)
+			delete(h.conns, c.cid)
 		}
 	}
 	h.mu.Unlock()
+	// Before anyone is told. None is online once this returns.
+	for _, a := range sessions {
+		switch {
+		case err != nil:
+			a.p.hangUp(wire.CloseReauth, "machine not read")
+		case m.Status != "active":
+			a.p.hangUp(wire.CloseRevoked, "machine revoked")
+		case m.KeyVersion != a.keyVersion:
+			a.p.hangUp(wire.CloseReauth, "machine key replaced")
+		default:
+			a.setEpoch(m.PolicyEpoch)
+			a.p.send(&wire.PolicyRevoke{Envelope: env(), Epoch: m.PolicyEpoch, PermitIDs: []string{}})
+		}
+	}
 	for _, c := range cs {
-		h.forget(c.cid)
 		if tell := c.holder.to(); tell != nil {
 			tell(&wire.ConnectionClosed{Envelope: env(), CID: c.cid, Reason: "revoked"})
 		}
@@ -735,21 +769,7 @@ func (h *Hub) MachineChanged(ctx context.Context, machineID string) {
 	if err == nil && m.Status != "active" {
 		h.endTabs(h.db.EndTabsOfMachine(ctx, machineID, h.now()))
 	}
-	// A close waits for a machine that does not read: none waits for another's, nor the caller for any.
-	for _, a := range sessions {
-		switch {
-		case err != nil:
-			go a.p.close(wire.CloseReauth, "machine not read")
-		case m.Status != "active":
-			go a.p.close(wire.CloseRevoked, "machine revoked")
-		case m.KeyVersion != a.keyVersion:
-			go a.p.close(wire.CloseReauth, "machine key replaced")
-		default:
-			a.setEpoch(m.PolicyEpoch)
-			a.p.send(&wire.PolicyRevoke{Envelope: env(), Epoch: m.PolicyEpoch, PermitIDs: []string{}})
-		}
-	}
-	// Last: a machine that does not read may hold this up, and no close waits for that.
+	// Last: each of the account's machines has its list read from the database, and no end waits for that.
 	if err == nil {
 		h.networkChanged(ctx, m.TenantID)
 	}
