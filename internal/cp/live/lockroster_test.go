@@ -374,7 +374,8 @@ func (m *copyMachine) isListed(seq uint64, ms ...*copyMachine) {
 
 func TestAMachineWithLockOffIsToldTheAccountsMachines(t *testing.T) {
 	parallel(t)
-	w := rosterWorldOf(t)
+	// A lease round during the removal finds the machine still signed in and gives everyone the same list again.
+	w := rosterWorldOf(t, noLeaseRounds)
 	// The world's own two machines are not of this list.
 	first := &copyMachine{Machine: w.m, w: w}
 	a := w.rosterMachine(w.alice)
