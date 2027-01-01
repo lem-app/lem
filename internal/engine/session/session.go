@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"sync"
+	"sync/atomic"
 
 	"github.com/pion/webrtc/v4"
 	"golang.org/x/time/rate"
@@ -50,6 +51,9 @@ type Session struct {
 	Relayed   func() bool
 	relayPace *rate.Limiter
 
+	sent   atomic.Uint64
+	opened atomic.Bool
+
 	sendFrame func(streamID uint32, flags uint16, payload []byte) error
 }
 
@@ -78,7 +82,28 @@ func (s *Session) dcSend(streamID uint32, flags uint16, payload []byte) error {
 	if s.DC == nil || s.DC.ReadyState() != webrtc.DataChannelStateOpen {
 		return fmt.Errorf("data channel closed")
 	}
-	return s.DC.Send(protocol.BuildFrame(streamID, flags, payload))
+	frame := protocol.BuildFrame(streamID, flags, payload)
+	if err := s.DC.Send(frame); err != nil {
+		return err
+	}
+	s.sent.Add(uint64(len(frame)))
+	return nil
+}
+
+// Acknowledged is how many bytes the browser has acknowledged, and whether that is all. The channel
+// counts a byte as buffered until then. It can be short of what was sent since, never over it.
+func (s *Session) Acknowledged() (uint64, bool) {
+	sent := s.sent.Load()
+	buffered := s.DC.BufferedAmount()
+	return sent - min(buffered, sent), buffered == 0
+}
+
+// Probe sends what the browser acknowledges and does not answer. A session.ping with an n would
+// take the one answer that a restart waits for.
+func (s *Session) Probe() {
+	if s.opened.Load() {
+		_ = s.SendControl([]byte(`{"type":"session.ping"}`))
+	}
 }
 
 func (s *Session) HandleMessage(data []byte) {

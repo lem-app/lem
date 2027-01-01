@@ -100,6 +100,19 @@ func TestSYNBeforeConnect_Rejected(t *testing.T) {
 	}
 }
 
+// A browser closes the connection on any frame but ready while it waits for that one.
+func TestNothingIsProbedBeforeReady(t *testing.T) {
+	sess, sent := newTestSession(t, &countingHandler{})
+	if sess.Probe(); sent.Load() != 0 {
+		t.Error("a probe was sent before ready")
+	}
+	sess.HandleMessage(protocol.BuildFrame(0, protocol.FlagSYN, []byte(`{"type":"connect","path":"/","version":3}`)))
+	ready := sent.Load()
+	if sess.Probe(); sent.Load() != ready+1 {
+		t.Error("no probe was sent after ready")
+	}
+}
+
 // The engine has no PIN: a stream-0 auth message, before or after connect, is answered with
 // nothing, readies nothing and opens no stream.
 func TestAuthMessageIsIgnored(t *testing.T) {
