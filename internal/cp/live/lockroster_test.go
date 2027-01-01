@@ -544,6 +544,25 @@ func TestAMachineRemovedInItsHandshakeIsToldNoMachines(t *testing.T) {
 	}
 }
 
+func TestAMachineThatDoesNotReadItsListHoldsUpNoRemoval(t *testing.T) {
+	parallel(t)
+	w := rosterWorldOf(t, noLeaseRounds)
+	stuck, m := w.rosterMachine(w.alice), w.rosterMachine(w.alice)
+	stuck.hasNoLock()
+	stuck.heard()
+	w.h.Core.Hub.HoldFullEngine(t, stuck.ID)
+	answer := make(chan *cptest.Response, 1)
+	go func() { answer <- w.alice.Do(http.MethodPost, revokePath(m.ID), nil) }()
+	select {
+	case r := <-answer:
+		if r.Status != http.StatusNoContent {
+			t.Errorf("revoke: %d %s", r.Status, r.Body)
+		}
+	case <-time.After(wait):
+		t.Error("the removal waits for a machine that does not read its list")
+	}
+}
+
 // The machine goes as what it is to be sent has been read.
 func TestAMachineRemovedMeanwhileIsSentNoList(t *testing.T) {
 	parallel(t)
@@ -552,7 +571,7 @@ func TestAMachineRemovedMeanwhileIsSentNoList(t *testing.T) {
 		"the signed list":        func(m *copyMachine, l *locktest.Lock, _ lock.Signed) { m.goesBy(l, 1, lock.Signed{}) },
 		"the question for one":   func(m *copyMachine, l *locktest.Lock, three lock.Signed) { m.goesBy(l, 1, three) },
 	} {
-		w := rosterWorldOf(t)
+		w := rosterWorldOf(t, noLeaseRounds)
 		a, m := w.rosterMachine(w.alice), w.rosterMachine(w.alice)
 		a.joins(w.lock)
 		two, three := w.lock.Roster(w.key, 2, listOf("m_a")...), w.lock.Roster(w.key, 3, listOf("m_b")...)
