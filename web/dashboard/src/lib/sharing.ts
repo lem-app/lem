@@ -9,6 +9,7 @@ import { ProblemError } from '@/api/client';
 import { forgetAddLink } from '@/lib/add-link';
 import { navigate } from '@/lib/router';
 import { settingsPath } from '@/lib/settings-pages';
+import { forgetPageKeys } from '@/runtime/app-pages';
 import type { EndReason, ShareItem, ShareRole } from '@/api/types';
 
 export const SHARE_POLL_MS = 10_000;
@@ -596,6 +597,7 @@ export function forgetOnSignOut(store: Storage | null, keepInvitation: boolean, 
     if (!keepInvitation) store.removeItem(TOKEN_KEY);
     if (!keepAddLink) forgetAddLink(store);
     removePendingOpens(store);
+    forgetPageKeys(store);
   } catch {
     // Nothing kept.
   }

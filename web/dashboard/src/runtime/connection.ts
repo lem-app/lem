@@ -177,6 +177,8 @@ export interface ConnectionDeps {
   path?: string;
   // The first page's fragment, only with path.
   hash?: string;
+  // Under which the app's frame keeps its page, in its own origin (app-pages.ts).
+  pageKey?: string;
   // The frame is asked whether it still runs, and loaded again when it is silent. For a pane of
   // the dashboard: a resource's own tab has no words for it.
   liveness?: true;
@@ -534,7 +536,7 @@ export class ResourceConnection {
   private initMessage(): FrameInit {
     const r = this.d.resource;
     if (r.ref.kind === 'app' && 'upstream' in r) {
-      // The first init's alone: a frame loaded again opens the app at /.
+      // The first init's alone: a frame loaded again opens the page it was on.
       const path = this.path;
       const hash = this.hash;
       this.path = undefined;
@@ -549,6 +551,7 @@ export class ResourceConnection {
         upstream: { port: r.upstream.port, family: r.upstream.family },
         ...(path === undefined ? {} : { path }),
         ...(path === undefined || hash === undefined ? {} : { hash }),
+        ...(this.d.pageKey === undefined ? {} : { page_key: this.d.pageKey }),
       };
     }
     const scroll = touchScrollByVersion(this.d.engineVersion);

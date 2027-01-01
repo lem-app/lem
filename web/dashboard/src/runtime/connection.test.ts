@@ -200,6 +200,25 @@ describe('ResourceConnection', () => {
     expect(reloads).toBe(1);
     expect(s.conn.snapshot.status).toBe('stale');
     expect(s.creates.length).toBe(0);
+    // Its schema is another: an init with a member it does not know would be refused.
+    expect(s.posted.map((m) => m.t)).not.toContain('init');
+  });
+
+  it('an app’s frame is named its page’s key at each load, and the page the user chose at the first alone', async () => {
+    const pageKey = 'AAAAAAAAAAAAAAAAAAAAAA';
+    const s = await connected(base, { kind: 'app', page: { path: '/chosen', hash: '#a', pageKey } });
+    void s.conn.reloadFrame();
+    await flush();
+    s.frame({ v: 1, t: 'ready', build: BUILD });
+    await flush();
+    const inits = s.posted.filter((m) => m.t === 'init');
+    expect(inits).toMatchObject([{ path: '/chosen', hash: '#a', page_key: pageKey }, { page_key: pageKey }]);
+    expect(inits[1]).not.toHaveProperty('path');
+    s.conn.close();
+
+    const none = await connected(base, { kind: 'app' });
+    expect(none.posted.find((m) => m.t === 'init')).not.toHaveProperty('page_key');
+    none.conn.close();
   });
 
   it('an fp that was not asked for causes no permit request', async () => {

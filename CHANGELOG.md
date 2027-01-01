@@ -12,6 +12,9 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ### Added
 
+- After a refresh, an app in a pane is on the page it was last on, and not on its start page. That page is
+  remembered in that browser tab alone and never told to Lem's servers, and is forgotten when you close the
+  pane or sign out.
 - With herdr in a terminal, Sessions has the agent session of every pane, and each opens as a conversation
   of its own. Settings, Appearance, **herdr sessions** has it follow the focused pane instead. Update the
   machine with `lem update`.

@@ -91,6 +91,7 @@ export function setup(
     liveness = false,
     lock,
     screen,
+    page,
   }: {
     /** What is connected to: a terminal, or an app. */
     kind?: 'terminal' | 'app';
@@ -114,6 +115,8 @@ export function setup(
     lock?: ConnectionLock;
     /** The terminal's last screen, kept for a page loaded again. */
     screen?: TerminalScreen;
+    /** An app's first page, and the key its frame keeps its page under. */
+    page?: { path?: string; hash?: string; pageKey?: string };
   } = {},
 ) {
   const posted: FrameOut[] = [];
@@ -256,6 +259,7 @@ export function setup(
     ...(liveness ? { liveness: true as const } : {}),
     ...(lock !== undefined ? { lock } : {}),
     ...(screen !== undefined ? { screen } : {}),
+    ...page,
   };
   const conn = new ResourceConnection(deps);
   const frame = (m: FrameIn) => host.onMessage?.(m);
@@ -304,6 +308,7 @@ export async function connected(
     liveness?: boolean;
     lock?: ConnectionLock;
     screen?: TerminalScreen;
+    page?: { path?: string; hash?: string; pageKey?: string };
   } = {},
 ) {
   const s = setup(v, opts);
