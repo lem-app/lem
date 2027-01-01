@@ -214,49 +214,62 @@ func TestGoneIsNotSaidOfAnEndThatStillListens(t *testing.T) {
 	}
 }
 
-func TestBrokenIsNotSaidOfAnEndThatStillListens(t *testing.T) {
+func TestBrokenIsSaidOfAResetAndOfNoEnd(t *testing.T) {
 	ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	for _, broken := range []bool{false, true} {
-		c, err := net.Dial("tcp4", ln.Addr().String())
-		if err != nil {
-			t.Fatal(err)
-		}
-		ours, err := ln.AcceptTCP()
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer ours.Close()
-		theirs := c.(*net.TCPConn)
-		_ = theirs.CloseWrite()
-		if _, err := io.ReadAll(ours); err != nil {
-			t.Fatal(err)
-		}
-		gone := make(chan struct{})
-		stop, err := Broken(ours, func() { close(gone) })
-		if err != nil {
-			t.Fatal(err)
-		}
-		select {
-		case <-gone:
-			t.Fatal("broken, and it still listens")
-		case <-time.After(200 * time.Millisecond):
-		}
-		if !broken {
-			stop()
+	for name, end := range map[string]struct{ theirs, ours bool }{
+		"theirs has ended": {theirs: true},
+		"ours has ended":   {ours: true},
+		"both have ended":  {theirs: true, ours: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, err := net.Dial("tcp4", ln.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			ours, err := ln.AcceptTCP()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ours.Close()
+			theirs := c.(*net.TCPConn)
+			gone := make(chan struct{})
+			stop, err := Broken(ours, func() { close(gone) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stop()
+			ends := func(from, to *net.TCPConn) {
+				_ = from.CloseWrite()
+				if _, err := io.ReadAll(to); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if end.theirs {
+				ends(theirs, ours)
+			}
+			if end.ours {
+				ends(ours, theirs)
+			}
+			select {
+			case <-gone:
+				t.Fatal("broken, and nothing broke it")
+			case <-time.After(200 * time.Millisecond):
+			}
+			if end.theirs && end.ours {
+				return // nothing is left to reset
+			}
+			_ = theirs.SetLinger(0)
 			_ = theirs.Close()
-			continue
-		}
-		_ = theirs.SetLinger(0)
-		_ = theirs.Close()
-		select {
-		case <-gone:
-		case <-time.After(20 * time.Second):
-			t.Fatal("reset, and not broken")
-		}
-		stop()
+			select {
+			case <-gone:
+			case <-time.After(20 * time.Second):
+				t.Fatal("reset, and not broken")
+			}
+		})
 	}
 }
