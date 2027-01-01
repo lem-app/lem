@@ -143,7 +143,7 @@ const entry = (e: Entry): MachineNames => ({
   keyVersion: e.key_version,
   epoch: e.epoch,
   nameKey: e.epoch === 0 ? null : fromHex(e.name_key_hex),
-  pub: fromHex(e.pub_hex),
+  pub: /^0+$/.test(e.pub_hex) ? null : fromHex(e.pub_hex),
   name: e.name,
 });
 const docOf = (id: string) => must(v.documents.find((d) => d.id === id));

@@ -1,0 +1,355 @@
+{
+  "suite": ["src/machine/sealed-account.test.ts", "src/lock/keeper.test.ts", "src/lock/names-core.test.ts"],
+  "faults": [
+    {
+      "id": "sealed-host-turns-it-off",
+      "file": "machine/sealed-account.ts",
+      "find": "d.asked || held !== null",
+      "put": "d.asked",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > a control plane that cheats > is not written to readable again by saying that nothing is sealed"
+      }
+    },
+    {
+      "id": "sealed-host-says-none",
+      "file": "machine/sealed-account.ts",
+      "find": "this.stored === null && !this.wasSealed",
+      "put": "this.stored === null",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > a control plane that cheats > is not written to readable again by saying that nothing is sealed"
+      }
+    },
+    {
+      "id": "sealed-machine-named-to-the-host",
+      "file": "machine/sealed-account.ts",
+      "find": "await claim(NO_ALIAS)",
+      "put": "await claim(name)",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > seals what was readable, and from there on sends nothing that can be read"
+      }
+    },
+    {
+      "id": "sealed-older-document-shown",
+      "file": "machine/names.ts",
+      "find": "need(version > last.version || again, 'older than one seen, or another of that version');",
+      "put": "void again;",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > a control plane that cheats > shows no older document than one seen here, in this page or the next"
+      }
+    },
+    {
+      "id": "sealed-key-stays-after-a-new-secret",
+      "file": "machine/sealed-account.ts",
+      "find": "(newer && this.d.lockOpen())",
+      "put": "false",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > under Lock > a new secret of a machine takes a new key, which who had the old one cannot open"
+      }
+    },
+    {
+      "id": "sealed-key-stays-with-an-unlocked-machine",
+      "file": "machine/sealed-account.ts",
+      "find": "this.removed || this.refs().some((r) => this.d.holdsNothing(r.machineId))",
+      "put": "this.removed",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > under Lock > a machine where Lock is off loses its wrap, with the key"
+      }
+    },
+    {
+      "id": "sealed-layout-over-one-not-read",
+      "file": "machine/sealed-account.ts",
+      "find": "if (revision !== SEALED_FROM + (stored.workspace?.revision ?? 0)) return this.layoutNow();",
+      "put": "revision = SEALED_FROM + (stored.workspace?.revision ?? 0);",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > a layout > is never written over by one that was made without reading it"
+      }
+    },
+    {
+      "id": "sealed-key-kept-untrusted",
+      "file": "machine/names-store.ts",
+      "find": "if (this.over || !this.mayKeep()) return;\n          const was",
+      "put": "if (this.over) return;\n          const was",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > a browser that is not trusted keeps no key, and forgets the one it had"
+      }
+    },
+    {
+      "id": "sealed-another-accounts",
+      "file": "machine/sealed-account.ts",
+      "find": "if (r.user_id !== this.d.account.id) throw new Error('sealed documents of another user');",
+      "put": "",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > a control plane that cheats > cannot put another account’s documents in place of these"
+      }
+    },
+    {
+      "id": "sealed-share-of-someone-else",
+      "file": "machine/sealed-account.ts",
+      "find": " || s.owner_id !== this.d.account.id",
+      "put": "",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > a share keeps the sealed name of the owner’s machine, and is left alone on someone else’s"
+      }
+    },
+    {
+      "id": "sealed-starts-over-too-soon",
+      "file": "machine/sealed-account.ts",
+      "find": "!this.stands(r.machineId) || this.tried.has(r.machineId) || !this.opensBy(r.machineId)",
+      "put": "true",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > starts over where no machine opens it any more, and not while one might"
+      }
+    },
+    {
+      "id": "sealed-next-key-to-whoever-opens-it",
+      "file": "machine/sealed-account.ts",
+      "find": "if (!this.open || !gives) return;",
+      "put": "if (!this.open) return;",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > a machine that nobody vouched for on a locked account, which says that it is locked > nor the next key, where the one there is has to go"
+      }
+    },
+    {
+      "id": "sealed-key-to-a-machine-by-its-own-word",
+      "file": "lock/keeper.ts",
+      "find": "mayOpen(v, machineId) && (v.state === 'off' || v.machines.get(machineId)?.vouched === true)",
+      "put": "mayOpen(v, machineId)",
+      "test": {
+        "file": "lock/keeper.test.ts",
+        "name": "what a machine may be given of the account > with Lock on, only one that a person vouched for and that is locked, under this very lock"
+      }
+    },
+    {
+      "id": "sealed-lock-not-asked-about",
+      "file": "machine/sealed-account.ts",
+      "find": "!this.d.lockKnown() && (await this.d.locked(this.listed))",
+      "put": "false",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > a machine that nobody vouched for on a locked account, which says that it is locked > nor from a browser that knows no lock, where a machine says there is one"
+      }
+    },
+    {
+      "id": "sealed-planted-key-taken",
+      "file": "machine/sealed-account.ts",
+      "find": "!this.d.lockKnown() || !vouched || this.d.mayHold(machineId)",
+      "put": "true",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > a machine that nobody vouched for on a locked account, which says that it is locked > takes no vouched key’s place with a set of its own"
+      }
+    },
+    {
+      "id": "sealed-planted-key-written-under",
+      "file": "machine/sealed-account.ts",
+      "find": "if (typeof vouched !== 'object' || lock === null || this.spent()) return false;\n    return bytesEqual(vouched.lock, lock) && bytesEqual(vouched.wraps, this.stored?.wraps ?? NONE);",
+      "put": "return true;",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > a machine that nobody vouched for on a locked account, which says that it is locked > is read through by a new browser, which writes nothing before it met one that was vouched for"
+      }
+    },
+    {
+      "id": "sealed-every-machine-vouched-for",
+      "file": "lock/core.ts",
+      "find": "m?.vouched === true && this.machines.believed(machineId)",
+      "put": "true",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "the key to the names > goes to no machine whose code was not the right one"
+      }
+    },
+    {
+      "id": "sealed-layout-left-out",
+      "file": "machine/sealed-account.ts",
+      "find": "if (this.none()) return this.d.api.workspace();",
+      "put": "if (this.none() || this.stored?.workspace === null) return this.d.api.workspace();",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > a control plane that cheats > puts no layout of its own in place of the sealed one by leaving that out"
+      }
+    },
+    {
+      "id": "sealed-starts-over-from-the-host",
+      "file": "machine/sealed-account.ts",
+      "find": "if (this.held !== null && this.layout === null) return;",
+      "put": "",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > a control plane that cheats > nor what it calls them by a later set that nothing opens"
+      }
+    },
+    {
+      "id": "sealed-none-once-the-key-is-gone",
+      "file": "machine/sealed-account.ts",
+      "find": "this.stored === null && !this.wasSealed",
+      "put": "this.stored === null && this.held === null",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > a control plane that cheats > is told nothing readable by a page without the key that saw something sealed"
+      }
+    },
+    {
+      "id": "sealed-key-back-after-it-was-dropped",
+      "file": "machine/sealed-account.ts",
+      "find": "await this.ready;\n      forget();",
+      "put": "forget();",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > a control plane that cheats > is told nothing readable by a page without the key that saw something sealed"
+      }
+    },
+    {
+      "id": "sealed-lock-unread-is-none",
+      "file": "lock/keeper.ts",
+      "find": "v.state !== 'off' || v.kept === 'loading' || v.kept === 'unreadable'",
+      "put": "v.state !== 'off'",
+      "test": {
+        "file": "session/page.test.ts",
+        "name": "PageSignIn: the account keys > are for a lock while this browser reads whether it knows one, and where it cannot"
+      }
+    },
+    {
+      "id": "sealed-unvouched-key-without-a-known-lock",
+      "file": "machine/sealed-account.ts",
+      "find": "return vouched !== 'nobody';",
+      "put": "return true;",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > a machine that nobody vouched for on a locked account, which says that it is locked > and a key read through it is not written under where the lock is not known for a while"
+      }
+    },
+    {
+      "id": "sealed-wrap-added-since-goes-unseen",
+      "file": "machine/sealed-account.ts",
+      "find": "return bytesEqual(vouched.lock, lock) && bytesEqual(vouched.wraps, this.stored?.wraps ?? NONE);",
+      "put": "return bytesEqual(vouched.lock, lock);",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > a machine that nobody vouched for on a locked account, which says that it is locked > nor with a wrap that another browser gave it under the same lock, before a vouched one opens that set"
+      }
+    },
+    {
+      "id": "sealed-removal-forgotten-with-the-page",
+      "file": "machine/sealed-account.ts",
+      "find": "await this.keep({ ...this.held, removed: true });",
+      "put": "await this.keep(this.held);",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > nor does it stay where the page is gone before another machine answers"
+      }
+    },
+    {
+      "id": "sealed-vouched-under-an-earlier-lock",
+      "file": "machine/sealed-account.ts",
+      "find": "return bytesEqual(vouched.lock, lock) && bytesEqual(vouched.wraps, this.stored?.wraps ?? NONE);",
+      "put": "return bytesEqual(vouched.wraps, this.stored?.wraps ?? NONE);",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > a machine that nobody vouched for on a locked account, which says that it is locked > reads nothing written under a set from an earlier lock that the control plane shows again"
+      }
+    },
+    {
+      "id": "sealed-lock-not-confirmed",
+      "file": "machine/sealed-account.ts",
+      "find": "typeof vouched !== 'object' || lock === null || this.spent()) return false;\n    return bytesEqual(vouched.lock, lock)",
+      "put": "typeof vouched !== 'object' || this.spent()) return false;\n    return bytesEqual(vouched.lock, lock ?? vouched.lock)",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > a machine that nobody vouched for on a locked account, which says that it is locked > gets nothing by a lock that no machine which was vouched for has confirmed yet"
+      }
+    },
+    {
+      "id": "sealed-written-for-a-removed-machine",
+      "file": "machine/sealed-account.ts",
+      "find": " || this.spent()) return false;",
+      "put": ") return false;",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > a machine that nobody vouched for on a locked account, which says that it is locked > nor, once it was removed, by the control plane refusing the next key"
+      }
+    },
+    {
+      "id": "sealed-next-key-to-the-removed-machine",
+      "file": "machine/sealed-account.ts",
+      "find": " || this.gone.has(id)",
+      "put": "",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > a machine that nobody vouched for on a locked account, which says that it is locked > nor, once it was removed, by the control plane refusing the next key"
+      }
+    },
+    {
+      "id": "sealed-lock-by-any-machine",
+      "file": "lock/core.ts",
+      "find": "({ where, pin }) => where === 'locked' && pin?.vouched === true",
+      "put": "({ where }) => where === 'locked'",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "the key to the names > is the account’s only under a lock that a machine which was vouched for stands on now"
+      }
+    },
+    {
+      "id": "sealed-lock-by-what-was-kept",
+      "file": "lock/core.ts",
+      "find": "return said ?",
+      "put": "return said || chain.state.locked ?",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "the key to the names > is the account’s only under a lock that a machine which was vouched for stands on now"
+      }
+    },
+    {
+      "id": "sealed-lock-without-its-epoch",
+      "file": "lock/core.ts",
+      "find": "concat(chain.state.lockId, chain.state.epoch)",
+      "put": "concat(chain.state.lockId)",
+      "test": {
+        "file": "lock/names-core.test.ts",
+        "name": "the key to the names > is the account’s only under a lock that a machine which was vouched for stands on now"
+      }
+    },
+    {
+      "id": "sealed-vouched-by-when-the-answer-comes",
+      "file": "machine/sealed-account.ts",
+      "find": "private vouch({ under }: Met, wraps: Uint8Array): HeldAccount['vouched'] {\n",
+      "put": "private vouch({ machineId }: Met, wraps: Uint8Array): HeldAccount['vouched'] {\n    const under = this.under(machineId);\n",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > a machine that nobody vouched for on a locked account, which says that it is locked > and the control plane, which holds an answer back until Lock is on in the page that asked > gets nothing written that the secret from before opens: that it took the first set"
+      }
+    },
+    {
+      "id": "sealed-wrap-for-a-late-secret",
+      "file": "machine/sealed-account.ts",
+      "find": "if (this.isLate(m)) {",
+      "put": "if (this.isLate(m) && !this.on) {",
+      "test": {
+        "file": "machine/sealed-account.test.ts",
+        "name": "the names and the layout that the control plane is given sealed > a machine that nobody vouched for on a locked account, which says that it is locked > and the control plane, which holds an answer back until Lock is on in the page that asked > nor a wrap for that secret, where another tab has the next key"
+      }
+    },
+    {
+      "id": "lock-new-secret-heard-by-another-tab",
+      "file": "lock/core.ts",
+      "find": "if (this.stored !== 'loading')\n        for",
+      "put": "if (this.stored === 'loading')\n        for",
+      "test": {
+        "file": "lock/core.test.ts",
+        "name": "turning Lock on > tells it too where another tab turned Lock on and heard the machine first"
+      }
+    }
+  ]
+}

@@ -52,6 +52,16 @@ export const MAY_RETIRE: Question = {
   list: 'not needed',
 };
 
+// The lock kept here is the one there is now.
+export const CONFIRMS: Question = {
+  of: 'known',
+  by: 'visit',
+  silent: 'left out',
+  tooOld: 'left out',
+  nobody: false,
+  list: 'not needed',
+};
+
 export const IN_FORCE: Question = {
   of: 'heard',
   by: 'now',

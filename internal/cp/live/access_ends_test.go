@@ -497,7 +497,11 @@ func TestAMachineThatDoesNotReadHoldsUpNoLeaseRound(t *testing.T) {
 		defer close(done)
 		w.leaseRound()
 	}()
-	if le := cptest.Expect[wire.LeaseExtend](t, w.otherCtl, wait); le.CID != w.conns[aliceOther].cid {
+	le := cptest.Expect[wire.LeaseExtend](t, w.otherCtl, wait)
+	if le.CID == w.conns[machineOut].cid {
+		le = cptest.Expect[wire.LeaseExtend](t, w.otherCtl, wait)
+	}
+	if le.CID != w.conns[aliceOther].cid {
 		t.Errorf("the other machine was told %+v, want a lease for its connection", le)
 	}
 	select {

@@ -13,6 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/lem-app/lem/internal/engine/resources/internal/peer"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
@@ -60,11 +61,12 @@ func (h *Hub) OnPush(p Pusher) { h.pusher = p }
 // it runs, is theirs to change. Anyone else's is refused before the session is looked at.
 var ownersOnly = []string{"decide", "set", "command", "push", "unpush"}
 
-// The permission modes a page may set. Claude Code's plugin interface reaches the running
-// session's mode only by its /plan command, and while planning a shell command can be approved by
-// auto mode's classifier instead of the person: none is at or below asking before each edit, so
-// none is offered.
-var settableModes = []string{}
+// The permission modes a page may set, by the agent. OpenCode's two are its agents build and plan, as
+// its terminal offers them: the person's settings or the repository's may give either other rules, and
+// those come after the person's general ones. Claude Code has none here: its plugin interface
+// reaches the running session's mode only by its /plan command, and while planning a shell command
+// can be approved by auto mode's classifier instead of the person.
+var settableModes = map[string][]string{"opencode": {"Build", "Plan"}}
 
 // Commands that change what Claude may do without asking, refused for the same reason as the modes
 // themselves: /plan turns on plan mode, and /sandbox's auto-allow, set with no dialog by
@@ -302,10 +304,10 @@ func typed(s string) string {
 // link is the way down to one plugin. All but out under the hub's lock.
 type link struct {
 	// The agent's own process, and its session's key.
-	pid  int
-	key  string
-	out  chan []byte
-	seen map[string]struct{}
+	agent peer.Process
+	key   string
+	out   chan []byte
+	seen  map[string]struct{}
 	// In order, to forget the oldest.
 	ids []string
 }
@@ -438,7 +440,7 @@ func (s *session) offers(a action) bool {
 	case s.choices == nil:
 		return false
 	case a.Mode != "":
-		if !oneOf(a.Mode, settableModes...) {
+		if !oneOf(a.Mode, settableModes[s.who.Agent]...) {
 			return false
 		}
 		for _, c := range *s.choices.Modes {

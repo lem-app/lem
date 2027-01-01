@@ -350,9 +350,10 @@ func TestLeasesAreRechecked(t *testing.T) {
 				t.Fatal(err)
 			}
 			if name == "machine revoked" {
-				// The machine ends all it has open on 4010.
-				if d := cptest.Expect[wire.Disconnect](t, w.ctl, wait); d.Code != wire.CloseRevoked {
-					t.Fatalf("the machine was told %+v, want 4010", d)
+				// The machine ends all it has open on 4010. Revoked in the middle of a round, it is told
+				// of the permit first, and its session ends with the next round.
+				if code := w.ctl.CloseCode(wait); code != wire.CloseRevoked {
+					t.Fatalf("its session closed with %d, want %d", code, wire.CloseRevoked)
 				}
 			} else {
 				revokes(t, w.ctl, jti(t, cr.Permit))

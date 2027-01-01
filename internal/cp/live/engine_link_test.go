@@ -130,6 +130,7 @@ func TestRestartsDoNotCutTheSession(t *testing.T) {
 			askRestart(sig, cid)
 			w.restarted(sig, cid)
 			gathers(w.ctl, cid)
+			w.answers(sig, cid)
 			w.ctl.Send(&wire.ConnectionEstablished{Envelope: cptest.Env(), CID: cid})
 			if !hears[wire.ConnectionEstablished](sig) {
 				t.Fatalf("the restart was never established; the machine's session: %d", w.ctl.CloseCode(0))
@@ -178,6 +179,7 @@ func TestRestartsOfAMachineAreLimited(t *testing.T) {
 		w.h.Core.Hub.RestartedAgo(cid, time.Minute)
 		askRestart(sig, cid)
 		w.restarted(sig, cid)
+		w.answers(sig, cid)
 		w.ctl.Send(&wire.ConnectionEstablished{Envelope: cptest.Env(), CID: cid})
 		cptest.Expect[wire.ConnectionEstablished](t, sig, wait)
 	}

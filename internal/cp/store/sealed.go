@@ -54,6 +54,13 @@ func (d *DB) Sealed(ctx context.Context, o SealedOwner) (Sealed, error) {
 	return readSealed(ctx, d.db, o, 0)
 }
 
+func (d *DB) HasSealed(ctx context.Context, o SealedOwner) (bool, error) {
+	var has bool
+	err := d.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sealed_keys WHERE tenant_id = ? AND user_id = ?)`,
+		o.TenantID, o.UserID).Scan(&has)
+	return has, err
+}
+
 // ErrNotFound: no replaced key of that generation is kept for them.
 func (d *DB) SealedReplaced(ctx context.Context, o SealedOwner, generation uint32) (Sealed, error) {
 	if generation == 0 {

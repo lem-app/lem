@@ -31,9 +31,11 @@ import { SHORT_LIFE } from '@/lock/statements';
 import { knewAny } from '@/lock/store';
 import { ADD_PATH } from '@/lib/add-link';
 import { clock } from '@/lib/utils';
+import { forgetPageKeys } from '@/runtime/app-pages';
 import { forgetWorkspaces } from '@/runtime/persist';
 import { AccountStore, forgetAccounts } from '@/machine/names-store';
 import type { Names } from '@/machine/open-names';
+import type { SealedAccount } from '@/machine/sealed-account';
 import { notifierFor } from '@/runtime/notify';
 import { dropPush, forgetPush, pusherFor } from '@/runtime/push';
 import type { Workspaces } from '@/runtime/workspace';
@@ -89,6 +91,7 @@ type Boot =
       signaling: SignalingSocket;
       lock: Lock;
       names: Names;
+      sealed: SealedAccount;
     };
 
 const ANOTHER_USER =
@@ -520,6 +523,7 @@ export function App({
         forgetBrowser(localStorage);
       }
       forgetWorkspaces(localStorage, session.user.id);
+      forgetPageKeys(tabStorage(), session.user.id);
       // Unmounted meanwhile: no workspace (nor its sync) outlives this run.
       if (!live) return;
       // The browser's session became another user's: this page's sign-in ends, and the other user's
@@ -538,6 +542,7 @@ export function App({
         session.user,
         new ToldTrust(session, asked),
         session.screen_half,
+        session.sealed_names === true,
       );
       page.current = p;
       end.current = new SignInEnd(p, () => signingOut.current, {
@@ -583,6 +588,7 @@ export function App({
           signaling: p.signaling,
           lock: p.lock,
           names: p.names,
+          sealed: p.sealed,
         });
       clearInBackground(session.user.id);
       keepClearingOthers(deps(channel), session.user.id, p.workspace.signal);
@@ -742,6 +748,7 @@ export function App({
         machineNotices: boot.notices,
         lock: boot.lock,
         names: boot.names,
+        sealed: boot.sealed,
         signOut: () => signOutRef.current(),
         signOutTo: (path) => signOutRef.current(path),
         // The CP revokes every session first; this tab's own teardown then finds its logout

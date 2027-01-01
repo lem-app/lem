@@ -485,6 +485,39 @@ func TestOwnTabsSwitch(t *testing.T) {
 	}
 }
 
+func TestSealedNamesSwitch(t *testing.T) {
+	c, err := withFile(nil, goodFile)
+	if err != nil || c.SealedNames {
+		t.Fatalf("sealed names on by default: %+v %v", c, err)
+	}
+	for name, tc := range map[string]struct {
+		env  map[string]string
+		file string
+		on   bool
+		want string
+	}{
+		"file on":              {file: strings.Replace(goodFile, `"signup"`, `"sealed_names": {"enabled": true}, "signup"`, 1), on: true},
+		"file off":             {file: strings.Replace(goodFile, `"signup"`, `"sealed_names": {"enabled": false}, "signup"`, 1)},
+		"env on":               {env: map[string]string{config.EnvSealedNames: "1"}, file: goodFile, on: true},
+		"env not a boolean":    {env: map[string]string{config.EnvSealedNames: "maybe"}, file: goodFile, want: "not a boolean"},
+		"unknown key":          {file: strings.Replace(goodFile, `"signup"`, `"sealed_names": {"enabled": true, "x": 1}, "signup"`, 1), want: "unknown field"},
+		"env contradicts file": {env: map[string]string{config.EnvSealedNames: "false"}, file: strings.Replace(goodFile, `"signup"`, `"sealed_names": {"enabled": true}, "signup"`, 1), want: "disagree"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, err := withFile(tc.env, tc.file)
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("got %v, want an error containing %q", err, tc.want)
+				}
+				return
+			}
+			if err != nil || c.SealedNames != tc.on {
+				t.Fatalf("%+v %v", c, err)
+			}
+		})
+	}
+}
+
 func TestLockSwitch(t *testing.T) {
 	with := func(file, v string) string {
 		return strings.Replace(file, `"signup"`, `"lock": `+v+`, "signup"`, 1)

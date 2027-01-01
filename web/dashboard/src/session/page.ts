@@ -12,9 +12,20 @@ import { oldPasskeyName } from '@/components/lock/passkey-name';
 import type { DashboardConfig } from '@/lib/config';
 import { AccountStore } from '@/machine/names-store';
 import { Names } from '@/machine/open-names';
+import { SealedAccount } from '@/machine/sealed-account';
 import { machineSecret, runOperation, type HeldSecret } from '@/api/operations';
 import { LockKeeper } from '@/lock/core';
-import { makesHere, mayAsk, signalGone, signalName } from '@/lock/keeper';
+import {
+  holdsNothing,
+  makesHere,
+  mayAsk,
+  mayHaveLock,
+  mayHold,
+  mayOpen,
+  signalGone,
+  signalName,
+} from '@/lock/keeper';
+import { LockStop } from '@/lock/stop';
 import { IdbLockStore } from '@/lock/store';
 import { Workspaces } from '@/runtime/workspace';
 import { SavedScreens } from '@/runtime/saved-screens';
@@ -31,6 +42,7 @@ export class PageSignIn {
   readonly sync: SyncHandle;
   readonly lock: LockKeeper;
   readonly names: Names;
+  readonly sealed: SealedAccount;
   readonly told: ToldTrust;
   private readonly screens: SavedScreens;
   private over = false;
@@ -45,6 +57,7 @@ export class PageSignIn {
     user?: MeResponse['user'],
     told = new ToldTrust({}, Date.now()),
     screenHalf?: string,
+    sealNames = false,
   ) {
     const foreign = () => {
       // The other user's page empties the rest: only this one's own is this page's to remove.
@@ -66,10 +79,10 @@ export class PageSignIn {
       offered: lockOffered,
       store: new IdbLockStore(),
       trust: told,
-      untrusted: (machineId) => {
-        const gone = this.dropSecret(machineId);
+      untrusted: async (machineId) => {
+        const gone = [this.dropSecret(machineId), this.sealed.drop()];
         this.names.hide(machineId);
-        return gone;
+        return (await Promise.all(gone)).every((g) => g);
       },
       run: (machineId, doc) => runOperation(this.api, this.signaling, this.workspace, machineId, doc),
       names: this.accounts,
@@ -106,13 +119,43 @@ export class PageSignIn {
       mayAsk: (machineId) => mayAsk(this.lock.view, machineId),
     });
     this.api.names = this.names;
-    this.lock.subscribe(() => this.names.retry());
-    const sync = new WorkspaceSync(this.workspace.asLayout(), this.api, userId, {
+    this.sealed = new SealedAccount({
+      account: { cpOrigin: cfg.cpOrigin, id: userId },
+      asked: sealNames,
+      store: this.accounts,
+      api: this.api,
+      had: (machineId) => this.workspace.secrets.get(machineId),
+      secret: (machineId) => this.secret(machineId),
+      room: () => this.names.room(),
+      mayOpen: (machineId) => mayOpen(this.lock.view, machineId),
+      mayHold: (machineId) => mayHold(this.lock.view, machineId),
+      holdsNothing: (machineId) => holdsNothing(this.lock.view, machineId),
+      lockOpen: () => this.lock.view.state === 'open',
+      lockKnown: () => mayHaveLock(this.lock.view),
+      lockNow: () => this.lock.confirmed,
+      locked: async (machines) => {
+        try {
+          return (await this.lock.look(machines, true)) === 'locked';
+        } catch (e) {
+          if (e instanceof LockStop && e.what === 'old') return false;
+          throw e;
+        }
+      },
+    });
+    this.api.account = this.sealed;
+    this.lock.subscribe(() => {
+      this.names.retry();
+      void this.sealed.reach();
+    });
+    const sync = new WorkspaceSync(this.workspace.asLayout(), this.sealed, userId, {
       onForeign: foreign,
       format: V2,
     });
     this.workspace.setHold((on) => sync.hold(on));
     this.sync = sync;
+    this.sealed.subscribe(() => {
+      if (sync.status === 'unsaved' && !sync.refused) sync.tryAgain();
+    });
   }
 
   // The machine's secret, and all that this browser made from it.
@@ -140,6 +183,7 @@ export class PageSignIn {
     if (this.over) return;
     this.over = true;
     this.accounts.end();
+    this.sealed.end();
     this.screens.close();
     this.lock.close();
     this.api.close();

@@ -703,7 +703,7 @@ func TestARestartKeepsTheConnectionAndItsStreams(t *testing.T) {
 		select {
 		case pong := <-c.pongs:
 			if pong != "AAAAAAAAAAAAAAAAAAAAAA" {
-				t.Fatalf("a question outside a restart was answered: %q", pong)
+				t.Fatalf("answered %q, which is not the restart's question", pong)
 			}
 		case <-time.After(waitLong):
 			t.Fatalf("no answer after a restart; this machine sent %s", n.far.said())
@@ -779,7 +779,7 @@ func TestARestartFollowsTheBrowsersRules(t *testing.T) {
 		n.lost(c)
 		n.until("the ask", func() bool { return restarts(n) == 1 })
 		n.d.Handle(&wire.PeerRestart{CID: c.cid, ICEServers: []wire.ICEServer{}})
-		n.until("the longer wait", func() bool { return !n.clock.waits(restartAccept) })
+		n.until("the longer wait", func() bool { return n.clock.waits(restartTimeout) && !n.clock.waits(restartAccept) })
 		n.clock.Advance(restartTimeout - time.Second)
 		n.echoes(st, 10)
 		n.clock.Advance(time.Second)

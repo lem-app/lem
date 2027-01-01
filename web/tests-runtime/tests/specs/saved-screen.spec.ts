@@ -475,18 +475,27 @@ test.describe('the live screen held back', () => {
   const host = async (q: string) => expect((await fetch(`${HOST_API}/snapshot?${q}`)).status).toBe(200);
   test.afterEach(() => host('do=off'));
 
-  /** Connected, with nothing drawn yet of what the terminal shows now. */
-  async function heldBack(page: Page): Promise<Frame> {
+  /** The saved screen up, then connected, with nothing drawn yet of what the terminal shows now. */
+  async function heldBack(page: Page, words: string): Promise<Frame> {
     await host('do=hold');
+    let connect = () => {};
+    const held = new Promise<void>((r) => (connect = r));
+    // A saved screen that opens after the machine is reached is not drawn.
+    await page.route(`${D}/v1/connections`, async (r) => {
+      await held;
+      await r.continue();
+    });
     const t0 = Date.now();
     const f = await loadedAgain(page);
+    await expect(rows(f)).toContainText(words);
+    connect();
     await expect.poll(async () => (await hostLog('syn')).filter((l) => l.at >= t0 && l.resource === T.id).length, { timeout: 30_000 }).toBeGreaterThan(0);
     return f;
   }
 
   test('the saved one is not taken again as if it were new: its hour goes on', { tag: '@security' }, async ({ page }) => {
     const words = await kept(page);
-    const f = await heldBack(page);
+    const f = await heldBack(page, words);
     await expect(rows(f)).toContainText(words);
     const [was] = await onDisk(page);
     await f.evaluate(() => {
@@ -519,7 +528,7 @@ test.describe('the live screen held back', () => {
           // As it changes, which is before either is painted.
           new MutationObserver(look).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
         });
-        const f = await heldBack(page);
+        const f = await heldBack(page, words);
         await expect(rows(f)).toContainText(words);
         await expect(terminal(f)).toHaveClass(/lem-kept/);
         // wait-ok: that the status stays has no event to wait for.

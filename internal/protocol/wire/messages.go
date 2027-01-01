@@ -1143,6 +1143,7 @@ type MeResponse struct {
 	ShortSession *ShortSession `json:"short_session,omitempty"`
 	CanTrust     bool          `json:"can_trust,omitempty"`
 	ScreenHalf   string        `json:"screen_half,omitempty"`
+	SealedNames  bool          `json:"sealed_names,omitempty"`
 }
 
 type ShortSession struct {
@@ -1430,6 +1431,7 @@ type FrameInit struct {
 	Look       *TermLook      `json:"look,omitempty"`
 	Path       string         `json:"path,omitempty"`
 	Hash       string         `json:"hash,omitempty"`
+	PageKey    string         `json:"page_key,omitempty"`
 }
 
 // TermLook is how this browser draws a terminal (schema type term_look).

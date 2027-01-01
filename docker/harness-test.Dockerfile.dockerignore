@@ -27,6 +27,8 @@
 !web/dashboard/scripts/check-rules.mjs
 !web/dashboard/faults/
 !docker/agents/
+!deploy/coturn/build-turnserver.sh
+!deploy/coturn/bandwidth-counters.patch
 !docker/go.Dockerfile
 !docker/go.Dockerfile.dockerignore
 !web/tests-runtime/images/Dockerfile
