@@ -56,7 +56,8 @@ more, and put on each machine as its engine would keep it. `lem-proto12` is this
 the control version that names came with, and `lem-proto15` the one without the control plane's copy of a
 lock; as with `lem-proto3` below, only the negotiated version is old. `lem-proto16` and `lem-control-proto16`
 are the two from before machines reached each other, and `lem-control-lies` is a control plane that says every
-machine is in its owner's network. Two journeys run these control planes, and put back what ships; every test of the lane checks that it met the control plane that ships.
+machine is in its owner's network. Two journeys run these control planes, and put back what ships; every test of
+the lane checks that it met the control plane that ships.
 
 Each journey (`lock-journeys`) has an account of its own, with the three machines added to it anew, so
 none fails for what the one before it asked of the control plane; the log says how much one person's

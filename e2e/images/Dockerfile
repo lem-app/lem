@@ -66,12 +66,13 @@ RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
  && printf '{"Replace":{"%s":"/tmp/control-proto16.go","%s":"/tmp/live-proto16.go"}}' "$PWD/$f" "$PWD/$c" >/tmp/proto16.json \
  && go build -trimpath -overlay /tmp/proto16.json -o /out/lem-proto16 ./cmd/lem \
  && go build -trimpath -overlay /tmp/proto16.json -o /out/lem-control-proto16 ./cmd/lem-control
-# And a control plane that says every machine is in its owner's network, for the same lane: what a lying one can.
+# And a control plane that says every machine is in its owner's network, to those with Lock on too, for the same
+# lane: what a lying one can.
 RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
     f=internal/cp/live/lockroster.go \
- && [ "$(grep -c '^	return !named || m.KeyVersion != keyVersion$' "$f")" = 1 ] \
- && sed 's/^	return !named || m.KeyVersion != keyVersion$/	return false \&\& (!named || m.KeyVersion != keyVersion)/' "$f" >/tmp/lockroster-lies.go \
- && [ "$(diff "$f" /tmp/lockroster-lies.go | grep -c '^[<>]')" = 2 ] \
+ && sed -e 's/^	return !named || m.KeyVersion != keyVersion$/	return false \&\& (!named || m.KeyVersion != keyVersion)/' \
+      -e 's/^	if p.roster == nil || p.state != wire.LockOff && p.state != wire.LockNone {$/	if p.roster == nil || p.networks > 0 {/' "$f" >/tmp/lockroster-lies.go \
+ && [ "$(diff "$f" /tmp/lockroster-lies.go | grep -c '^[<>]')" = 4 ] \
  && printf '{"Replace":{"%s":"/tmp/lockroster-lies.go"}}' "$PWD/$f" >/tmp/lies.json \
  && go build -trimpath -overlay /tmp/lies.json -o /out/lem-control-lies ./cmd/lem-control
 COPY e2e/testapp /testapp

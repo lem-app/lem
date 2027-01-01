@@ -1348,7 +1348,9 @@ test.describe('the passkeys', () => {
 
     // From here on the control plane says that every machine is in the network. And c has no lock and holds all that b
     // does, so its own engine refuses nothing: a alone is left to.
+    const liesAt = log('a-engine.log').length;
     await controlIs('lies');
+    await expect.poll(() => log('a-engine.log').slice(liesAt), { timeout: 60_000 }).toMatch(/network\.roster .* of 3 machines taken: false/);
     await takesOver(me, 'c', { from: 'b', to: 'a' });
     const atC = await shellAt(page, 'c');
     const refusedAt = log('a-engine.log').length;
