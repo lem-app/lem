@@ -66,7 +66,7 @@ export function useReachesOthers(): boolean {
     if (store === null) return;
     const look = () => {
       const { active } = store.getSnapshot();
-      setReaches(active.some((m) => hasServices(listsOf(store)(m.machine_id))));
+      setReaches(active.length > 1 && active.some((m) => hasServices(listsOf(store)(m.machine_id))));
     };
     look();
     return store.subscribe(look);
