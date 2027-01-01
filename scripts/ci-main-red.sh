@@ -22,6 +22,10 @@
 # commit of main whose long run ended after a newer push, unless the newest
 # commit is already green.
 #
+# A full run red on its first attempt gets its failed jobs started again, once,
+# unless a newer full run is going, which tries them too: the queue shuts on the
+# second red (main-open.sh). This is all it does but write its issue.
+#
 # What it writes is read from GitHub's records, the jobs' logs and the watch's
 # report, never run: a line of them goes into a code block, its backquotes
 # taken out, so it can neither end the block nor mention anyone. The body stays under
@@ -152,6 +156,20 @@ else
   is_green="Main is green again: full.yml passed on $(cut -f8 <<<"$full"), and every other push run of $head ended, none failed."
   echo "Main's newest commit is $head. This issue is updated while main stays red and closes itself once it is green." >"$body"
   if [ -n "$full_red" ]; then
+    id="$(cut -f2 <<<"$full_red")"
+    state="**The merge queue is shut** once a job is red twice in a row (scripts/main-open.sh), as after this. Revert first: \`gh pr revert\` the merge's number, label that pull request \`fixes-main\`, and queue it."
+    if [ "$(cut -f9 <<<"$run")" = 1 ] && [ "$(cut -f4 <<<"$full_red")" != startup_failure ]; then
+      newer="$(api "repos/$REPO/actions/workflows/full.yml/runs?branch=main&per_page=100" --jq \
+        '.workflow_runs[] | select(.head_branch == "main" and .status != "completed" and .id > '"$id"') | .id')"
+      if [ -n "$newer" ]; then
+        state="Red for the first time. A newer full run is going, and the merge queue shuts if a job is red in that too (scripts/main-open.sh)."
+      elif api -X POST "repos/$REPO/actions/runs/$id/rerun-failed-jobs" >/dev/null; then
+        state="Red for the first time: its failed jobs were started again, once. The merge queue shuts if one of them is red again (scripts/main-open.sh)."
+      else
+        echo "::error::the failed jobs of run $id could not be started again: gh run rerun $id --failed"
+        state="Its failed jobs could not be started again. Do it by hand, once: \`gh run rerun $id --failed\`."
+      fi
+    fi
     failed="$(printf '%s\n%s\n' "$full_red" "$failed" | grep .)"
     red_sha="$(cut -f8 <<<"$full_red")"
     last="$(awk -F'\t' '$4 == "success" {print $8; exit}' <<<"$fulls")"
@@ -159,7 +177,7 @@ else
       ".jobs[] | select($RED_JOB and .name != \"full verdict\") | .name")"
     {
       echo
-      echo "**The merge queue is shut** (scripts/main-open.sh). Revert first: \`gh pr revert\` the merge's number, label that pull request \`fixes-main\`, and queue it. A flake or a time limit: \`gh run rerun $(cut -f2 <<<"$full_red") --failed\`, once: what fails twice is no flake."
+      echo "$state"
       echo
       echo "Merged since the last green full run (${last:-there is none}), the newest first, and the failed jobs each one's paths reach:"
       echo

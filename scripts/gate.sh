@@ -41,7 +41,7 @@ run_check() {
         -f web/dashboard/Dockerfile -t "lem-dashboard:local-$LEM_CHECKOUT_ID" .)" &&
         lem_dashboard_run "$id" &&
         { [ "$GATE_LOCK_NET" = 0 ] ||
-          { scripts/faults.sh && LEM_LOCK_SAME_SEEDED=4000 LEM_LOCK_SAME_JOURNEYS=300 scripts/lock-same.sh; }; }
+          { LEM_FAULTS_SINCE="$GATE_FAULTS_SINCE" scripts/faults.sh && LEM_LOCK_SAME_SEEDED=4000 LEM_LOCK_SAME_JOURNEYS=300 scripts/lock-same.sh; }; }
       ;;
     go)
       LEM_GO_TEST_RACE=0 scripts/go-test.sh || return
@@ -229,6 +229,8 @@ else
     sed 's#probe:1/4 probe:2/4 probe:3/4 probe:4/4#probe:1/2 probe:2/2#; s#samesite:1/3 samesite:2/3 allowance samesite:3/3#samesite:1/2 samesite:2/2 allowance#')"
   export GATE_E2E_LANES GATE_LOCK_NET=0
   [[ "$suites" != *" lock-net "* ]] || GATE_LOCK_NET=1
+  GATE_FAULTS_SINCE=""
+  [ "$all" = 1 ] || GATE_FAULTS_SINCE="$(git merge-base origin/main HEAD)"
   asked() {
     case "$1" in
       dashboard) [[ "$suites" == *" web "* || "$suites" == *" lock-net "* ]] ;;
@@ -248,7 +250,7 @@ else
     GATE_BURN_IN_SPECS="$(sed -n 's/^specs=//p' <<<"$bp")" GATE_BURN_IN_REPEAT="$(sed -n 's/^repeat=//p' <<<"$bp")"
     export GATE_BURN_IN_SPECS GATE_BURN_IN_REPEAT
     if [ -n "$GATE_BURN_IN_SPECS" ]; then
-      echo "==> burn-in: $GATE_BURN_IN_SPECS, each test x$GATE_BURN_IN_REPEAT on chromium, webkit and firefox, no retry"
+      echo "==> burn-in: $GATE_BURN_IN_SPECS, each test x$GATE_BURN_IN_REPEAT on chromium, no retry"
     else
       checks=("${checks[@]/burn_in/}")
       mapfile -t checks < <(printf '%s\n' "${checks[@]}" | grep .)

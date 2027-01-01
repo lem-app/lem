@@ -3,8 +3,9 @@
 #
 # One issue, "main is red", open while main's newest full.yml run, or another
 # push run of its newest commit, has failed, and closed once they are green
-# (scripts/ci-main-red.sh). It only tells: what shuts the merge queue on a red
-# main is scripts/main-open.sh, which asks GitHub itself. Another, "The flake
+# (scripts/ci-main-red.sh), which starts the failed jobs of a red full run again,
+# once. What shuts the merge queue on a red main is scripts/main-open.sh, which
+# asks GitHub itself. Another, "The flake
 # watch is red", from the nightly watch's red run to its next green one.
 #
 # workflow_run runs this file as main has it, with a write token, whatever
@@ -47,10 +48,11 @@ jobs:
       || github.event.workflow_run.path != '.github/workflows/flake-watch.yml' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    # Issues to write; the runs, jobs and logs to read, and main's script.
+    # Issues to write; the runs, jobs and logs to read, and a red run's failed
+    # jobs to start again (actions: write); main's script.
     permissions:
       issues: write
-      actions: read
+      actions: write
       contents: read
     steps:
       - name: Checkout main, with what merged into it

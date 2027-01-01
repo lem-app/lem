@@ -42,7 +42,7 @@ terminal|web go page page-ffwk smoke|internal/control/web.go internal/control/we
 sign-in|web page page-ffwk e2e ffwk lock lock-net|web/dashboard/src/components/ProviderButtons.tsx web/dashboard/src/components/SecurityLists.tsx web/dashboard/src/components/settings/SignIns.tsx web/dashboard/src/components/settings/SignInProviders.tsx web/dashboard/src/components/settings/SecurityPage.tsx web/dashboard/src/components/settings/AccountPage.tsx web/dashboard/src/components/settings/AccountSection.tsx web/dashboard/src/components/settings/ThisBrowser.tsx web/dashboard/src/lib/router.ts web/dashboard/src/lib/arming.ts
 machine|web page page-ffwk e2e ffwk lock cut lock-net|web/dashboard/src/machine/link.ts web/dashboard/src/machine/operate.ts web/dashboard/src/components/AddPage.tsx web/dashboard/src/components/UpdateMachine.tsx web/dashboard/src/components/MachineNotices.tsx web/dashboard/src/components/settings/MachineChanges.tsx web/dashboard/src/components/dialogs/AddMachineDialog.tsx web/dashboard/src/lib/add-link.ts web/dashboard/src/lib/machine-update.ts
 account|web page page-ffwk e2e samesite ffwk|web/dashboard/src/components/dialogs/ActivityDialog.tsx web/dashboard/src/components/shell/AccountMenu.tsx'
-sf_table() { while read -r _ f s want name; do names+=("$f") kinds+=("$s") asks+=(",$want,") res+=("$name"); done < <(grep '^class ' "$1"); }
+sf_table() { while read -r _ f s want name; do names+=("$f") kinds+=("$s") asks+=(",${want//!/},") res+=("$name"); done < <(grep '^class ' "$1"); }
 sf_row() { for i in "${!res[@]}"; do ! [[ "$1" =~ ${res[i]} ]] || return 0; done; return 1; } # sets i to the first row that has the path
 sf_ok() ( # the table
   local name want paths f s i rc=0 kinds=() names=() asks=() res=()
@@ -58,12 +58,15 @@ sf_ok() ( # the table
   done <<<"$SF_CLASSES"
   return "$rc"
 )
+# What is about the browsers themselves, or about everything, is tested in all three before the merge.
+SF_KEEP='ci-page ci-e2e deps wire'
 sf_planner_ok() ( # the table: ci-paths.sh plans a path of each class so too, but for what the table leaves until after the merge
   local name want paths got s after late=""
   export CI_TABLE="$1"
   ! grep -qx 'browsers-before-merge no' "$1" || late=" page-ffwk ffwk "
   while IFS='|' read -r name want paths; do
     got=" $(suites "${paths%% *}") " after="$late"
+    [[ " $SF_KEEP " != *" $name "* ]] || after=""
     if [ "$want" = every ]; then want="$(sed -nE 's/^job both +([^ ]+) .*/\1/p' "$1" | sort -u | grep -vx static)" after=""; fi
     for s in $want; do
       [[ "$after" != *" $s "* ]] || continue
@@ -145,6 +148,10 @@ sf_browsers yes
 check "security first: ... yes: they do, as ci-paths.sh plans it" eval 'sf_planner_ok "$CP/sf-browsers" && [[ " $(sf_suites internal/cp/serve/csp.go) " == *" ffwk "*" page-ffwk "* ]]'
 sf_browsers no
 check "security first: ... no: they do not, and every other suite still does" eval 'sf_planner_ok "$CP/sf-browsers" && [[ "$(sf_suites internal/cp/serve/csp.go)" != *ffwk* ]]'
+sf_kept() { local w; for w in ffwk page-ffwk; do sed -E "/^class $1 /s/([, ]$w)!/\\1/" "$CP/sf-browsers" >"$CP/sf-kept" && { cmp -s "$CP/sf-browsers" "$CP/sf-kept" || ! sf_planner_ok "$CP/sf-kept" 2>/dev/null || return 1; }; done; }
+for c in ci-page ci-e2e deps wire; do
+  check "security first guard: ... but for $c: its \`!\` gone is caught" sf_kept "$c"
+done
 sf_browsers maybe
 check "security first: ... anything else is no plan" eval '! sf_suites docs/a.md 2>/dev/null'
 sed '/^browsers-before-merge /d' scripts/ci-table.txt >"$CP/sf-browsers"

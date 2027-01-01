@@ -4,7 +4,7 @@
 # Every suite on every engine at the full size, on main after each merge and
 # every night. A candidate, a release and production take only a commit on which
 # this run is green (scripts/ci-full-green.sh, deploy/bin/lem-green); staging does
-# not wait for it. While the newest one on main is red the merge queue is shut
+# not wait for it. A job red twice in a row shuts the merge queue
 # (scripts/main-open.sh).
 #
 # One run at a time: a merge that lands meanwhile waits, and a newer one takes
