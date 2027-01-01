@@ -195,11 +195,19 @@ test('a machine is switched off by one touch, and each that has not confirmed it
 
 test('a machine whose key changed since it was listed says what to do', async ({ page }) => {
   await world(page, { rekeyed: [BETA] });
+  let answer = () => {};
+  const answered = new Promise<void>((done) => (answer = done));
+  await page.route(`${D}/v1/locks`, async (r) => {
+    await answered;
+    await r.fallback();
+  });
   await page.goto(`${D}/settings/lock`);
-  await settle(page);
-  const said = page.getByText('Machine key changed. Verify it, then switch it off and on.');
-  await expect(card(page).getByRole('listitem').filter({ has: said })).toHaveText(/^beta/);
-  await picture(page, 'settings-changed', said);
+  const changed = card(page).getByRole('listitem').filter({ hasText: 'Machine key changed.' });
+  await expect(changed).toHaveText('betaMachine key changed. Verify it, then switch it off and on.');
+  // It answers with the key that was verified in this browser.
+  answer();
+  await expect(changed).toHaveText('betaMachine key changed. Switch it off and on.');
+  await picture(page, 'settings-changed', changed);
 });
 
 test('a machine that is removed leaves the account, then the network by a touch', async ({ page }) => {

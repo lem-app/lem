@@ -3204,8 +3204,8 @@
     {
       "id": "secrets-cleared-before-the-machines-are-read",
       "file": "lock/core.ts",
-      "find": "      this.machines.load(machines);\n      this.network.load(roster);\n      if (this.holdsUntrusted) {\n        this.secretsToGo = false;\n        void this.dropSecrets();\n      }\n",
-      "put": "      if (this.holdsUntrusted) {\n        this.secretsToGo = false;\n        void this.dropSecrets();\n      }\n      this.machines.load(machines);\n      this.network.load(roster);\n",
+      "find": "      this.machines.load(machines);\n      this.network.load(roster);\n      // Another tab heard of these first. This page may still hold the secrets from before.\n      if (this.stored !== 'loading')\n        for (const m of machines) this.tellRenewed(m, known.get(m.machineId)?.lockKey ?? null);\n      if (this.holdsUntrusted) {\n        this.secretsToGo = false;\n        void this.dropSecrets();\n      }\n",
+      "put": "      if (this.holdsUntrusted) {\n        this.secretsToGo = false;\n        void this.dropSecrets();\n      }\n      this.machines.load(machines);\n      this.network.load(roster);\n      // Another tab heard of these first. This page may still hold the secrets from before.\n      if (this.stored !== 'loading')\n        for (const m of machines) this.tellRenewed(m, known.get(m.machineId)?.lockKey ?? null);\n",
       "test": {
         "file": "lock/trust.test.ts",
         "name": "an unlock of 30 days > takes the machines’ secrets with it once, in a page opened after the trust ended too"

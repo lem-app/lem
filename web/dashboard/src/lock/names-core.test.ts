@@ -23,7 +23,7 @@ import type { Chain } from './chain';
 import { changeIn } from './changes';
 import { concat, prefixed, same } from './codec';
 import type { LockKeeper } from './core';
-import { LockStop, type KeeperDeps } from './keeper';
+import { LockStop, type KeeperDeps, mayHold } from './keeper';
 import { openLabel } from './label';
 import { createdPasskey, decodeSigned } from './passkey';
 import { decodeFirst } from './statements';
@@ -675,9 +675,30 @@ describe('the key to the names', () => {
     ).toBe(false);
     await asks(b, both);
     expect(fake.namesKey).toBeNull();
+    // Nor what opens the account's own names: it says that it is locked, as anyone's machine can.
+    const holders = () => ['mch_1', 'mch_9'].filter((id) => mayHold(b.lock.view, id));
+    expect(holders()).toEqual(['mch_1']);
     expect(await b.lock.trust('mch_9', code)).toBe(true);
     await asks(b, both);
     expect(fake.namesKey).not.toBeNull();
+    expect(holders()).toEqual(['mch_1', 'mch_9']);
+  });
+
+  it('is the account’s only under a lock that a machine which was vouched for stands on now', async () => {
+    const { cp, b, phone, all } = await named('Mac', 'mch_1');
+    await plant(cp);
+    const first = b.lock.confirmed;
+    expect(first).not.toBeNull();
+    const next = b.page();
+    await next.look(listed('mch_9'));
+    expect([next.view.state, next.confirmed]).toEqual(['open', null]);
+    await next.look(all);
+    expect(next.confirmed).toEqual(first);
+    expect(await next.change({ signOut: true }, phone, all)).toBe('done');
+    await vi.waitFor(() => expect(next.confirmed).not.toBeNull());
+    expect(next.confirmed).not.toEqual(first);
+    expect(await next.change({ off: true }, phone, all)).toBe('done');
+    expect(next.confirmed).toBeNull();
   });
 
   it('is in this browser before the first statement under it leaves, and gets to a machine from the next page', async () => {

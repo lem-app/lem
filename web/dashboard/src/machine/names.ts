@@ -221,6 +221,12 @@ export interface HeldAccount {
   own: { key: CryptoKey; sealed: Uint8Array };
   // The newest version of each document read or written here.
   seen: Record<DocKind, Seen | null>;
+  // Under Lock: the set of wraps as it was when a machine that a person vouched for opened it here, and the
+  // lock it was on, or 'nobody' where only another machine has. A wrap that anyone added since is not in it,
+  // and what was given out between two locks makes it nothing under the second.
+  vouched?: { wraps: Uint8Array; lock: Uint8Array } | 'nobody';
+  // A machine that knew the key was removed, and the key is still to be replaced.
+  removed?: boolean;
 }
 
 interface Wrap extends MachineRef {
@@ -456,6 +462,19 @@ export function hasWrap(wraps: Uint8Array, m: MachineRef): boolean {
   }
 }
 
+// Which machines the set has a wrap for, and under which of their secrets.
+export function wrapRefs(wraps: Uint8Array): MachineRef[] {
+  try {
+    return parseWraps(wraps).wraps.map(({ machineId, keyVersion, epoch }) => ({
+      machineId,
+      keyVersion,
+      epoch,
+    }));
+  } catch {
+    return [];
+  }
+}
+
 export async function wrapOpens(held: HeldAccount, wraps: Uint8Array, m: HeldMachine): Promise<boolean> {
   if (standing(held, wraps) !== 'current') return false;
   return (await orNull(() => openWrap(held.account, m, parseWraps(wraps)))) !== null;
@@ -613,8 +632,8 @@ async function nextDoc(
 // One machine in `names`. epoch 0 and no key until a browser has had the machine's secret.
 export interface MachineNames extends MachineRef {
   nameKey: Uint8Array | null;
-  // The key the machine signs with.
-  pub: Uint8Array;
+  // The key the machine signs with; null until a browser has met it.
+  pub: Uint8Array | null;
   name: string;
 }
 
@@ -629,7 +648,7 @@ export function encodeNames(ms: readonly MachineNames[]): Uint8Array {
       u32(m.keyVersion),
       u32(m.epoch),
       exact(m.nameKey ?? new Uint8Array(KEY), KEY, 'name key'),
-      exact(m.pub, 32, 'machine key'),
+      exact(m.pub ?? new Uint8Array(KEY), KEY, 'machine key'),
       u16(name.length),
       name,
     ];
@@ -639,6 +658,8 @@ export function encodeNames(ms: readonly MachineNames[]): Uint8Array {
   parseNames(out);
   return out;
 }
+
+const isZero = (b: Uint8Array) => b.every((c) => c === 0);
 
 function parseNames(b: Uint8Array): MachineNames[] {
   const r = new Reader(b);
@@ -651,12 +672,14 @@ function parseNames(b: Uint8Array): MachineNames[] {
     const keyVersion = r.u32();
     const epoch = r.u32();
     const key = r.take(KEY);
-    const pub = r.take(32);
+    const pub = r.take(KEY);
     const name = label(text(r.take(r.u16())));
-    const none = key.every((c) => c === 0);
-    need(machineId > last && keyVersion >= 1 && (epoch === 0) === none && isStrictPoint(pub), 'machine');
+    const none = isZero(key);
+    const unmet = isZero(pub);
+    need(machineId > last && keyVersion >= 1 && (epoch === 0) === none, 'machine');
+    need(unmet || isStrictPoint(pub), 'machine key');
     last = machineId;
-    out.push({ machineId, keyVersion, epoch, nameKey: none ? null : key, pub, name });
+    out.push({ machineId, keyVersion, epoch, nameKey: none ? null : key, pub: unmet ? null : pub, name });
   }
   r.done();
   return out;

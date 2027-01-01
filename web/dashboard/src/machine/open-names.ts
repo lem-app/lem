@@ -264,7 +264,8 @@ export class Names {
     return true;
   }
 
-  private async room(): Promise<void> {
+  // Resolves once the page may ask a machine for something by itself, and counts it.
+  async room(): Promise<void> {
     for (;;) {
       await this.d.idle();
       const now = this.now();

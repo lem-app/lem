@@ -140,6 +140,30 @@ when that changed, never how long it is.
 control plane plants before the lock has its first name, or before the person turns Lock on, gets no pass and
 no access to a real machine. But it does get the key to every passkey name of the lock, for the lock's life.
 
+### The account's key
+
+The dashboard can keep the names of machines and workspaces and the layout sealed under a key of the
+account, which is wrapped for a machine under that machine's operation secret. With Lock on, a browser
+that is unlocked wraps it only for a machine that is on this lock and that a person vouched for in that
+browser, by the first of the two rules above. A machine added without Lock gets none. Through any other
+machine on the lock a browser only reads: that machine's word is its own, and the key may be one that
+somebody who is signed in without a passkey stored for it. Nothing is written under a key until a machine
+that was vouched for has opened it.
+
+That counts for one set of wraps, one lock ID and one epoch:
+
+- After another browser added a wrap, a machine that was vouched for has to open that set too.
+- While Lock is off the key is wrapped for any machine, so it is not kept for the next lock. Turning Lock on or
+  off and a new epoch each give the machines new secrets. The first machine that was vouched for and answers
+  then gets a new key, and nothing is written before it has. An older set that the control plane shows again
+  names no lock that is in force.
+- A lock is in force for this once a machine that was vouched for has signed, since the page opened, that it
+  stands at that very state. What the browser kept from an earlier visit is not enough. So with Lock on and no
+  such machine reached yet, a page reads the names and the layout and saves no change to them.
+- A machine's answer counts for the lock that its secret was asked for under. One that comes once another is in
+  force is not used, and the machine is asked again.
+- Once a machine was removed, or says that it is not locked, nothing is written until the next key is stored.
+
 ## The lock ID
 
 The browser that turns Lock on makes a P-256 key. The lock ID is the SHA-256 of `lem-lock-id-v1`, a

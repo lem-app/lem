@@ -4,7 +4,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeLock } from '@/test-lock';
 import { attempt } from './changes';
-import { mayAsk, passkeys, signalGone, signalName, type LockView, type MachineView } from './keeper';
+import {
+  holdsNothing,
+  mayAsk,
+  mayHold,
+  mayOpen,
+  passkeys,
+  signalGone,
+  signalName,
+  type LockView,
+  type MachineView,
+} from './keeper';
 
 const at = (stands: MachineView['stands'], off: boolean): MachineView => ({
   stands,
@@ -17,6 +27,7 @@ const at = (stands: MachineView['stands'], off: boolean): MachineView => ({
   unwritable: false,
   branch: null,
   other: false,
+  vouched: false,
   shares: null,
   sharesCut: false,
   grants: null,
@@ -48,6 +59,46 @@ describe('what a page may ask of a machine by itself', () => {
     // Called so by the control plane, for an engine that can sign nothing.
     expect(asks(locked, at('unlocked', false))).toBe(false);
     expect(asks(locked, at('unlocked', true))).toBe(true);
+  });
+});
+
+describe('what a machine may be given of the account', () => {
+  const view = (v: Partial<LockView>, m?: MachineView) =>
+    fakeLock({ ...v, machines: new Map(m === undefined ? [] : [['m_1', m]]) }).view;
+  const open = { kept: 'known', state: 'open' } as const;
+
+  it('anything where no lock is known', () => {
+    expect(mayHold(view({ kept: 'none', state: 'off' }), 'm_1')).toBe(true);
+    expect(mayHold(view({ kept: 'loading', state: 'off' }), 'm_1')).toBe(false);
+    expect(mayHold(view({ kept: 'unreadable', state: 'off' }), 'm_1')).toBe(false);
+  });
+
+  const vouched = (m: MachineView): MachineView => ({ ...m, vouched: true });
+
+  it('with Lock on, only one that a person vouched for and that is locked, under this very lock', () => {
+    expect(mayHold(view(open, vouched(at('locked', false))), 'm_1')).toBe(true);
+    expect(mayHold(view(open, at('locked', false)), 'm_1'), 'by its own word').toBe(false);
+    expect(mayOpen(view(open, at('locked', false)), 'm_1')).toBe(true);
+    for (const m of [
+      undefined,
+      at('unlocked', true),
+      at('unlocked', false),
+      at('offline', false),
+      at('changed', false),
+      { ...at('locked', false), other: true },
+      { ...at('locked', false), split: true },
+    ]) {
+      const v = view(open, m && vouched(m));
+      expect([mayHold(v, 'm_1'), mayOpen(v, 'm_1')], JSON.stringify(m)).toEqual([false, false]);
+    }
+    const locked = { kept: 'known', state: 'locked' } as const;
+    expect(mayHold(view(locked, at('unlocked', true)), 'm_1')).toBe(false);
+  });
+
+  it('one that is away may still be locked, and one that stands open is not', () => {
+    expect(holdsNothing(view(open, at('unlocked', true)), 'm_1')).toBe(true);
+    expect(holdsNothing(view(open, at('offline', false)), 'm_1')).toBe(false);
+    expect(holdsNothing(view({ kept: 'none', state: 'off' }, at('unlocked', true)), 'm_1')).toBe(false);
   });
 });
 

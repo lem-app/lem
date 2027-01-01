@@ -18,6 +18,9 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   With Lock on, your passkey says which machines are **In your network** (Settings, **Lock**). Both machines need
   this release (`lem update`), and a self-hosted control plane comes first.
   [What it opens, and to whom](./SECURITY.md#access-between-your-machines).
+- The dashboard can encrypt the names of your machines and workspaces and the layout of your workspaces, so
+  that the control plane stores them without being able to read them. Off by default: `sealed_names` in the
+  control plane's configuration, or `LEM_SEALED_NAMES=true`. Names stored before stay stored readable.
 - The Agent view sets OpenCode's mode, Build or Plan, beside the model. The machine needs
   this release; from an older one the mode is only shown, as before.
 - After a refresh, an app in a pane is on the page it was last on, and not on its start page. That page is
