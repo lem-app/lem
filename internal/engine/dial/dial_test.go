@@ -703,7 +703,7 @@ func TestARestartKeepsTheConnectionAndItsStreams(t *testing.T) {
 		select {
 		case pong := <-c.pongs:
 			if pong != "AAAAAAAAAAAAAAAAAAAAAA" {
-				t.Fatalf("a question outside a restart was answered: %q", pong)
+				t.Fatalf("answered %q, which is not the restart's question", pong)
 			}
 		case <-time.After(waitLong):
 			t.Fatalf("no answer after a restart; this machine sent %s", n.far.said())

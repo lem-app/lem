@@ -114,10 +114,13 @@ async function bothWaysThrough(page: Page, f: Frame, during: () => Promise<void>
   return longest;
 }
 
-test.afterEach(async ({}, testInfo) => {
+test.afterEach(async ({ page }, testInfo) => {
   if (testInfo.status !== testInfo.expectedStatus) {
     for (const name of ['c-engine.log', 'coturn.log']) await testInfo.attach(name, { body: log(name), contentType: 'text/plain' });
   }
+  // A connection still open would begin a restart as its path goes, and the machine would look for this
+  // browser on the relay for 30 s, into the next test's count.
+  await page.goto('about:blank');
   await ask('nodirect c');
   await ask('delay c 0');
 });
@@ -202,6 +205,43 @@ test('a terminal works over the relay, moves to a direct path that opens later a
   expect(await signalled('connection.open'), 'no new connection was opened').toBe(opened);
 });
 
+for (const [when, wait] of [
+  ['as soon as it is open', 0],
+  ['2.5 s later', 2_500],
+] as const) {
+  test(`a terminal that opened over the relay, its direct path let through ${when}, moves to it with no key lost`, async ({ page, browserName }) => {
+    test.setTimeout(240_000);
+    const lists = listRequests(page);
+    const { seen } = await tapSignaling(page);
+    const own = async (type: string) => {
+      await Promise.all(lists.map((l) => l.read));
+      return seen.filter((s) => s.type === type && !lists.some((l) => l.cid === s.cid));
+    };
+    await signIn(page);
+    await relayIdle(page);
+    const making = createTerminal(page, await onlineC(page));
+    making.catch(() => {});
+    await expect.poll(async () => (await own('connection.established')).length, { timeout: 45_000, intervals: [50] }).toBe(1);
+    // wait-ok: the time the path is not there.
+    await page.waitForTimeout(wait);
+    const opening = ask('direct c').then(() => Date.now());
+    opening.catch(() => {});
+    const t = await making;
+    const path = tab(page, t);
+    await bothWaysThrough(page, await resourceFrame(page, t), async () => {
+      await expect(path).toHaveAttribute('data-path', 'direct', { timeout: 15_000 });
+    });
+    const established = (await own('connection.established'))[0]?.at ?? NaN;
+    console.log(`MEASURE path: ${browserName}: a direct path ${(await opening) - established} ms after the terminal opened`);
+    const before = await onTheRelay();
+    // wait-ok: the assertion is that nothing comes.
+    await page.waitForTimeout(5_000);
+    expect((await onTheRelay())[0] - before[0], 'packets the machine sent to the relay after the move').toBe(0);
+    expect((await own('connection.restart')).length, 'restarts').toBe(0);
+    expect((await own('connection.open')).length, 'connections').toBe(1);
+  });
+}
+
 for (const [when, during] of [['soon after its restart', false], ['during its restart', true]] as const) test(`a direct path that stalls, works again and is lost ${when}: the same connection comes back over the relay, with every key typed meanwhile`, async ({
   page,
   browserName,
@@ -231,24 +271,9 @@ for (const [when, during] of [['soon after its restart', false], ['during its re
     await expect(path).toHaveAttribute('data-path', 'relay', { timeout: 40_000 });
   });
   console.log(`MEASURE path: ${browserName}: the direct path stalled, then died: ${quiet} ms without output`);
-  expect(await signalled('connection.restart'), 'a restart for each loss').toBe(2);
+  // The first can end on the relay before the direct path is back, and then the second loss is none.
+  expect([1, 2], 'a restart for each loss').toContain(await signalled('connection.restart'));
   expect(await signalled('connection.open'), 'no new connection was opened').toBe(opened);
-});
-
-test('a terminal whose direct path opens only after about 2 s ends on it', async ({ page, browserName }) => {
-  test.setTimeout(240_000);
-  await signIn(page);
-  await relayIdle(page);
-  const making = createTerminal(page, await onlineC(page));
-  making.catch(() => {});
-  await expect(page).toHaveURL(new RegExp(`^${D}/workspaces?(?:/|$)`), { timeout: 45_000 });
-  // wait-ok: the time the path is not there.
-  await page.waitForTimeout(1_000);
-  await ask('direct c');
-  const t = await making;
-  console.log(`MEASURE path: ${browserName}: opened over ${await tab(page, t).getAttribute('data-path')} with a direct path about 2 s late`);
-  await expect(tab(page, t)).toHaveAttribute('data-path', 'direct', { timeout: 15_000 });
-  await typeIn(page, await resourceFrame(page, t), 'echo late-path-ok\r', 'late-path-ok');
 });
 
 // The relay gives one person 16 places. A direct terminal keeps what it took there, and takes another as

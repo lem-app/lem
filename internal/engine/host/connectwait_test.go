@@ -94,8 +94,8 @@ func TestABrowserBehindAnMDNSNameIsNamedByItsChecks(t *testing.T) {
 
 // A relayed browser's checks can come before the candidate that says it is relayed. The planted
 // order: the candidate is 80 ms late. The control: the engine still holds back from the relay,
-// in case a direct path is found, but no longer than a direct path would take: a machine the
-// browser cannot reach directly waits this on every opening.
+// in case a direct path is found, but briefly: a machine the browser cannot reach directly waits
+// this on every opening.
 func TestARelayedPathIsTakenOnceADirectOneHadItsChance(t *testing.T) {
 	parallel(t)
 	url, _ := countingTURN(t, false)
@@ -108,10 +108,10 @@ func TestARelayedPathIsTakenOnceADirectOneHadItsChance(t *testing.T) {
 		}})
 	d := timeToOpen(t, b)
 	t.Logf("open after %v", d)
-	if early := relayAcceptanceMinWait * 3 / 4; d < early {
+	if early := 400 * time.Millisecond; d < early {
 		t.Errorf("the relay was taken after %v, before a direct path had %v", d, early)
 	}
-	if late := 6 * time.Second; d > late {
+	if late := 2 * time.Second; d > late {
 		t.Errorf("the relay was taken only after %v, more than %v", d, late)
 	}
 }

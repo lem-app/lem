@@ -514,6 +514,8 @@ func (c *farConn) answered(m *wire.PeerAnswer) {
 	}
 	c.early = nil
 	if !first {
+		// Sent on the lost path, and repeated ahead of the question.
+		c.control(map[string]any{"type": "session.ping"})
 		c.control(map[string]any{"type": "session.ping", "n": "AAAAAAAAAAAAAAAAAAAAAA"})
 	}
 }
