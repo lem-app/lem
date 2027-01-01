@@ -434,7 +434,7 @@ Self-hosted engines upgrade apart from the CP, so this is the one hop that negot
   not list closes 4003 too.
 - A change is a new version, never a tolerated unknown member or a new `hello.capabilities` value.
   What is marked "from vN" is refused, like an unknown member, in a message of an earlier version.
-- Versions are cumulative, and the CP offers 1 to 7 and 10 to 16: 8 and 9 are retired, offered by
+- Versions are cumulative, and the CP offers 1 to 7 and 10 to 17: 8 and 9 are retired, offered by
   nobody. Below 10 the CP sends no sealed operation and no `secret.request`: only `machine.update`,
   in the clear, so an engine that cannot read a sealed one can still be updated from the dashboard;
   any other operation asked of it is 409 `engine_outdated`.
@@ -458,7 +458,7 @@ Self-hosted engines upgrade apart from the CP, so this is the one hop that negot
 | 14 | restarting terminals left running from an older release, and what they lack | `inventory.snapshot.terminals_lack`, operation `terminals.restart` |
 | 15 | a permit for the machine's list of agent sessions and nothing else | a connection permit with act `sessions.list` |
 | 16 | the control plane's copy of a lock's signed Changes | control `lock.place`, control `lock.ask`, control `lock.changes` |
-| 17 | one machine reaching a service of another; neither end offers it yet | `target` as {kind: `"service"`, id: `service_id`}, `op_error.code` as `"changed"`, `inventory_item` as {ref: {kind: `"service"`, id: `service_id`}, label: `"Service"`, name?: string base64url 123..123 B, recovered?: boolean, created_at: `unix_ms`, updated_at: `unix_ms`, upstream: {kind: `"loopback"`, port: `port`, family: `family`}}, `op_reply.rev`, `lock_take.roster`, `lock_report.machine_grants`, `lock_report.machine_grants_cut`, `lock_report.links`, `lock_report.links_cut`, `lock_report.roster_refused`, `lock_report.roster_seq`, `lock_report.roster_head`, `lock_report.roster`, `inventory.snapshot.attached_by[]` as {resource: `service_id`, sub: `str16`, machine: `str16`, mode: `"use"`}, `inventory.snapshot.access_rev`, `inventory.snapshot.machine_grants`, `inventory.snapshot.links`, `lock.request.machines`, `lock.request.roster`, `lock.place.roster`, `lock.ask.roster`, control `lock.roster`, control `network.roster`, `policy.revoke.machine_grants`, `connection.answer.peer`, control `peer.connect`, control `peer.connection`, control `peer.offer`, control `peer.answer`, control `peer.ice`, control `peer.established`, control `peer.closed`, control `peer.restart`, control `peer.error`, operation `service.create`, operation `service.delete`, operation `service.rename`, operation `link.grant`, operation `link.renew`, operation `link.revoke`, operation `link.set`, operation `link.remove`, a connection permit with act `service.connect` |
+| 17 | one machine reaching a service of another | `target` as {kind: `"service"`, id: `service_id`}, `op_error.code` as `"changed"`, `inventory_item` as {ref: {kind: `"service"`, id: `service_id`}, label: `"Service"`, name?: string base64url 123..123 B, recovered?: boolean, created_at: `unix_ms`, updated_at: `unix_ms`, upstream: {kind: `"loopback"`, port: `port`, family: `family`}}, `op_reply.rev`, `lock_take.roster`, `lock_report.machine_grants`, `lock_report.machine_grants_cut`, `lock_report.links`, `lock_report.links_cut`, `lock_report.roster_refused`, `lock_report.roster_seq`, `lock_report.roster_head`, `lock_report.roster`, `inventory.snapshot.attached_by[]` as {resource: `service_id`, sub: `str16`, machine: `str16`, mode: `"use"`}, `inventory.snapshot.access_rev`, `inventory.snapshot.machine_grants`, `inventory.snapshot.links`, `lock.request.machines`, `lock.request.roster`, `lock.place.roster`, `lock.ask.roster`, control `lock.roster`, control `network.roster`, `policy.revoke.machine_grants`, `connection.answer.peer`, control `peer.connect`, control `peer.connection`, control `peer.offer`, control `peer.answer`, control `peer.ice`, control `peer.established`, control `peer.closed`, control `peer.restart`, control `peer.error`, operation `service.create`, operation `service.delete`, operation `service.rename`, operation `link.grant`, operation `link.renew`, operation `link.revoke`, operation `link.set`, operation `link.remove`, a connection permit with act `service.connect` |
 
 Version 2 also brings guest permits (`pv` 2, `grt`, `terminal.view`) and version 4 app guest
 permits (`app.open` under `grt`): the CP sends what a version adds, and mints those permits, only on
@@ -1063,11 +1063,13 @@ user recorded with them listens at that moment. It answers `{}`, or resets the s
 - A reset, or the end of the connection, before the asking machine's FIN cuts the socket off (RST), so
   that the service never takes a part for the whole. A socket that breaks is a reset, never a FIN.
 - What waits for a service that does not read is bounded in bytes, however small the pieces: by the
-  stream's window, by 16 MiB for a connection and by 16 MiB for a service, for all the machines
-  connected to it together. Past either 16 MiB the stream is reset `busy`.
+  stream's window, and for a service by 8 MiB from one machine and by 16 MiB from all the machines
+  connected to it together. Past either the stream is reset `busy`.
 - The owner's machines together hold at most 128 streams on one machine, and 32 MiB of what waits,
   which neither the owner's browsers nor a guest's share. Past the 32 MiB a stream is reset `busy`
   once more than 64 KiB wait on it, so that all 128 come to 40 MiB at most.
+- One machine holds at most 64 of those streams and 16 MiB of what waits, over all services, so that it
+  does not keep the others out. Past either a stream is reset `busy`.
 
 ### Open stream
 

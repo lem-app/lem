@@ -561,8 +561,6 @@ gives and the control plane's own record may not.
 
 ### Access between your machines
 
-No control plane or engine offers this yet.
-
 A machine may be given access to a service on another of the owner's machines. Both ends write it down:
 the one with the service whom it lets in, by that machine's key, and the other which machine it trusts
 for the service. Both records come from operations sealed to the machine. With Lock on they are the owner's
@@ -597,8 +595,8 @@ sealed as a machine's other names are.
 
 ### The machines in your network
 
-No release offers this yet: a control session of version 17 has to be offered first. The dashboard shows none of it
-until a machine's signed report has `roster_seq`.
+It needs a control session of version 17. The dashboard shows none of it until a machine's signed report has
+`roster_seq`.
 
 The owner's list of the machines in their network is a statement that a passkey signs, a roster. It opens
 nothing by itself and changes nothing about who may sign.

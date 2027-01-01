@@ -110,19 +110,8 @@ func (d device) asksAt(service, link string) browserOpts {
 	return o
 }
 
-// As if the control session had negotiated the version for machines, which no session does.
-func (h *harness) machinesOn() {
-	h.t.Helper()
-	h.engine.mu.Lock()
-	s := h.engine.ctrl.session
-	h.engine.mu.Unlock()
-	s.Machines = true
-	h.engine.verifier.SetSession(s)
-}
-
 func machineHarness(t *testing.T, o harnessOpts) (*harness, device) {
 	t.Helper()
-	o.cp = sharingCP
 	h := newHarness(t, o)
 	d := newDevice(t)
 	h.barrier()
@@ -130,15 +119,12 @@ func machineHarness(t *testing.T, o harnessOpts) (*harness, device) {
 	return h, d
 }
 
-func TestNoMachineComesInAtAVersionOffered(t *testing.T) {
+func TestNoMachineComesInBelowItsVersion(t *testing.T) {
 	parallel(t)
-	if v := slices.Max(supportedProto); v >= wire.VersionMachines {
-		t.Fatalf("version %d is offered, and machines come in from %d", v, wire.VersionMachines)
-	}
-	h, d := machineHarness(t, harnessOpts{})
+	h, d := machineHarness(t, harnessOpts{cp: beforeMachinesCP})
 	b := h.newBrowser(d.asks(linkID))
 	if e := h.expectConnError(b.cid); e.Reason != string(protocol.ReasonPrincipal) {
-		t.Errorf("a machine with a grant at version %d: %+v", engineVersion, e)
+		t.Errorf("a machine with a grant at version %d: %+v", beforeMachines, e)
 	}
 	if n := h.pcs.Load(); n != 0 {
 		t.Errorf("%d peer connections made for it", n)
@@ -150,7 +136,6 @@ func TestNoMachineComesInAtAVersionOffered(t *testing.T) {
 func TestAMachinesAnswerFromTheControlPlaneIsRefused(t *testing.T) {
 	parallel(t)
 	h, d := machineHarness(t, harnessOpts{})
-	h.machinesOn()
 	b := h.newBrowser(d.unproven(linkID))
 	if e := h.expectConnError(b.cid); e.Reason != string(protocol.ReasonLease) {
 		t.Errorf("%+v", e)
@@ -163,7 +148,6 @@ func TestAMachinesAnswerFromTheControlPlaneIsRefused(t *testing.T) {
 func TestAProofIsForAMachinesFirstAnswerAlone(t *testing.T) {
 	parallel(t)
 	h, d := machineHarness(t, harnessOpts{})
-	h.machinesOn()
 	browsers := browserOpts{res: trmA, peer: d.asks(linkID).peer}
 	if e := h.expectConnError(h.newBrowser(browsers).cid); e.Reason != string(protocol.ReasonLease) || h.srds.Load() != 0 {
 		t.Errorf("a browser's answer with a proof: %+v, %d remote descriptions", e, h.srds.Load())
@@ -214,7 +198,6 @@ func TestMachinesSpendTheirOwnBudget(t *testing.T) {
 		}
 		return nil
 	}}})
-	h.machinesOn()
 	h.share(protocol.RoleTerminalViewer, time.Hour)
 	b := h.establish(d.asks(linkID))
 	if _, reset := b.open(1, tcpSYN(svcA)); reset == nil || reset.Code != session.BusyCode {
@@ -232,7 +215,6 @@ func TestMachinesSpendTheirOwnBudget(t *testing.T) {
 func TestMachineConnectionsAreBounded(t *testing.T) {
 	parallel(t)
 	h, d := machineHarness(t, harnessOpts{hooks: hooks{maxConns: 2}})
-	h.machinesOn()
 	waiting := func(o browserOpts) *browser {
 		o.noAnswer = true
 		return h.newBrowser(o)
@@ -294,7 +276,6 @@ func TestALockedMachineLetsNoMachineIn(t *testing.T) {
 	r.barrier()
 	d := newDevice(t)
 	r.res.link(d.grant(linkID, r.cp.cpNow().Add(time.Hour)))
-	r.machinesOn()
 	r.establish(d.asks(linkID))
 	r.turnOn()
 	srds := r.srds.Load()

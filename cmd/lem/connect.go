@@ -13,11 +13,8 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/lem-app/lem/internal/engine/host"
 	"github.com/lem-app/lem/internal/engine/resources/connector"
 )
-
-var offersMachines = host.OffersMachines
 
 const connectUsage = `usage:
   lem connect SERVICE MACHINE   connect to a service on another of your machines: its input is what
@@ -30,10 +27,6 @@ There a connection that was cut looks like one that ended. lem connect tells the
 `
 
 func runConnect(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	if !offersMachines() {
-		sayTo(stderr, "lem connect: this release of Lem cannot connect your machines to each other yet\n")
-		return 1
-	}
 	if len(args) > 2 || slices.ContainsFunc(args, func(a string) bool { return a == "" || strings.HasPrefix(a, "-") }) {
 		fmt.Fprintf(stderr, connectUsage, filepath.Join(layoutFrom(environment()).ServicesDir(), "MACHINE", "SERVICE.sock"))
 		return 2

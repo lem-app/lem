@@ -96,6 +96,56 @@ func TestMachinesStreamsAreTheirOwn(t *testing.T) {
 	}
 }
 
+type machineShare struct{ all, here *Budget }
+
+func newMachineShare() machineShare {
+	return machineShare{NewOneMachineBudget(), NewOneMachineServiceBudget()}
+}
+
+func (s machineShare) elsewhere() machineShare {
+	return machineShare{s.all, NewOneMachineServiceBudget()}
+}
+
+// One machine at its share, over services and connections, leaves the other machines theirs, and all of them come
+// to no more than what machines have.
+func TestOneMachineHoldsItsShareAlone(t *testing.T) {
+	machines, service := NewMachineBudget(), NewResourceBudget()
+	opens := func(at *Budget, of machineShare, n int) int {
+		return openAppSession(t, nil, at, machines, of.all, of.here).open(t, 1, n)
+	}
+	one := newMachineShare()
+	if n := opens(service, one, 40) + opens(NewResourceBudget(), one.elsewhere(), 40); n != 64 {
+		t.Errorf("one machine holds %d streams over two services, want 64", n)
+	}
+	if n := opens(service, newMachineShare(), MaxStreams); n != MaxStreams {
+		t.Errorf("a second machine beside it got %d of %d streams", n, MaxStreams)
+	}
+	if n := opens(NewResourceBudget(), newMachineShare(), 1); n != 0 {
+		t.Error("a third got a stream past the 128 of all")
+	}
+}
+
+func TestOneMachinesWaitingBytesAreItsShareAlone(t *testing.T) {
+	machines, service := NewMachineBudget(), NewResourceBudget()
+	waits := func(at *Budget, of machineShare, bytes int) bool {
+		p := budgets{session: NewBudget(MaxStreams, MaxQueuedBytes), resource: at, guest: []*Budget{machines, of.all, of.here}}
+		return p.takeBytes(bytes, StreamFloorBytes)
+	}
+	one, second := newMachineShare(), newMachineShare()
+	if !waits(service, one, 8<<20) || waits(service, one, 1) {
+		t.Error("one machine has more or less than 8 MiB wait at a service")
+	}
+	if !waits(service, second, 8<<20) || waits(service, newMachineShare(), 1) {
+		t.Error("two machines have more or less than 16 MiB wait at a service")
+	}
+	if !waits(NewResourceBudget(), one.elsewhere(), 8<<20) || waits(NewResourceBudget(), one.elsewhere(), 1) {
+		t.Error("one machine has more or less than 16 MiB wait over all services")
+	}
+	if !waits(NewResourceBudget(), second.elsewhere(), 8<<20) || waits(NewResourceBudget(), newMachineShare(), 1) {
+		t.Error("the machines have more or less than 32 MiB wait")
+	}
+}
+
 func TestGuestStreamsAcrossAppsLeaveTheOwnerHisReserve(t *testing.T) {
 	engine, guests := NewEngineBudget(), NewGuestEngineBudget()
 	total := 0

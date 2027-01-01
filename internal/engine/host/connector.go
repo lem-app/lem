@@ -6,7 +6,6 @@ package host
 import (
 	"context"
 	"maps"
-	"slices"
 	"time"
 
 	"github.com/lem-app/lem/internal/engine/dial"
@@ -14,12 +13,9 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// OffersMachines is whether this release has machines reach each other's services.
-func OffersMachines() bool { return slices.Contains(supportedProto, wire.VersionMachines) }
-
 // serveConnect takes the user's programs that want a service of another machine, until end has returned.
 func (a *Engine) serveConnect(ctx context.Context) (end func()) {
-	if a.cfg.ConnectSocket == "" || !slices.Contains(a.offered(), wire.VersionMachines) {
+	if a.cfg.ConnectSocket == "" {
 		return func() {}
 	}
 	ctx, stop := context.WithCancel(ctx)

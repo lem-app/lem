@@ -56,8 +56,6 @@ type Config struct {
 type pairRead func(*webrtc.ICECandidatePair, error) (*webrtc.ICECandidatePair, error)
 
 type hooks struct {
-	// The versions this engine offers, in place of supportedProto.
-	offers                      []int
 	disablePionFingerprintCheck bool
 	afterSetRemote              func()
 	afterVerdict                func()
@@ -453,6 +451,12 @@ func (a *Engine) guestBudgets(id, sub string, app bool) ([]*session.Budget, []st
 		b = append(b, a.guests)
 	}
 	return b, []string{appKey, personKey}
+}
+
+func (a *Engine) machineBudgets(id, machine string) ([]*session.Budget, []string) {
+	machineKey, serviceKey := "machine\x00"+machine, "machine\x00"+machine+"\x00"+id
+	return []*session.Budget{a.machines, a.heldBudget(machineKey, session.NewOneMachineBudget),
+		a.heldBudget(serviceKey, session.NewOneMachineServiceBudget)}, []string{machineKey, serviceKey}
 }
 
 type resourceEntry struct {

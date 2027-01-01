@@ -958,7 +958,7 @@ func (hc *hostConn) newSession() *session.Session {
 			s.Engine = hc.a.streams
 		}
 		if hc.link != "" {
-			s.Guest = []*session.Budget{hc.a.machines}
+			s.Guest, hc.guestKeys = hc.a.machineBudgets(ref.ID, hc.grant.Principal.Machine)
 		} else if hc.grant.Via != "" || hc.asGuest {
 			// Guests also count against the guest budgets, so they never take the owner's whole
 			// budget, of an app or of a terminal. hc.grant, not the lease's Grant: hc.mu is held.

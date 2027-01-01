@@ -29,7 +29,7 @@ import (
 // only those is refused, and one that offers 7 too connects at 7 and is asked only to update.
 var SupportedProto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart,
 	wire.VersionUpdate, wire.VersionAgentView, wire.VersionSealed, wire.VersionLock,
-	wire.VersionNames, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList, wire.VersionLockCopy}
+	wire.VersionNames, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList, wire.VersionLockCopy, wire.VersionMachines}
 
 func negotiate(supported, offered []int) (int, bool) {
 	best := 0
@@ -306,11 +306,7 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSess
 	if !ok || hello.MachineID != m.ID {
 		return nil, fail(p, &closeErr{wire.CloseProtocol, "expected hello for this machine"}, 0)
 	}
-	supported := SupportedProto
-	if s := h.speaks.Load(); s != nil {
-		supported = *s
-	}
-	proto, ok := negotiate(supported, hello.Proto)
+	proto, ok := negotiate(SupportedProto, hello.Proto)
 	if !ok {
 		return nil, fail(p, &closeErr{wire.CloseVersion, "no common version"}, 0)
 	}

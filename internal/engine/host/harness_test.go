@@ -48,6 +48,11 @@ import (
 // What this engine and a control plane that knows as much or more settle on.
 var engineVersion = supportedProto[len(supportedProto)-1]
 
+// The newest of a control plane from before machines reached each other.
+const beforeMachines = wire.VersionMachines - 1
+
+func beforeMachinesCP(cp *fakeCP) { cp.helloAckProto = beforeMachines }
+
 const (
 	trmA = "trm_01J0000000000000000000000A"
 	trmB = "trm_01J0000000000000000000000B"
@@ -1094,9 +1099,6 @@ func newHarness(t *testing.T, o harnessOpts) *harness {
 		o.beside.cp.beside = cp
 		o.beside.cp.mu.Unlock()
 	}
-	if o.access {
-		cp.helloAckProto = wire.VersionMachines
-	}
 	if o.cp != nil {
 		o.cp(cp)
 	}
@@ -1146,7 +1148,6 @@ func (h *harness) start() {
 	pol := store
 	hk := h.o.hooks
 	if h.o.access {
-		hk.offers = offersMachines
 		h.keepAccess(store, opened)
 	}
 	prevPC := hk.onNewPeerConnection

@@ -61,9 +61,6 @@ const (
 	// One machine may reach a service of another: its access, and the connections between machines.
 	VersionMachines = 17
 	MaxVersion      = VersionMachines
-
-	// The newest that either end offers. What is past it is in the schema and in use nowhere.
-	NewestOffered = VersionLockCopy
 )
 
 // What a sealed name's item has as its label. A dashboard loaded before there were sealed names

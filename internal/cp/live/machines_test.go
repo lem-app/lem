@@ -4,11 +4,8 @@
 package live_test
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"net/http"
-	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -49,7 +46,6 @@ type mach struct {
 func machinesSetup(t *testing.T, opts ...func(*cptest.Setup)) *mworld {
 	t.Helper()
 	h := cptest.New(t, append([]func(*cptest.Setup){cptest.WithFastTiming, withTURN, noLeaseRounds}, opts...)...)
-	h.Core.Hub.SpeakMachines()
 	w := &mworld{t: t, h: h, owner: h.NewBrowser()}
 	w.owner.Login("idp", cptest.Alice.Subject)
 	w.devbox = w.machine(w.owner, "192.0.2.10")
@@ -220,7 +216,6 @@ func TestAControlPlaneRestartExtendsNoMachinesFromBefore(t *testing.T) {
 	w.post(w.owner, takeAway(w.devbox, grant2), http.StatusNoContent)
 
 	controlPlaneRestarts(t, w.h)
-	w.h.Core.Hub.SpeakMachines()
 	w.connect(w.laptop)
 	w.list(w.laptop)
 	w.connect(w.devbox)
@@ -247,36 +242,6 @@ func copySeen(m *mach) string { return "/v1/machines/" + m.ID + "/copy-seen" }
 
 func relayed(ice []wire.ICEServer) bool {
 	return slices.ContainsFunc(ice, func(s wire.ICEServer) bool { return s.Credential != "" })
-}
-
-// No release may take or offer the version: both ends list it in one change, once each is whole.
-func TestNoSettingOffersTheVersionOfMachines(t *testing.T) {
-	parallel(t)
-	h := cptest.New(t, cptest.WithFastTiming, withTURN, withOwnTabs, cptest.WithAppSharing)
-	b := h.NewBrowser()
-	b.Login("idp", cptest.Alice.Subject)
-	m := cptest.EnrollMachine(t, b, h.NewEngine("192.0.2.10"))
-	m.Proto = []int{wire.Version, wire.VersionLock, wire.VersionMachines}
-	m.Connect(t, h)
-	if m.Negotiated != wire.VersionLock {
-		t.Fatalf("a machine that offers %d was met at %d", wire.VersionMachines, m.Negotiated)
-	}
-	if slices.Contains(live.SupportedProto, wire.VersionMachines) {
-		t.Fatal("the control plane lists the version of machines")
-	}
-	files, err := filepath.Glob("*.go")
-	if err != nil || len(files) == 0 {
-		t.Fatal(files, err)
-	}
-	for _, f := range files {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.HasSuffix(f, "_test.go") && bytes.Contains(b, []byte("speaks.Store(")) {
-			t.Errorf("%s changes the versions the control plane takes: only a test may", f)
-		}
-	}
 }
 
 func TestAMachineReachesAServiceOfAnother(t *testing.T) {

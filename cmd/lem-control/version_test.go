@@ -32,7 +32,7 @@ func TestSchema(t *testing.T) {
 
 func TestProtocol(t *testing.T) {
 	var b bytes.Buffer
-	if !printProtocol([]string{"version", "--protocol"}, &b) || !strings.HasPrefix(b.String(), "1\n") || !strings.HasSuffix(b.String(), fmt.Sprintf("\n%d\n", wire.NewestOffered)) {
+	if !printProtocol([]string{"version", "--protocol"}, &b) || !strings.HasPrefix(b.String(), "1\n") || !strings.HasSuffix(b.String(), fmt.Sprintf("\n%d\n", wire.MaxVersion)) {
 		t.Fatalf("version --protocol: %q", b.String())
 	}
 	for _, args := range [][]string{nil, {"version"}, {"version", "--keys"}} {

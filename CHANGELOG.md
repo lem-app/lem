@@ -12,6 +12,12 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ### Added
 
+- Your machines can reach each other's services. On a machine's page, under **Services**, add what listens there,
+  such as a database, and press **Access** to give it to one of your other machines or to **All machines**. A
+  program on that machine then reaches it with `lem connect postgres devbox`, or at a **Local port** you turn on.
+  With Lock on, your passkey says which machines are **In your network** (Settings, **Lock**). Both machines need
+  this release (`lem update`), and a self-hosted control plane comes first.
+  [What it opens, and to whom](./SECURITY.md#access-between-your-machines).
 - The Agent view sets OpenCode's mode, Build or Plan, beside the model. The machine needs
   this release; from an older one the mode is only shown, as before.
 - After a refresh, an app in a pane is on the page it was last on, and not on its start page. That page is

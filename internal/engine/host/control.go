@@ -34,8 +34,9 @@ const (
 
 // Only the versions this engine serves: it runs no operation that is not sealed but the control
 // plane's share.grant, which every version from 2 carries, and below 10 no sealed one can come.
-// 1 is listed because hello must hold it; the frozen hello also takes at most 8 entries.
-var supportedProto = []int{wire.Version, wire.VersionSealed, wire.VersionLock, wire.VersionNames, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList, wire.VersionLockCopy}
+// 1 is listed because hello must hold it. The frozen hello takes at most 8 entries, so a new version
+// takes the place of the oldest but 1.
+var supportedProto = []int{wire.Version, wire.VersionLock, wire.VersionNames, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList, wire.VersionLockCopy, wire.VersionMachines}
 
 // 4009 (superseded) backs off like a failure, or a clone and its original would take turns at
 // the minimum delay.
@@ -89,13 +90,6 @@ type ctrl struct {
 
 // Offered is the control versions that this build names in its hello.
 func Offered() []int { return slices.Clone(supportedProto) }
-
-func (a *Engine) offered() []int {
-	if o := a.cfg.hooks.offers; o != nil {
-		return o
-	}
-	return supportedProto
-}
 
 func (c *ctrl) version() int {
 	c.mu.Lock()
@@ -244,7 +238,7 @@ func (c *ctrl) handshake() error {
 	if err := c.send(&wire.Hello{
 		Envelope:      env(),
 		EngineVersion: a.cfg.EngineVersion,
-		Proto:         a.offered(),
+		Proto:         supportedProto,
 		MachineID:     enr.MachineID,
 		StateID:       hi.StateID,
 		InventorySeq:  hi.InventorySeq,
@@ -262,7 +256,7 @@ func (c *ctrl) handshake() error {
 	if !isAck {
 		return violation("expected hello_ack")
 	}
-	if !slices.Contains(a.offered(), ack.Proto) {
+	if !slices.Contains(supportedProto, ack.Proto) {
 		return &protoError{code: wire.CloseVersion, reason: "hello_ack.proto was not offered"}
 	}
 	c.mu.Lock()

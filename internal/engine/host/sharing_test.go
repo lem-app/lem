@@ -262,16 +262,16 @@ func TestControlVersionTwo(t *testing.T) {
 	attached := []wire.Attachment{{Resource: trmA, Sub: guestSub, Mode: "view"}}
 	setRes := func(r *fakeResources) { r.grants, r.attached = grants, attached }
 
-	h := newHarness(t, harnessOpts{res: setRes, cp: func(cp *fakeCP) { cp.helloAckProto = wire.VersionSealed }})
+	h := newHarness(t, harnessOpts{res: setRes, cp: func(cp *fakeCP) { cp.helloAckProto = wire.VersionLock }})
 	h.cp.mu.Lock()
 	hello := h.cp.hello
 	h.cp.mu.Unlock()
-	if fmt.Sprint(hello.Proto) != "[1 10 11 12 13 14 15 16]" || hello.V != 1 {
+	if fmt.Sprint(hello.Proto) != "[1 11 12 13 14 15 16 17]" || hello.V != 1 {
 		t.Fatalf("hello: proto %v v %d", hello.Proto, hello.V)
 	}
 	snap := h.expect(func(v any) bool { _, ok := v.(*wire.InventorySnapshot); return ok }, "snapshot").(*wire.InventorySnapshot)
-	if snap.V != wire.VersionSealed || len(snap.Grants) != 1 || len(snap.AttachedBy) != 1 {
-		t.Fatalf("v10 snapshot: v %d grants %v attached %v", snap.V, snap.Grants, snap.AttachedBy)
+	if snap.V != wire.VersionLock || len(snap.Grants) != 1 || len(snap.AttachedBy) != 1 {
+		t.Fatalf("v11 snapshot: v %d grants %v attached %v", snap.V, snap.Grants, snap.AttachedBy)
 	}
 
 	h1 := newHarness(t, harnessOpts{res: setRes, cp: func(cp *fakeCP) { cp.helloAckProto = wire.Version }})
