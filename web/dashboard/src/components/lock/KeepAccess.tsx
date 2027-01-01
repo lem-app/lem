@@ -8,26 +8,28 @@
 import { CircleNotchIcon, FingerprintIcon } from '@phosphor-icons/react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Button } from '@lem/design-system/react/button';
-import type { MachineGrantee } from '@/api/types';
 import { useLem, useLock } from '@/app-context';
+import { heldKey, usePairs } from '@/components/services/use-access';
 import { Text } from '@/components/sharing/bits';
 import { isGone } from '@/lib/access';
+import { givesShell, localAddress, reachAddress, SHELL_TEXT } from '@/lib/access-view';
 import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import { dropAccess, endedIn, keepAccess, type EndedAccess } from '@/lib/keep-access';
 import { removedHere } from '@/lib/removed';
 import { isSilent } from '@/lock/shares';
 import { STANDING_TEXT } from '@/lock/keeper';
+import { isPlaceholder } from '@/machine/open-names';
 import { notListed } from './LockNetwork';
 import { useListed, useLockRows } from './MachineNames';
 import { useBefore, useNetwork, useSigning } from './use-network';
 
-const keyOf = (e: EndedAccess): string => `${e.at} ${e.grant.id}`;
+const keyOf = (e: EndedAccess): string => `${e.at} ${e.id}`;
 
 // isNew: Lock was turned on just now, so its network has had no list yet.
 export function KeepAccess({ isNew = false }: { isNew?: boolean }) {
   const lem = useLem();
-  const { reloadMachine, machines: list } = useInventory();
+  const { reloadMachine, resources, machines: list } = useInventory();
   const view = useLock();
   const network = useNetwork();
   const machines = useListed();
@@ -40,16 +42,43 @@ export function KeepAccess({ isNew = false }: { isNew?: boolean }) {
 
   const before = useBefore(isNew);
   const ended = useMemo(() => (network === null ? [] : endedIn(view)), [network, view]);
-  const removed = removedHere(lem.session.user.id);
-  const known = { lock: view, machines, removed };
-  const isLost = ({ at, grant }: EndedAccess) =>
-    grant.grantee.kind === 'machine' && isGone(known, at, grant.grantee);
+  const pairs = usePairs(useMemo(() => ended.flatMap((e) => e.halves), [ended]));
+  const known = useMemo(
+    () => ({ lock: view, machines, removed: removedHere(lem.session.user.id) }),
+    [view, machines, lem.session.user.id],
+  );
+  const isLost = ({ at, grant, halves }: EndedAccess) =>
+    (grant?.grantee.kind === 'machine' && isGone(known, at, grant.grantee)) ||
+    halves.some((h) => isGone(known, h.at, h.link.host));
 
   const name = (id: string) => all.find((r) => r.id === id)?.name ?? notListed(id);
-  const who = (g: MachineGrantee) => (g.kind === 'network' ? 'All machines' : name(g.machine));
+  const who = ({ grant, halves }: EndedAccess) => {
+    if (grant?.grantee.kind === 'network') return 'All machines';
+    return grant === null ? halves.map((h) => name(h.at)).join(', ') : name(grant.grantee.machine);
+  };
+  const listed = ({ at, resource }: EndedAccess) => {
+    const it = resources[at];
+    return it?.state === 'ok' ? it.value.services?.find((x) => x.ref.id === resource) : undefined;
+  };
+  const service = (e: EndedAccess) => {
+    const { resource } = e;
+    const s = listed(e);
+    return s === undefined || isPlaceholder(s) ? `Service (${resource.slice(-6)})` : s.label;
+  };
+  const ports = ({ halves }: EndedAccess) =>
+    halves.flatMap((h) => {
+      const { listen } = h.link;
+      if (listen === undefined) return [];
+      const pair = pairs.get(heldKey(h));
+      return [pair === undefined ? localAddress(listen.port) : reachAddress(listen, pair)];
+    });
+  const isShell = (e: EndedAccess) => {
+    const s = listed(e);
+    return s !== undefined && !off.has(keyOf(e)) && !isLost(e) && givesShell(known, e.at, s);
+  };
   const isEmpty = before.length === 0 && ended.every((e) => isLost(e) && !off.has(keyOf(e)));
   const isBusy = isSigning || isRunning;
-  const row = (e: EndedAccess) => `${keyOf(e)} ${who(e.grant.grantee)} ${isLost(e)}`;
+  const row = (e: EndedAccess) => [keyOf(e), who(e), service(e), ...ports(e), isLost(e)].join(' ');
   const shown = [...before, ...ended.map(row), ...off].join('\n');
   const isRead = list.state === 'ok';
   const { armed, guard, say } = useArming(shown, isEmpty || isBusy || !isRead);
@@ -72,7 +101,7 @@ export function KeepAccess({ isNew = false }: { isNew?: boolean }) {
     if (isKept && !(await sign(ids, network))) return;
     setRunning(true);
     setWhy(new Map());
-    const deps = { lem, reloadMachine, removed };
+    const deps = { lem, reloadMachine, known: () => ({ ...known, lock: lem.lock.view }) };
     const one = async (e: EndedAccess) => {
       const isOff = off.has(keyOf(e));
       try {
@@ -118,10 +147,14 @@ export function KeepAccess({ isNew = false }: { isNew?: boolean }) {
               disabled={isBusy || isLost(e)}
               onTick={(on) => tick(keyOf(e), on)}
             >
-              <Text value={who(e.grant.grantee)} className="font-medium" />
+              <Text value={who(e)} className="font-medium" />
               <span className="min-w-0 text-xs text-muted-foreground">
-                <Text value={`Service (${e.grant.resource.slice(-6)})`} /> <span aria-hidden="true">·</span>{' '}
-                <Text value={name(e.at)} />
+                <Text value={service(e)} /> <span aria-hidden="true">·</span> <Text value={name(e.at)} />
+                {ports(e).map((p) => (
+                  <code key={p} className="block font-mono">
+                    {p}
+                  </code>
+                ))}
               </span>
               {why.has(keyOf(e)) && (
                 <span role="alert" className="text-xs text-red-700">
@@ -132,6 +165,7 @@ export function KeepAccess({ isNew = false }: { isNew?: boolean }) {
           ))}
         </Ticks>
       )}
+      {ended.some(isShell) && <p className="text-sm">{SHELL_TEXT}</p>}
       {failed !== null && (
         <p role="alert" className="text-sm text-red-700">
           {failed}

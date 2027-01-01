@@ -21,6 +21,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/dial"
 	"github.com/lem-app/lem/internal/engine/display"
 	"github.com/lem-app/lem/internal/engine/gate"
+	"github.com/lem-app/lem/internal/engine/resources/connector"
 	"github.com/lem-app/lem/internal/engine/session"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -99,7 +100,9 @@ type Engine struct {
 	gate     *gate.Gate
 	names    *sealedNames
 	dialer   *dial.Dialer
-	moved    chan struct{} // the access to other machines, perhaps
+	moved    chan struct{}                              // the access to other machines, perhaps
+	linked   chan struct{}                              // how it stands
+	without  atomic.Pointer[map[string]connector.State] // the services without their port, and why
 	// The answers given, for a browser that asks again.
 	replies *replyLog
 	// Held from asking for the lock's news to having told all of it, so that it is told in order.
@@ -235,6 +238,7 @@ func New(cfg Config) (*Engine, error) {
 		replies:   replies,
 		log:       cfg.Logger,
 		moved:     make(chan struct{}, 1),
+		linked:    make(chan struct{}, 1),
 		verifier:  v,
 		gate:      g,
 		names:     names,

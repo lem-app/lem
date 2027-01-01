@@ -12,6 +12,7 @@ import { useArming } from '@/lib/arming';
 import { STANDING_TEXT } from '@/lock/keeper';
 import { MAX_MACHINES } from '@/lock/roster';
 import { Busy } from './AddPasskey';
+import { useOpenToAll } from './OpenToAll';
 import { FULL, listedIn, useBefore, useNetwork, useSigning } from './use-network';
 
 // machineId: null until it is added. buttons: in place of what the flow ends with, while this is asked.
@@ -36,7 +37,8 @@ export function useJoinNetwork(machineId: string | null): { text: ReactNode; but
     !isChanged &&
     !isOver;
   const isFull = listed.length >= MAX_MACHINES;
-  const shown = [machineId, ...listed].join(' ');
+  const opens = useOpenToAll(asks && !isFull ? listed : []);
+  const shown = [machineId, ...listed, opens.shown].join(' ');
   const { armed, guard, say } = useArming(shown, !asks || isFull || busy);
   if (machineId === null) return { text: null, buttons: null };
   if (isListed) {
@@ -57,6 +59,7 @@ export function useJoinNetwork(machineId: string | null): { text: ReactNode; but
     text: (
       <div className="flex flex-col gap-1.5 text-sm">
         <p className="font-medium">Add it to your network?</p>
+        {opens.text}
         {busy && <Busy>Waiting for your passkey…</Busy>}
         {failed !== null && (
           <p role="alert" className="text-red-700">
@@ -72,7 +75,7 @@ export function useJoinNetwork(machineId: string | null): { text: ReactNode; but
         </Button>
         <Button
           data-arm="join"
-          disabled={busy}
+          disabled={busy || opens.isAsking}
           aria-disabled={!armed}
           onClick={guard('join', () => void sign([...listed, machineId], network))}
         >

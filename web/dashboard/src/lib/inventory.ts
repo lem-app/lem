@@ -3,7 +3,14 @@
 
 import { createContext, useContext, useMemo, useSyncExternalStore } from 'react';
 import { ProblemError, type Api } from '@/api/client';
-import type { AppItem, InventoryItem, MachineSummary, ResourceListResponse, TerminalItem } from '@/api/types';
+import type {
+  AppItem,
+  InventoryItem,
+  MachineSummary,
+  ResourceListResponse,
+  ServiceItem,
+  TerminalItem,
+} from '@/api/types';
 import type { Loaded } from '@/app-context';
 import { upFirst } from '@/lib/resource-status';
 import { stamp } from '@/lib/stamp';
@@ -86,11 +93,14 @@ function message(e: unknown): string {
   return e instanceof Error ? e.message : 'Failed to load.';
 }
 
+const unnamed = <T extends InventoryItem | ServiceItem>(r: T): T =>
+  r.name === undefined ? r : { ...r, label: placeholder(r.ref.kind, r.ref.id) };
+
 const hidden = (list: ResourceListResponse): ResourceListResponse => ({
   ...list,
-  resources: list.resources.map((r) =>
-    r.name === undefined ? r : { ...r, label: placeholder(r.ref.kind, r.ref.id) },
-  ),
+  resources: list.resources.map(unnamed),
+  ...(list.services && { services: list.services.map(unnamed) }),
+  ...(list.links && { links: list.links.map((l) => ({ ...l, label: undefined })) }),
 });
 
 async function pool<T>(items: readonly T[], n: number, fn: (t: T) => Promise<unknown>): Promise<void> {
@@ -116,11 +126,25 @@ export class InventoryStore {
   private readonly reading = new Map<string, number>();
   private readonly again = new Set<string>();
   private readers = 0;
+  // Counts the times a person changed the access between the machines here.
+  accessTurn = 0;
+  private asksHeld = false;
 
   constructor(api: Pick<Api, 'machines' | 'resources'>, concurrency = CONCURRENCY) {
     this.api = api;
     this.concurrency = concurrency;
   }
+
+  accessMoved = (): void => {
+    this.accessTurn++;
+    for (const fn of this.listeners) fn();
+  };
+
+  askHeld = (asks: boolean): void => {
+    if (asks === this.asksHeld) return;
+    this.asksHeld = asks;
+    if (asks) void this.reload();
+  };
 
   subscribe = (fn: () => void): (() => void) => {
     this.listeners.add(fn);
@@ -163,7 +187,7 @@ export class InventoryStore {
   private async readMachines(signal?: AbortSignal): Promise<void> {
     const gen = ++this.machinesGen;
     const at = stamp();
-    const list = (await this.api.machines({ signal })).machines;
+    const list = (await this.api.machines({ signal, held: this.asksHeld })).machines;
     if (gen !== this.machinesGen) return;
     const active = list.filter((m) => m.status === 'active');
     const resources: Record<string, Loaded<ResourceListResponse>> = {};

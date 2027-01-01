@@ -87,6 +87,7 @@ it('takes the names a machine sealed off the page when told, and asks nobody', a
       hide = fn;
       return () => {};
     },
+    link: async () => null,
   };
   const build = { ...aTerminal('1'), label: 'build', name: 'AAAA' };
   const resources = vi.fn(async () => list('m_1', [build]));

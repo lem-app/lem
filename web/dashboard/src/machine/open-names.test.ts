@@ -288,7 +288,7 @@ describe('the names a machine sealed', () => {
     const given = { ...r, resources: r.resources.map((x) => ({ ...x, label: 'made up' })) };
     const answers = async (url: RequestInfo | URL) =>
       Response.json(
-        String(url).endsWith('/machines?removed_by=1')
+        String(url).endsWith('/machines?removed_by=1&keys=1')
           ? { machines: [aMachine('a', { machine_id: id })] }
           : String(url).endsWith(`/machines/${id}/resources?names=1&terminals=1&machines=1`)
             ? given
@@ -451,7 +451,7 @@ describe('the names a machine sealed', () => {
       const alone: NamesDeps['alone'] = (_, run) => (last = last.then(run));
       const tabs = [page({ alone }), page({ alone }), page({ alone })];
       const r = await report(m, { [A]: 'build' });
-      for (const { names } of tabs) await names.open(r);
+      await Promise.all(tabs.map(({ names }) => names.open(r)));
       await vi.waitFor(() => expect(tabs.map((t) => t.told)).toEqual([[id], [id], [id]]));
       expect(ask).toHaveBeenCalledTimes(1);
       for (const { names } of tabs) expect(labels(await names.open(r))).toEqual(['build']);

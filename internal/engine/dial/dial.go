@@ -87,6 +87,8 @@ type Config struct {
 	Network     func(relay bool) Network
 	Clock       protocol.Clock
 	Logf        func(format string, args ...any)
+	// Moved is told when what State says may be another now. It must not block or call the Dialer.
+	Moved func()
 }
 
 type State int
@@ -338,6 +340,7 @@ func (d *Dialer) run(t *target, c *call) {
 	}
 	d.mu.Unlock()
 	close(c.over)
+	d.moved()
 	d.cfg.Logf("machine access %s: %v", c.rec.ID, context.Cause(c.ctx))
 }
 
@@ -352,7 +355,10 @@ func (d *Dialer) failed(t *target, err error) time.Duration {
 	}
 	t.until = d.cfg.Clock.Now() + wait
 	// Until the machine the owner named answers: one that is off meanwhile says nothing of who it is.
-	t.changed = t.changed || errors.Is(err, ErrChanged)
+	if errors.Is(err, ErrChanged) && !t.changed {
+		t.changed = true
+		d.moved()
+	}
 	return wait
 }
 
@@ -390,7 +396,14 @@ func (d *Dialer) made(c *conn) bool {
 		t.last, t.delay, t.changed = nil, 0, false
 	}
 	close(c.call.made)
+	d.moved()
 	return true
+}
+
+func (d *Dialer) moved() {
+	if d.cfg.Moved != nil {
+		d.cfg.Moved()
+	}
 }
 
 func (d *Dialer) isMade(c *conn) bool {

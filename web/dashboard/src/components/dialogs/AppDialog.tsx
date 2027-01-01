@@ -17,6 +17,7 @@ import type { DiscoveredListener } from '@/api/discover';
 import { appCreate, type ListenerApproval } from '@/api/operations';
 import type { MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
+import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import { nameTaken, nameTooLong, namesOn } from '@/lib/names';
 import { openInWorkspace } from '@/lib/open-resource';
@@ -44,7 +45,7 @@ export function parsePort(s: string): number | null {
 }
 
 export function listenerText(l: ListenerApproval): string {
-  if (l === 'none') return 'no listener the engine can identify (for example a Docker port forward)';
+  if (l === 'none') return 'a program that could not be identified';
   return `another user, UID ${l.uid}${l.user ? ` (${l.user})` : ''}`;
 }
 
@@ -104,6 +105,8 @@ export function AppDialog({ request, close }: DialogProps<'app'>) {
     // A new document with a new key.
     void connect(m, name, p, listener === 'none' ? 'none' : listener.uid, addr);
   };
+
+  const { armed, guard, say } = useArming(JSON.stringify(approval), approval === null);
 
   const ready = runOn.state === 'ok' && machine !== undefined;
   return (
@@ -180,8 +183,13 @@ export function AppDialog({ request, close }: DialogProps<'app'>) {
               <Button type="button" variant="outline" onClick={() => setApproval(null)}>
                 Back
               </Button>
-              <Button type="button" onClick={approve}>
-                Connect anyway
+              <Button
+                type="button"
+                data-arm="anyway"
+                aria-disabled={!armed}
+                onClick={guard('anyway', approve)}
+              >
+                {say('anyway', 'Connect anyway')}
               </Button>
             </>
           ) : (

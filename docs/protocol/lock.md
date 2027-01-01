@@ -698,6 +698,13 @@ than the one held here, or the control plane says that it is gone. It takes away
 in it, by the signed report too. Access that Lock ended comes back on the owner's press alone, and that press takes away
 for good only what the owner chose not to keep.
 
+Access for all the machines lets in those that the list names at the time, so one touch on a list also opens what is open
+to all of them. The page shows what that is before the touch, by each machine's report asked for then, and names a
+machine that did not answer. A browser that may renew access then tells each machine of the list about the service, by
+the other machine's ID alone, one that joined later too. A machine that no list names is told nothing. When either of the two
+leaves the list, the browser takes away what the other half was, and the local port with it. A machine that comes back is
+told again, without the port. None of this is needed to end the access: the machine that gives it does that by the list.
+
 **With Lock off** nobody signs the list. The control plane sends the account's machines in `network.roster`, each
 with its key ID, and the machine goes by that as it goes by the control plane's word for everything else then. It
 holds the list in memory, over control sessions, until another comes. It drops it in the moment that Lock is on,

@@ -198,7 +198,7 @@ function RelayMeter() {
                 {exhausted && <WarningIcon className="size-3.5" aria-hidden="true" />}
                 {POOL_LABEL[pool]}
               </span>
-              <span className="tabular-nums text-secondary-foreground">
+              <span className="shrink-0 tabular-nums text-secondary-foreground">
                 {gb(p.used)} / {gb(p.allowance)} GB
               </span>
             </div>

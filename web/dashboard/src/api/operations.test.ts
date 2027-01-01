@@ -3,6 +3,7 @@
 
 import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { opKey } from '@/lib/ids';
 import { cryptoRunning } from '@/test-crypto';
 import { LockStop, type Stop } from '@/lock/stop';
 import type { KnownMachine } from '@/lock/store';
@@ -388,6 +389,24 @@ describe('runOperation', () => {
     const end = h.sent[0]?.not_after ?? 0;
     expect(end).toBeGreaterThanOrEqual(t0 + 60_000 + NOT_AFTER_SLACK_MS);
     expect(end).toBeLessThanOrEqual(Date.now() + 60_000 + NOT_AFTER_SLACK_MS);
+    expect(h.bodies[0]).not.toHaveProperty('recent');
+  });
+
+  it('asks for a recent sign-in to give a machine access', async () => {
+    const h = await harness(() => ['succeeded']);
+    await runOperation(h.api, h.signaling, h.op, 'm_1', {
+      kind: 'link.grant',
+      key: opKey(),
+      target: { kind: 'service', id: 'svc_01JDX5Q0Z8K3M4N5P6R7S8T9V1' },
+      args: {
+        rev: 'A'.repeat(22),
+        grant_id: 'mgr_01JDX5Q0Z8K3M4N5P6R7S8T9W1',
+        grantee: { kind: 'network' },
+        not_after: Date.now() + 1000,
+        display: 'All machines',
+      },
+    });
+    expect(h.bodies[0]?.recent).toBe(true);
   });
 
   it('the listener-owner approval: foreign_listener, then a new document with listener_uid and a new key', async () => {

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -23,6 +24,9 @@ const connectUsage = `usage:
                                 you type or pipe in, and its output comes back
   lem connect SERVICE           the same, where only one machine has a service of that name
   lem connect                   the services this machine has access to
+
+Each of them is also a socket, %s.
+There a connection that was cut looks like one that ended. lem connect tells the two apart.
 `
 
 func runConnect(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -31,7 +35,7 @@ func runConnect(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if len(args) > 2 || slices.ContainsFunc(args, func(a string) bool { return a == "" || strings.HasPrefix(a, "-") }) {
-		fmt.Fprint(stderr, connectUsage)
+		fmt.Fprintf(stderr, connectUsage, filepath.Join(layoutFrom(environment()).ServicesDir(), "MACHINE", "SERVICE.sock"))
 		return 2
 	}
 	sock := layoutFrom(environment()).ConnectSock()

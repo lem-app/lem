@@ -21,6 +21,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { createServer as createHttp } from 'node:http';
 import { createServer as createHttps } from 'node:https';
 import { extname, join } from 'node:path';
+import { betweenMachines } from './between.mjs';
 import { ownTabs } from './tabs.mjs';
 import { selfCheck, workspaceRule } from './workspace.mjs';
 import { accept } from './ws.mjs';
@@ -341,6 +342,7 @@ function sealSecret(id, body) {
         createHash('sha256').update(sealed).digest()]);
     return { sealed: b64u(sealed), epoch: EPOCH, sig: b64u(sign(null, msg, machineSigner(id))) };
 }
+const between = betweenMachines({ CP, hostKeys, machineSecret, now, ulid, str16, u32, domain, b64u });
 // As the engine's log of answers: a request sent again under its key gets that answer again, and
 // does not run twice.
 const answered = new Map();
@@ -498,7 +500,7 @@ async function api(req, res, url) {
             const machines = Object.entries(MACHINES).filter(([, m]) => m.owner === s.user).map(([id, m]) => {
                 const online = hosts[id] !== undefined || id === 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MG';
                 const v = version(id);
-                const base = { machine_id: id, alias: m.alias, status: 'active', online, key_version: 1, ...(v === undefined ? {} : { engine_version: v }) };
+                const base = { machine_id: id, alias: m.alias, status: 'active', online, key_version: 1, ...between.listed(s.user, id, url.searchParams.get('held') === '1'), ...(v === undefined ? {} : { engine_version: v }) };
                 return online ? base : { ...base, last_seen: now() - 120_000 };
             });
             // One a page added confirms at once, unless the spec says it never does (/__rt/links/mute), and comes online when the spec says (/__rt/links/online). Listed in
@@ -514,7 +516,8 @@ async function api(req, res, url) {
             if (!m) return problem(res, 404, 'not_found', 'Not found');
             // Session hook old-terminals:<machine>: its terminals' program is from an older release.
             const lack = s.hooks.has(`old-terminals:${rm[1]}`) && url.searchParams.get('terminals') === '1' ? { terminals_lack: ['agents', 'folders'] } : {};
-            return json(res, 200, 'resource.list.response', { machine_id: decodeURIComponent(rm[1]), state_id: 'AAAAAAAAAAAAAAAAAAAAAA', seq: 1, resources: m.resources, unknown: [], ...lack });
+            return json(res, 200, 'resource.list.response', { machine_id: decodeURIComponent(rm[1]), state_id: 'AAAAAAAAAAAAAAAAAAAAAA', seq: 1, unknown: [], ...lack,
+                ...between.resources(s.user, USERS[s.user].user_id, decodeURIComponent(rm[1]), m.resources) });
         }
         if (p === '/v1/workspace' && (req.method === 'GET' || req.method === 'PUT')) return await workspace(req, res, s);
         if (ownTab() && p.startsWith('/v1/tabs')) {
@@ -600,6 +603,13 @@ async function api(req, res, url) {
             json(res, 202, 'secret.create.response', { key: body.key, host_key: { pub: hostKeys[body.machine_id], key_version: 1 } });
             setTimeout(() => toSession(s, { type: 'secret.result', machine_id: body.machine_id, key: body.key, ...sealSecret(body.machine_id, body) }), 20);
             return undefined;
+        }
+        const gr = /^\/v1\/machines\/([^/]+)\/(?:grants\/([^/]+)\/revoke|copy-seen)$/.exec(p);
+        if (gr) {
+            if (!ownMachine(s, gr[1])) return problem(res, 404, 'not_found', 'Not found');
+            if (gr[2] === undefined) between.seen(s.user, gr[1]);
+            else between.revoke(s.user, gr[1], gr[2]);
+            return send(res, 204, '');
         }
         const rn = /^\/v1\/machines\/([^/]+)\/rename$/.exec(p);
         if (rn) {
@@ -703,6 +713,8 @@ function runOperation(s, machineId, m, doc, request, keep) {
     if (now() > doc.not_after + 30_000 || doc.not_after > now() + 630_000) {
         return result('failed', { error: { code: 'expired', message: 'the request arrived after its end, or this machine\'s clock is off', retryable: false } });
     }
+    const access = between.operate(s.user, machineId, doc);
+    if (access !== null) return result(access.state, access.extra);
     if (doc.kind === 'terminal.create') {
         const id = `trm_${ulid()}`;
         m.resources.push(term(id, doc.args.label));
@@ -1081,7 +1093,15 @@ async function testApi(req, res, url) {
         for (const s of sessions.values()) for (const ws of [...s.sockets]) ws.close(4000, 'restart');
         return send(res, 204, '');
     }
+    if (url.pathname === '/__rt/between' && req.method === 'POST') {
+        const s = session(req);
+        if (!s) return problem(res, 401, 'unauthenticated', 'Sign in');
+        const said = JSON.parse(await readBody(req));
+        if (said !== null) between.say(s.user, said);
+        return send(res, 200, JSON.stringify(between.now(s.user)), { 'Content-Type': 'application/json' });
+    }
     if (url.pathname === '/__rt/names/reset' && req.method === 'POST') {
+        between.reset();
         for (const [id, n] of Object.entries(JSON.parse(START_NAMES))) {
             MACHINES[id].alias = n.alias;
             for (const r of MACHINES[id].resources) if (n.labels[r.ref.id] !== undefined) r.label = n.labels[r.ref.id];

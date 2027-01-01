@@ -10,7 +10,7 @@ import { EndingSoon } from '@/components/EndingSoon';
 import { DialogsProvider } from '@/components/dialogs/DialogHost';
 import { AddPage } from '@/components/AddPage';
 import { MachineList } from '@/components/MachineList';
-import { MachineNotices } from '@/components/MachineNotices';
+import { CopiedMachines, MachineNotices } from '@/components/MachineNotices';
 import { MachineView } from '@/components/MachineView';
 import { NotFoundPage } from '@/components/NotFound';
 import { OwnTabCopySync } from '@/components/own-tab/OwnTab';
@@ -218,6 +218,7 @@ function Layout() {
             <LockNotice />
             <EndingSoon />
             <MachineNotices />
+            <CopiedMachines />
             <LockNotice count />
           </div>
           <div className={notices}>

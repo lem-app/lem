@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -267,7 +268,7 @@ func TestConnectWithoutItsEngine(t *testing.T) {
 		}
 	}
 	for _, args := range [][]string{{"connect", "a", "b", "c"}, {"connect", "postgres", ""}, {"connect", "--port", "15432"}} {
-		if code, _, stderr := lem(t, args...); code != 2 || stderr != connectUsage {
+		if code, _, stderr := lem(t, args...); code != 2 || stderr != fmt.Sprintf(connectUsage, run+"/lem/services/MACHINE/SERVICE.sock") {
 			t.Errorf("%q: %d, %q", args, code, stderr)
 		}
 	}

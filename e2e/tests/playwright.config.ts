@@ -65,7 +65,7 @@ export default defineConfig({
     {
       name: 'chromium',
       // mobile drives touch through CDP, so Chromium only.
-      testMatch: /(baseline|hostile|signout|signin|signup|long|restart|relay|nat|path|sessions|workspace|mobile|admin|sharing|sharing-apps|frame-site|own-tabs)\.spec\.ts$/,
+      testMatch: /(baseline|hostile|signout|signin|signup|long|restart|relay|nat|path|sessions|workspace|mobile|admin|machines|sharing|sharing-apps|frame-site|own-tabs)\.spec\.ts$/,
       use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } },
     },
     {

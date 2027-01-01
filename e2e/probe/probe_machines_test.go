@@ -265,6 +265,8 @@ type machinesRig struct {
 	h     *cptest.Harness
 	b     *cptest.Browser
 	dials atomic.Int32
+	// Where its public name answers.
+	front string
 
 	mu      sync.Mutex
 	control []net.Conn
@@ -279,9 +281,9 @@ func (r *machinesRig) does(path string) {
 
 // newMachinesRig is a control plane under its public name. Engines reach that name over TLS through a proxy, as
 // it is in no DNS.
-func newMachinesRig(t *testing.T) *machinesRig {
+func newMachinesRig(t *testing.T, opts ...func(*cptest.Setup)) *machinesRig {
 	t.Helper()
-	h := cptest.New(t, func(s *cptest.Setup) { s.Server.Now = time.Now })
+	h := cptest.New(t, append(opts, func(s *cptest.Setup) { s.Server.Now = time.Now })...)
 	h.IdP.Set(func(s *oidctest.Settings) { s.Now = time.Now })
 	rig := &machinesRig{t: t, h: h, b: h.NewBrowser()}
 	front := httptest.NewUnstartedServer(h.Core)
@@ -289,6 +291,7 @@ func newMachinesRig(t *testing.T) *machinesRig {
 	front.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
 	front.StartTLS()
 	t.Cleanup(front.Close)
+	rig.front = front.Listener.Addr().String()
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodConnect || r.Host != cptest.Host+":443" {
 			http.Error(w, "nothing else is proxied", http.StatusForbidden)

@@ -3,7 +3,7 @@
 
 // A machine's own key and its signed answers about its lock, as docs/protocol/lock.md writes them.
 
-import { createCipheriv, createECDH, createHash, generateKeyPairSync, hkdfSync, randomBytes, sign } from 'node:crypto';
+import { createCipheriv, createECDH, createHash, createPrivateKey, createPublicKey, hkdfSync, randomBytes, sign } from 'node:crypto';
 import { D } from './rt.ts';
 
 const sha256 = (b: Buffer) => createHash('sha256').update(b).digest();
@@ -21,14 +21,20 @@ export interface LockMachine {
   answer(id: string, request: Buffer, report: object): { sealed: string; sig: string };
 }
 
-export function lockMachine(): LockMachine {
-  const own = generateKeyPairSync('ed25519');
+// The key the fake host makes for a machine, so that the fakes' own answers are signed by it too.
+function deviceKey(id: string) {
+  const seed = sha256(Buffer.from(`lem-rt-device-${id}`));
+  return createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), seed]), format: 'der', type: 'pkcs8' });
+}
+
+export function lockMachine(id: string): LockMachine {
+  const own = deviceKey(id);
   const sealTo = point().getPublicKey();
   return {
-    pub: (own.publicKey.export({ type: 'spki', format: 'der' }) as Buffer).subarray(-32),
+    pub: (createPublicKey(own).export({ type: 'spki', format: 'der' }) as Buffer).subarray(-32),
     sealTo,
-    answer(id, request, report) {
-      const binding = Buffer.concat([str16(D), str16(id), Buffer.of(0, 0, 0, 1)]);
+    answer(at, request, report) {
+      const binding = Buffer.concat([str16(D), str16(at), Buffer.of(0, 0, 0, 1)]);
       const once = request.subarray(0, 65);
       const e = point();
       const info = Buffer.concat([domain('lem-lock-answer-v1'), binding, once, e.getPublicKey()]);
@@ -38,7 +44,7 @@ export function lockMachine(): LockMachine {
       const plain = JSON.stringify({ key: sealTo.toString('base64url'), ...report });
       const sealed = Buffer.concat([e.getPublicKey(), iv, c.update(plain), c.final(), c.getAuthTag()]);
       const message = Buffer.concat([domain('lem-lock-report-v1'), binding, sha256(request), sha256(sealed)]);
-      return { sealed: sealed.toString('base64url'), sig: sign(null, message, own.privateKey).toString('base64url') };
+      return { sealed: sealed.toString('base64url'), sig: sign(null, message, own).toString('base64url') };
     },
   };
 }

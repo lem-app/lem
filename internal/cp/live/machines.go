@@ -128,6 +128,8 @@ type accessList struct {
 	rev    string
 	grants map[string]wire.MachineGrantItem
 	links  []wire.LinkItem
+	// The machines connected to its services.
+	attached []wire.MachineAttachment
 }
 
 func (l *accessList) allows(grant, service, machineID string, keyVersion uint32, at time.Time) bool {
@@ -164,6 +166,11 @@ func (h *Hub) recordAccess(ctx context.Context, a *engineSession, snap *wire.Inv
 		return nil, false
 	}
 	l := &accessList{from: a, rev: snap.AccessRev, grants: make(map[string]wire.MachineGrantItem, len(snap.MachineGrants)), links: snap.Links}
+	for _, at := range snap.AttachedBy {
+		if at.Machine != "" {
+			l.attached = append(l.attached, wire.MachineAttachment{Resource: at.Resource, Machine: at.Machine})
+		}
+	}
 	// A degraded engine admits nobody, whatever it lists, and what waits for it goes on waiting.
 	if !a.degraded {
 		var err error
@@ -502,6 +509,9 @@ func (h *Hub) operated(w http.ResponseWriter, r *http.Request, p auth.Principal,
 // between adds what there is between the owner's machines, for a page that asks for it: one loaded before
 // there was any refuses the whole list over a kind or a member it does not know.
 func (h *Hub) between(ctx context.Context, res *wire.ResourceListResponse) error {
+	if a := h.engine(res.MachineID); a != nil && !a.machines() {
+		return nil
+	}
 	gs, err := h.db.MachineGrants(ctx, res.MachineID)
 	if err != nil {
 		return err
@@ -512,7 +522,7 @@ func (h *Hub) between(ctx context.Context, res *wire.ResourceListResponse) error
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if l := h.access[res.MachineID]; l != nil {
-		res.AccessRev, res.Links = l.rev, l.links
+		res.AccessRev, res.Links, res.Attached = l.rev, l.links, l.attached
 	}
 	return nil
 }

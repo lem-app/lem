@@ -8,18 +8,18 @@ import { InventoryContext } from '@/lib/inventory';
 import { removedHere } from '@/lib/removed';
 
 export function AccessDelivery() {
-  const { api, signaling, workspace, lock, session } = useLem();
+  const { api, signaling, workspace, lock, names, session } = useLem();
   const inventory = useContext(InventoryContext);
   const trusted = useSignInEnd() === null;
   const account = session.user.id;
   useEffect(() => {
     if (inventory === null) return;
     return new AccessLoop({
-      lem: { api, signaling, workspace, lock },
+      lem: { api, signaling, workspace, lock, names },
       inventory,
       removed: () => removedHere(account),
       trusted,
     }).start();
-  }, [api, signaling, workspace, lock, inventory, account, trusted]);
+  }, [api, signaling, workspace, lock, names, inventory, account, trusted]);
   return null;
 }

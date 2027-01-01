@@ -550,7 +550,7 @@ func (h *Hub) listMachines(w http.ResponseWriter, r *http.Request, p auth.Princi
 			return
 		}
 	}
-	asksHeld := r.URL.Query().Get("held") == "1"
+	asksHeld, asksKeys := r.URL.Query().Get("held") == "1", r.URL.Query().Get("keys") == "1"
 	out := wire.MachineListResponse{Machines: make([]wire.MachineSummary, 0, len(ms))}
 	for _, m := range ms {
 		s := wire.MachineSummary{MachineID: m.ID, Alias: m.Alias, Status: m.Status, KeyVersion: m.KeyVersion,
@@ -563,6 +563,13 @@ func (h *Hub) listMachines(w http.ResponseWriter, r *http.Request, p auth.Princi
 			if s.Held, err = h.db.HeldAsCopy(r.Context(), m.TenantID, m.ID); err != nil {
 				httpx.Internal(w, r, err)
 				return
+			}
+		}
+		if asksKeys && m.Status == "active" {
+			// A key that this release cannot name is one that no machine of the account's can be told.
+			if key, err := protocol.ParseMachineKey(protocol.KeyAlgEd25519, m.PublicKey); err == nil {
+				id := key.ID()
+				s.Key = &wire.MachineKeyID{Alg: protocol.KeyAlgEd25519, KeyID: protocol.EncodeBase64URL(id[:])}
 			}
 		}
 		if left[m.ID] {

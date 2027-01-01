@@ -113,8 +113,10 @@ export class NamesKey {
   async vouch(machineId: string): Promise<void> {
     await this.page.turn(async () => {
       const m = this.machines.at(machineId).pin;
-      if (m !== null && !m.vouched && this.machines.believed(machineId))
+      if (m !== null && !m.vouched && this.machines.believed(machineId)) {
         await this.page.keep({ ...m, vouched: true });
+        await this.page.refresh();
+      }
     });
   }
 

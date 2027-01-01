@@ -29,6 +29,7 @@ import type {
   InventoryItem,
   ResourceListAnswer,
   ResourceListResponse,
+  ServiceItem,
   SealedPutRequest,
   SealedResponse,
   MeResponse,
@@ -71,7 +72,8 @@ export type SealedPut =
 
 export interface Api {
   me(): Promise<MeResponse | null>;
-  machines(opts?: { signal?: AbortSignal }): Promise<MachineListResponse>;
+  // held: also which of them came back with an older copy's state.
+  machines(opts?: { signal?: AbortSignal; held?: boolean }): Promise<MachineListResponse>;
   resources(machineId: string): Promise<ResourceListResponse>;
   createConnection(req: ConnectionCreateRequest): Promise<ConnectionCreateResponse>;
   createOperation(req: OperationCreateRequest): Promise<OperationCreateResponse>;
@@ -81,6 +83,9 @@ export interface Api {
   /** lastSeen: only if the machine was not seen since (0: never), else 409 conflict. */
   revokeMachine(machineId: string, lastSeen?: number): Promise<void>;
   renameMachine(machineId: string, alias: string): Promise<void>;
+  // The machine may be off: it is told before anything else once it is back.
+  revokeMachineGrant(machineId: string, grantId: string): Promise<void>;
+  copySeen(machineId: string): Promise<void>;
   sessions(): Promise<SessionListResponse>;
   logoutAll(): Promise<void>;
   // Every session of the user but this one.
@@ -302,11 +307,18 @@ export class HttpApi implements Api {
     return me;
   }
 
-  async machines(opts: { signal?: AbortSignal } = {}): Promise<MachineListResponse> {
+  async machines(opts: { signal?: AbortSignal; held?: boolean } = {}): Promise<MachineListResponse> {
     const r = must(
-      await this.call('GET', '/v1/machines?removed_by=1', 'machine.list.response', 200, undefined, {
-        signal: opts.signal,
-      }),
+      await this.call(
+        'GET',
+        `/v1/machines?removed_by=1${opts.held ? '&held=1' : ''}&keys=1`,
+        'machine.list.response',
+        200,
+        undefined,
+        {
+          signal: opts.signal,
+        },
+      ),
     );
     this.names?.machines(r.machines);
     return this.account === null ? r : { machines: await this.account.machines(r.machines) };
@@ -322,9 +334,11 @@ export class HttpApi implements Api {
       ),
     );
     if (r.machine_id !== machineId) throw new Error('resource list for another machine');
+    const services = r.resources.filter(isService);
     const list: ResourceListResponse = {
       ...r,
       resources: r.resources.filter(hasScreen),
+      ...(services.length > 0 && { services }),
       unknown: r.unknown.filter((ref) => ref.kind !== 'service'),
     };
     return this.names === null ? list : this.names.open(list);
@@ -370,6 +384,15 @@ export class HttpApi implements Api {
     const unless = lastSeen === undefined ? '' : `?last_seen=${lastSeen}`;
     await this.call('POST', `/v1/machines/${encodeURIComponent(machineId)}/revoke${unless}`, null, 204);
     this.account?.revoked(machineId);
+  }
+
+  async revokeMachineGrant(machineId: string, grantId: string): Promise<void> {
+    const path = `/v1/machines/${encodeURIComponent(machineId)}/grants/${encodeURIComponent(grantId)}/revoke`;
+    await this.call('POST', path, null, 204);
+  }
+
+  async copySeen(machineId: string): Promise<void> {
+    await this.call('POST', `/v1/machines/${encodeURIComponent(machineId)}/copy-seen`, null, 204);
   }
 
   async renameMachine(machineId: string, alias: string): Promise<void> {
@@ -642,7 +665,7 @@ export class HttpApi implements Api {
 
   async relayUsage(): Promise<RelayUsageResponse | null> {
     try {
-      return await this.call('GET', '/v1/relay/usage', 'relay.usage.response', 200);
+      return await this.call('GET', '/v1/relay/usage?machines=1', 'relay.usage.response', 200);
     } catch (e) {
       if (e instanceof ProblemError && e.problem.code === 'not_found') return null;
       throw e;
@@ -652,6 +675,7 @@ export class HttpApi implements Api {
 
 const sharePath = (shareId: string): string => `/v1/shares/${encodeURIComponent(shareId)}`;
 
+const isService = (r: ResourceListAnswer['resources'][number]): r is ServiceItem => r.ref.kind === 'service';
 const hasScreen = (r: ResourceListAnswer['resources'][number]): r is InventoryItem =>
   r.ref.kind !== 'service';
 

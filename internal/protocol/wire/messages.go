@@ -232,7 +232,7 @@ type MachineGrantItem struct {
 	NotAfter int64          `json:"not_after"`
 }
 
-// Name is protocol.LinkName's text, sealed.
+// Name is protocol.LinkName's text, sealed. State is in the machine's list alone, and absent while idle.
 type LinkItem struct {
 	ID       string        `json:"id"`
 	Host     LinkedMachine `json:"host"`
@@ -240,6 +240,7 @@ type LinkItem struct {
 	Listen   *Listen       `json:"listen,omitempty"`
 	NotAfter int64         `json:"not_after"`
 	Name     string        `json:"name,omitempty"`
+	State    string        `json:"state,omitempty"`
 }
 
 type Listen struct {
@@ -1114,6 +1115,13 @@ type MachineSummary struct {
 	EngineVersion string `json:"engine_version,omitempty"`
 	RemovedBy     string `json:"removed_by,omitempty"`
 	Held          bool   `json:"held,omitempty"`
+
+	Key *MachineKeyID `json:"key,omitempty"`
+}
+
+type MachineKeyID struct {
+	Alg   string `json:"alg"`
+	KeyID string `json:"key_id"`
 }
 
 type MeUser struct {
@@ -1370,6 +1378,12 @@ type ResourceListResponse struct {
 	AccessRev     string               `json:"access_rev,omitempty"`
 	MachineGrants []ListedMachineGrant `json:"machine_grants,omitempty"`
 	Links         []LinkItem           `json:"links,omitempty"`
+	Attached      []MachineAttachment  `json:"attached,omitempty"`
+}
+
+type MachineAttachment struct {
+	Resource string `json:"resource"`
+	Machine  string `json:"machine"`
 }
 
 type ListedMachineGrant struct {

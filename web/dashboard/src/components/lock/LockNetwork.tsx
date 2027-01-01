@@ -18,11 +18,13 @@ import { MAX_MACHINES } from '@/lock/roster';
 import { called } from '@/lock/passkey-kind';
 import { VerifyDialog } from './LockMachines';
 import { useActive, useLockRows } from './MachineNames';
+import { useOpenToAll } from './OpenToAll';
 import { RemovePasskeyDialog } from './RemovePasskey';
 import type { LockRow } from './standing';
 import { FULL, listedIn, useBefore, useNetwork, useSigning } from './use-network';
 
 const KEY_CHANGED = 'Machine key changed. Verify it, then switch it off and on.';
+const KEY_VERIFIED = 'Machine key changed. Switch it off and on.';
 
 export function LockNetwork() {
   const network = useNetwork();
@@ -49,7 +51,10 @@ function NetworkCard({ network }: { network: NetworkView }) {
 
   const isChanged = ids.size !== listed.length || listed.some((id) => !ids.has(id));
   const asks = (isChanged || network.split.length > 0) && network.lastBy === null;
-  const { armed, guard, say } = useArming([...ids].sort().join(' '), !asks || busy);
+  const isAdding = asks && [...ids].some((id) => !listed.includes(id));
+  const opens = useOpenToAll(isAdding ? [...ids] : []);
+  const shown = [...[...ids].sort(), opens.shown].join(' ');
+  const { armed, guard, say } = useArming(shown, !asks || busy);
   const set = (id: string, on: boolean) => {
     const next = new Set(ids);
     if (on) next.add(id);
@@ -69,7 +74,7 @@ function NetworkCard({ network }: { network: NetworkView }) {
         {rows.map(({ id, name }) => {
           const on = ids.has(id);
           const isRekeyed = network.rekeyed.includes(id);
-          const text = isRekeyed ? KEY_CHANGED : statusOf(network, id);
+          const text = isRekeyed ? rekeyedText(network, id) : statusOf(network, id);
           const isUnknown = !network.may.includes(id);
           return (
             <li key={id} className="flex min-h-13 items-center gap-3.5 px-5 py-2.5 text-sm">
@@ -110,6 +115,7 @@ function NetworkCard({ network }: { network: NetworkView }) {
           {failed}
         </p>
       )}
+      {opens.text !== null && <div className="border-t border-border px-5 py-3 text-sm">{opens.text}</div>}
       {asks && (
         <div className="flex justify-end gap-2 border-t border-border px-5 py-3">
           {isChanged && (
@@ -120,7 +126,7 @@ function NetworkCard({ network }: { network: NetworkView }) {
           <Button
             size="sm"
             data-arm="network"
-            disabled={busy}
+            disabled={busy || opens.isAsking}
             aria-disabled={!armed}
             onClick={guard('network', () => void go())}
           >
@@ -139,6 +145,9 @@ function NetworkCard({ network }: { network: NetworkView }) {
 }
 
 export const notListed = (id: string): string => `Not in your list (${id.slice(-6)})`;
+
+const rekeyedText = (network: NetworkView, id: string): string =>
+  network.verified.includes(id) ? KEY_VERIFIED : KEY_CHANGED;
 
 function statusOf(network: NetworkView, id: string): string | null {
   if (network.split.includes(id)) return 'Has a different list';

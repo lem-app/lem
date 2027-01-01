@@ -60,7 +60,8 @@ export interface HeldMachine extends MachineRef {
   km: CryptoKey;
 }
 
-export type NameKind = 'terminal' | 'app' | 'host';
+export type NameKind = 'terminal' | 'app' | 'host' | 'service' | 'link';
+const NAME_KINDS: readonly string[] = ['terminal', 'app', 'host', 'service', 'link'];
 export type DocKind = 'names' | 'workspace';
 
 function scope(a: Account): Uint8Array {
@@ -150,7 +151,7 @@ export async function nameKeyOf(a: Account, m: HeldMachine): Promise<HeldNameKey
 
 // The resource is bound in, so the control plane cannot show one name as another's.
 function nameData(a: Account, m: MachineRef, kind: NameKind, id: string): Uint8Array {
-  if (kind !== 'terminal' && kind !== 'app' && kind !== 'host') throw new Error('no such kind of name');
+  if (!NAME_KINDS.includes(kind)) throw new Error('no such kind of name');
   return concat([
     encodeDomain('lem-sealed-name-v1'),
     scope(a),
@@ -195,8 +196,8 @@ export function openName(
 }
 
 // What stands where a name is not known yet, or never will be here.
-export function placeholder(kind: 'machine' | 'terminal' | 'app', id: string): string {
-  const what = { machine: 'Machine', terminal: 'Terminal', app: 'App' }[kind];
+export function placeholder(kind: 'machine' | 'terminal' | 'app' | 'service', id: string): string {
+  const what = { machine: 'Machine', terminal: 'Terminal', app: 'App', service: 'Service' }[kind];
   return `${what} · ${id.slice(-4).toLowerCase()}`;
 }
 

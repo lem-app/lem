@@ -54,6 +54,8 @@ type Config struct {
 	Moved <-chan struct{}
 	Open  func(ctx context.Context, id string) (Stream, error)
 	State func(id string) dial.State
+	// Ports is told of the services without the port turned on for them, and why, each time that is looked at.
+	Ports func(without map[string]State)
 	// Unread is how long a service may go on with nobody left to hear it.
 	Unread time.Duration
 	Clock  protocol.Clock
@@ -367,10 +369,8 @@ func (s *server) rows(held []Service) []Row {
 			r.State = StateEnded
 		case at == dial.Changed:
 			r.State = StateChanged
-		case p != nil && errors.Is(p.err, syscall.EADDRINUSE):
-			r.State = StatePortInUse
 		case p != nil && p.err != nil:
-			r.State = StateNoPort
+			r.State = p.without()
 		case at == dial.Connected:
 			r.State = StateConnected
 		}

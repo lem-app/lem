@@ -5,6 +5,7 @@ import { Alert } from '@lem/design-system/react/card';
 import { Progress } from '@lem/design-system/react/progress';
 import type { RelayPoolUsage, RelayUsageResponse } from '@/api/types';
 import { useLem, useLoad } from '@/app-context';
+import { useReachesOthers } from '@/components/services/use-access';
 
 const GB = 1_000_000_000;
 
@@ -17,11 +18,12 @@ export function resetDay(ms: number): string {
   return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(ms);
 }
 
-export type RelayPool = 'own' | 'shared';
+export type RelayPool = 'own' | 'shared' | 'machines';
 
 export const POOL_LABEL: Record<RelayPool, string> = {
   own: 'Your machines',
   shared: 'Shared with you',
+  machines: 'Between your machines',
 };
 
 // The decoder already refuses anything else; this keeps "NaN of NaN GB" off the screen whatever
@@ -41,6 +43,7 @@ export function relayPools(u: RelayUsageResponse): [RelayPool, RelayPoolUsage][]
   const out: [RelayPool, RelayPoolUsage][] = [];
   if (isPool(u.own)) out.push(['own', u.own]);
   if (isPool(u.shared)) out.push(['shared', u.shared]);
+  if (isPool(u.machines)) out.push(['machines', u.machines]);
   return out;
 }
 
@@ -64,7 +67,11 @@ export function relayUsageText(
 export function useRelayUsage(): RelayUsageResponse | null {
   const { api } = useLem();
   const [u] = useLoad(() => api.relayUsage(), 'relay-usage');
-  return u.state === 'ok' && u.value !== null && relayPools(u.value).length > 0 ? u.value : null;
+  const reaches = useReachesOthers();
+  if (u.state !== 'ok' || u.value === null) return null;
+  const { machines, ...rest } = u.value;
+  const shown = { ...rest, ...(reaches && machines !== undefined && { machines }) };
+  return relayPools(shown).length > 0 ? shown : null;
 }
 
 export function RelayBar({

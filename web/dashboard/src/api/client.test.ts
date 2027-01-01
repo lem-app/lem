@@ -61,6 +61,8 @@ const EVERY: Record<Exclude<keyof Api, 'me'>, (a: Api) => Promise<unknown>> = {
       request: 'A'.repeat(92),
     }),
   revokeMachine: (a) => a.revokeMachine('m_1'),
+  revokeMachineGrant: (a) => a.revokeMachineGrant('m_1', 'mgr_1'),
+  copySeen: (a) => a.copySeen('m_1'),
   renameMachine: (a) => a.renameMachine('m_1', 'workstation'),
   sessions: (a) => a.sessions(),
   logoutAll: (a) => a.logoutAll(),

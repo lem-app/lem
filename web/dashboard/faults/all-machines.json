@@ -1,0 +1,245 @@
+{
+  "suite": ["src/lib/all-machines.test.ts", "src/components/lock/open-to-all.test.tsx"],
+  "faults": [
+    {
+      "id": "all-unsigned",
+      "file": "lib/access.ts",
+      "find": "  !underLock(k.lock, for_) || k.lock.network?.members.includes(machineId) === true;\n",
+      "put": "  true;\n",
+      "test": {
+        "file": "lib/all-machines.test.ts",
+        "name": "a service open to all machines, with Lock on > is not told to one that only a sign-in added, with Lock on"
+      }
+    },
+    {
+      "id": "all-unsigned-connects",
+      "file": "lib/access.ts",
+      "find": "!(isInNetwork(k, at, host) && isInNetwork(k, host, at))",
+      "put": "!isInNetwork(k, host, at)",
+      "test": {
+        "file": "lib/all-machines.test.ts",
+        "name": "a service open to all machines, with Lock on > is not told to one that only a sign-in added, with Lock off"
+      }
+    },
+    {
+      "id": "all-unsigned-offers",
+      "file": "lib/access.ts",
+      "find": "!(isInNetwork(k, at, host) && isInNetwork(k, host, at))",
+      "put": "!isInNetwork(k, at, host)",
+      "test": {
+        "file": "lib/all-machines.test.ts",
+        "name": "a service open to all machines, with Lock on > and nobody is told of what such a one opens to all"
+      }
+    },
+    {
+      "id": "all-older-list",
+      "file": "lib/access.ts",
+      "find": "  return lock.machines.get(at)?.inStep === true;\n",
+      "put": "  return true;\n",
+      "test": {
+        "file": "lib/all-machines.test.ts",
+        "name": "a service open to all machines, with Lock on > waits for the newest list at m_b, and comes with it"
+      }
+    },
+    {
+      "id": "all-left-keeps",
+      "file": "lib/access.ts",
+      "find": "  return isSaid && hasLeft(k, at, host.machine);\n",
+      "put": "  return false;\n",
+      "test": {
+        "file": "lib/all-machines.test.ts",
+        "name": "a service open to all machines, with Lock on > goes from a machine that leaves, with its port, and reads as ending until it has"
+      }
+    },
+    {
+      "id": "all-host-left-kept",
+      "file": "lib/access.ts",
+      "find": "  if (hasLeft(k, host.machine, at)) return true;\n",
+      "put": "",
+      "test": {
+        "file": "lib/all-machines.test.ts",
+        "name": "a service open to all machines, with Lock on > goes from the others when the machine that has it leaves"
+      }
+    },
+    {
+      "id": "all-no-list-is-nobody",
+      "file": "lib/access.ts",
+      "find": "  return network?.head !== undefined && ![...network.members, ...network.rekeyed].includes(machineId);\n",
+      "put": "  return ![...(network?.members ?? []), ...(network?.rekeyed ?? [])].includes(machineId);\n",
+      "test": {
+        "file": "lib/all-machines.test.ts",
+        "name": "a service open to all machines, with Lock on > stays where there is no list, as after a new epoch, and goes with one that names nobody"
+      }
+    },
+    {
+      "id": "all-list-of-nobody-keeps",
+      "file": "lib/access.ts",
+      "find": "  return network?.head !== undefined && !",
+      "put": "  return network !== null && network.members.length > 0 && !",
+      "test": {
+        "file": "lib/all-machines.test.ts",
+        "name": "a service open to all machines, with Lock on > stays where there is no list, as after a new epoch, and goes with one that names nobody"
+      }
+    },
+    {
+      "id": "all-rekeyed-left",
+      "file": "lib/access.ts",
+      "find": ", ...network.rekeyed].includes(machineId)",
+      "put": "].includes(machineId)",
+      "test": {
+        "file": "lib/all-machines.test.ts",
+        "name": "a service open to all machines, with Lock on > stays while the other machine is listed under the key it had"
+      }
+    },
+    {
+      "id": "all-own-access-too",
+      "file": "lib/access.ts",
+      "find": "if ('key_id' in host || k.machines.length === 0) return false;",
+      "put": "if (k.machines.length === 0) return false;",
+      "test": {
+        "file": "lib/all-machines.test.ts",
+        "name": "a service open to all machines, with Lock on > and what one machine alone was given stays"
+      }
+    },
+    {
+      "id": "all-older-list-takes",
+      "file": "lib/access.ts",
+      "find": "  return isSaid && hasLeft",
+      "put": "  return hasLeft",
+      "test": {
+        "file": "lib/all-machines.test.ts",
+        "name": "a service open to all machines, with Lock on > stays while the one that connects has Lock off and the other has not the newest list"
+      }
+    },
+    {
+      "id": "all-no-news",
+      "file": "lib/access-loop.ts",
+      "find": "network?.head, account]",
+      "put": "account]",
+      "test": {
+        "file": "lib/all-machines.test.ts",
+        "name": "a service open to all machines, with Lock on > ends as the last list has it, whatever a machine was being told meanwhile"
+      }
+    },
+    {
+      "id": "all-leaves-once",
+      "file": "lib/access-loop.ts",
+      "find": "      this.taken.delete(whatOf(id, w));\n",
+      "put": "",
+      "test": {
+        "file": "lib/all-machines.test.ts",
+        "name": "a service open to all machines, with Lock on > is there again for one that comes back, as often as it does, and without its port"
+      }
+    },
+    {
+      "id": "all-account-unseen",
+      "file": "lib/access-loop.ts",
+      "find": "network?.head, account]",
+      "put": "network?.head]",
+      "test": {
+        "file": "lib/all-machines.test.ts",
+        "name": "a service open to all machines, with Lock off > is every machine's of the account, and goes when one of the two leaves that"
+      }
+    },
+    {
+      "id": "all-renewed-behind",
+      "file": "lib/access.ts",
+      "find": "      return takesAllMachines(k, at);\n",
+      "put": "      return true;\n",
+      "test": {
+        "file": "lib/all-machines.test.ts",
+        "name": "a service open to all machines, with Lock on > is not renewed by a machine that has yet to hear who left, and is once it has"
+      }
+    },
+    {
+      "id": "all-left-reads-idle",
+      "file": "lib/access-view.ts",
+      "find": " || isOutside(k, at, link)",
+      "put": "",
+      "test": {
+        "file": "lib/all-machines.test.ts",
+        "name": "a service open to all machines, with Lock on > goes from a machine that leaves, with its port, and reads as ending until it has"
+      }
+    },
+    {
+      "id": "join-hidden",
+      "file": "components/lock/OpenToAll.tsx",
+      "find": ".filter((id) => underLock(known.lock, id))",
+      "put": ".filter((id) => known.machines.some((m) => m.machine_id === id) && underLock(known.lock, id))",
+      "test": {
+        "file": "components/lock/open-to-all.test.tsx",
+        "name": "before the touch that adds a machine to the network > one in the list that the control plane leaves out > is named where it does not say, and the press counts once that has been seen"
+      }
+    },
+    {
+      "id": "join-silent",
+      "file": "components/lock/OpenToAll.tsx",
+      "find": "          {silent.map((id) => (\n            <Silent key={id} id={id} />\n          ))}\n",
+      "put": "",
+      "test": {
+        "file": "components/lock/open-to-all.test.tsx",
+        "name": "before the touch that adds a machine to the network > a machine that does not say is named"
+      }
+    },
+    {
+      "id": "join-before-told",
+      "file": "components/lock/JoinNetwork.tsx",
+      "find": "disabled={busy || opens.isAsking}",
+      "put": "disabled={busy}",
+      "test": {
+        "file": "components/lock/open-to-all.test.tsx",
+        "name": "before the touch that adds a machine to the network > it is asked for then, and no press counts before it is there and has been seen"
+      }
+    },
+    {
+      "id": "join-unseen",
+      "file": "components/lock/JoinNetwork.tsx",
+      "find": ", opens.shown].join",
+      "put": "].join",
+      "test": {
+        "file": "components/lock/open-to-all.test.tsx",
+        "name": "before the touch that adds a machine to the network > it is asked for then, and no press counts before it is there and has been seen"
+      }
+    },
+    {
+      "id": "join-in-settings",
+      "file": "components/lock/LockNetwork.tsx",
+      "find": "useOpenToAll(isAdding ? [...ids] : [])",
+      "put": "useOpenToAll([])",
+      "test": {
+        "file": "components/lock/open-to-all.test.tsx",
+        "name": "before the touch that adds a machine to the network > and so it is where it is switched on in Settings, what it opens itself too"
+      }
+    },
+    {
+      "id": "all-untold-unnamed",
+      "file": "components/services/ServiceDialog.tsx",
+      "find": "? null : 'Waiting for a change';",
+      "put": "? null : null;",
+      "test": {
+        "file": "components/lock/open-to-all.test.tsx",
+        "name": "who can use a service that is open to all machines > names each that has yet to be told of it, and each that is not in the network"
+      }
+    },
+    {
+      "id": "all-told-by-any-word",
+      "file": "lib/access.ts",
+      "find": "(l) => l.ended !== true && l.not_after > now && l.host.machine === at",
+      "put": "(l) => l.host.machine === at",
+      "test": {
+        "file": "components/lock/open-to-all.test.tsx",
+        "name": "who can use a service that is open to all machines > by the word of a machine that signs, and not by what the control plane says it has"
+      }
+    },
+    {
+      "id": "all-told-needs-newest",
+      "file": "lib/access.ts",
+      "find": "  if (!isMember(k, who, at) || !isMember(k, at, who)) return false;\n",
+      "put": "  if (!isInNetwork(k, who, at) || !isInNetwork(k, at, who)) return false;\n",
+      "test": {
+        "file": "components/lock/open-to-all.test.tsx",
+        "name": "who can use a service that is open to all machines > and none that has it, while one that was removed is still in the list"
+      }
+    }
+  ]
+}

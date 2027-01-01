@@ -84,6 +84,7 @@ export const network = (over: Partial<NetworkView> = {}): NetworkView => ({
   head: over.members === undefined ? undefined : 'h',
   members: [],
   rekeyed: [],
+  verified: [],
   were: [],
   dropped: [],
   may: ['m_a', 'm_b'],

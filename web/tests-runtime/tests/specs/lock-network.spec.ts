@@ -8,6 +8,7 @@ import type { Locator, Page, WebSocketRoute } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { DAY, keep, made, now, passkey, keyIdOf, rosterOf, type Listed, type Made, type Passkey } from '../lib/lock-history.ts';
 import { lockMachine, type LockMachine } from '../lib/lock-machine.ts';
+import { between, GRANT, keyOf, POSTGRES, SSH } from '../lib/between.ts';
 import { b64, enrollingKeys, linkKeys, machineHello, splitToken } from '../lib/machine-link.ts';
 import { D, RES, U1, signIn } from '../lib/rt.ts';
 
@@ -26,10 +27,11 @@ interface World {
   steps?: (start: Passkey[]) => Passkey[][];
   // What each machine says of the access to it.
   grants?: (pubOf: (id: string) => Buffer) => Record<string, object[]>;
+  links?: (pubOf: (id: string) => Buffer) => Record<string, object[]>;
 }
 
-async function world(page: Page, { knows = true, rekeyed = [], steps = () => [], grants = () => ({}) }: World = {}): Promise<Made> {
-  const machines = new Map<string, LockMachine>([ALPHA, BETA].map((id) => [id, lockMachine()]));
+async function world(page: Page, { knows = true, rekeyed = [], steps = () => [], grants = () => ({}), links = () => ({}) }: World = {}): Promise<Made> {
+  const machines = new Map<string, LockMachine>([ALPHA, BETA].map((id) => [id, lockMachine(id)]));
   const of = (id: string) => {
     const at = machines.get(id);
     if (at === undefined) throw new Error(`no machine ${id}`);
@@ -39,7 +41,7 @@ async function world(page: Page, { knows = true, rekeyed = [], steps = () => [],
   const [by] = start;
   if (by === undefined) throw new Error('no passkey');
   const m = made(start, steps(start));
-  const listed: Listed[] = [ALPHA, BETA].map((id) => ({ id, pub: (rekeyed.includes(id) ? lockMachine() : of(id)).pub }));
+  const listed: Listed[] = [ALPHA, BETA].map((id) => ({ id, pub: (rekeyed.includes(id) ? lockMachine(`${id} before`) : of(id)).pub }));
   const list = rosterOf(m, by, m.before, 1, listed);
   const held = grants((id) => of(id).pub);
   const isOver = !m.epoch.equals(m.before);
@@ -72,7 +74,7 @@ async function world(page: Page, { knows = true, rekeyed = [], steps = () => [],
       ...(knows && {
         ...(isOver ? { roster_seq: 0 } : { roster_seq: 1, roster_head: list.head.toString('base64url') }),
         machine_grants: held[q.machine_id] ?? [],
-        links: [],
+        links: links((id) => of(id).pub)[q.machine_id] ?? [],
       }),
     });
     const id = '0123456789ABCDEFGHJKMNPQRS';
@@ -104,6 +106,7 @@ async function world(page: Page, { knows = true, rekeyed = [], steps = () => [],
   });
 
   await signIn(page);
+  if (knows) await between(page, { [ALPHA]: {}, [BETA]: {} });
   await keep(page, m, null);
   await page.evaluate(
     async ({ account, lockId, pins, head, roster }) => {
@@ -152,6 +155,8 @@ const grant = (n: number, grantee: object) => ({
   ended: true,
 });
 
+const signedKey = (id: string, pub: Buffer) => ({ machine: id, key_version: 1, alg: 'Ed25519', key_id: keyIdOf(pub).toString('base64url') });
+
 const card = (page: Page) => page.getByRole('list', { name: 'In your network' });
 const settle = (page: Page) => expect(page.getByRole('list', { name: 'Machines and Lock' }).getByText('Locked')).toHaveCount(2, { timeout: 30_000 });
 
@@ -190,11 +195,19 @@ test('a machine is switched off by one touch, and each that has not confirmed it
 
 test('a machine whose key changed since it was listed says what to do', async ({ page }) => {
   await world(page, { rekeyed: [BETA] });
+  let answer = () => {};
+  const answered = new Promise<void>((done) => (answer = done));
+  await page.route(`${D}/v1/locks`, async (r) => {
+    await answered;
+    await r.fallback();
+  });
   await page.goto(`${D}/settings/lock`);
-  await settle(page);
-  const said = page.getByText('Machine key changed. Verify it, then switch it off and on.');
-  await expect(card(page).getByRole('listitem').filter({ has: said })).toHaveText(/^beta/);
-  await picture(page, 'settings-changed', said);
+  const changed = card(page).getByRole('listitem').filter({ hasText: 'Machine key changed.' });
+  await expect(changed).toHaveText('betaMachine key changed. Verify it, then switch it off and on.');
+  // It answers with the key that was verified in this browser.
+  answer();
+  await expect(changed).toHaveText('betaMachine key changed. Switch it off and on.');
+  await picture(page, 'settings-changed', changed);
 });
 
 test('a machine that is removed leaves the account, then the network by a touch', async ({ page }) => {
@@ -221,8 +234,8 @@ test('a machine that is removed leaves the account, then the network by a touch'
   await picture(page, 'removed');
 });
 
-test('a machine that is added joins by a touch in the same flow', async ({ page }) => {
-  await world(page);
+test('a machine that is added joins by a touch in the same flow, which says what is open to all', async ({ page }) => {
+  await world(page, { grants: () => ({ [BETA]: [{ ...grant(1, { kind: 'network' }), ended: undefined }] }) });
   await page.goto(`${D}/settings/lock`);
   await settle(page);
   await page.goto(`${D}/machines`);
@@ -235,6 +248,7 @@ test('a machine that is added joins by a touch in the same flow', async ({ page 
   expect(planted.status).toBe(204);
   await page.getByRole('dialog', { name: 'Add this machine?' }).getByRole('button', { name: 'Add', exact: true }).click();
   await expect(dialog.getByText('Add it to your network?')).toBeVisible({ timeout: 60_000 });
+  await expect(dialog.getByRole('list', { name: 'Open to all machines' })).toHaveText('Service (S8T9S1) on beta');
   await picture(page, 'add');
   const touch = dialog.getByRole('button', { name: 'Use passkey' });
   await expect(touch).not.toHaveAttribute('aria-disabled', 'true');
@@ -244,15 +258,77 @@ test('a machine that is added joins by a touch in the same flow', async ({ page 
 });
 
 test('after a passkey is removed, what the network and its access were is there to keep', async ({ page }) => {
-  await world(page, { steps: ([first]) => (first === undefined ? [] : [[first]]), grants: () => ({ [BETA]: [grant(1, { kind: 'network' })] }) });
+  const reached = [
+    { ...grant(2, {}), label: 'beta/grafana', listen: { port: 8080, kind: 'http' } },
+    { ...grant(3, {}), label: 'beta/postgres', listen: { port: 15432, kind: 'tcp' } },
+  ].map(({ grantee: _, ...rest }) => rest);
+  // Sealed, as the machine lists them.
+  let links: { name: string }[] = [];
+  await world(page, {
+    steps: ([first]) => (first === undefined ? [] : [[first]]),
+    grants: (pubOf) => ({
+      [BETA]: [grant(1, { kind: 'network' }), ...reached.map(({ id, resource, not_after, ended }) => ({ id, resource, not_after, ended, grantee: { kind: 'machine', ...signedKey(ALPHA, pubOf(ALPHA)) } }))],
+    }),
+    links: (pubOf) => ({
+      [ALPHA]: reached.map(({ label: _, ...rest }, i) => ({ ...rest, host: signedKey(BETA, pubOf(BETA)), name: links[i]?.name ?? '' })),
+    }),
+  });
+  const host = await keyOf(page, BETA);
+  const services = reached.map(({ resource, label, listen }) => ({ id: resource, label: label.split('/')[1] ?? '', port: listen.port }));
+  await between(page, { [ALPHA]: { links: reached.map(({ ended: _, ...l }) => ({ ...l, host })) }, [BETA]: { services } });
+  const listed = await page.request.get(`${D}/v1/machines/${ALPHA}/resources`, { headers: { 'Lem-User': U1 } });
+  links = ((await listed.json()) as { links: { name: string }[] }).links;
   await page.goto(`${D}/settings/lock`);
   await settle(page);
   await page.getByRole('region', { name: 'Unlock your machines' }).getByRole('button', { name: 'Use passkey' }).click();
   const keeps = page.getByRole('button', { name: 'Keep access' });
   await expect(keeps).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByRole('checkbox')).toHaveCount(3);
+  await expect(page.getByRole('checkbox')).toHaveCount(5);
   for (const box of await page.getByRole('checkbox').all()) await expect(box).toBeChecked();
+  await expect(page.getByTestId('keep-access')).toContainText('http://grafana.beta.localhost:8080');
+  await expect(page.getByTestId('keep-access')).toContainText('127.0.0.1:15432');
   await picture(page, 'keep', keeps);
+});
+
+test('with Lock on, access is what the machine signed and not what the control plane lists', async ({ page }) => {
+  const not_after = Date.now() + 80 * DAY * 1000;
+  const services = [
+    { id: POSTGRES, label: 'postgres', port: 5432 },
+    { id: SSH, label: 'ssh', port: 22 },
+  ];
+  const given = { id: GRANT, resource: POSTGRES, not_after };
+  // Sealed, as the machine lists it.
+  let name = '';
+  await world(page, {
+    grants: (pubOf) => ({ [ALPHA]: [{ ...given, grantee: { kind: 'machine', ...signedKey(BETA, pubOf(BETA)) } }] }),
+    links: (pubOf) => ({ [BETA]: [{ ...given, host: signedKey(ALPHA, pubOf(ALPHA)), name }] }),
+  });
+  await between(page, {
+    [ALPHA]: { services, grants: [{ ...given, grantee: { kind: 'machine', ...(await keyOf(page, BETA)) } }, { id: 'mgr_01JDX5Q0Z8K3M4N5P6R7S8T9W2', resource: SSH, grantee: { kind: 'network' }, not_after }] },
+    [BETA]: { held: true, links: [{ ...given, host: await keyOf(page, ALPHA), label: 'alpha/postgres' }] },
+  });
+  const listed = await page.request.get(`${D}/v1/machines/${BETA}/resources`, { headers: { 'Lem-User': U1 } });
+  name = ((await listed.json()) as { links: { name: string }[] }).links[0]?.name ?? '';
+  const said = page.getByRole('list', { name: 'Services' });
+  await page.goto(`${D}/settings/lock`);
+  await settle(page);
+  await page.goto(`${D}/machines/${ALPHA}`);
+  await expect(said.getByRole('listitem').filter({ hasText: 'ssh' })).toContainText('No machine', { timeout: 30_000 });
+  await picture(page, 'services', said);
+  await page.getByRole('button', { name: 'Access: ssh' }).click();
+  const access = page.getByRole('dialog', { name: 'ssh' });
+  await expect(access.getByRole('switch', { name: 'All machines' })).not.toBeChecked();
+  await access.getByRole('switch', { name: 'All machines' }).click();
+  await expect(access.getByRole('button', { name: 'Give access' })).not.toHaveAttribute('aria-disabled', 'true');
+  await picture(page, 'access');
+  await page.goto(`${D}/machines/${BETA}`);
+  await expect(page.getByRole('list', { name: 'From other machines' })).toContainText('postgres on alpha', { timeout: 30_000 });
+  await picture(page, 'from-others', page.getByRole('list', { name: 'From other machines' }));
+  const copied = page.getByRole('region', { name: 'beta: an older copy' });
+  await expect(copied).toBeVisible();
+  await picture(page, 'older-copy', copied);
+  await copied.getByRole('button', { name: 'It was me' }).click();
+  await expect(copied).toHaveCount(0);
 });
 
 test('nobody hears of a network while the machines keep no list', async ({ page }) => {

@@ -26,7 +26,7 @@ func (a *Engine) newDialer() (*dial.Dialer, error) {
 		Origin: e.CPOrigin, Machine: e.MachineID, KeyVersion: e.KeyVersion, Key: a.cfg.Key.Public(), Sign: a.cfg.Key.Sign,
 		Record: a.reaches, Send: a.send, Envelope: env, Certificate: newCertificate,
 		Network: func(relay bool) dial.Network { return &dialNet{a: a, relay: relay} },
-		Clock:   a.cfg.Clock, Logf: a.logf,
+		Clock:   a.cfg.Clock, Logf: a.logf, Moved: a.linkMoved,
 	})
 }
 

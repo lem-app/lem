@@ -1,0 +1,822 @@
+{
+  "suite": [
+    "src/lib/access.test.ts",
+    "src/lib/access-ops.test.ts",
+    "src/components/services/services.test.tsx",
+    "src/components/lock/network.test.tsx",
+    "src/components/RelayUsage.test.tsx",
+    "src/components/dialogs/dialogs.test.tsx"
+  ],
+  "faults": [
+    {
+      "id": "told-left-out-loses-port",
+      "file": "lib/access.ts",
+      "find": "      if (was === null && isLeftOut(k, at, lists(at), grant.id, now)) continue;\n",
+      "put": "",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "a machine that was given access is told of it > not of what it had no room to sign that it has, which would turn the port off"
+      }
+    },
+    {
+      "id": "told-removed",
+      "file": "lib/access.ts",
+      "find": " || status !== 'active' || isGone(k, at, { machine: host })) continue;",
+      "put": " || status !== 'active') continue;",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "a machine that was given access is told of it > not of a machine that was removed here"
+      }
+    },
+    {
+      "id": "told-ending",
+      "file": "lib/access.ts",
+      "find": " || isEnding(lists(host), grant.id)) continue;",
+      "put": ") continue;",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "a machine that was given access is told of it > with Lock on, not of access that is ending"
+      }
+    },
+    {
+      "id": "told-over",
+      "file": "lib/access.ts",
+      "find": "grant.ended === true || grant.not_after <= now ||",
+      "put": "grant.ended === true ||",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "a machine that was given access is told of it > not of access that is over"
+      }
+    },
+    {
+      "id": "told-twice",
+      "file": "lib/access.ts",
+      "find": "      if (!other) out.push",
+      "put": "      out.push",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "a machine that was given access is told of it > not twice for one service"
+      }
+    },
+    {
+      "id": "told-ended-as-held",
+      "file": "lib/access.ts",
+      "find": "          l.ended !== true &&\n",
+      "put": "",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "a machine that was given access is told of it > where all machines have access, though Lock ended what it had of its own"
+      }
+    },
+    {
+      "id": "told-lock-ended",
+      "file": "lib/access.ts",
+      "find": "      if (was?.ended === true || (was",
+      "put": "      if ((was",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "a machine that was given access is told of it > not where Lock ended what it had"
+      }
+    },
+    {
+      "id": "told-list-key",
+      "file": "lib/access.ts",
+      "find": "  if (pinned !== null)\n    return",
+      "put": "  if (pinned !== null && k.machines.every((x) => x.key === undefined))\n    return",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "a machine that was given access is told of it > with Lock on, to the key that this browser holds it to"
+      }
+    },
+    {
+      "id": "told-outside-network",
+      "file": "lib/access.ts",
+      "find": "k.lock.network?.members.includes(machineId) === true",
+      "put": "true",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "a machine that was given access is told of it > not where all machines have access and it is not in the network"
+      }
+    },
+    {
+      "id": "told-with-port",
+      "file": "lib/access-loop.ts",
+      "find": "const row = { id: grant.id, host: on, resource: grant.resource };",
+      "put": "const row = { id: grant.id, host: on, resource: grant.resource, ...(was?.listen && { listen: was.listen }) };",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "a machine that was given access is told of it > again where what it had ended by its date, without its port"
+      }
+    },
+    {
+      "id": "told-name-taken",
+      "file": "lib/access-loop.ts",
+      "find": "held.some((h) => h.pair.machine === n && h.host !== w.host)",
+      "put": "false",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "a machine that was given access is told of it > under a name that no other machine or service has there"
+      }
+    },
+    {
+      "id": "told-forever",
+      "file": "lib/access-loop.ts",
+      "find": "      this.told.add(whatOf(id, w));\n",
+      "put": "",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "a machine that was given access is told of it > and not over and over where it refuses"
+      }
+    },
+    {
+      "id": "renews-list-names",
+      "file": "lib/access-loop.ts",
+      "find": "    const { links } = accessOf(this.d.lem.lock.view, id, this.lists(id));\n    for (const l of links) {",
+      "put": "    const links = this.lists(id)?.links ?? [];\n    for (const l of links) {",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "what a machine holds of another is renewed there > with Lock on, by the port and the names of the machine's word and not the list's"
+      }
+    },
+    {
+      "id": "renews-removed-host",
+      "file": "lib/access-loop.ts",
+      "find": " || !mayTrust(this.known(), id, l.host)) continue;",
+      "put": ") continue;",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "what a machine holds of another is renewed there > not of a machine removed here"
+      }
+    },
+    {
+      "id": "taken-unsaid",
+      "file": "lib/access.ts",
+      "find": "return all !== null && !all.some",
+      "put": "return !(all ?? []).some",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "what was taken away at the other end goes > not where the other end has not said"
+      }
+    },
+    {
+      "id": "taken-cut",
+      "file": "lib/access.ts",
+      "find": "m?.grants == null || m.accessCut ? null",
+      "put": "m?.grants == null ? null",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "what was taken away at the other end goes > not where its word was cut short"
+      }
+    },
+    {
+      "id": "removal-once",
+      "file": "lib/access-loop.ts",
+      "find": "      if (this.taken.has(what)) continue;\n",
+      "put": "      if (this.taken.has(what)) continue;\n      this.taken.add(what);\n",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "a removed machine > is tried again where the machine was not told"
+      }
+    },
+    {
+      "id": "services-below",
+      "file": "lib/access-view.ts",
+      "find": "  list !== null &&\n  (",
+      "put": "  list !== null &&\n  (true || ",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "to a machine below the version that has it > nothing of it is shown at m_b"
+      }
+    },
+    {
+      "id": "access-held-back",
+      "file": "lib/access-view.ts",
+      "find": "  return row === undefined || row.ending === true ? 'ending' : 'given';",
+      "put": "  return 'given';",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "Access > with Lock on > is what the machine signed, and not what the list says or leaves out"
+      }
+    },
+    {
+      "id": "access-untold",
+      "file": "components/services/ServiceDialog.tsx",
+      "find": " && !isUntold(known, at, 'grants');",
+      "put": ";",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "Access > with Lock on > is not changed where the machine has not said what it is"
+      }
+    },
+    {
+      "id": "access-outside",
+      "file": "components/services/ServiceDialog.tsx",
+      "find": "isMember(known, who, at)",
+      "put": "true",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "Access > with Lock on > not to one outside the network"
+      }
+    },
+    {
+      "id": "access-by-sign-in",
+      "file": "components/services/ServiceDialog.tsx",
+      "find": "        stepUp(tabStorage(), accessPath(at, id, gives));\n        return;\n",
+      "put": "",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "Access > asks for a new sign-in, and then for the press again"
+      }
+    },
+    {
+      "id": "access-lost-revoke",
+      "file": "lib/access-ops.ts",
+      "find": "    if (!done) await d.lem.api.revokeMachineGrant(at, g.id);\n",
+      "put": "",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "Access > that the machine did not take is kept for it, and reads as ending until it has"
+      }
+    },
+    {
+      "id": "access-unarmed",
+      "file": "components/services/ServiceDialog.tsx",
+      "find": "onClick={guard('access', () => void save())}",
+      "put": "onClick={() => void save()}",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "Access > takes no press that began before its words"
+      }
+    },
+    {
+      "id": "shell-unsaid",
+      "file": "lib/access-view.ts",
+      "find": "  s.upstream.port === SSH || ",
+      "put": "  ",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "Access > says what port 22 gives"
+      }
+    },
+    {
+      "id": "reach-removed",
+      "file": "lib/access-view.ts",
+      "find": "goneFor(k, at).has(link.host.machine) || ",
+      "put": "",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "From other machines > a removed machine reads as ending, and offers nothing"
+      }
+    },
+    {
+      "id": "port-unasked",
+      "file": "components/services/FromOthers.tsx",
+      "find": "on ? dialogs.open({ kind: 'local-port', machineId: at, id: link.id }) : void turnOff()",
+      "put": "on\n                    ? void setPort(ops, at, link.id, { port: 1024, kind: 'tcp' })\n                    : void turnOff()",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "From other machines > the port is asked for, with who can then reach it, and goes at once"
+      }
+    },
+    {
+      "id": "hold-without-network",
+      "file": "components/MachineNotices.tsx",
+      "find": "if (!hasNetwork) return null;",
+      "put": "",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "a machine that came back as an older copy > is not asked about where there is no network, nor is the control plane"
+      }
+    },
+    {
+      "id": "hold-asked-without-network",
+      "file": "components/MachineNotices.tsx",
+      "find": "askHeld(hasNetwork)",
+      "put": "askHeld(true)",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "a machine that came back as an older copy > is not asked about where there is no network, nor is the control plane"
+      }
+    },
+    {
+      "id": "hold-unseen",
+      "file": "components/MachineNotices.tsx",
+      "find": "m.held === true",
+      "put": "false",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "a machine that came back as an older copy > is asked about, and it is one press to say it was me"
+      }
+    },
+    {
+      "id": "relay-below",
+      "file": "components/RelayUsage.tsx",
+      "find": "reaches && machines !== undefined",
+      "put": "machines !== undefined",
+      "test": {
+        "file": "components/RelayUsage.test.tsx",
+        "name": "has a line for what goes between the machines, once one of them has that"
+      }
+    },
+    {
+      "id": "keep-other-port",
+      "file": "lib/keep-access.ts",
+      "find": "now === undefined || shownIn(now) !== shownIn(link)",
+      "put": "now === undefined",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "Keep access > where both ends of it ended > not with a port other than was shown"
+      }
+    },
+    {
+      "id": "keep-one-end",
+      "file": "lib/keep-access.ts",
+      "find": "  for (const h of e.halves) await keepHalf(d, h);\n",
+      "put": "",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "Keep access > where both ends of it ended > it is one row, with its port, and is kept at both"
+      }
+    },
+    {
+      "id": "drop-one-end",
+      "file": "lib/keep-access.ts",
+      "find": "  for (const { at, link } of e.halves) await drop(d, at, removal(at, link.id));\n",
+      "put": "",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "Keep access > where both ends of it ended > it is dropped at both"
+      }
+    },
+    {
+      "id": "gone-elsewhere",
+      "file": "lib/access.ts",
+      "find": "...listed.map((m) => m.machine_id)",
+      "put": "",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "a removed machine > is taken away from any browser of the owner, and not only from the one that removed it"
+      }
+    },
+    {
+      "id": "gone-by-signed-list",
+      "file": "lib/access.ts",
+      "find": "...(lock.network?.dropped ?? []), ",
+      "put": "",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "a removed machine > with Lock on, where the signed list dropped it"
+      }
+    },
+    {
+      "id": "gone-by-unsigned-word",
+      "file": "lib/access.ts",
+      "find": "const listed = underLock(lock, at) ? [] : machines",
+      "put": "const listed = machines",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "a removed machine > and not where only the control plane has it as removed"
+      }
+    },
+    {
+      "id": "gone-unnoticed",
+      "file": "lib/access-loop.ts",
+      "find": "goneFor(this.known(), id).size",
+      "put": "this.d.removed().size",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "a removed machine > and once it is listed as removed, where it was not listed at all"
+      }
+    },
+    {
+      "id": "given-again",
+      "file": "lib/access-ops.ts",
+      "find": "      if (out.what === 'changed') await look(d, at);\n      if (out.what !== 'done') throw refusedBy(out);\n",
+      "put": "      if (out.what === 'changed') return await giveAccess(d, at, service, all);\n      if (out.what !== 'done') throw refusedBy(out);\n",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "Access > that changed meanwhile is not given again without a press"
+      }
+    },
+    {
+      "id": "given-old-key",
+      "file": "lib/access-ops.ts",
+      "find": " && grantee.key_version === to.key_version && grantee.key_id === to.key_id",
+      "put": "",
+      "test": {
+        "file": "lib/access-ops.test.ts",
+        "name": "giving access > goes to the key of now, whatever another key of that machine has"
+      }
+    },
+    {
+      "id": "given-old-kept",
+      "file": "components/services/ServiceDialog.tsx",
+      "find": "[...offs, ...rows.filter((r) => r.state === 'changed' && gives.includes(whoOf(r)))]",
+      "put": "offs",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "Access > that a machine had under another key is said to be so, and is given to the new one in its place"
+      }
+    },
+    {
+      "id": "given-key-unsaid",
+      "file": "lib/access-view.ts",
+      "find": "    if (isOtherKey(k, at, g.grantee)) return 'changed';\n",
+      "put": "",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "Access > that a machine had under another key is said to be so, and is given to the new one in its place"
+      }
+    },
+    {
+      "id": "given-another-service",
+      "file": "lib/access-ops.ts",
+      "find": "  resource === service &&\n",
+      "put": "",
+      "test": {
+        "file": "lib/access-ops.test.ts",
+        "name": "giving access > to one service says nothing of another"
+      }
+    },
+    {
+      "id": "given-unasked",
+      "file": "lib/access-ops.ts",
+      "find": "  if (underLock(d.lem.lock.view, at)) await report(d.lem.lock, at);\n  const list",
+      "put": "  const list",
+      "test": {
+        "file": "lib/access-ops.test.ts",
+        "name": "giving access > with Lock on goes by what the machine signs when it is asked"
+      }
+    },
+    {
+      "id": "given-old-rev",
+      "file": "lib/access-ops.ts",
+      "find": "      rev = out.rev ?? rev;\n",
+      "put": "",
+      "test": {
+        "file": "lib/access-ops.test.ts",
+        "name": "giving access > to several is one after the other, each by the state that the one before left"
+      }
+    },
+    {
+      "id": "given-untold",
+      "file": "lib/access-ops.ts",
+      "find": "      await toldAgain(d, at);\n      d.inventory.accessMoved();\n",
+      "put": "      await toldAgain(d, at);\n",
+      "test": {
+        "file": "lib/access-ops.test.ts",
+        "name": "giving access > to several is one after the other, each by the state that the one before left"
+      }
+    },
+    {
+      "id": "taken-untold",
+      "file": "lib/access-ops.ts",
+      "find": "  if (isUp) await toldAgain(d, at);\n  d.inventory.accessMoved();\n",
+      "put": "  if (isUp) await toldAgain(d, at);\n",
+      "test": {
+        "file": "lib/access-ops.test.ts",
+        "name": "taking it away has the others looked at"
+      }
+    },
+    {
+      "id": "port-gone",
+      "file": "lib/access-ops.ts",
+      "find": "    if (listen !== undefined && !isTrusted) throw new AccessRefused(CHANGED);\n",
+      "put": "",
+      "test": {
+        "file": "lib/access-ops.test.ts",
+        "name": "a port > is not set for access whose machine is gone"
+      }
+    },
+    {
+      "id": "port-ended",
+      "file": "lib/access-ops.ts",
+      "find": " || l.ended === true) throw",
+      "put": ") throw",
+      "test": {
+        "file": "lib/access-ops.test.ts",
+        "name": "a port > is not set for access that Lock ended"
+      }
+    },
+    {
+      "id": "refusal-raw",
+      "file": "lib/access-ops.ts",
+      "find": "        : 'The machine refused this. Try again.';",
+      "put": "        : message;",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "Access > refused by the machine is told in the words of the page"
+      }
+    },
+    {
+      "id": "access-disarmed",
+      "file": "components/services/ServiceDialog.tsx",
+      "find": "useArming(shown, !isChanged",
+      "put": "useArming('', !isChanged",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "Access > waits again when what the press covers changes"
+      }
+    },
+    {
+      "id": "access-over",
+      "file": "components/services/ServiceDialog.tsx",
+      "find": "rows.filter((r) => r.state === 'given').map(whoOf)",
+      "put": "rows.filter((r) => r.state === 'given' || r.state === 'ended').map(whoOf)",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "Access > that is over is given again"
+      }
+    },
+    {
+      "id": "shell-hidden",
+      "file": "lib/access-view.ts",
+      "find": " || (underLock(k.lock, at) && /^ssh(-\\d+)?$/.test(s.label))",
+      "put": "",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "Access > with Lock on > to a service named ssh is told as a shell, whatever port the list gives"
+      }
+    },
+    {
+      "id": "shell-kept-unsaid",
+      "file": "components/lock/KeepAccess.tsx",
+      "find": "ended.some(isShell) && ",
+      "put": "false && ",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "Keep access > to a service on port 22 is told as a shell, while it is ticked"
+      }
+    },
+    {
+      "id": "add-anyway-unasked",
+      "file": "components/services/AddServiceDialog.tsx",
+      "find": "if (out.listener != null) setOther(out.listener);",
+      "put": "if (out.listener != null) void add(out.listener);",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "Services > another user's program is told of, and is taken only by a press on that"
+      }
+    },
+    {
+      "id": "add-anyway-unnamed",
+      "file": "components/services/AddServiceDialog.tsx",
+      "find": "void add(other))",
+      "put": "void add())",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "Services > another user's program is told of, and is taken only by a press on that"
+      }
+    },
+    {
+      "id": "add-anyway-unarmed",
+      "file": "components/services/AddServiceDialog.tsx",
+      "find": "onClick={guard('anyway', () => void add(other))}",
+      "put": "onClick={() => void add(other)}",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "Services > another user's program is told of, and is taken only by a press on that"
+      }
+    },
+    {
+      "id": "connect-anyway-unarmed",
+      "file": "components/dialogs/AppDialog.tsx",
+      "find": "onClick={guard('anyway', approve)}",
+      "put": "onClick={approve}",
+      "test": {
+        "file": "components/dialogs/dialogs.test.tsx",
+        "name": "Connect an app > asks first when another user's program serves the port; yes sends a new document naming it"
+      }
+    },
+    {
+      "id": "reach-offline",
+      "file": "components/services/FromOthers.tsx",
+      "find": "                isUp &&\n",
+      "put": "",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "From other machines > nothing is switched at a machine that is offline"
+      }
+    },
+    {
+      "id": "reach-other-key",
+      "file": "components/services/FromOthers.tsx",
+      "find": "(r.link.listen !== undefined || mayTrust(known, at, r.link.host))",
+      "put": "true",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "From other machines > one with another key reads as changed, and nothing of it can be switched"
+      }
+    },
+    {
+      "id": "reach-taken-unsaid",
+      "file": "lib/access-view.ts",
+      "find": " || isTakenAway(k, lists, link)",
+      "put": "",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "From other machines > what was taken away there reads as ending"
+      }
+    },
+    {
+      "id": "port-taken-offered",
+      "file": "components/services/LocalPortDialog.tsx",
+      "find": " && !portsAt(known, lists, at).has(own)",
+      "put": "",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "From other machines > offers none that a service here has"
+      }
+    },
+    {
+      "id": "port-of-the-ended",
+      "file": "components/services/LocalPortDialog.tsx",
+      "find": " || l.ended === true",
+      "put": "",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "From other machines > offers the port that only what Lock ended has"
+      }
+    },
+    {
+      "id": "told-host-key",
+      "file": "lib/access.ts",
+      "find": " || underLock(k.lock, machineId)) return null;",
+      "put": ") return null;",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "a machine that was given access is told of it > with Lock on where it is only, of no key that nobody here knows"
+      }
+    },
+    {
+      "id": "told-others-access",
+      "file": "lib/access.ts",
+      "find": "grantee.machine !== at || ",
+      "put": "",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "a machine that was given access is told of it > not of what another machine was given, nor of a service still without its name"
+      }
+    },
+    {
+      "id": "told-old-rev",
+      "file": "lib/access-loop.ts",
+      "find": "      rev = out.rev ?? rev;\n",
+      "put": "",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "a machine that was given access is told of it > of two, the second by the state that the first left"
+      }
+    },
+    {
+      "id": "taken-unread",
+      "file": "lib/access-loop.ts",
+      "find": "    await this.d.inventory.reloadMachine(machine);\n",
+      "put": "",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "what was taken away at the other end goes > not where the other end has it by now"
+      }
+    },
+    {
+      "id": "member-by-all",
+      "file": "components/services/ServiceDialog.tsx",
+      "find": "isMember(known, who, at)",
+      "put": "takesAllMachines(known, at) && isMember(known, who, at)",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "Access > with Lock on > goes by who is in the network, also while one that was removed here is still in it"
+      }
+    },
+    {
+      "id": "removed-offered",
+      "file": "components/services/ServiceDialog.tsx",
+      "find": " && !known.removed.has(m.machine_id)",
+      "put": "",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "Access > with Lock on > goes by who is in the network, also while one that was removed here is still in it"
+      }
+    },
+    {
+      "id": "port-off-refused",
+      "file": "lib/access-ops.ts",
+      "find": "if (listen !== undefined && !isTrusted)",
+      "put": "if (!isTrusted)",
+      "test": {
+        "file": "lib/access-ops.test.ts",
+        "name": "a port > of a service open to all goes off while a machine removed here is still in the network, and gains no time"
+      }
+    },
+    {
+      "id": "port-off-renews",
+      "file": "lib/access-ops.ts",
+      "find": "isTrusted ? longestEnd(Date.now()) : l.not_after",
+      "put": "longestEnd(Date.now())",
+      "test": {
+        "file": "lib/access-ops.test.ts",
+        "name": "a port > of a service open to all goes off while a machine removed here is still in the network, and gains no time"
+      }
+    },
+    {
+      "id": "port-off-disabled",
+      "file": "components/services/FromOthers.tsx",
+      "find": "(r.link.listen !== undefined || mayTrust(known, at, r.link.host))",
+      "put": "mayTrust(known, at, r.link.host)",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "From other machines > a port can be turned off where none could be turned on"
+      }
+    },
+    {
+      "id": "cut-left",
+      "file": "lib/access.ts",
+      "find": "  if (!underLock(k.lock, at) || k.lock.machines.get(at)?.accessCut !== true) return told;\n",
+      "put": "  return told;\n",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "a removed machine > with Lock on, also of what the machine had no room to sign"
+      }
+    },
+    {
+      "id": "cut-always",
+      "file": "lib/access.ts",
+      "find": " || k.lock.machines.get(at)?.accessCut !== true) return told;",
+      "put": ") return told;",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "a removed machine > but by the list alone where nothing was left out, or against what was signed, not"
+      }
+    },
+    {
+      "id": "cut-over-signed",
+      "file": "lib/access.ts",
+      "find": "!of.some((o) => o.id === x.id)",
+      "put": "true",
+      "test": {
+        "file": "lib/access.test.ts",
+        "name": "a removed machine > but by the list alone where nothing was left out, or against what was signed, not"
+      }
+    },
+    {
+      "id": "cut-grants-unshown",
+      "file": "lib/access-view.ts",
+      "find": "accessWithGone(k, at, list)\n    .grants",
+      "put": "{ grants: k.lock.machines.get(at)?.grants ?? list?.machine_grants ?? [] }\n    .grants",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "Access > with Lock on > of a machine that is gone shows also where the machine had no room to sign it"
+      }
+    },
+    {
+      "id": "cut-links-unshown",
+      "file": "lib/access-view.ts",
+      "find": "accessWithGone(k, at, list).links.map",
+      "put": "({ links: k.lock.machines.get(at)?.links ?? list?.links ?? [] }).links.map",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "Access > with Lock on > of a machine that is gone shows also where the machine had no room to sign it"
+      }
+    },
+    {
+      "id": "given-unseen",
+      "file": "lib/access-ops.ts",
+      "find": "      if (out.what === 'changed') await look(d, at);\n",
+      "put": "",
+      "test": {
+        "file": "lib/access-ops.test.ts",
+        "name": "with Lock on, what changed is there to see when the press ends"
+      }
+    },
+    {
+      "id": "kept-untrusted",
+      "file": "lib/keep-access.ts",
+      "find": " || !mayTrust(d.known(), at, link.host)",
+      "put": "",
+      "test": {
+        "file": "lib/keep-access.test.ts",
+        "name": "a machine that the list dropped during the press is not trusted again"
+      }
+    },
+    {
+      "id": "keep-http-port",
+      "file": "components/lock/KeepAccess.tsx",
+      "find": "pair === undefined ? localAddress(listen.port) : reachAddress(listen, pair)",
+      "put": "localAddress(listen.port)",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "Keep access > where both ends of it ended > it shows an HTTP port as the machine does"
+      }
+    },
+    {
+      "id": "cut-of-others",
+      "file": "lib/access.ts",
+      "find": "gone.has(l.host.machine) && isLeftOut",
+      "put": "isLeftOut",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "Access > with Lock on > of a machine that is gone shows also where the machine had no room to sign it"
+      }
+    }
+  ]
+}

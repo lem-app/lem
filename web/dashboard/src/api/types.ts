@@ -18,6 +18,16 @@ export type ResourceRef = { kind: 'terminal'; id: string } | { kind: 'app'; id: 
 export type ServiceRef = { kind: 'service'; id: string };
 export type Target = ResourceRef | ServiceRef | { kind: 'machine'; id: string };
 
+export interface ServiceItem {
+  ref: ServiceRef;
+  label: string;
+  name?: string;
+  recovered?: boolean;
+  created_at: number;
+  updated_at: number;
+  upstream: { kind: 'loopback'; port: number; family: 'v4' | 'v6' };
+}
+
 export interface TerminalItem {
   ref: { kind: 'terminal'; id: string };
   label: string;
@@ -139,6 +149,9 @@ export interface MachineSummary {
   // Printable ASCII, display text.
   engine_version?: string;
   removed_by?: 'machine';
+  // It came back with an older copy's state, and asks nothing of the others until its owner says that it was them.
+  held?: true;
+  key?: { alg: string; key_id: string };
 }
 
 export interface MachineListResponse {
@@ -157,11 +170,14 @@ export interface ResourceListResponse {
   access_rev?: string;
   machine_grants?: (MachineGrantItem & { ending?: true })[];
   links?: LinkItem[];
+  // The machines connected to its services now.
+  attached?: { resource: string; machine: string }[];
+  services?: ServiceItem[];
 }
 
-// With what no screen shows yet.
-export interface ResourceListAnswer extends Omit<ResourceListResponse, 'resources' | 'unknown'> {
-  resources: (InventoryItem | { ref: ServiceRef })[];
+// The services among the resources, as the control plane sends them.
+export interface ResourceListAnswer extends Omit<ResourceListResponse, 'resources' | 'unknown' | 'services'> {
+  resources: (InventoryItem | ServiceItem)[];
   unknown: (ResourceRef | ServiceRef)[];
 }
 
@@ -190,7 +206,12 @@ export interface LinkItem {
   listen?: { port: number; kind: string };
   not_after: number;
   name?: string;
+  state?: LinkState;
+  // The name opened: machine/service, as they are typed.
+  label?: string;
 }
+
+export type LinkState = 'connected' | 'port_in_use' | 'no_port' | 'changed';
 
 export type ConnectionCreateRequest = {
   user_id: string;
@@ -261,6 +282,7 @@ export interface RelayPoolUsage {
 export interface RelayUsageResponse {
   own?: RelayPoolUsage;
   shared?: RelayPoolUsage;
+  machines?: RelayPoolUsage;
   resets_at: number;
 }
 
@@ -280,6 +302,7 @@ export interface OperationReply {
   target?: Target;
   error?: OpError;
   discovery?: unknown;
+  rev?: string;
 }
 
 export interface OperationCreateResponse {
@@ -1043,6 +1066,35 @@ export type OperationDoc =
       key: string;
       target: { kind: 'terminal'; id: string };
       args: { label: string };
+    }
+  | {
+      kind: 'service.create';
+      key: string;
+      target: { kind: 'machine'; id: string };
+      args: { label: string; port: number; addr?: '127.0.0.1' | '::1'; listener_uid?: number | 'none' };
+    }
+  | { kind: 'service.delete'; key: string; target: ServiceRef; args: Record<string, never> }
+  | { kind: 'service.rename'; key: string; target: ServiceRef; args: { label: string } }
+  | {
+      kind: 'link.grant';
+      key: string;
+      target: ServiceRef;
+      args: { rev: string; grant_id: string; grantee: MachineGrantee; not_after: number; display: string };
+    }
+  | {
+      kind: 'link.set';
+      key: string;
+      target: { kind: 'machine'; id: string };
+      args: {
+        rev: string;
+        link_id: string;
+        host: LinkItem['host'];
+        resource: string;
+        name: string;
+        machine_name: string;
+        not_after: number;
+        listen?: { port: number; kind: string };
+      };
     }
   | {
       kind: 'link.renew';

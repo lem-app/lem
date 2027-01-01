@@ -576,6 +576,7 @@ func (c *ctrl) inventory() {
 			return
 		case <-changed:
 		case <-c.a.names.replaced:
+		case <-c.a.linked:
 		}
 		c.sendSnapshot()
 	}
@@ -642,6 +643,7 @@ func (c *ctrl) snapshot() {
 	}
 	if c.version() >= wire.VersionMachines {
 		snap.AccessRev, snap.MachineGrants, snap.Links = inv.AccessRev, inv.MachineGrants, c.a.names.sealLinks(inv.Links)
+		c.a.linkStates(snap.Links)
 	}
 	c.fitNames(snap)
 	if err := c.send(snap); err != nil {
