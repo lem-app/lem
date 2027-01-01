@@ -31,16 +31,16 @@ RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
 # fails.
 RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
     f=internal/engine/host/control.go \
- && [ "$(grep -c '^var supportedProto = \[\]int{wire.Version, wire.VersionSealed, wire.VersionLock, wire.VersionNames, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList, wire.VersionLockCopy}$' "$f")" = 1 ] \
- && sed 's/^\(var supportedProto = \[\]int{wire.Version\), wire.VersionSealed, wire.VersionLock, wire.VersionNames, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList, wire.VersionLockCopy}$/\1, wire.VersionSharing, wire.VersionDiscovery}/' "$f" >/tmp/control-proto3.go \
+ && [ "$(grep -c '^var supportedProto = \[\]int{wire.Version, wire.VersionLock, wire.VersionNames, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList, wire.VersionLockCopy, wire.VersionMachines}$' "$f")" = 1 ] \
+ && sed 's/^\(var supportedProto = \[\]int{wire.Version\), wire.VersionLock, wire.VersionNames, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList, wire.VersionLockCopy, wire.VersionMachines}$/\1, wire.VersionSharing, wire.VersionDiscovery}/' "$f" >/tmp/control-proto3.go \
  && [ "$(diff "$f" /tmp/control-proto3.go | grep -c '^[<>]')" = 2 ] \
  && printf '{"Replace":{"%s":"/tmp/control-proto3.go"}}' "$PWD/$f" >/tmp/proto3.json \
  && go build -trimpath -overlay /tmp/proto3.json -o /out/lem-proto3 ./cmd/lem
 # Likewise one from before a lock's passkeys had names, for the lock lane.
 RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
     f=internal/engine/host/control.go \
- && [ "$(grep -c '^var supportedProto = .*, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList, wire.VersionLockCopy}$' "$f")" = 1 ] \
- && sed '/^var supportedProto = /s/, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList, wire.VersionLockCopy}$/}/' "$f" >/tmp/control-proto12.go \
+ && [ "$(grep -c '^var supportedProto = .*, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList, wire.VersionLockCopy, wire.VersionMachines}$' "$f")" = 1 ] \
+ && sed '/^var supportedProto = /s/, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList, wire.VersionLockCopy, wire.VersionMachines}$/}/' "$f" >/tmp/control-proto12.go \
  && [ "$(diff "$f" /tmp/control-proto12.go | grep -c '^[<>]')" = 2 ] \
  && printf '{"Replace":{"%s":"/tmp/control-proto12.go"}}' "$PWD/$f" >/tmp/proto12.json \
  && go build -trimpath -overlay /tmp/proto12.json -o /out/lem-proto12 ./cmd/lem
@@ -48,24 +48,32 @@ RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
 # different Changes.
 RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
     f=internal/engine/host/control.go \
- && [ "$(grep -c '^var supportedProto = .*, wire.VersionLockCopy}$' "$f")" = 1 ] \
- && sed '/^var supportedProto = /s/, wire.VersionLockCopy}$/}/' "$f" >/tmp/control-proto15.go \
+ && [ "$(grep -c '^var supportedProto = .*, wire.VersionLockCopy, wire.VersionMachines}$' "$f")" = 1 ] \
+ && sed '/^var supportedProto = /s/, wire.VersionLockCopy, wire.VersionMachines}$/}/' "$f" >/tmp/control-proto15.go \
  && [ "$(diff "$f" /tmp/control-proto15.go | grep -c '^[<>]')" = 2 ] \
  && printf '{"Replace":{"%s":"/tmp/control-proto15.go"}}' "$PWD/$f" >/tmp/proto15.json \
  && go build -trimpath -overlay /tmp/proto15.json -o /out/lem-proto15 ./cmd/lem
-# And an engine and a control plane that offer the version for machines that reach each other, which none
-# does yet, for the lock lane. A hello has room for eight versions, so the engine leaves out an old one.
+# And an engine and a control plane that offer what those of v0.3.3 do, from before machines reached each
+# other, for the lock lane.
 RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
     f=internal/engine/host/control.go c=internal/cp/live/engine.go \
- && [ "$(grep -c '^var supportedProto = .*, wire.VersionSealed, .*, wire.VersionLockCopy}$' "$f")" = 1 ] \
- && sed '/^var supportedProto = /{s/, wire.VersionSealed//;s/, wire.VersionLockCopy}$/, wire.VersionLockCopy, wire.VersionMachines}/}' "$f" >/tmp/control-proto17.go \
- && [ "$(diff "$f" /tmp/control-proto17.go | grep -c '^[<>]')" = 2 ] \
- && [ "$(grep -c '^	wire.VersionNames, .*, wire.VersionLockCopy}$' "$c")" = 1 ] \
- && sed '/^	wire.VersionNames, /s/, wire.VersionLockCopy}$/, wire.VersionLockCopy, wire.VersionMachines}/' "$c" >/tmp/live-proto17.go \
- && [ "$(diff "$c" /tmp/live-proto17.go | grep -c '^[<>]')" = 2 ] \
- && printf '{"Replace":{"%s":"/tmp/control-proto17.go","%s":"/tmp/live-proto17.go"}}' "$PWD/$f" "$PWD/$c" >/tmp/proto17.json \
- && go build -trimpath -overlay /tmp/proto17.json -o /out/lem-proto17 ./cmd/lem \
- && go build -trimpath -overlay /tmp/proto17.json -o /out/lem-control-proto17 ./cmd/lem-control
+ && [ "$(grep -c '^var supportedProto = \[\]int{wire.Version, .*, wire.VersionMachines}$' "$f")" = 1 ] \
+ && sed '/^var supportedProto = /{s/{wire.Version, /{wire.Version, wire.VersionSealed, /;s/, wire.VersionMachines}$/}/}' "$f" >/tmp/control-proto16.go \
+ && [ "$(diff "$f" /tmp/control-proto16.go | grep -c '^[<>]')" = 2 ] \
+ && [ "$(grep -c '^	wire.VersionNames, .*, wire.VersionMachines}$' "$c")" = 1 ] \
+ && sed '/^	wire.VersionNames, /s/, wire.VersionMachines}$/}/' "$c" >/tmp/live-proto16.go \
+ && [ "$(diff "$c" /tmp/live-proto16.go | grep -c '^[<>]')" = 2 ] \
+ && printf '{"Replace":{"%s":"/tmp/control-proto16.go","%s":"/tmp/live-proto16.go"}}' "$PWD/$f" "$PWD/$c" >/tmp/proto16.json \
+ && go build -trimpath -overlay /tmp/proto16.json -o /out/lem-proto16 ./cmd/lem \
+ && go build -trimpath -overlay /tmp/proto16.json -o /out/lem-control-proto16 ./cmd/lem-control
+# And a control plane that says every machine is in its owner's network, for the same lane: what a lying one can.
+RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
+    f=internal/cp/live/lockroster.go \
+ && [ "$(grep -c '^	return !named || m.KeyVersion != keyVersion$' "$f")" = 1 ] \
+ && sed 's/^	return !named || m.KeyVersion != keyVersion$/	return false \&\& (!named || m.KeyVersion != keyVersion)/' "$f" >/tmp/lockroster-lies.go \
+ && [ "$(diff "$f" /tmp/lockroster-lies.go | grep -c '^[<>]')" = 2 ] \
+ && printf '{"Replace":{"%s":"/tmp/lockroster-lies.go"}}' "$PWD/$f" >/tmp/lies.json \
+ && go build -trimpath -overlay /tmp/lies.json -o /out/lem-control-lies ./cmd/lem-control
 COPY e2e/testapp /testapp
 RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
     cd /testapp && go build -trimpath -o /out/testapp .
@@ -109,7 +117,7 @@ WORKDIR /src/web/dashboard
 RUN pnpm exec vite build && pnpm exec vite build --config vite.admin.config.ts
 
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS control
-COPY --from=go-build /out/lem-control /out/lem-control-proto17 /usr/local/bin/
+COPY --from=go-build /out/lem-control /out/lem-control-proto16 /out/lem-control-lies /usr/local/bin/
 COPY internal/control/web /usr/share/lem-control/runtime
 COPY --from=dashboard /src/web/dashboard/dist /usr/share/lem-control/dashboard
 COPY --from=dashboard /src/web/dashboard/dist-admin /usr/share/lem-control/admin
@@ -143,7 +151,7 @@ COPY --from=go-build /out/lem /usr/local/bin/lem
 COPY --from=go-build /out/lem-proto3 /usr/local/bin/lem-proto3
 COPY --from=go-build /out/lem-proto12 /usr/local/bin/lem-proto12
 COPY --from=go-build /out/lem-proto15 /usr/local/bin/lem-proto15
-COPY --from=go-build /out/lem-proto17 /usr/local/bin/lem-proto17
+COPY --from=go-build /out/lem-proto16 /usr/local/bin/lem-proto16
 COPY --from=go-build /out/lem-oldlock /usr/local/bin/lem-oldlock
 COPY --from=lem-v023 /out/lem-v0.2.3 /usr/local/bin/lem-v0.2.3
 COPY --from=go-build /out/lem-e2e-userd /usr/local/bin/lem-e2e-userd

@@ -13,6 +13,8 @@
 #                             leaves it
 #   lock-cli.sh make-old-lock a lock from before names, in /logs (e2e/oldlock)
 #   lock-cli.sh old-lock      the machine is locked with that one
+#   lock-cli.sh read-state    what the machine keeps, in /logs
+#   lock-cli.sh write-state   it keeps what is there and never had a lock, once its engine starts anew
 set -euo pipefail
 : "${MACHINE:?}" "${XDG_STATE_HOME:?}"
 out=/logs/${MACHINE}-lock.txt
@@ -50,8 +52,18 @@ case "${1:-}" in
     lem-oldlock "$XDG_STATE_HOME/lem/enrollment.json" /logs
     echo "old lock made" >"$said"
     ;;
+  read-state)
+    cp "$XDG_STATE_HOME/lem/state.json" "/logs/${MACHINE}-state.json"
+    echo "state read" >"$said"
+    ;;
+  write-state)
+    (umask 077 && cp "/logs/${MACHINE}-state.json" "$XDG_STATE_HOME/lem/state.json.new")
+    mv "$XDG_STATE_HOME/lem/state.json.new" "$XDG_STATE_HOME/lem/state.json"
+    rm -f "$XDG_STATE_HOME/lem/lock.json" "$XDG_STATE_HOME/lem/lock.exists"
+    echo "state written" >"$said"
+    ;;
   *)
-    echo "lock-cli.sh: lock-status, lock-off, damage-lock, make-old-lock or old-lock" >&2
+    echo "lock-cli.sh: lock-status, lock-off, damage-lock, make-old-lock, old-lock, read-state or write-state" >&2
     exit 2
     ;;
 esac

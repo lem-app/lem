@@ -32,7 +32,6 @@ import (
 	"time"
 
 	"github.com/lem-app/lem/internal/cp/cptest"
-	"github.com/lem-app/lem/internal/cp/live"
 	"github.com/lem-app/lem/internal/cp/oidctest"
 	"github.com/lem-app/lem/internal/cp/turn"
 	"github.com/lem-app/lem/internal/engine/devstate"
@@ -44,7 +43,6 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/engine/tlstrust"
 	"github.com/lem-app/lem/internal/protocol"
-	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 const (
@@ -55,9 +53,9 @@ const (
 	machinesToAll  = "mgr_01J0000000000000000000000G"
 )
 
-// The deployment under test offers no version at which machines reach each other, and nothing in it can be told to.
-// So these run in this binary: the whole control plane and two whole engines, which only a test has offer it. In
-// a process of their own, as what a program trusts and how it reaches the network is settled once.
+// A whole control plane and two whole engines in this binary, so that what they hold can be written and read, and their
+// control sessions cut. In a process of their own, as what a program trusts and how it reaches the network is settled
+// once.
 func TestMachinesReachEachOther(t *testing.T) {
 	if !turn.Pool("machines").Valid() {
 		t.Skip("this control plane does not pass on peer.* yet")
@@ -76,7 +74,6 @@ func TestMachinesReachEachOther(t *testing.T) {
 		}
 		return
 	}
-	live.SupportedProto = append(live.SupportedProto, wire.VersionMachines)
 	r := newMachinesRig(t)
 	asker, holder := r.enrolls("192.0.2.1"), r.enrolls("192.0.2.2")
 	until, port := time.Now().Add(time.Hour), freePort(t)
@@ -459,7 +456,6 @@ func (m *probedMachine) starts(holds func(*state.State)) {
 	m.connect = filepath.Join(t.TempDir(), "lem", "connect.sock")
 	cfg := host.Config{ConnectSocket: m.connect, Dir: m.dir, Key: m.key, Enrollment: m.enr, Policy: store, Resources: host.FromManager(res), EngineVersion: "lem-test",
 		Logger: log.New(m, m.enr.MachineID+": ", 0)}
-	cfg.OfferMachines()
 	engine, err := host.New(cfg)
 	if err != nil {
 		t.Fatal(err)
