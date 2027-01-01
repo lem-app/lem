@@ -37,6 +37,7 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ### Changed
 
+- A machine your browser cannot reach directly opens about 2.5 s sooner.
 - A terminal opens and comes back after a refresh sooner: the browser reaches the control plane, and makes
   the connection's certificate, while the terminal's page loads.
 - A machine that runs the line from **Add machine** is no longer added at once. The dialog shows its name,
@@ -60,6 +61,10 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ### Fixed
 
+- Where your browser and your machine are each behind a router of their own, a terminal that opened over
+  the relay moves to the direct path once that works. It could stay on the relay for as long as it was open.
+- A terminal on a direct path that stops carrying data goes back to the relay after a few seconds. It
+  stood still for good where the path still let the connection's checks through.
 - An app that is slow to load says so from the moment it is connected, on the page's own background. Its pane
   was white and empty for up to 8 seconds.
 - A browser whose connection a machine refuses, or that ends while it opens, gives its place on the relay

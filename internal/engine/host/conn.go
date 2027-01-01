@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/pion/ice/v4"
+	"github.com/pion/stun/v4"
 	"github.com/pion/transport/v5"
 	"github.com/pion/transport/v5/stdnet"
 	"github.com/pion/webrtc/v4"
@@ -51,9 +52,9 @@ const (
 	// As ICE-controlling agent the host withholds nominating a relay pair so a direct pair can
 	// win. A direct pair that works is valid within a few round trips of the browser's
 	// candidates arriving; when none does, as for a machine behind NAT that the browser cannot
-	// reach, every opening waits this out in full, so it is no longer than that needs: a
-	// port-restricted NAT on a slow link takes up to about 2 s to open.
-	relayAcceptanceMinWait = 3 * time.Second
+	// reach, every opening waits this out in full. A direct path that takes longer, as through a
+	// port-restricted NAT on a slow link, is moved to once it works.
+	relayAcceptanceMinWait = 500 * time.Millisecond
 	// How soon after one move, or after the start, the library may take another pair. It looks for
 	// one with each of its keepalives.
 	renominationInterval = 500 * time.Millisecond
@@ -64,9 +65,16 @@ const (
 	directWait     = 30 * time.Second
 	directWaitMost = 5 * time.Minute
 	directHolds    = 5 * time.Minute
+	// How long output on a direct path may go unacknowledged while checks still pass before the path
+	// counts as lost. A path gone silent is the library's to notice. The first repeat of a lost
+	// packet comes after 1 s.
+	directProof = 2 * time.Second
 	// Two checks of one pair closer than this are of one look. The library looks every 200 ms at
 	// the most.
 	sameLook = 100 * time.Millisecond
+	// A round trip no path has. The library turns it into a float and back, which the longest
+	// duration there is does not survive: on amd64 it comes back negative.
+	farAway = time.Hour
 	// How long after the browser's last candidate the host looks for its address learnt from a check.
 	nameFor = 3 * time.Second
 	// How often, once the browser's last candidate is in, the host looks again for its address
@@ -80,8 +88,8 @@ const (
 	// browser that hides its address behind an mDNS name, so the library's whole second would be
 	// waited there each time.
 	prflxAcceptanceMinWait = 300 * time.Millisecond
-	// A direct pair keeps being checked for longer than the relay is withheld: a port-restricted
-	// NAT opens only once its side has sent a check of its own.
+	// A direct pair keeps being checked while no path works: a port-restricted NAT opens only once
+	// its side has sent a check of its own, on a slow link after up to about 2 s.
 	iceMaxBindingRequests = 40
 	// A path from which nothing has come for silentFor is lost, and the browser is asked to restart
 	// it. pathLook is how often the library checks the path and looks for that silence: a path that
@@ -401,6 +409,10 @@ func (hc *hostConn) newPeerConnection(cert webrtc.Certificate, servers []wire.IC
 		if err := se.SetICERenomination(webrtc.WithRenominationInterval(renominationInterval)); err != nil {
 			return nil, err
 		}
+		se.SetICEBindingRequestHandler(func(_ *stun.Message, _, _ ice.Candidate, pair *ice.CandidatePair) bool {
+			hc.path.checked(pair)
+			return false
+		})
 	}
 	se.SetSrflxAcceptanceMinWait(srflxAcceptanceMinWait)
 	prflxWait := prflxAcceptanceMinWait
@@ -462,8 +474,7 @@ func (hc *hostConn) newPeerConnection(cert webrtc.Certificate, servers []wire.IC
 	})
 	pc.OnICECandidate(func(c *webrtc.ICECandidate) { hc.onLocalCandidate(pc, c) })
 	pc.SCTP().Transport().ICETransport().OnSelectedCandidatePairChange(func(*webrtc.ICECandidatePair) {
-		hc.path.follow(pc)
-		go hc.nameWhileRelayed()
+		hc.followPath(pc)
 	})
 	return pc, nil
 }
@@ -674,6 +685,7 @@ func (a *Engine) onRemoteICE(m *wire.ConnectionICE) {
 	case over:
 	case m.Candidate != "":
 		hc.remote.add(candidateType(m.Candidate))
+		hc.path.candidateCame()
 		if hc.signalled == nil {
 			hc.signalled = map[string]bool{}
 		}
@@ -683,6 +695,7 @@ func (a *Engine) onRemoteICE(m *wire.ConnectionICE) {
 		}
 	default:
 		hc.remoteDone = true
+		hc.path.allNamed()
 	}
 	hc.mu.Unlock()
 	switch {
@@ -728,43 +741,6 @@ func (hc *hostConn) nameReflexiveOnce(named map[string]bool) bool {
 	if hc.relay || !first || pc == nil {
 		return false
 	}
-	hc.nameLearnt(pc, named)
-	return true
-}
-
-// A relayed connection moves to a direct path however late one works. The library moves at once
-// to a pair of host candidates, but weighs a peer-reflexive one against the relay by round trip
-// and can stay.
-func (hc *hostConn) nameWhileRelayed() {
-	pair, relayed := hc.path.relayed()
-	if hc.relay || !relayed {
-		return
-	}
-	tick := time.NewTicker(renominationInterval)
-	defer tick.Stop()
-	named := map[string]bool{}
-	for {
-		select {
-		case <-hc.done:
-			return
-		case <-tick.C:
-		}
-		if now, _ := hc.path.relayed(); now != pair {
-			return
-		}
-		hc.pcUse.Lock()
-		hc.mu.Lock()
-		pc, ready := hc.pc, hc.remoteDone && !hc.closed
-		hc.mu.Unlock()
-		if ready {
-			hc.nameLearnt(pc, named)
-		}
-		hc.pcUse.Unlock()
-	}
-}
-
-// Under pcUse.
-func (hc *hostConn) nameLearnt(pc *webrtc.PeerConnection, named map[string]bool) {
 	hc.mu.Lock()
 	signalled := maps.Clone(hc.signalled)
 	hc.mu.Unlock()
@@ -780,6 +756,7 @@ func (hc *hostConn) nameLearnt(pc *webrtc.PeerConnection, named map[string]bool)
 			hc.a.logf("connection %s: candidate: %v", hc.cid, err)
 		}
 	}
+	return true
 }
 
 // The browser's peer-reflexive UDP candidates at none of the addresses it signalled.

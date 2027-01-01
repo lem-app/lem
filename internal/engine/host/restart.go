@@ -133,7 +133,8 @@ func (hc *hostConn) restartGather(pc *webrtc.PeerConnection, tiers [][]wire.ICES
 	if err != nil {
 		return err
 	}
-	hc.path.follow(pc)
+	hc.followPath(pc)
+	hc.path.restarted()
 	if err := hc.sendOffer(sdp); err != nil {
 		return err
 	}
