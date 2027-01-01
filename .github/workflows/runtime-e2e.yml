@@ -69,6 +69,12 @@ jobs:
           GIVEN: ${{ inputs.retried_pass }}
         run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"
 
+      - name: Only what this job's suite declares it reads (scripts/ci-stands.sh)
+        if: github.event_name == 'pull_request'
+        env:
+          JOB: runtime / runtime-e2e (${{ matrix.part }})
+        run: ./scripts/ci-stands.sh --only "$JOB"
+
       - name: The engine and shard of this part
         id: part
         shell: bash

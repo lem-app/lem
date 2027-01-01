@@ -146,6 +146,12 @@ go:     if: ${{ !inputs.only || contains(fromJSON(inputs.only), 'go') }}
 go (This queue group is still live)
 go (What a pass only on retry does (scripts/retried-pass.sh))
 go
+- name: Only what this job's suite declares it reads (scripts/ci-stands.sh)
+  if: github.event_name == 'pull_request'
+  env:
+    JOB: go / go
+  run: ./scripts/ci-stands.sh --only "$JOB"
+go
 - name: Build, vet and test in Docker, the race pass in the jobs beside it (scripts/go-test.sh)
   env:
     LEM_GO_TEST_RUN: ${{ contains(fromJSON(inputs.stands || '[]'), 'go / go') && '0' || '1' }}
@@ -157,6 +163,12 @@ go-race-cp:     if: ${{ !inputs.only || contains(fromJSON(inputs.only), 'go -rac
 go-race-cp (This queue group is still live)
 go-race-cp (What a pass only on retry does (scripts/retried-pass.sh))
 go-race-cp
+- name: Only what this job's suite declares it reads (scripts/ci-stands.sh)
+  if: github.event_name == 'pull_request'
+  env:
+    JOB: go / go -race (control plane, protocol)
+  run: ./scripts/ci-stands.sh --only "$JOB"
+go-race-cp
 - name: go test -race over internal/cp and internal/protocol (scripts/go-test.sh)
   if: ${{ !contains(fromJSON(inputs.stands || '[]'), 'go / go -race (control plane, protocol)') }}
   env:
@@ -166,6 +178,12 @@ go-race-cp
 go-race-engine:     if: ${{ !inputs.only || contains(fromJSON(inputs.only), 'go -race (engine, installer)') }}
 go-race-engine (This queue group is still live)
 go-race-engine (What a pass only on retry does (scripts/retried-pass.sh))
+go-race-engine
+- name: Only what this job's suite declares it reads (scripts/ci-stands.sh)
+  if: github.event_name == 'pull_request'
+  env:
+    JOB: go / go -race (engine, installer)
+  run: ./scripts/ci-stands.sh --only "$JOB"
 go-race-engine
 - name: go test -race over the engine, cmd/lem, the installer and release code, but the holder's job (scripts/go-test.sh)
   if: ${{ !contains(fromJSON(inputs.stands || '[]'), 'go / go -race (engine, installer)') }}
@@ -177,6 +195,12 @@ go-race-holder:     if: ${{ !inputs.only || contains(fromJSON(inputs.only), 'go 
 go-race-holder (This queue group is still live)
 go-race-holder (What a pass only on retry does (scripts/retried-pass.sh))
 go-race-holder
+- name: Only what this job's suite declares it reads (scripts/ci-stands.sh)
+  if: github.event_name == 'pull_request'
+  env:
+    JOB: go / go -race (terminal holder, screen)
+  run: ./scripts/ci-stands.sh --only "$JOB"
+go-race-holder
 - name: go test -race over the terminal holder and the screen, each in two halves at once (scripts/go-test.sh)
   if: ${{ !contains(fromJSON(inputs.stands || '[]'), 'go / go -race (terminal holder, screen)') }}
   env:
@@ -186,6 +210,12 @@ go-race-holder
 go-harness:     if: ${{ !inputs.only || contains(fromJSON(inputs.only), 'go (harness tests)') }}
 go-harness (This queue group is still live)
 go-harness (What a pass only on retry does (scripts/retried-pass.sh))
+go-harness
+- name: Only what this job's suite declares it reads (scripts/ci-stands.sh)
+  if: github.event_name == 'pull_request'
+  env:
+    JOB: go / go (harness tests)
+  run: ./scripts/ci-stands.sh --only "$JOB"
 go-harness
 - name: Harness script tests (scripts/harness-test.sh)
   if: ${{ !contains(fromJSON(inputs.stands || '[]'), 'go / go (harness tests)') }}
@@ -205,6 +235,12 @@ runtime-e2e:     strategy:
         part: ${{ fromJSON(inputs.parts || '["webkit 1/6", "webkit 2/6", "webkit 3/6", "webkit 4/6", "webkit 5/6", "webkit 6/6", "firefox 1/4", "firefox 2/4", "firefox 3/4", "firefox 4/4", "chromium 1/5", "chromium 2/5", "chromium 3/5", "chromium 4/5", "chromium 5/5"]') }}
 runtime-e2e (This queue group is still live)
 runtime-e2e (What a pass only on retry does (scripts/retried-pass.sh))
+runtime-e2e
+- name: Only what this job's suite declares it reads (scripts/ci-stands.sh)
+  if: github.event_name == 'pull_request'
+  env:
+    JOB: runtime / runtime-e2e (${{ matrix.part }})
+  run: ./scripts/ci-stands.sh --only "$JOB"
 runtime-e2e
 - name: The engine and shard of this part
   id: part
@@ -240,6 +276,12 @@ e2e:     strategy:
 e2e (This queue group is still live)
 e2e (What a pass only on retry does (scripts/retried-pass.sh))
 e2e
+- name: Only what this job's suite declares it reads (scripts/ci-stands.sh)
+  if: github.event_name == 'pull_request'
+  env:
+    JOB: e2e / e2e (${{ matrix.lanes }})
+  run: ./scripts/ci-stands.sh --only "$JOB"
+e2e
 - name: Run the end-to-end harness (scripts/e2e.sh, these lanes)
   if: ${{ !contains(fromJSON(inputs.stands || '[]'), format('e2e / e2e ({0})', matrix.lanes)) }}
   env:
@@ -272,6 +314,12 @@ bundle:     strategy:
 bundle (This queue group is still live)
 bundle (What a pass only on retry does (scripts/retried-pass.sh))
 bundle
+- name: Only what this job's suite declares it reads (scripts/ci-stands.sh)
+  if: github.event_name == 'pull_request'
+  env:
+    JOB: bundle / bundle (part ${{ matrix.part }})
+  run: ./scripts/ci-stands.sh --only "$JOB"
+bundle
 - name: Run the bundle test (scripts/bundle-test.sh, part ${{ matrix.part }})
   if: ${{ !contains(fromJSON(inputs.stands || '[]'), format('bundle / bundle (part {0})', matrix.part)) }}
   env:
@@ -287,6 +335,12 @@ verdict (Every job passed)
 installer (This queue group is still live)
 installer (What a pass only on retry does (scripts/retried-pass.sh))
 installer
+- name: Only what this job's suite declares it reads (scripts/ci-stands.sh)
+  if: github.event_name == 'pull_request'
+  env:
+    JOB: installer / installer (debian12, ubuntu2204, alma9)
+  run: ./scripts/ci-stands.sh --only "$JOB"
+installer
 - name: The installer, bootstrap and against a real systemd --user (scripts/installer-test.sh)
   if: ${{ !contains(fromJSON(inputs.stands || '[]'), 'installer / installer (debian12, ubuntu2204, alma9)') }}
   env:
@@ -296,6 +350,12 @@ installer
   run: ./scripts/installer-test.sh
 release (This queue group is still live)
 release (What a pass only on retry does (scripts/retried-pass.sh))
+release
+- name: Only what this job's suite declares it reads (scripts/ci-stands.sh)
+  if: github.event_name == 'pull_request'
+  env:
+    JOB: installer / release pipeline
+  run: ./scripts/ci-stands.sh --only "$JOB"
 release
 - name: Release pipeline tests (scripts/release-test.sh)
   if: ${{ !contains(fromJSON(inputs.stands || '[]'), 'installer / release pipeline') }}

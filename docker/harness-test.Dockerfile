@@ -55,6 +55,9 @@ COPY --chown=10001:10001 e2e/installer/entry.sh /work/plants/e2e/installer/
 COPY --chown=10001:10001 .claude/settings.json /work/repo/.claude/settings.json
 # Outside the repository's tree.
 COPY --chown=10001:10001 docker/go.Dockerfile docker/go.Dockerfile.dockerignore /work/deps/docker/
+COPY --chown=10001:10001 docker/harness-test.Dockerfile.dockerignore docker/installer-test.Dockerfile.dockerignore docker/release-test.Dockerfile.dockerignore /work/deps/docker/
+COPY --chown=10001:10001 deploy/control/Dockerfile.dockerignore /work/deps/deploy/control/
+COPY --chown=10001:10001 deploy/test/Dockerfile.dockerignore deploy/test/release.Dockerfile.dockerignore /work/deps/deploy/test/
 COPY --chown=10001:10001 web/tests-runtime/images/Dockerfile web/tests-runtime/images/Dockerfile.dockerignore /work/deps/web/tests-runtime/images/
 COPY --chown=10001:10001 e2e/images/Dockerfile e2e/images/Dockerfile.dockerignore /work/deps/e2e/images/
 COPY --chown=10001:10001 go.mod go.sum /work/deps/

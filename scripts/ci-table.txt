@@ -7,6 +7,13 @@
 #     A job by the name GitHub gives it, and the suite it is part of. `main`
 #     runs in full.yml alone and `pull` on a pull request alone; `both` in both.
 #
+#   reads <suites> <path> ...
+#     What those suites read of the tree, as git's globs, a directory with all
+#     below it. A Dockerfile is what its .dockerignore lets in. A job ends green on
+#     an earlier run's word only while none of it changed (scripts/ci-stands.sh),
+#     and on a pull request it has nothing else of the tree to read. A suite with
+#     no such line always runs.
+#
 #   class <name> <kind> <suites> <pattern>
 #     What a pull request runs for a path the pattern matches (`-`: only the
 #     static checks; `every`: all of them). A path's class is the first that
@@ -94,6 +101,14 @@ job both macos       macos-installer / install, both LaunchAgents, uninstall (ma
 job both macos       macos-installer / curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify's steps)
 job pull burn-in     burn-in / burn-in plan
 job main verdict     full verdict
+
+reads go                                      docker/go.Dockerfile **/*.go
+reads race-cp,race-engine,race-holder         docker/go.Dockerfile
+reads harness                                 docker/harness-test.Dockerfile
+reads page,page-ffwk                          web/tests-runtime/images/Dockerfile
+reads smoke,e2e,probe,samesite,cut,lock,ffwk  e2e/images/Dockerfile
+reads bundle                                  deploy e2e/images/Dockerfile deploy/control/Dockerfile deploy/test/Dockerfile deploy/test/release.Dockerfile
+reads installer                               docker/installer-test.Dockerfile docker/release-test.Dockerfile
 
 class github-text          review   -                                                  ^\.github/(ISSUE_TEMPLATE/|pull_request_template\.md$)
 class quarantine           open     -                                                  ^quarantine\.json$

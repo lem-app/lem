@@ -44,6 +44,9 @@ while read -r kind a b c d; do
       [ "$a" != main ] || continue
       known+="$b "
       job_suite+=("$b") job_name+=("$c${d:+ $d}") ;;
+    reads)
+      [ -n "$b" ] || bad "$TABLE: $a reads nothing"
+      for s in ${a//,/ }; do [[ "$known" == *" $s "* ]] || bad "$TABLE: what $s reads is given, which is no suite of a pull request"; done ;;
     browsers-before-merge)
       [[ -z "$browsers" && "$a" =~ ^(yes|no)$ && -z "$b" ]] || bad "$TABLE: browsers-before-merge is yes or no, once: $a $b"
       browsers="$a" ;;
@@ -68,7 +71,7 @@ while read -r kind a b c d; do
       esac
       for s in ${c//,/ }; do [[ "$known" == *" $s "* ]] || bad "$TABLE: class $a asks for $s, which is no suite of a pull request"; done
       class_name+=("$a") class_kind+=("$b") class_suites+=("${c//,/ }") class_re+=("$d") ;;
-    *) bad "$TABLE: a line that is neither a job nor a class: $kind $a" ;;
+    *) bad "$TABLE: a line that is of no kind it knows: $kind $a" ;;
   esac
 done <"$TABLE"
 [ "${#job_name[@]}" -gt 0 ] && [ "${#class_name[@]}" -gt 0 ] || bad "$TABLE holds no job or no class"

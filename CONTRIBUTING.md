@@ -60,7 +60,8 @@ installer and macOS suites and the browser runtime's Firefox and WebKit. Afterwa
 What a pull request runs is decided by its paths, in [`scripts/ci-table.txt`](scripts/ci-table.txt):
 the first class a path matches names its suites, and a change to security code runs all of that
 code's own; a change to what decides that runs every suite. A path no class matches is refused, so a
-new directory adds a line there. The merge queue then checks that the merged tree builds, and
+new directory adds a line there. Its `reads` lines say what each suite reads: a job ends green without
+running when an earlier run of the pull request passed it on the same files. The merge queue then checks that the merged tree builds, and
 [`full.yml`](.github/workflows/full.yml) runs every suite on main, one run for all that merged
 meanwhile. While that run is red, nothing merges but its
 fix: a `gh pr revert`, labelled `fixes-main`. A release takes only a commit on which every suite passed.

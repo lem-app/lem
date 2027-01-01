@@ -74,6 +74,12 @@ jobs:
           GIVEN: ${{ inputs.retried_pass }}
         run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"
 
+      - name: Only what this job's suite declares it reads (scripts/ci-stands.sh)
+        if: github.event_name == 'pull_request'
+        env:
+          JOB: e2e / e2e (${{ matrix.lanes }})
+        run: ./scripts/ci-stands.sh --only "$JOB"
+
       - name: Run the end-to-end harness (scripts/e2e.sh, these lanes)
         if: ${{ !contains(fromJSON(inputs.stands || '[]'), format('e2e / e2e ({0})', matrix.lanes)) }}
         env:

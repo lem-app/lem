@@ -62,6 +62,12 @@ jobs:
           GIVEN: ${{ inputs.retried_pass }}
         run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"
 
+      - name: Only what this job's suite declares it reads (scripts/ci-stands.sh)
+        if: github.event_name == 'pull_request'
+        env:
+          JOB: installer / installer (debian12, ubuntu2204, alma9)
+        run: ./scripts/ci-stands.sh --only "$JOB"
+
       # Both phases: install.sh's own cases first, which need no systemd and
       # so run even where it cannot boot in a container.
       - name: The installer, bootstrap and against a real systemd --user (scripts/installer-test.sh)
@@ -116,6 +122,12 @@ jobs:
           REF: ${{ github.ref }}
           GIVEN: ${{ inputs.retried_pass }}
         run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"
+
+      - name: Only what this job's suite declares it reads (scripts/ci-stands.sh)
+        if: github.event_name == 'pull_request'
+        env:
+          JOB: installer / release pipeline
+        run: ./scripts/ci-stands.sh --only "$JOB"
 
       - name: Release pipeline tests (scripts/release-test.sh)
         if: ${{ !contains(fromJSON(inputs.stands || '[]'), 'installer / release pipeline') }}

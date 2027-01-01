@@ -68,6 +68,12 @@ jobs:
           GIVEN: ${{ inputs.retried_pass }}
         run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"
 
+      - name: Only what this job's suite declares it reads (scripts/ci-stands.sh)
+        if: github.event_name == 'pull_request'
+        env:
+          JOB: go / go
+        run: ./scripts/ci-stands.sh --only "$JOB"
+
       - name: Build, vet and test in Docker, the race pass in the jobs beside it (scripts/go-test.sh)
         env:
           # The merge queue's build and main's run have the darwin cross-build.
@@ -114,6 +120,12 @@ jobs:
           GIVEN: ${{ inputs.retried_pass }}
         run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"
 
+      - name: Only what this job's suite declares it reads (scripts/ci-stands.sh)
+        if: github.event_name == 'pull_request'
+        env:
+          JOB: go / go -race (control plane, protocol)
+        run: ./scripts/ci-stands.sh --only "$JOB"
+
       - name: go test -race over internal/cp and internal/protocol (scripts/go-test.sh)
         if: ${{ !contains(fromJSON(inputs.stands || '[]'), 'go / go -race (control plane, protocol)') }}
         env:
@@ -157,6 +169,12 @@ jobs:
           REF: ${{ github.ref }}
           GIVEN: ${{ inputs.retried_pass }}
         run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"
+
+      - name: Only what this job's suite declares it reads (scripts/ci-stands.sh)
+        if: github.event_name == 'pull_request'
+        env:
+          JOB: go / go -race (engine, installer)
+        run: ./scripts/ci-stands.sh --only "$JOB"
 
       - name: go test -race over the engine, cmd/lem, the installer and release code, but the holder's job (scripts/go-test.sh)
         if: ${{ !contains(fromJSON(inputs.stands || '[]'), 'go / go -race (engine, installer)') }}
@@ -202,6 +220,12 @@ jobs:
           GIVEN: ${{ inputs.retried_pass }}
         run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"
 
+      - name: Only what this job's suite declares it reads (scripts/ci-stands.sh)
+        if: github.event_name == 'pull_request'
+        env:
+          JOB: go / go -race (terminal holder, screen)
+        run: ./scripts/ci-stands.sh --only "$JOB"
+
       - name: go test -race over the terminal holder and the screen, each in two halves at once (scripts/go-test.sh)
         if: ${{ !contains(fromJSON(inputs.stands || '[]'), 'go / go -race (terminal holder, screen)') }}
         env:
@@ -245,6 +269,12 @@ jobs:
           REF: ${{ github.ref }}
           GIVEN: ${{ inputs.retried_pass }}
         run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"
+
+      - name: Only what this job's suite declares it reads (scripts/ci-stands.sh)
+        if: github.event_name == 'pull_request'
+        env:
+          JOB: go / go (harness tests)
+        run: ./scripts/ci-stands.sh --only "$JOB"
 
       - name: Harness script tests (scripts/harness-test.sh)
         if: ${{ !contains(fromJSON(inputs.stands || '[]'), 'go / go (harness tests)') }}

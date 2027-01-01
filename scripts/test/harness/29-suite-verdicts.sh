@@ -309,6 +309,7 @@ Harness script tests (scripts/harness-test.sh)|${{ !contains(fromJSON(inputs.sta
 Lint (eslint)|'!cancelled()'
 Main is open (scripts/main-open.sh)|github.event_name == 'merge_group'
 No queue commit's message skips main's CI (scripts/check-pr-title.sh)|github.event_name == 'merge_group'
+Only what this job's suite declares it reads (scripts/ci-stands.sh)|github.event_name == 'pull_request'
 Quarantined tests to the job summary|${{ always() && steps.live.outcome != 'failure' }}
 Release pipeline tests (scripts/release-test.sh)|${{ !contains(fromJSON(inputs.stands || '[]'), 'installer / release pipeline') }}
 Retried tests to the job summary|${{ always() && steps.live.outcome != 'failure' }}

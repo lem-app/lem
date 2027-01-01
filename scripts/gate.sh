@@ -265,6 +265,7 @@ else
     review_note <"${paths[1]}"
   elif [ "$all" = 0 ]; then
     own_paths | review_note
+    [ "$dry" = 0 ] || echo "==> these suites read nothing of the change, so a job of theirs that an earlier run passed stands: $(scripts/ci-stands.sh --untouched "$(git merge-base origin/main HEAD)" | paste -sd' ')"
   fi
   [ "$dry" = 1 ] && exit 0
 fi

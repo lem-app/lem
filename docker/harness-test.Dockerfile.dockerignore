@@ -31,6 +31,12 @@
 !deploy/coturn/bandwidth-counters.patch
 !docker/go.Dockerfile
 !docker/go.Dockerfile.dockerignore
+!docker/harness-test.Dockerfile.dockerignore
+!docker/installer-test.Dockerfile.dockerignore
+!docker/release-test.Dockerfile.dockerignore
+!deploy/control/Dockerfile.dockerignore
+!deploy/test/Dockerfile.dockerignore
+!deploy/test/release.Dockerfile.dockerignore
 !web/tests-runtime/images/Dockerfile
 !web/tests-runtime/images/Dockerfile.dockerignore
 !e2e/images/Dockerfile
