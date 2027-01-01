@@ -635,7 +635,11 @@ func TestABrowserThatSleptIsOnItsDirectPathAtOnce(t *testing.T) {
 	h.askRestart(b, nil)
 	b.pong(b.ping())
 	waitFor(t, func() bool { return h.established(b.cid) == 2 }, "established after the restart")
-	waitFor(t, func() bool { return h.pathOf(b) == "pair host/host" }, "the direct path with no wait")
+	// Direct too: a check can show the browser's address before its candidate comes.
+	waitFor(t, func() bool {
+		pair, relayed := h.engine.conn(b.cid).path.relayed()
+		return pair.remote.IsValid() && !relayed
+	}, "the direct path with no wait")
 }
 
 // The path drops data and then dies, so that the engine's proof fails and the library's silence is up
