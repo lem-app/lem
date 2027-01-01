@@ -376,23 +376,25 @@ check "suite verdicts guard: ... or made a pull request's alone" svtable 's/^job
 check "suite verdicts guard: a job the workflows do not have fails" svtable '$a\job main extra extra / extra'
 
 RT_PART="$(grep -o 'run=(node lib/deal.mjs "$((RT_SPLIT [^"]*"' scripts/runtime-e2e.sh)"
-sv_rt_cover() { # split; stdin: "<engine> i/n" a job: each engine's parts of the deal, every one once
-  local e s i k="$1" shard_i shard_n RT_SPLIT run
+sv_rt_cover() { # Chromium's split, the others'; stdin: "<engine> i/n" a job: each engine's parts of the deal, every one once
+  local e s i k shard_i shard_n RT_SPLIT run
   while read -r e s; do
+    k="$2"
+    [ "$e" != chromium ] || k="$1"
     shard_i="${s%/*}" shard_n="${s#*/}" RT_SPLIT="$k"
     for ((i = 1; i <= k; i++)); do eval "$RT_PART)"; echo "$e ${run[2]}"; done
   done | awk '{split($2, p, "/"); if ($1 in n && n[$1] != p[2]) bad = 1; n[$1] = p[2]; c[$1 " " p[1]]++; t[$1]++; if (p[1] < 1 || p[1] > p[2]) bad = 1}
     END {for (e in t) {if (t[e] != n[e]) bad = 1; for (i = 1; i <= n[e]; i++) if (c[e " " i] != 1) bad = 1}; exit bad}'
 }
 sv_rt_jobs() { sv_expand "$1" | sed -nE 's/^runtime(-e2e)? \((chromium|firefox|webkit) ([0-9]+\/[0-9]+)\)$/\2 \3/p'; }
-sv_rt_split() { sed -nE 's/^          RT_SPLIT: "([0-9]+)"$/\1/p' "$1" | sort -u; }
+sv_rt_split() { sed -nE 's/^          RT_SPLIT: \$\{\{ startsWith\(matrix\.part, '\''chromium '\''\) && '\''([1-9])'\'' \|\| '\''([1-9])'\'' \}\}$/\1 \2/p' "$1"; }
 sv_rt_ok() { # workflow file
   local k
   k="$(sv_rt_split "$1")"
-  [ -n "$RT_PART" ] && [[ "$k" =~ ^[1-9]$ ]] && [ -n "$(sv_rt_jobs "$1")" ] && sv_rt_jobs "$1" | sv_rt_cover "$k"
+  [ -n "$RT_PART" ] && [[ "$k" =~ ^[1-9]\ [1-9]$ ]] && [ -n "$(sv_rt_jobs "$1")" ] && sv_rt_jobs "$1" | sv_rt_cover $k
 }
 check "suite verdicts: runtime-e2e.yml's shards run each test once on each engine" sv_rt_ok .github/workflows/runtime-e2e.yml
-sv_rt_bad() { ! printf '%s\n' "$@" | sv_rt_cover 2; }
+sv_rt_bad() { ! printf '%s\n' "$@" | sv_rt_cover 3 2; }
 check "suite verdicts guard: an engine's shard missing fails the cover" sv_rt_bad "webkit 1/3" "webkit 2/3"
 check "suite verdicts guard: an engine's shard twice fails the cover" sv_rt_bad "webkit 1/2" "webkit 2/2" "webkit 2/2"
 check "suite verdicts guard: two counts for one engine fail the cover" sv_rt_bad "webkit 1/2" "webkit 2/3" "webkit 3/3"

@@ -44,13 +44,15 @@ started=$SECONDS
 say() { printf '==> %s\n' "$*"; }
 
 # Measured seconds per test or spec, to deal shards by; an unlisted one counts 60.
+# A spec dealt test by test has those of its tests, in the order of the file.
 PROBE_SECONDS="TestMachinesForABrowser=0 TestSharingApps=332 TestSharing=316 TestApp=180 TestRelayQuotaPerUser=77 TestBehindNAT=44 TestControlChannelBlipKeepsTheTerminal=31 TestRelayBandwidth=21 TestRelaySecond=23 TestRelayPoolsApart=13 TestRelayEgressPerUser=11 TestTerminals=4 TestRelayAllowanceCut=4 TestControlChannelCannotBeTakenOver=4 TestTerminalSurvivesEngineRestart=3 TestProxyTargetCannotBeChosen=3 TestPeerConnectionReachesOnlyItsOwnApp=3 TestForeignOriginIsRefusedByTheEngine=2 TestTURNCredentials=62 TestSignOutClosesLiveTerminals=1 TestTURNExpiry=0 TestSignIn=0 TestSecondAccountGetsUniformNotFound=0 TestRelayAllowanceMeterDown=0 TestRelayAbandoned=0 TestOwnTabs=0 TestOtherIDIsNeverTheSameID=0 TestEnrollmentAndMachinesOnline=0 TestCoturn=0 TestBundleTerminatorIdle=0 TestBundleTerminator=0 TestBundleSignUp=0 TestBundleRestored=0 TestBundleRelayDeniesInward=0 TestBundleRateLimit=0 TestBundlePageLoad=0 TestBundleHealthz=0 TestBundleHeaderTimeout=0 TestBundleHeaders=0 TestBundleConnLimitH2=0 TestBundleConnLimit=0 TestBundleBeforeSnapshot=0 TestAppDiscover=0 TestBundleTLS=0"
 PROBE_SECONDS_samesite="TestMachinesForABrowser=0 TestSharing=314 TestApp=184 TestRelayQuotaPerUser=77 TestBehindNAT=43 TestControlChannelBlipKeepsTheTerminal=16 TestRelayBandwidth=21 TestRelaySecond=23 TestRelayPoolsApart=13 TestRelayEgressPerUser=11 TestTerminals=4 TestControlChannelCannotBeTakenOver=4 TestProxyTargetCannotBeChosen=3 TestPeerConnectionReachesOnlyItsOwnApp=3 TestTerminalSurvivesEngineRestart=2 TestSharingApps=2 TestForeignOriginIsRefusedByTheEngine=2 TestTURNCredentials=62 TestSignOutClosesLiveTerminals=1 TestTURNExpiry=0 TestSignIn=0 TestSecondAccountGetsUniformNotFound=0 TestRelayAllowanceMeterDown=0 TestRelayAllowanceCut=0 TestRelayAbandoned=0 TestOwnTabs=0 TestOtherIDIsNeverTheSameID=0 TestEnrollmentAndMachinesOnline=0 TestCoturn=0 TestBundleTLS=0 TestBundleTerminatorIdle=0 TestBundleTerminator=0 TestBundleSignUp=0 TestBundleRestored=0 TestBundleRelayDeniesInward=0 TestBundleRateLimit=0 TestBundlePageLoad=0 TestBundleHealthz=0 TestBundleHeaderTimeout=0 TestBundleHeaders=0 TestBundleConnLimitH2=0 TestBundleConnLimit=0 TestBundleBeforeSnapshot=0 TestAppDiscover=0"
-SPEC_SECONDS="own-tabs=417 machines=25 baseline=195 long=115 hostile=100 sharing-apps=94 relay=79 signout=49 nat=66 path=170 frame-site=44 sharing=43 mobile=42 sessions=255 workspace=33 admin=16 restart=11 signin=7 signup=4 own-tabs:548=125 own-tabs:441=51 own-tabs:582=51 own-tabs:391=48 own-tabs:643=42 own-tabs:300=18 own-tabs:324=17 own-tabs:603=16 own-tabs:181=13 own-tabs:224=13 own-tabs:356=13 own-tabs:271=12 own-tabs:721=0"
+SPEC_SECONDS="own-tabs=13,13,12,18,17,13,48,51,125,51,16,42,0 machines=25 baseline=195 long=115 hostile=100 sharing-apps=94 relay=79 signout=49 nat=66 path=170 frame-site=44 sharing=43 mobile=42 sessions=255 workspace=33 admin=16 restart=11 signin=52 signup=8"
 SPEC_SECONDS_firefox="baseline=193 own-tabs=133 long=119 hostile=106 relay=88 signout=64 sharing-apps=56 nat=52 path=170 frame-site=50 workspace=31 signin=14 restart=12 signup=9 sessions=261"
 SPEC_SECONDS_webkit="baseline=217 hostile=136 relay=95 signout=72 sharing-apps=60 frame-site=53 nat=52 path=170 workspace=41 long=24 restart=16 signin=14 signup=9 own-tabs=0 sessions=271"
 SPEC_SECONDS_samesite="hostile=99 signout=47 frame-site=45 own-tabs=8 sharing-apps=8"
-SPEC_SECONDS_lock="lock-base=60 lock-journeys=1000"
+SPEC_SECONDS_lock="lock-base=47 lock-journeys=120,39,33,38,37,90,53,39,43,44,38,32,42,72,60,49,72,144,43,51,50,34,36,32,36,33,72,33,42,39,57,42,36,29,47,41,45,37,60"
+REVOKE_SECONDS=98
 SPEC_SPLIT_chromium="own-tabs"
 SPEC_SPLIT_lock="lock-journeys"
 # What E2E_FULL makes bigger (scripts/test/harness/48-main-only.sh checks):
@@ -58,17 +60,22 @@ SPEC_SPLIT_lock="lock-journeys"
 FULL_SIZE_SPECS="long baseline"
 FULL_SIZE_PROBE='^TestApp$'
 
-# deal I N WEIGHTS: shard I of N of the items on stdin. Ties break by name so
-# every runner deals the same.
+# deal I N WEIGHTS [SECONDS]: shard I of N of the items on stdin, the last shard
+# with SECONDS of other work. Ties break by name so every runner deals the same.
 deal() {
-  awk -v i="$1" -v n="$2" -v w="$3" '
+  awk -v i="$1" -v n="$2" -v w="$3" -v other="${4:-0}" '
     BEGIN { m = split(w, kv, " "); for (k = 1; k <= m; k++) { split(kv[k], p, "="); sec[p[1]] = p[2] } }
-    NF { c++; t[c] = $0; b = $0; sub(/:.*/, "", b); f[c] = b; per[b]++ }
+    NF { c++; t[c] = $0; b = $0; sub(/:.*/, "", b); f[c] = b; l[c] = substr($0, length(b) + 2) + 0; per[b]++ }
     END {
-      for (a = 1; a <= c; a++) s[a] = (t[a] in sec) ? sec[t[a]] : ((f[a] in sec) ? sec[f[a]] : 60) / (t[a] == f[a] ? 1 : per[f[a]])
+      for (a = 1; a <= c; a++) {
+        m = split((f[a] in sec) ? sec[f[a]] : 60, each, ",")
+        for (k = sum = 0; k < m;) sum += each[++k]
+        for (k = nth = 1; k <= c; k++) if (f[k] == f[a] && l[k] < l[a]) nth++
+        s[a] = t[a] == f[a] ? sum : m == per[f[a]] ? each[nth] + 0 : sum / per[f[a]]
+      }
       for (a = 1; a <= c; a++) for (b = a + 1; b <= c; b++)
         if (s[b] > s[a] || (s[b] == s[a] && t[b] < t[a])) { x = t[a]; t[a] = t[b]; t[b] = x; y = s[a]; s[a] = s[b]; s[b] = y }
-      for (k = 1; k <= n; k++) load[k] = 0
+      for (k = 1; k <= n; k++) load[k] = k == n ? other + 0 : 0
       for (a = 1; a <= c; a++) {
         best = 1
         for (k = 2; k <= n; k++) if (load[k] < load[best]) best = k
@@ -82,10 +89,10 @@ deal() {
 # Each shard checks the whole deal before taking its own: a deal that dropped
 # or repeated an item fails every shard rather than passing one short.
 deal_check() {
-  local n="$1" w="$2" items k got all=""
+  local n="$1" w="$2" other="${3:-0}" items k got all=""
   items="$(sed '/^$/d' | sort -u)"
   for ((k = 1; k <= n; k++)); do
-    got="$(deal "$k" "$n" "$w" <<<"$items")" || return 1
+    got="$(deal "$k" "$n" "$w" "$other" <<<"$items")" || return 1
     all+="$got"$'\n'
   done
   if [ "$(sed '/^$/d' <<<"$all" | sort)" != "$items" ]; then
@@ -473,7 +480,7 @@ run_lanes() {
       name="$l-${shard%/*}"
     fi
     case "$l" in
-      # Removal runs once, in the first shard: spec_shard deals it the lightest.
+      # Removal runs once, in the first shard: spec_shard counts its seconds.
       chromium)
         phases="enroll browsers egress"
         if [ -z "$shard" ] || [ "${shard%/*}" = 1 ]; then phases="enroll browsers revoke egress"; fi
@@ -645,16 +652,17 @@ if [ -n "${E2E_SHARD:-}" ] && [[ " $PHASES " == *" probe "* ]]; then
   say "probe shard $E2E_SHARD: $probe_run"
 fi
 spec_shard() {
-  local i="${E2E_SHARD%/*}" n="${E2E_SHARD#*/}" specs w got split
+  local i="${E2E_SHARD%/*}" n="${E2E_SHARD#*/}" specs w got split other=0
   phase list playwright pnpm exec playwright test --list "${projects[@]}"
   split="SPEC_SPLIT_${E2E_LANE:-}"
   specs="$(spec_list "$OUT/list.log" "${!split:-}")" || exit 1
   [ -n "$specs" ] || { echo "e2e: Playwright listed no spec for ${PROJECTS}" >&2; exit 1; }
   w="SPEC_SECONDS_${E2E_LANE:-}"
-  deal_check "$n" "${!w:-$SPEC_SECONDS}" <<<"$specs" || exit 1
-  # Dealt from the other end: a lane's heaviest probe shard gets its lightest
-  # browser shard.
-  got="$(deal "$((n + 1 - i))" "$n" "${!w:-$SPEC_SECONDS}" <<<"$specs")" || exit 1
+  case "${E2E_LANE:-}" in chromium) other="$REVOKE_SECONDS" ;; esac
+  deal_check "$n" "${!w:-$SPEC_SECONDS}" "$other" <<<"$specs" || exit 1
+  # Dealt from the other end: a lane's first shard has the removal, or the
+  # heaviest probes.
+  got="$(deal "$((n + 1 - i))" "$n" "${!w:-$SPEC_SECONDS}" "$other" <<<"$specs")" || exit 1
   mapfile -t pw_shard < <(spec_args <<<"$got")
   say "browser shard $E2E_SHARD: ${pw_shard[*]}"
 }

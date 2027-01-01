@@ -197,7 +197,7 @@ runtime-e2e:     strategy:
       fail-fast: false
       max-parallel: 8
       matrix:
-        part: ${{ fromJSON(inputs.parts || '["webkit 1/6", "webkit 2/6", "webkit 3/6", "webkit 4/6", "webkit 5/6", "webkit 6/6", "firefox 1/4", "firefox 2/4", "firefox 3/4", "firefox 4/4", "chromium 1/5", "chromium 2/5", "chromium 3/5", "chromium 4/5", "chromium 5/5"]') }}
+        part: ${{ fromJSON(inputs.parts || '["webkit 1/6", "webkit 2/6", "webkit 3/6", "webkit 4/6", "webkit 5/6", "webkit 6/6", "firefox 1/4", "firefox 2/4", "firefox 3/4", "firefox 4/4", "chromium 1/6", "chromium 2/6", "chromium 3/6", "chromium 4/6", "chromium 5/6", "chromium 6/6"]') }}
 runtime-e2e (This queue group is still live)
 runtime-e2e (What a pass only on retry does (scripts/retried-pass.sh))
 runtime-e2e
@@ -216,7 +216,7 @@ runtime-e2e
     RT_ALL_ENGINES: "1"
     RT_PROJECT: ${{ steps.part.outputs.engine }}
     RT_SHARD: ${{ steps.part.outputs.shard }}
-    RT_SPLIT: "2"
+    RT_SPLIT: ${{ startsWith(matrix.part, 'chromium ') && '3' || '2' }}
     LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
     LEM_RETRIED_OUT: ${{ runner.temp }}/retried
   run: ./scripts/runtime-e2e.sh --fully-parallel
@@ -230,7 +230,7 @@ e2e:     strategy:
       fail-fast: false
       max-parallel: 10
       matrix:
-        lanes: ${{ fromJSON(inputs.lanes || '["chromium:1/6", "chromium:2/6", "chromium:3/6", "chromium:4/6", "chromium:5/6", "chromium:6/6", "probe:1/4", "probe:2/4", "probe:3/4 probe:4/4", "samesite:1/3", "samesite:2/3 allowance", "samesite:3/3", "cut", "lock:1/3", "lock:2/3", "lock:3/3", "firefox:1/3 webkit:1/3", "firefox:2/3 webkit:2/3", "firefox:3/3 webkit:3/3"]') }}
+        lanes: ${{ fromJSON(inputs.lanes || '["chromium:1/6 chromium:2/6", "chromium:3/6 chromium:4/6", "chromium:5/6 chromium:6/6", "probe:1/4 probe:2/4", "probe:3/4 probe:4/4", "samesite:1/3", "samesite:2/3 allowance", "samesite:3/3", "cut", "lock:1/6 lock:2/6 lock:3/6", "lock:4/6 lock:5/6 lock:6/6", "firefox:1/3 webkit:1/3", "firefox:2/3 webkit:2/3", "firefox:3/3 webkit:3/3"]') }}
 e2e (This queue group is still live)
 e2e (What a pass only on retry does (scripts/retried-pass.sh))
 e2e

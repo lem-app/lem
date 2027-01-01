@@ -54,8 +54,12 @@ split_dealt() { local n; for n in 1 2 3 4; do deal_check "$n" "own-tabs=300 admi
 check "e2e shards: a spec's tests dealt across shards hold each exactly once" split_dealt
 split_weight() { [ "$(deal 1 4 "own-tabs=300 admin=100" <<<"$(spec_list "$SL/split" own-tabs)")" = admin ]; }
 check "e2e shards: each test of a split spec weighs its spec's seconds over its tests" split_weight
-split_own() { [ "$(deal 1 4 "own-tabs=300 admin=100 own-tabs:52=500" <<<"$(spec_list "$SL/split" own-tabs)")" = own-tabs:52 ]; }
-check "e2e shards: a split spec's test listed by its line weighs its own seconds" split_own
+split_own() { [ "$(deal 1 4 "own-tabs=50,20,500 admin=100" <<<"$(spec_list "$SL/split" own-tabs)")" = own-tabs:52 ]; }
+check "e2e shards: each test of a split spec with its tests' seconds weighs its own, in the order of the file" split_own
+split_stale() { [ "$(deal 1 4 "own-tabs=10,390 admin=130" <<<"$(spec_list "$SL/split" own-tabs)")" = own-tabs:10 ]; }
+check "e2e shards: ... and its share of them all where a test came or went" split_stale
+beside() { [ "$(for i in 1 2; do deal "$i" 2 "a=90 b=60 c=50" "$1" <<<$'a\nb\nc' | paste -sd,; done | paste -sd' ')" = "$2" ]; }
+check "e2e shards: what the last shard has besides counts" eval 'beside 0 "a b,c" && beside 98 "a,b c"'
 args_ok() { [ "$(printf 'admin\nown-tabs:30\n' | spec_args | tr '\n' ' ')" = "specs/admin.spec.ts specs/own-tabs.spec.ts:30 " ]; }
 check "e2e shards: Playwright's arguments, a file or a file:line" args_ok
 sed '/:52:/d' "$SL/split" >"$SL/split-short"
