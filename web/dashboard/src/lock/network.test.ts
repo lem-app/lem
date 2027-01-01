@@ -576,7 +576,7 @@ describe('against the control plane', () => {
     });
   });
 
-  it('a new key that this browser met first is verified once a person has compared it, and stays so', async () => {
+  it('a new key that this browser met first is verified once a person has compared it, on each visit that it answers', async () => {
     const { cp, all, b, phone } = await world('m_a', 'm_b');
     await sign(b.lock, ['m_a', 'm_b'], phone, all);
     const anew = await LockedMachine.make('m_b', { keyVersion: 2 });
@@ -590,15 +590,24 @@ describe('against the control plane', () => {
     expect(net(fresh.lock)).toMatchObject({ rekeyed: ['m_b'], verified: ['m_b'] });
     const later = fresh.page();
     later.online([]);
+    await vi.waitFor(() => expect(net(later)).toMatchObject({ rekeyed: ['m_b'], verified: [] }));
+    await later.look(all);
     await vi.waitFor(() => expect(net(later)).toMatchObject({ rekeyed: ['m_b'], verified: ['m_b'] }));
   });
 
-  it('nor is it by the old one before the machine has answered on this visit', async () => {
-    const { b } = await rekeyed({ old: 1, anew: 2 });
-    const later = b.page();
-    later.online([]);
-    await vi.waitFor(() => expect(net(later)).toMatchObject({ rekeyed: ['m_b'], verified: [] }));
-  });
+  it.each([
+    { old: 1, anew: 2 },
+    { old: 9, anew: 2 },
+    { old: 2, anew: 2 },
+  ])(
+    'nor is it by the old one before the machine has answered on this visit, at versions %o',
+    async (version) => {
+      const { b } = await rekeyed(version);
+      const later = b.page();
+      later.online([]);
+      await vi.waitFor(() => expect(net(later)).toMatchObject({ rekeyed: ['m_b'], verified: [] }));
+    },
+  );
 
   it.each([1, 2])(
     'a key that the person has compared here gets in by off and on alone, at version %s',

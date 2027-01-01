@@ -210,7 +210,10 @@ log when a copy and the original both connect; while the original is offline, a 
 - **The port of a service, with Lock on,** is the control plane's word, so the control plane can hide the line
   that warns that a service gives a shell. It gains no access and no key by it.
 - **A machine's signed report of its access, with Lock on,** is cut short past its size limit, about 66 KiB, and
-  access left out of a cut report is not shown on the page, unless it names a machine you removed.
+  access left out of a cut report is not shown on the page, unless it names a machine you removed. The page does not
+  renew that access either, so it can run out, 90 days after it was last given or renewed.
+- **Access between your machines, with Lock on,** can be taken away by the control plane, which can hold a newer list
+  of your machines back or say that access is ending. It cannot give any.
 - **Whoever serves the dashboard's code** has your full authority in the browser. Self-hosting
   moves that trust to you.
 - **First install.** `curl … | sh` is protected only by TLS. Check `install.sh` with minisign first

@@ -227,11 +227,9 @@ export class Network {
   }
 
   // The key vouched for here can be the one from before, where another browser signed the new one into the list. So
-  // the machine has to answer with it, or while it has not on this visit, it has to be the later one.
-  private isNewVouched({ id, keyVersion }: RosterMachine): boolean {
-    const { pin, heard } = this.machines.at(id);
-    if (pin?.vouched !== true) return false;
-    return heard === null ? pin.keyVersion > keyVersion : this.machines.believed(id);
+  // the machine has to answer with it on this visit: the version of a key is the control plane's word.
+  private isNewVouched({ id }: RosterMachine): boolean {
+    return this.machines.at(id).pin?.vouched === true && this.machines.believed(id);
   }
 
   get view(): NetworkView | null {

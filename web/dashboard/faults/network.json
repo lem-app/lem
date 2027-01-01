@@ -640,11 +640,11 @@
     {
       "id": "verified-by-nobody",
       "file": "lock/network.ts",
-      "find": "    if (pin?.vouched !== true) return false;\n    return heard",
-      "put": "    if (pin === null) return false;\n    return heard",
+      "find": "this.machines.at(id).pin?.vouched === true && this.machines.believed(id)",
+      "put": "this.machines.believed(id)",
       "test": {
         "file": "lock/network.test.ts",
-        "name": "against the control plane > a new key that this browser met first is verified once a person has compared it, and stays so"
+        "name": "against the control plane > a new key that this browser met first is verified once a person has compared it, on each visit that it answers"
       }
     },
     {
@@ -654,14 +654,14 @@
       "put": "        await this.page.keep({ ...m, vouched: true });\n",
       "test": {
         "file": "lock/network.test.ts",
-        "name": "against the control plane > a new key that this browser met first is verified once a person has compared it, and stays so"
+        "name": "against the control plane > a new key that this browser met first is verified once a person has compared it, on each visit that it answers"
       }
     },
     {
       "id": "verified-by-the-old-key",
       "file": "lock/network.ts",
-      "find": "pin.keyVersion > keyVersion : this.machines.believed(id)",
-      "put": "pin.keyVersion > keyVersion : true",
+      "find": "this.machines.at(id).pin?.vouched === true && this.machines.believed(id)",
+      "put": "this.machines.at(id).pin?.vouched === true",
       "test": {
         "file": "lock/network.test.ts",
         "name": "against the control plane > a new key in the list, of a later version than the old one here > is verified here once a person has compared it, and not by the old one that they compared"
@@ -670,11 +670,11 @@
     {
       "id": "verified-by-the-old-key-unheard",
       "file": "lock/network.ts",
-      "find": "heard === null ? pin.keyVersion > keyVersion :",
-      "put": "heard === null ? true :",
+      "find": "this.machines.at(id).pin?.vouched === true && this.machines.believed(id)",
+      "put": "this.machines.at(id).pin?.vouched === true && (this.machines.at(id).heard === null || this.machines.believed(id))",
       "test": {
         "file": "lock/network.test.ts",
-        "name": "against the control plane > nor is it by the old one before the machine has answered on this visit"
+        "name": "against the control plane > nor is it by the old one before the machine has answered on this visit, at versions { old: 9, anew: 2 }"
       }
     },
     {

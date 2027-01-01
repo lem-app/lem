@@ -10,7 +10,7 @@ import { useReachName } from '@/components/services/FromOthers';
 import { useKnown } from '@/components/services/use-access';
 import { Text } from '@/components/sharing/bits';
 import { report, underLock } from '@/lock/shares';
-import { useActive, useLockRows } from './MachineNames';
+import { useLockRows } from './MachineNames';
 
 const TITLE = 'Open to all machines';
 
@@ -19,9 +19,8 @@ const TITLE = 'Open to all machines';
 export function useOpenToAll(ids: readonly string[]): { text: ReactNode; shown: string; isAsking: boolean } {
   const { lock } = useLem();
   const known = useKnown();
-  const active = useActive();
   const asked = ids
-    .filter((id) => active.some((m) => m.machine_id === id) && underLock(known.lock, id))
+    .filter((id) => underLock(known.lock, id))
     .sort()
     .join(' ');
   const [heard, setHeard] = useState<{ asked: string; said: ReadonlyMap<string, boolean> }>({

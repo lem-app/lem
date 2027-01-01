@@ -162,6 +162,16 @@
       }
     },
     {
+      "id": "join-hidden",
+      "file": "components/lock/OpenToAll.tsx",
+      "find": ".filter((id) => underLock(known.lock, id))",
+      "put": ".filter((id) => known.machines.some((m) => m.machine_id === id) && underLock(known.lock, id))",
+      "test": {
+        "file": "components/lock/open-to-all.test.tsx",
+        "name": "before the touch that adds a machine to the network > one in the list that the control plane leaves out > is named where it does not say, and the press counts once that has been seen"
+      }
+    },
+    {
       "id": "join-silent",
       "file": "components/lock/OpenToAll.tsx",
       "find": "          {silent.map((id) => (\n            <Silent key={id} id={id} />\n          ))}\n",

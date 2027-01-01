@@ -47,7 +47,12 @@ function locked(more: Record<string, Partial<LockedMachine>> = {}, members = ['m
   });
 }
 
-async function draw(ui: React.ReactNode, lock: FakeLock, b: Partial<ResourceListResponse> = {}) {
+async function draw(
+  ui: React.ReactNode,
+  lock: FakeLock,
+  b: Partial<ResourceListResponse> = {},
+  machines = MACHINES,
+) {
   const services = ['postgres', 'ssh'].map((label, i) => ({
     ref: { kind: 'service', id: `svc_${i + 1}` },
     label,
@@ -55,7 +60,7 @@ async function draw(ui: React.ReactNode, lock: FakeLock, b: Partial<ResourceList
   }));
   renderSignedIn(ui, {
     api: {
-      machines: async () => ({ machines: MACHINES }),
+      machines: async () => ({ machines }),
       resources: async (id: string) =>
         ({
           ...list(id, []),
@@ -116,6 +121,28 @@ describe('before the touch that adds a machine to the network', () => {
     });
     await draw(<Join />, lock);
     expect(opens()).toEqual(['devboxCould not be checked']);
+  });
+
+  describe('one in the list that the control plane leaves out', () => {
+    const others = MACHINES.filter((m) => m.machine_id !== 'm_b');
+
+    it('is named where it does not say, and the press counts once that has been seen', async () => {
+      const lock = locked({ m_b: { grants: [toAll()] } });
+      lock.answer('taken', async (id) => {
+        if (id === 'm_b') throw new LockStop('silent');
+      });
+      await draw(<Join />, lock, {}, others);
+      expect(opens()).toContainEqual(expect.stringMatching(/Could not be checked$/));
+      await act(async () => button('Use passkey').click());
+      expect(signed(lock)).toEqual([]);
+      await press('Use passkey');
+      expect(signed(lock)).toEqual([['m_a', 'm_b', 'm_c']]);
+    });
+
+    it('has what it signed shown', async () => {
+      await draw(<Join />, locked({ m_b: { grants: [toAll()] } }), {}, others);
+      expect(opens()).toHaveLength(1);
+    });
   });
 
   it('it is asked for then, and no press counts before it is there and has been seen', async () => {
