@@ -41,7 +41,7 @@ concurrency:' ] || { echo "full.yml: not main'"'"'s every push, a night'"'"'s an
   # Each job of go.yml asks for itself by its own name.
   [ "$(sed -n "s/^    if: .*(inputs\.only), '\(.*\)') }}\$/\1/p" "$1/go.yml")" = "$(sed -n 's/^    name: //p' "$1/go.yml" | grep -v ' verdict$')" ] || { echo "go.yml: a job that asks for another's name" >&2; return 1; }
   n="$(fy_at_once "$1")"
-  [ "$n" -ge 20 ] && [ "$n" -le 32 ] || { echo "full.yml: $n Linux runners at once" >&2; return 1; }
+  [ "$n" -ge 20 ] && [ "$n" -le 34 ] || { echo "full.yml: $n Linux runners at once" >&2; return 1; }
 }
 check "full.yml: every suite on main's pushes, one run at a time, nothing to skip, about 30 runners" fy_ok .github/workflows
 fy_plant() { # NAME FILE SED
@@ -75,7 +75,7 @@ set -o pipefail
 case "$2" in
   repos/o/r/actions/workflows/full.yml/runs\?branch=main\&*) # as GitHub does, only the ended ones where it is asked for those
     if [[ "$2" == *"&status=completed&"* ]]; then jq '.workflow_runs |= map(select(.status == "completed"))' "$MOP/runs"; else cat "$MOP/runs"; fi | jq -r "$4" ;;
-  repos/o/r/actions/runs/*/jobs\?filter=latest\&*) r="${2#*/runs/}" && jq -r "$4" "$MOP/jobs.${r%%/*}" ;;
+  repos/o/r/actions/runs/*/attempts/*/jobs\?filter=latest\&*) r="${2#*/runs/}" r="${r%%/jobs*}" && jq -r "$4" "$MOP/jobs.${r/\/attempts\//.}" ;;
   repos/o/r/issues/9/labels) jq -r "$4" "$MOP/labels" ;;
   *) exit 1 ;;
 esac
@@ -114,65 +114,86 @@ MOP_CUT='{"total_count":3,"jobs":[
   {"id":163974043380,"name":"e2e / e2e (firefox:1/3 webkit:1/3)","conclusion":"cancelled","steps":[{"name":"Checkout","conclusion":"success"},{"name":"Run the end-to-end harness (scripts/e2e.sh, these lanes)","conclusion":"cancelled"}]},
   {"id":164015987516,"name":"e2e / e2e verdict","conclusion":"skipped","steps":[]},
   {"id":164022274430,"name":"full verdict","conclusion":"failure","steps":[{"name":"Every suite passed","conclusion":"failure"}]}]}'
+mop_jobs() { # RUN/ATTEMPT, then "conclusion name" ...: its jobs that ran, a green one and full.yml's verdict among them
+  local c n f="$MOP/jobs.${1/\//.}"
+  { printf 'success\tstatic / license-headers\nfailure\tfull verdict\n'; for c in "${@:2}"; do printf '%s\t%s\n' "${c%% *}" "${c#* }"; done; } |
+    jq -Rnc '{jobs: [inputs | split("\t") | {name: .[1], conclusion: .[0], steps: [{}]}]}' >"$f"
+}
+MOP_A="e2e / e2e (cut)" MOP_B="go / go"
 mop_runs "7 success $MOP_G"
 check "main open: its newest full run green, the merge after it a minute old" mop 9
 check "main open: the queue's own entry, told by its commit" mop
 check "main open: a commit that is no entry is a usage error" eval 'mop_git switch -q --detach "$MOP_G"; mop; rc=$?; mop_git switch -q main; [ "$rc" = 2 ]'
-for c in failure timed_out startup_failure; do
-  mop_runs "8 $c $MOP_H" "7 success $MOP_G"
-  check "main shut: its newest full run ended $c" mop_shut "its newest full run ended $c on ${MOP_H:0:9}"
-  check "main shut plant: ... and open without the rule" mop_without '/^\[ "\$concl" = success \]/d'
+
+# Red once, it stays open; a job red on the second try shuts it.
+for c in failure timed_out; do
+  mop_runs "8 $c $MOP_H" "7 success $MOP_G"; mop_jobs 8/1 "$c $MOP_A"
+  check "main open: a first red ($c): its jobs are to run again" eval 'mop 9 && grep -qF "red once, and not yet again: $MOP_A" "$MOP/out"'
 done
-mop_runs "9 cancelled $MOP_H" "8 cancelled $MOP_H" "7 success $MOP_G"
-echo "$MOP_REPLACED" | tee "$MOP/jobs.8" >"$MOP/jobs.9"
-check "main open: runs that a newer one replaced say nothing" mop 9
-check "main open plant: ... and shut where a replaced run is read as red" not mop_without 's/\[ -z "\$ran" \] && \[ "\$attempt" = 1 \]/false/'
-echo "$MOP_CUT" >"$MOP/jobs.8"
-check "main shut: a run whose job hit its time limit, under a replaced one" mop_shut "its newest full run ended cancelled on ${MOP_H:0:9} (https://x/8): e2e / e2e (firefox:1/3 webkit:1/3) was stopped, at its time limit or by hand"
-check "... with the way on" grep -qF "A flake or a time limit: gh run rerun <run> --failed, once: what fails twice is no flake" "$MOP/out"
-check "main shut plant: ... and open where it is read as replaced" mop_without 's/\[ -z "\$ran" \] && //'
-rm "$MOP/jobs.8"
-check "main shut: a cancelled run's jobs cannot be read" mop_shut "the jobs of its full run 8 could not be read"
-mop_runs "8 success $MOP_H" "7 failure $MOP_G"
-check "main open: green again after a red run" mop 9
-mop_runs "8 success $MOP_H .run_attempt=2"
-check "main open: green once its failed jobs ran a second time" mop 9
+mop_runs "8 failure $MOP_H .run_attempt=2|.status=\"in_progress\"|.conclusion=null" "7 success $MOP_G"
+check "main open: ... while they do" mop 9
+mop_runs "8 success $MOP_H .run_attempt=2" "7 success $MOP_G"
+check "main open: ... and green the second time" mop 9
+mop_runs "8 failure $MOP_H .run_attempt=2" "7 success $MOP_G"; mop_jobs 8/2 "failure $MOP_A"
+check "main shut: the same job red on the second try" mop_shut "red twice in a row: $MOP_A"
+check "main shut plant: ... and open without the rule" mop_without '/^    \[ -z "\$twice" \]/d'
+mop_runs "8 failure $MOP_H .run_attempt=3|.status=\"queued\"|.conclusion=null" "7 success $MOP_G"
+check "main shut: ... a third one going changes nothing" mop_shut "red twice in a row: $MOP_A"
 mop_runs "8 success $MOP_H .run_attempt=3"
-check "main shut: green only on a third attempt" mop_shut "its newest full run is green only on attempt 3"
-check "main shut plant: ... and open without the rule" mop_without '/^\[ "\$attempt" -le 2 \]/d'
-# A run's attempt takes the place of the one before it, a red one too.
-echo "$MOP_REPLACED" >"$MOP/jobs.8"
-for e in 'in_progress null' 'queued null' 'in_progress ""' 'completed "cancelled"'; do
-  mop_runs "8 failure $MOP_H .run_attempt=2|.status=\"${e% *}\"|.conclusion=${e#* }" "7 success $MOP_G"
-  check "main shut: its newest full run was started again, ${e% *} ${e#* }" mop_shut "its newest full run"
-  check "main shut plant: ... and open where a second attempt is let by as a first" mop_without 's/\.run_attempt > 1 or //; s/ && \[ "\$attempt" = 1 \]//'
-done
-mop_runs "8 null $MOP_H .run_attempt=2|.status=\"in_progress\"|.conclusion=null" "7 success $MOP_G"
-check "main shut plant: ... and open where GitHub is asked for the ended runs alone" mop_without 's/branch=main&/branch=main\&status=completed\&/'
-mop_runs "8 failure $MOP_H .status=\"in_progress\"|.conclusion=null" "7 success $MOP_G"
+check "main shut: green only on a third attempt" mop_shut "its newest green full run is green only on attempt 3"
+check "main shut plant: ... and open without the rule" mop_without '/^\[ "\$attempts" -le 2 \]/d'
+# The second try may be the next merge's run.
+mop_runs "9 failure $MOP_H" "8 failure $MOP_G" "7 success $MOP_G"; mop_jobs 9/1 "failure $MOP_A" "timed_out $MOP_B"
+check "main shut: the same job red in the run after it, among others" mop_shut "red twice in a row: $MOP_A"
+mop_runs "9 failure $MOP_H" "8 cancelled $MOP_G .run_attempt=2" "7 success $MOP_G"; echo "$MOP_REPLACED" >"$MOP/jobs.8.2"
+check "main shut: ... whose own second attempt a newer run replaced" mop_shut "red twice in a row: $MOP_A"
+mop_jobs 9/1 "failure $MOP_B"; mop_runs "9 failure $MOP_H" "8 failure $MOP_G" "7 success $MOP_G"
+check "main open: another job red in the run after it: each is a first red" mop 9
+mop_jobs 9/1 "failure $MOP_A"; mop_runs "9 failure $MOP_H" "8 success $MOP_G"
+check "main open: a green run between two reds of one job" mop 9
+mop_runs "9 failure $MOP_H .status=\"in_progress\"|.conclusion=null" "8 failure $MOP_H" "7 success $MOP_G"; mop_jobs 8/1 "failure $MOP_A"
 check "main open: a first attempt still running says nothing yet" mop 9
-mop_runs "9 failure $MOP_H .status=\"in_progress\"|.conclusion=null" "8 failure $MOP_H" "7 success $MOP_G"
-check "main shut: a new run going, the red one before it still counts" mop_shut "its newest full run ended failure"
+mop_runs "8 startup_failure $MOP_H" "7 success $MOP_G"; echo "$MOP_REPLACED" >"$MOP/jobs.8.1"
+check "main shut: a run that never started has no job to try again" mop_shut "its full run ended startup_failure"
+mop_runs "8 failure $MOP_H" "7 success $MOP_G"; mop_jobs 8/1
+check "main shut: ... nor has one that names none" mop_shut "its full run ended failure"
+rm "$MOP/jobs.8.1"
+check "main shut: a red run's jobs cannot be read" mop_shut "the jobs of its full run 8 could not be read"
+
+mop_runs "9 cancelled $MOP_H" "8 cancelled $MOP_H" "7 success $MOP_G"
+echo "$MOP_REPLACED" | tee "$MOP/jobs.8.1" >"$MOP/jobs.9.1"
+check "main open: runs that a newer one replaced say nothing" mop 9
+echo "$MOP_CUT" | tee "$MOP/jobs.8.1" >"$MOP/jobs.9.1"
+check "main shut: a job that hit its time limit in both" mop_shut "red twice in a row: e2e / e2e (firefox:1/3 webkit:1/3)"
+check "... with the way on" grep -qF "what fails twice is no flake" "$MOP/out"
+echo "$MOP_REPLACED" >"$MOP/jobs.9.1"; mop_runs "9 cancelled $MOP_H" "8 cancelled $MOP_H" "7 success $MOP_G"
+check "main open: ... in one, under a replaced one" eval 'mop 9 && grep -q "red once" "$MOP/out"'
+
 mop_runs "7 success $MOP_G"
 check "main shut: a merge over three hours old, no green full run at or after it" eval 'NOW=1800010861 mop_shut "${MOP_H:0:7}"'
 NOW=1800010861 check "main shut plant: ... and open without the rule" mop_without '/^  \[ "\$age" -le "\$MAX_AGE" \]/d'
 check "main open: ... at three hours it is still" eval 'NOW=1800010860 mop 9'
+mop_runs "8 failure $MOP_H" "7 success $MOP_G"; mop_jobs 8/1 "failure $MOP_A"
+check "main shut: ... red once in between too: a first red does not stop that clock" eval 'NOW=1800010861 mop_shut "${MOP_H:0:7}" && NOW=1800010860 mop 9'
 mop_runs "8 success $MOP_H"
 check "main open: however old, once a green run covers it" eval 'NOW=1900000000 mop 9'
+mop_runs "8 failure $MOP_H"
+check "main shut: no green run to be seen" mop_shut "no full run of it has ended green"
 for e in '.event="pull_request"' '.head_branch="x"' '.head_repository.full_name="x/r"'; do
   mop_runs "8 success $MOP_H $e"
-  check "main shut: a green run that is not main's own ($e)" mop_shut "no full run of it has ended"
+  check "main shut: a green run that is not main's own ($e)" mop_shut "no full run of it has ended green"
 done
 mop_runs "8 success $(printf 'e%.0s' {1..40})"
-check "main shut: a green run of a commit not on it" mop_shut "its newest full run was of"
+check "main shut: a green run of a commit not on it" mop_shut "its newest green full run was of"
 mop_runs "8 success $MOP_H"; rm "$MOP/runs"
 check "main shut: its runs cannot be read" mop_shut "the runs of full.yml could not be read"
-LABELS='[{"name": "docs"}]' mop_runs "8 failure $MOP_H"
-check "main shut: ... to a pull request with another label too" mop_shut "its newest full run ended failure"
-LABELS='[{"name": "fixes-main"}]' mop_runs "8 failure $MOP_H"
+MOP_RED=("8 failure $MOP_H .run_attempt=2" "7 success $MOP_G"); mop_jobs 8/2 "failure $MOP_A"
+LABELS='[{"name": "docs"}]' mop_runs "${MOP_RED[@]}"
+check "main shut: ... to a pull request with another label too" mop_shut "red twice in a row"
+LABELS='[{"name": "fixes-main"}]' mop_runs "${MOP_RED[@]}"
 check "main shut: the pull request labelled fixes-main goes on, and it says so" eval 'mop 9 && grep -q "Pull request 9 is labelled fixes-main" "$MOP/out"'
-mop_runs "8 failure $MOP_H"; rm "$MOP/labels"
-check "main shut: labels that cannot be read let nothing by" mop_shut "its newest full run ended failure"
+mop_runs "${MOP_RED[@]}"; rm "$MOP/labels"
+check "main shut: labels that cannot be read let nothing by" mop_shut "red twice in a row"
 # The queue asks for each entry, so nothing lands past a red main that
 # scripts/queue.sh did not queue.
 mop_asked() { sed -n '/^  static:$/,/^  build:$/p' "$1" | grep -B6 -E '^        run: .*scripts/main-open\.sh$' | grep -xF "        if: github.event_name == 'merge_group'" >/dev/null; }

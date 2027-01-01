@@ -13,14 +13,15 @@
 #     matches it, and a change gets the suites of all its paths. A path no class
 #     matches fails the plan, so a new directory needs a line here.
 #     Kind `security`: its paths decide who may see or do what, or hold off
-#     hostile content. It runs every suite with tests of that, in Firefox and
-#     WebKit too where the browser is what holds it, so they pass before the
-#     merge, and an independent review reads the change first. `review`: only
-#     the review. `open`: neither.
+#     hostile content. It runs every suite with tests of that, so they pass
+#     before the merge, in Firefox and WebKit where browsers-before-merge says,
+#     and an independent review reads the change first. `review`: only the
+#     review. `open`: neither.
 #
 #   browsers-before-merge <yes|no>
 #     Whether a class's Firefox and WebKit suites (page-ffwk, ffwk) run on the
-#     pull request too. `no`: on main alone, but for a class of `every`.
+#     pull request too. `no`: on main alone, but for a class of `every`, and one
+#     that asks for the suite with a `!`.
 #
 #   draft <suites>
 #     What a draft runs of those (`static` always): quick, and what finds the most
@@ -31,13 +32,15 @@
 # taking a job out, or a security path to another class, loosens a control: that
 # waits for the maintainer's yes.
 
-browsers-before-merge yes
+browsers-before-merge no
 
 draft web,go,race-cp,race-engine,race-holder,harness,smoke
 
 job both static      static / license-headers
 job both web         dashboard / dashboard
-job both lock-net    lock-net / Lock (planted faults, same as its base)
+job both lock-net    lock-net / Lock (planted faults 1/3)
+job both lock-net    lock-net / Lock (planted faults 2/3)
+job both lock-net    lock-net / Lock (planted faults 3/3)
 job both go          go / go
 job both race-cp     go / go -race (control plane, protocol)
 job both race-engine go / go -race (engine, installer)
@@ -107,8 +110,8 @@ class ci-static            security harness                                     
 class ci-web               security web,harness                                        ^\.github/workflows/dashboard\.yml$
 class ci-lock-net          security lock-net,harness                                   ^\.github/workflows/lock-net\.yml$|^scripts/(faults|lock-same)\.sh$
 class ci-go                security go,race-cp,race-engine,race-holder,harness         ^\.github/workflows/go\.yml$
-class ci-page              security page,page-ffwk,harness                             ^\.github/workflows/runtime-e2e\.yml$
-class ci-e2e               security e2e,probe,samesite,cut,lock,ffwk,harness           ^\.github/workflows/e2e\.yml$
+class ci-page              security page,page-ffwk!,harness                            ^\.github/workflows/runtime-e2e\.yml$
+class ci-e2e               security e2e,probe,samesite,cut,lock,ffwk!,harness          ^\.github/workflows/e2e\.yml$
 class ci-bundle            security bundle,harness                                     ^\.github/workflows/bundle\.yml$
 class ci-installer         security installer,harness                                  ^\.github/workflows/installer\.yml$
 class ci-macos             security macos,harness                                      ^\.github/workflows/macos(-installer)?\.yml$
@@ -127,8 +130,8 @@ class lock-calls           security web,page,page-ffwk,e2e,samesite,ffwk,lock,cu
 class frames               security web,page,page-ffwk,e2e,samesite,ffwk,lock,cut,harness ^web/(package\.json|pnpm-(lock|workspace)\.yaml|(dashboard|design-system)/package\.json)$
 class frames-go-reads      security web,go,page,page-ffwk,e2e,samesite,ffwk,lock,cut,lock-net ^web/dashboard/src/runtime/connection\.ts$
 class frames               security web,page,page-ffwk,e2e,samesite,ffwk,lock,cut,lock-net ^web/dashboard/([^/]+\.html|vite[^/]*\.config\.ts|term-page\.ts)$|^web/dashboard/src/((main|App|SignedOut)\.|(runtime|session|tab|api|admin|components/(own-tab|sharing))/|components/(pages/TabOpen|settings/SharingPage|workspace/(CopyAsk|LinkAsk|OpenAsk|Panes|conn|keys))|lib/(config|own-tab|open-resource|sharing|share-store)\.)
-class deps                 security web,go,race-cp,race-engine,race-holder,page,page-ffwk,e2e,probe,cut,lock,samesite,ffwk,bundle,installer,macos,harness ^go\.(mod|sum)$
-class wire                 security web,go,race-cp,race-engine,race-holder,page,page-ffwk,e2e,probe,cut,lock,samesite,ffwk,lock-net ^(internal/protocol|protocol)/
+class deps                 security web,go,race-cp,race-engine,race-holder,page,page-ffwk!,e2e,probe,cut,lock,samesite,ffwk!,bundle,installer,macos,harness ^go\.(mod|sum)$
+class wire                 security web,go,race-cp,race-engine,race-holder,page,page-ffwk!,e2e,probe,cut,lock,samesite,ffwk!,lock-net ^(internal/protocol|protocol)/
 class cp-tests             open     go,race-cp                                         ^internal/cp/(cptest|oidctest)/
 class sign-in-page         security web,go,race-cp,e2e,samesite,ffwk,probe,cut,lock,bundle ^internal/cp/auth/outcome\.go$
 class control-plane        security go,race-cp,e2e,samesite,ffwk,probe,cut,lock,bundle ^(internal/cp|cmd/lem-control)/

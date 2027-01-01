@@ -79,5 +79,5 @@ GATE_TEST_CHECK="$GQ_RUN/check" GATE_LOGS="$GQ_RUN/logs" bash scripts/gate.sh --
 check "gate --quick: two checks, dev and box" test -f "$GQ_RUN/specs-box" -a -f "$GQ_RUN/dev-dev"
 check "gate --quick: the box check gets the specs" test "$(paste -sd' ' "$GQ_RUN/specs-box" 2>/dev/null)" = "$OTS"
 check "gate --quick: the dev check gets the files" grep -qx web/dashboard/src/tab/TabApp.tsx "$GQ_RUN/dev-dev"
-rm -rf web/tests-runtime web/dashboard
+rm -rf web/tests-runtime web/dashboard/src
 

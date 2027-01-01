@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# Whether main takes another change. It does not while the newest full.yml run
-# of main is red or, started again, not green yet; nor once a commit of main is
-# three hours old with no green full run at or after it: that finds a run that
-# never started too. What GitHub does not say is a no. gate.yml asks for each
-# queue entry, queue.sh before it queues one.
+# Whether main takes another change. It does not once a job of full.yml was red
+# on main twice in a row: in a run and in its second attempt, or in two runs with
+# no green one between. After the first red it does: ci-main-red.sh starts the
+# failed jobs once more. Nor does it once a commit of main is three hours old with
+# no green full run at or after it: that finds a run that never started too. What
+# GitHub does not say is a no. gate.yml asks for each queue entry, queue.sh before
+# it queues one.
 #
 #   GH_TOKEN=... REPO=<owner/name> scripts/main-open.sh        # HEAD's entry
 #   scripts/main-open.sh <pull request>
@@ -39,38 +41,44 @@ shut() {
     echo "main-open: main is shut: $*."
     echo "  The issue \"main is red\" names what failed and which merges reach it. Revert first:"
     echo "    gh pr revert <the merge's number>, label that pull request $LABEL, and queue it"
-    echo "  A flake or a time limit: gh run rerun <run> --failed, once: what fails twice is no flake"
+    echo "  Its failed jobs have had their second try: what fails twice is no flake"
     echo "  No run at all: gh workflow run full.yml"
   } >&2
   [ -z "${GITHUB_ACTIONS:-}" ] || echo "::error title=Main is shut::$*" >&2
   exit 1
 }
 
-# A run started again takes the place of what it ended as before: until its new
-# attempt is green it is not. On its first attempt one that has not ended, or that
-# a newer one replaced before any job ran, says nothing.
+# Back to the newest green run: each attempt that ended red is a try. One not
+# ended yet, or that a newer run replaced before any job ran, says nothing.
 runs="$(gh_retry gh api "repos/$REPO/actions/workflows/full.yml/runs?branch=main&per_page=50" --jq '.workflow_runs[]
   | select(.head_branch == "main" and .head_repository.full_name == "'"$REPO"'" and (.event == "push" or .event == "schedule" or .event == "workflow_dispatch"))
   | select(.run_attempt > 1 or .status == "completed")
   | [.id, .status, (if (.conclusion // "") == "" then "none" else .conclusion end), .run_attempt, .head_sha, .html_url] | @tsv')" ||
   shut "the runs of full.yml could not be read"
-runs="$(sort -rn <<<"$runs")"
-while IFS=$'\t' read -r id status concl attempt sha url; do
-  [ "$concl" = cancelled ] || break
-  ran="$(gh_retry jobs_ran "$REPO" "$id")" || shut "the jobs of its full run $id could not be read"
-  [ -z "$ran" ] && [ "$attempt" = 1 ] || break
-done <<<"$runs"
-[[ "$id" =~ ^[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ ]] || shut "no full run of it has ended"
-[ "$status" = completed ] || shut "its newest full run was started again and is $status on ${sha:0:9} ($url)"
-if [ "$concl" = cancelled ]; then
-  job="$(awk -F'\t' '$1 == "cancelled" {print $2; exit}' <<<"$ran")"
-  shut "its newest full run ended cancelled on ${sha:0:9} ($url): ${job:-a job} was stopped, at its time limit or by hand"
-fi
-[ "$concl" = success ] || shut "its newest full run ended $concl on ${sha:0:9} ($url)"
-[ "$attempt" -le 2 ] || shut "its newest full run is green only on attempt $attempt ($url): what fails twice is no flake"
+tries=0 red="" sha="" first=""
+while IFS=$'\t' read -r id status concl attempts at url; do
+  [[ "$id" =~ ^[0-9]+$ && "$at" =~ ^[0-9a-f]{40}$ ]] || break
+  if [ "$status:$concl" = completed:success ]; then sha="$at"; break; fi
+  for ((n_try = attempts; n_try > 0 && tries < 2; n_try--)); do
+    [ "$n_try" != "$attempts" ] || [ "$status" = completed ] || continue
+    ran="$(gh_retry jobs_ran "$REPO" "$id/attempts/$n_try")" || shut "the jobs of its full run $id could not be read"
+    if [ -z "$ran" ] && { [ "$n_try" != "$attempts" ] || [ "$concl" = cancelled ]; }; then continue; fi
+    was="$red"
+    red="$(awk -F'\t' '$1 != "success" && $1 != "skipped" && $2 != "full verdict" {print $2}' <<<"$ran")"
+    [ -n "$red" ] || shut "its full run ended $concl on ${at:0:9} and names no job for it ($url)"
+    tries=$((tries + 1))
+    [ -n "$first" ] || first="$(paste -sd';' - <<<"$red") on ${at:0:9} ($url)"
+    [ "$tries" = 2 ] || continue
+    twice="$(grep -xF -f <(printf '%s\n' "$was") <<<"$red" | paste -sd';' -)" || twice=""
+    [ -z "$twice" ] || shut "red twice in a row: $twice (first seen on ${at:0:9}, $url)"
+  done
+done < <(sort -rn <<<"$runs")
+[ -n "$sha" ] || shut "no full run of it has ended green"
+[ "$attempts" -le 2 ] || shut "its newest green full run is green only on attempt $attempts ($url): what fails twice is no flake"
+[ -z "$first" ] || echo "main-open: red once, and not yet again: $first"
 
 git fetch -q --no-tags origin "+refs/heads/main:refs/remotes/origin/main" || shut "main could not be fetched"
-git merge-base --is-ancestor "$sha" refs/remotes/origin/main 2>/dev/null || shut "its newest full run was of $sha, which is not on it"
+git merge-base --is-ancestor "$sha" refs/remotes/origin/main 2>/dev/null || shut "its newest green full run was of $sha, which is not on it"
 untested="$(git log --first-parent --reverse --format='%ct %h' "$sha..refs/remotes/origin/main")" || shut "its commits could not be read"
 if [ -n "$untested" ]; then
   read -r at first <<<"$untested"
