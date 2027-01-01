@@ -26,8 +26,11 @@ var ErrKeyAlg = errors.New("protocol: a machine key's algorithm this release doe
 
 var keyAlgRE = regexp.MustCompile(fmt.Sprintf(`^[A-Za-z0-9-]{1,%d}$`, maxKeyAlg))
 
+// ValidKeyAlg is whether it has the form of a label, of an algorithm implemented here or not.
+func ValidKeyAlg(alg string) bool { return keyAlgRE.MatchString(alg) }
+
 func checkKeyAlg(field, alg string) error {
-	if !keyAlgRE.MatchString(alg) {
+	if !ValidKeyAlg(alg) {
 		return fieldErr(field, "must match %s", keyAlgRE)
 	}
 	return nil

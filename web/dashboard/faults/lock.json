@@ -1464,8 +1464,8 @@
     {
       "id": "names-take-no-head",
       "file": "lock/core.ts",
-      "find": "const take = { head: b64(m.head ?? NONE), changes: []",
-      "put": "const take = { head: b64(NONE), changes: []",
+      "find": "const take = { head: b64(m.head ?? NONE), changes: [], names_key",
+      "put": "const take = { head: b64(NONE), changes: [], names_key",
       "test": {
         "file": "lock/names-core.test.ts",
         "name": "the key to the names > goes to a machine that was added here, once it has the lock"
@@ -2172,6 +2172,56 @@
       }
     },
     {
+      "id": "unsure-not-of-one-away",
+      "file": "machine/link.ts",
+      "find": " && machines.every((m) => m.online)",
+      "put": "",
+      "test": {
+        "file": "machine/link.test.ts",
+        "name": "EnrolFlow > a browser that knows no lock > waits for no machine that is away once another says that it has no lock, and names it: listed first"
+      }
+    },
+    {
+      "id": "unsure-not-where-it-knew-a-lock",
+      "file": "machine/link.ts",
+      "find": " && !this.lock.view.mayRetire",
+      "put": "",
+      "test": {
+        "file": "machine/link.test.ts",
+        "name": "EnrolFlow > a browser that knows no lock > asks where it knew a lock and lost what it kept of it, though a machine says there is none: Lock is offered"
+      }
+    },
+    {
+      "id": "unsure-just-added-is-away",
+      "file": "machine/link.ts",
+      "find": "said === 'silent' || starting",
+      "put": "said === 'silent'",
+      "test": {
+        "file": "machine/link.test.ts",
+        "name": "EnrolFlow > a browser that knows no lock > where another says that it has no lock, waits for a machine added a moment ago, which connects: it goes on by itself"
+      }
+    },
+    {
+      "id": "unsure-just-added-is-no-lock",
+      "file": "machine/link.ts",
+      "find": "if (none && machines.every((m) => m.online)) return null;",
+      "put": "if (none && (machines.every((m) => m.online) || Date.now() >= until)) return null;",
+      "test": {
+        "file": "machine/link.test.ts",
+        "name": "EnrolFlow > a browser that knows no lock > where another says that it has no lock, waits for a machine added a moment ago, which does not connect: it asks after the wait"
+      }
+    },
+    {
+      "id": "unsure-waits-for-one-away",
+      "file": "machine/link.ts",
+      "find": " && machines.every((m) => m.online || m.last_seen === undefined)",
+      "put": "",
+      "test": {
+        "file": "machine/link.test.ts",
+        "name": "EnrolFlow > a browser that knows no lock > waits for no machine that is away once another says that it has no lock, and names it: listed first"
+      }
+    },
+    {
       "id": "unsure-too-many-blames-a-machine",
       "file": "machine/link.ts",
       "find": "if (e instanceof LockStop && e.what === 'busy') return nobody;",
@@ -2324,8 +2374,8 @@
     {
       "id": "hands-on-though-closed",
       "file": "lock/core.ts",
-      "find": "isOver: () => this.over,\n      chain: () => this.chain,\n      judged:",
-      "put": "isOver: () => false,\n      chain: () => this.chain,\n      judged:",
+      "find": "isOver: () => this.over,\n      chain: () => this.chain,\n      roster: () => this.network.place,\n      judged:",
+      "put": "isOver: () => false,\n      chain: () => this.chain,\n      roster: () => this.network.place,\n      judged:",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "a machine that is handed what it lacks in several parts > is given no more by a page that was closed, as at a sign-out (off)"
@@ -3154,8 +3204,8 @@
     {
       "id": "secrets-cleared-before-the-machines-are-read",
       "file": "lock/core.ts",
-      "find": "      this.machines.load(machines);\n      if (this.holdsUntrusted) {\n        this.secretsToGo = false;\n        void this.dropSecrets();\n      }\n",
-      "put": "      if (this.holdsUntrusted) {\n        this.secretsToGo = false;\n        void this.dropSecrets();\n      }\n      this.machines.load(machines);\n",
+      "find": "      this.machines.load(machines);\n      this.network.load(roster);\n      if (this.holdsUntrusted) {\n        this.secretsToGo = false;\n        void this.dropSecrets();\n      }\n",
+      "put": "      if (this.holdsUntrusted) {\n        this.secretsToGo = false;\n        void this.dropSecrets();\n      }\n      this.machines.load(machines);\n      this.network.load(roster);\n",
       "test": {
         "file": "lock/trust.test.ts",
         "name": "an unlock of 30 days > takes the machines’ secrets with it once, in a page opened after the trust ended too"

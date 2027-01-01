@@ -102,13 +102,18 @@ func isEngine(dir *devstate.Dir, pid int) bool {
 	return err == nil && serr == nil && strings.HasPrefix(filepath.Base(exe), filepath.Base(self))
 }
 
+// noRuntimeDir says why this shell cannot look for a socket, which may well be there.
+func noRuntimeDir(what string) string {
+	return "XDG_RUNTIME_DIR is not set here, and " + what + " is under it"
+}
+
 // What lem status says of the holder: whether one answers now, asked of the socket itself, and
 // when none does, what the running engine last made of it and what the person can do.
 func holderReport(dir *devstate.Dir, l install.Layout) []string {
 	sock := l.HolderSock()
 	if sock == "" {
 		// The engine's own session may well have one: this shell cannot look where it is.
-		return []string{"terminal holder: cannot tell from this shell: XDG_RUNTIME_DIR is not set here, and the holder's socket is under it"}
+		return []string{"terminal holder: cannot tell from this shell: " + noRuntimeDir("the holder's socket")}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()

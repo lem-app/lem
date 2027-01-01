@@ -518,9 +518,14 @@ export class EnrolFlow {
         machines = list.machines.filter((m) => m.status === 'active');
         // One that is there and says nothing may be locked, whatever the others say.
         const said = await this.lock.look(machines, true);
-        // One says there is no lock, and this browser knew one: another that has it may be away.
-        if (said === 'none' && !this.lock.view.mayRetire) return null;
-        if (said !== 'silent' || this.stopped || Date.now() >= until) return this.unheard(machines);
+        // The others say there is no lock: one that is away may have it, or one no longer on the list, where
+        // this browser knew a lock.
+        const none = said === 'none' && !this.lock.view.mayRetire;
+        if (none && machines.every((m) => m.online)) return null;
+        // Added a moment ago, it has yet to connect for the first time.
+        const starting = none && machines.every((m) => m.online || m.last_seen === undefined);
+        const wait = said === 'silent' || starting;
+        if (!wait || this.stopped || Date.now() >= until) return this.unheard(machines);
         await new Promise((r) => setTimeout(r, AGAIN_MS));
       }
     } catch (e) {

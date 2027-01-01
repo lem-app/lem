@@ -53,6 +53,19 @@ RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
  && [ "$(diff "$f" /tmp/control-proto15.go | grep -c '^[<>]')" = 2 ] \
  && printf '{"Replace":{"%s":"/tmp/control-proto15.go"}}' "$PWD/$f" >/tmp/proto15.json \
  && go build -trimpath -overlay /tmp/proto15.json -o /out/lem-proto15 ./cmd/lem
+# And an engine and a control plane that offer the version for machines that reach each other, which none
+# does yet, for the lock lane. A hello has room for eight versions, so the engine leaves out an old one.
+RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
+    f=internal/engine/host/control.go c=internal/cp/live/engine.go \
+ && [ "$(grep -c '^var supportedProto = .*, wire.VersionSealed, .*, wire.VersionLockCopy}$' "$f")" = 1 ] \
+ && sed '/^var supportedProto = /{s/, wire.VersionSealed//;s/, wire.VersionLockCopy}$/, wire.VersionLockCopy, wire.VersionMachines}/}' "$f" >/tmp/control-proto17.go \
+ && [ "$(diff "$f" /tmp/control-proto17.go | grep -c '^[<>]')" = 2 ] \
+ && [ "$(grep -c '^	wire.VersionNames, .*, wire.VersionLockCopy}$' "$c")" = 1 ] \
+ && sed '/^	wire.VersionNames, /s/, wire.VersionLockCopy}$/, wire.VersionLockCopy, wire.VersionMachines}/' "$c" >/tmp/live-proto17.go \
+ && [ "$(diff "$c" /tmp/live-proto17.go | grep -c '^[<>]')" = 2 ] \
+ && printf '{"Replace":{"%s":"/tmp/control-proto17.go","%s":"/tmp/live-proto17.go"}}' "$PWD/$f" "$PWD/$c" >/tmp/proto17.json \
+ && go build -trimpath -overlay /tmp/proto17.json -o /out/lem-proto17 ./cmd/lem \
+ && go build -trimpath -overlay /tmp/proto17.json -o /out/lem-control-proto17 ./cmd/lem-control
 COPY e2e/testapp /testapp
 RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
     cd /testapp && go build -trimpath -o /out/testapp .
@@ -96,15 +109,16 @@ WORKDIR /src/web/dashboard
 RUN pnpm exec vite build && pnpm exec vite build --config vite.admin.config.ts
 
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS control
-COPY --from=go-build /out/lem-control /usr/local/bin/lem-control
+COPY --from=go-build /out/lem-control /out/lem-control-proto17 /usr/local/bin/
 COPY internal/control/web /usr/share/lem-control/runtime
 COPY --from=dashboard /src/web/dashboard/dist /usr/share/lem-control/dashboard
 COPY --from=dashboard /src/web/dashboard/dist-admin /usr/share/lem-control/admin
 COPY e2e/config/control.json e2e/config/control-ttl1m.json e2e/config/control-allowance.json e2e/config/control-samesite.json e2e/config/control-lock.json /etc/lem-control/
+COPY e2e/config/control.sh /usr/local/bin/control.sh
 RUN install -d -o 10001 -g 10001 -m 0700 /var/lib/lem-control
 USER 10001:10001
 ENV LEM_CONFIG=/etc/lem-control/control.json SSL_CERT_FILE=/certs/ca.crt
-CMD ["lem-control"]
+CMD ["sh", "/usr/local/bin/control.sh"]
 
 FROM scratch AS fakeoidc
 COPY --from=go-build /out/fakeoidc /fakeoidc
@@ -129,6 +143,7 @@ COPY --from=go-build /out/lem /usr/local/bin/lem
 COPY --from=go-build /out/lem-proto3 /usr/local/bin/lem-proto3
 COPY --from=go-build /out/lem-proto12 /usr/local/bin/lem-proto12
 COPY --from=go-build /out/lem-proto15 /usr/local/bin/lem-proto15
+COPY --from=go-build /out/lem-proto17 /usr/local/bin/lem-proto17
 COPY --from=go-build /out/lem-oldlock /usr/local/bin/lem-oldlock
 COPY --from=lem-v023 /out/lem-v0.2.3 /usr/local/bin/lem-v0.2.3
 COPY --from=go-build /out/lem-e2e-userd /usr/local/bin/lem-e2e-userd

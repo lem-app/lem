@@ -25,7 +25,7 @@ func TestReaderRelayPools(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	plan := adminview.Allowances{Own: 7_000_000_000, Shared: 5_000_000_000}
+	plan := adminview.Allowances{Own: 7_000_000_000, Shared: 5_000_000_000, Machines: 4_000_000_000}
 	rel, err := r.Relay(ctx, seed.Month, plan)
 	if err != nil || len(rel.Users) != 4 || rel.ActiveUsers != 3 || rel.MonthBytes != 20_000_000_000 ||
 		rel.MonthSharedBytes != 2_000_000_000 || rel.Over != 2 {
@@ -62,9 +62,21 @@ func TestReaderRelayPools(t *testing.T) {
 			t.Fatalf("users list: %s relayed %d, want both pools' 5 GB", u0, u.RelayMonthBytes)
 		}
 	}
+	if _, err := db.SQL().Exec(`INSERT INTO relay_usage (user_id, pool, month, bytes) VALUES (?, 'machines', ?, 4000000000)`, u0, seed.Month); err != nil {
+		t.Fatal(err)
+	}
+	rel, err = r.Relay(ctx, seed.Month, plan)
+	if err != nil || rel.MonthBytes != 24_000_000_000 || rel.MonthSharedBytes != 2_000_000_000 || rel.MonthMachinesBytes != 4_000_000_000 || rel.Over != 2 {
+		t.Fatalf("relay with the machines' %+v %v", rel, err)
+	}
+	for _, u := range rel.Users {
+		if u.Pool == "machines" && (u.UserID != u0 || u.AllowanceBytes != 4_000_000_000 || u.Overridden || u.Share != 1) {
+			t.Fatalf("machines row %+v", u)
+		}
+	}
 	d, err := r.User(ctx, u0, now)
 	if err != nil || len(d.Relay) != 2 || d.Relay[0].Month != seed.Month || d.Relay[0].Bytes != 3_000_000_000 ||
-		d.Relay[0].SharedBytes != 2_000_000_000 || d.Relay[1].SharedBytes != 0 {
+		d.Relay[0].SharedBytes != 2_000_000_000 || d.Relay[0].MachinesBytes != 4_000_000_000 || d.Relay[1].SharedBytes != 0 {
 		t.Fatalf("user relay months %+v %v", d.Relay, err)
 	}
 }

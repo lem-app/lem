@@ -308,7 +308,7 @@ darwin
     go test -count=1 -v ./internal/agentsetup/
     go test -count=1 -v -run 'Darwin|CheckSocketDir|AppDiscoverRefused|MasterPasswd|LookupAccountBSD|BootSession|EngineLog' \
       ./internal/engine/resources/internal/hostuser/ ./internal/engine/resources/ ./cmd/lem/
-    go test -count=1 -v ./internal/engine/resources/internal/peer/ ./internal/engine/resources/opener/
+    go test -count=1 -v ./internal/engine/resources/internal/peer/ ./internal/engine/resources/opener/ ./internal/engine/resources/connector/
     go test -count=1 -v -run 'StandIn|OpenersNames' ./cmd/lem/
     go test -count=1 -v -run 'Launchd|Whose' ./internal/engine/resources/ptyholder/
     go test -count=1 -v -run 'TestInstanceMemoryGrowsInPlace|TestNoMappingIsNoRoom|TestCloseInTheMiddleOfUse|TestClosedMachineIsNotRead|TestNoMoreMemoryToOpen' ./internal/engine/resources/screen/

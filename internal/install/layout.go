@@ -84,6 +84,8 @@ const (
 	engineRuntimeDir = "lem"
 	agentSock        = "agent.sock"
 	openSock         = "open.sock"
+	connectSock      = "connect.sock"
+	servicesDir      = "services"
 )
 
 func (l Layout) holderUnit() string {
@@ -117,6 +119,12 @@ func (l Layout) AgentSock() string { return l.engineSock(agentSock) }
 
 // OpenSock is where the engine takes what programs want opened, beside AgentSock.
 func (l Layout) OpenSock() string { return l.engineSock(openSock) }
+
+// ConnectSock is where the engine takes programs that want a service of another machine, beside AgentSock.
+func (l Layout) ConnectSock() string { return l.engineSock(connectSock) }
+
+// ServicesDir is where the engine has a socket for each service of another machine, beside ConnectSock.
+func (l Layout) ServicesDir() string { return l.engineSock(servicesDir) }
 
 func (l Layout) engineSock(name string) string {
 	if l.darwin() {

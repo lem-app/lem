@@ -10,30 +10,35 @@ import (
 	"github.com/lem-app/lem/internal/cp/turn"
 )
 
-// Of what the browsers of a machine's owner wait to have passed on, and as much of its guests'
-// together: 64 connections, all an engine holds, with 100 candidates of 640 bytes and an answer of
-// 64 KiB each.
+// Of what the browsers of a machine's owner wait to have passed on, as much of its guests' together, and
+// as much of what the owner's machines send each other: 64 connections, all an engine holds, with 100
+// candidates of 640 bytes and an answer of 64 KiB each.
 const ForwardedBytes = 8 << 20
 
-// forwards is what browsers sent for the engine and is not written yet. It is apart from the control
-// plane's own messages, whose queue closes the engine's session when it is full, and goes after them.
-// The owner and the guests take turns by the bytes they send, so the guests' cost the owner at most
-// one message's wait; within each the connections take turns, so one that sends much waits for itself.
+// forwards is what the other ends of its connections sent for the engine and is not written yet. It is
+// apart from the control plane's own messages, whose queue closes the engine's session when it is full,
+// and goes after them. The owner, the guests and the machines take turns by the bytes they send, so each
+// of the others costs the owner at most one message's wait; within each the connections take turns, so
+// one that sends much waits for itself.
 type forwards struct {
-	mu     sync.Mutex
-	own    line
-	shared line
-	ahead  int // the bytes the owner has had more than the guests while both waited
-	closed bool
-	wake   chan struct{}
-	// Whether c still has its browser, and is in the round it was in when it sent.
+	mu       sync.Mutex
+	own      line
+	shared   line
+	machines line
+	closed   bool
+	wake     chan struct{}
+	// Whether c still has its other end, and is in the round it was in when it sent.
 	current func(c *conn, round int) bool
 }
 
 type line struct {
 	waiting []*forwarded // the next first
 	bytes   int
+	// Bytes sent, counted from where the others stood when it began to wait.
+	had int
 }
+
+func (r *forwards) lines() [3]*line { return [3]*line{&r.own, &r.shared, &r.machines} }
 
 type forwarded struct {
 	c     *conn
@@ -45,8 +50,11 @@ func (r *forwards) add(c *conn, round int, pool turn.Pool, msg []byte) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	l := &r.own
-	if pool == turn.Shared {
+	switch pool {
+	case turn.Shared:
 		l = &r.shared
+	case turn.Machines:
+		l = &r.machines
 	}
 	if l.bytes+len(msg) > ForwardedBytes {
 		r.drop(l)
@@ -83,17 +91,20 @@ func (r *forwards) drop(l *line) {
 func (r *forwards) next() []byte {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.drop(&r.own)
-	r.drop(&r.shared)
-	l, sign := &r.own, 1
-	switch own, shared := len(r.own.waiting) > 0, len(r.shared.waiting) > 0; {
-	case !own && !shared:
-		return nil
-	case !own || !shared:
-		r.ahead = 0
+	var l *line
+	for _, x := range r.lines() {
+		r.drop(x)
+		if len(x.waiting) > 0 && (l == nil || x.had < l.had) {
+			l = x
+		}
 	}
-	if len(r.own.waiting) == 0 || r.ahead > 0 {
-		l, sign = &r.shared, -1
+	if l == nil {
+		return nil
+	}
+	for _, x := range r.lines() {
+		if len(x.waiting) == 0 {
+			x.had = l.had
+		}
 	}
 	x := l.waiting[0]
 	msg := x.msgs[0]
@@ -104,7 +115,7 @@ func (r *forwards) next() []byte {
 		l.waiting = append(l.waiting, x)
 	}
 	l.bytes -= len(msg)
-	r.ahead += sign * len(msg)
+	l.had += len(msg)
 	return msg
 }
 
@@ -112,7 +123,7 @@ func (r *forwards) next() []byte {
 func (r *forwards) close() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.closed, r.own, r.shared = true, line{}, line{}
+	r.closed, r.own, r.shared, r.machines = true, line{}, line{}, line{}
 }
 
 func (h *Hub) inRound(c *conn, round int) bool {
@@ -121,7 +132,7 @@ func (h *Hub) inRound(c *conn, round int) bool {
 	return h.conns[c.cid] == c && c.holder.to() != nil && c.round == round
 }
 
-// forward passes on what c's browser sent, and never closes the engine's session over it.
+// forward passes on what one end of c sent, and never closes the engine's session over it.
 func (h *Hub) forward(a *engineSession, c *conn, msg any) {
 	b, err := a.p.encode(msg)
 	if err != nil {

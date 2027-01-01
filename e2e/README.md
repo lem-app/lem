@@ -54,7 +54,9 @@ touch, a synced copy on a second device, a lost one, a phone beside the computer
 A lock from before passkeys had names is made by [`oldlock/`](oldlock/main.go), as no page makes one any
 more, and put on each machine as its engine would keep it. `lem-proto12` is this checkout's engine without
 the control version that names came with, and `lem-proto15` the one without the control plane's copy of a
-lock; as with `lem-proto3` below, only the negotiated version is old.
+lock; as with `lem-proto3` below, only the negotiated version is old. `lem-proto17` and `lem-control-proto17`
+offer the version for machines that reach each other, which no release does yet. One journey alone runs them, and
+puts back what ships; every test of the lane checks that it met the control plane that ships.
 
 Each journey (`lock-journeys`) has an account of its own, with the three machines added to it anew, so
 none fails for what the one before it asked of the control plane; the log says how much one person's

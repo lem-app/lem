@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { useEffect, useState } from 'react';
-import { Alert, Skeleton } from '@lem/design-system/react/card';
+import { Alert, Card, Skeleton } from '@lem/design-system/react/card';
 import { useLem, useLock } from '@/app-context';
 import { useDialogs } from '@/components/dialogs/controller';
 import { SettingsSection } from '@/components/pages/SettingsSection';
@@ -10,7 +10,9 @@ import { useInventory } from '@/lib/inventory';
 import { lockShown } from '@/lib/settings-pages';
 import { STOP_TEXT } from '@/lock/keeper';
 import { useAskAgain } from './ask-again';
+import { KeepAccess } from './KeepAccess';
 import { LockMachines } from './LockMachines';
+import { LockNetwork } from './LockNetwork';
 import { useLockRows, useStranded } from './MachineNames';
 import { PasskeyList } from './PasskeyList';
 import { UnlockHere } from './Reminder';
@@ -90,6 +92,10 @@ export function LockSection() {
       )}
       <PasskeyList goesOn={goesOn === 'add-passkey'} />
       <LockMachines />
+      <LockNetwork />
+      <Card className="p-5 empty:hidden">
+        <KeepAccess />
+      </Card>
     </SettingsSection>
   );
 }

@@ -5,6 +5,7 @@ import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore 
 import { cn } from '@lem/design-system/react/cn';
 import { agentViewOn, LemContext, useLem, type Lem } from '@/app-context';
 import { AddMachineResume } from '@/components/dialogs/AddMachineDialog';
+import { AccessDelivery } from '@/components/AccessDelivery';
 import { EndingSoon } from '@/components/EndingSoon';
 import { DialogsProvider } from '@/components/dialogs/DialogHost';
 import { AddPage } from '@/components/AddPage';
@@ -323,6 +324,7 @@ export function AppShell({ lem }: { lem: Lem }) {
                   <GuestOriginTidy />
                   <OwnTabCopySync />
                   <LockDelivery />
+                  <AccessDelivery />
                   <MachinesAwaited />
                   <Layout />
                   <BelowPage />

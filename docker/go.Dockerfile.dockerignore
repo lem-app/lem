@@ -10,7 +10,8 @@
 # TestEntrypointTotalQuota runs), and scripts/verify-served.sh (which
 # internal/cp/server's TestVerifyServedScript runs against a control plane), and
 # deploy/coturn/turnserver.conf (whose max-bps internal/engine/session holds a relayed
-# connection's rate under).
+# connection's rate under), and web/dashboard/src/runtime/connection.ts (whose restart
+# rules internal/engine/dial follows).
 # Everything else in the repository (node_modules, Python venvs, .env files)
 # stays out.
 *
@@ -28,3 +29,4 @@
 !deploy/bin/lem-render
 !deploy/coturn/turnserver.conf
 !deploy/turn/coturn-entrypoint.sh
+!web/dashboard/src/runtime/connection.ts
