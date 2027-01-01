@@ -340,7 +340,7 @@ func (hc *hostConn) proveDirect(pair pathPair) {
 			if !asked.IsZero() && !all && now == acknowledged && hc.path.checksPassSince(asked) {
 				hc.a.logf("connection %s: nothing acknowledged on the direct path for %s", hc.cid, directProof)
 				hc.path.lostData()
-				hc.onDisconnected()
+				go hc.onDisconnected()
 			}
 			if all {
 				s.Probe()

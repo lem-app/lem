@@ -675,12 +675,10 @@ func TestOneLossAsksForOneRestart(t *testing.T) {
 			if _, wait := hc.path.waiting(); wait != directWait {
 				t.Errorf("the wait after one loss is %v", wait)
 			}
-			// Nobody restarted it: the proof fails again, and by then it can be told.
-			if silenceFirst {
-				waitFor(t, func() bool { return h.losses(b.cid) == 2 }, "the later loss")
-				if took := time.Since(told); took < disconnectedEvery-time.Second {
-					t.Errorf("a second loss told after %v", took)
-				}
+			// Nobody restarted it: the path is lost still when it can be told again.
+			waitFor(t, func() bool { return h.losses(b.cid) == 2 }, "the later loss")
+			if took := time.Since(told); took < disconnectedEvery {
+				t.Errorf("a second loss told after %v", took)
 			}
 			before := h.losses(b.cid)
 			h.askRestart(b, nil)
@@ -748,7 +746,7 @@ func TestAPathThatWorksOutlivesAFailedProofWithNoRelay(t *testing.T) {
 				restart()
 			}
 			hc.path.lostData()
-			hc.onDisconnected()
+			go hc.onDisconnected()
 			restart()
 			h.clock.Advance(31 * time.Second)
 			b.echoes("still there")
@@ -782,6 +780,33 @@ func TestAPathIsNotProvedDuringARestart(t *testing.T) {
 	b.pong(ping)
 	if !proved(waitLong) {
 		t.Error("the path is not probed after the restart")
+	}
+}
+
+// A loss told too soon after the last is held for seconds. The path can be well again by then, and
+// is to be proved meanwhile.
+func TestTheProofGoesOnWhileALossIsHeld(t *testing.T) {
+	parallel(t)
+	h, b, wall := directOnly(t)
+	hc := h.engine.conn(b.cid)
+	hc.mu.Lock()
+	hc.disconnectedAt = time.Now().Add(disconnectedEvery)
+	hc.mu.Unlock()
+	wall.dropsIn.Store(true)
+	waitFor(t, func() bool { _, wait := hc.path.waiting(); return wait > 0 }, "the failed proof")
+	wall.dropsIn.Store(false)
+	well := time.Now()
+	// The one that was lost is repeated, and then the next comes.
+	for probes := 0; probes < 2; {
+		if f := b.next(); string(f.Payload) == `{"type":"session.ping"}` {
+			probes++
+		}
+	}
+	if took := time.Since(well); took > disconnectedEvery {
+		t.Errorf("the next proof came %v after the path was well", took)
+	}
+	if n := h.losses(b.cid); n != 0 {
+		t.Errorf("%d losses told of a path that is well again", n)
 	}
 }
 
