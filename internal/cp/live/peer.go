@@ -37,7 +37,8 @@ type peer struct {
 	out      chan []byte
 	forwards forwards // an engine's alone
 	done     chan struct{}
-	once     sync.Once
+	ended    sync.Once
+	said     sync.Once
 	wmu      sync.Mutex
 	pong     chan struct{}
 	answer   func(ping string) error
@@ -153,7 +154,7 @@ func (p *peer) next() []byte {
 func (p *peer) send(msg any) bool {
 	ok, slow := p.enqueue(msg)
 	if slow {
-		p.close(wire.CloseReauth, "too slow")
+		p.hangUp(wire.CloseReauth, "too slow")
 	}
 	return ok
 }
@@ -186,16 +187,38 @@ func (p *peer) enqueue(msg any) (ok, slow bool) {
 }
 
 func (p *peer) close(code int, reason string) {
-	p.once.Do(func() {
+	p.end(code, reason)
+	p.sayClosed()
+}
+
+// hangUp is close for a caller that waits for nobody's socket.
+func (p *peer) hangUp(code int, reason string) {
+	if p.end(code, reason) {
+		go p.sayClosed()
+	}
+}
+
+// end never writes to the socket. Whoever ended the peer, and is told so, has sayClosed run.
+func (p *peer) end(code int, reason string) (first bool) {
+	p.ended.Do(func() {
+		p.closeCode, p.closeReason = code, reason
 		close(p.done)
 		p.forwards.close()
+		first = true
+	})
+	return first
+}
+
+// Waits for a peer that does not read.
+func (p *peer) sayClosed() {
+	p.said.Do(func() {
 		p.wmu.Lock()
 		defer p.wmu.Unlock()
 		if p.ws == nil {
-			p.closeLater, p.closeCode, p.closeReason = true, code, reason
+			p.closeLater = true
 			return
 		}
-		p.shut(code, reason)
+		p.shut(p.closeCode, p.closeReason)
 	})
 }
 

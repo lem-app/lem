@@ -19,6 +19,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/auth"
 	"github.com/lem-app/lem/internal/cp/authz"
 	"github.com/lem-app/lem/internal/cp/store"
+	"github.com/lem-app/lem/internal/cp/token"
 	"github.com/lem-app/lem/internal/cp/turn"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -28,6 +29,12 @@ func (h *Hub) LiveSockets() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return len(h.live)
+}
+
+func (h *Hub) SignedIn() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.signedIn)
 }
 
 func (h *Hub) TabSockets() int {
@@ -67,7 +74,7 @@ func (h *Hub) BeforeTabRegister(f func()) { h.beforeTabRegister.Store(&f) }
 // Runs between each connection's lease check and its extension's send.
 func (h *Hub) LeaseChecked(f func()) { h.leaseChecked.Store(&f) }
 
-func (h *Hub) ExtendLeases() { h.extendLeases(context.Background(), "") }
+func (h *Hub) ExtendLeases() { h.leaseRound(context.Background()) }
 
 func (h *Hub) SweepShares() { h.sweepShares(context.Background()) }
 
@@ -367,6 +374,90 @@ func (h *Hub) HoldWrites() (release func()) {
 			p.wmu.Unlock()
 		}
 	})
+}
+
+// As HoldWrites, for every page and tab alone, each with as much waiting for it as it may have.
+func (h *Hub) HoldFullPages(t testing.TB) (release func()) {
+	t.Helper()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var pages []*peer
+	for b := range h.browsers {
+		pages = append(pages, b.p)
+	}
+	return holdFull(t, pages, &wire.ConnectionClosed{Envelope: env(), CID: token.RandomID16(), Reason: "lease"})
+}
+
+// As HoldFullPages, for the machine's session.
+func (h *Hub) HoldFullEngine(t testing.TB, machineID string) (release func()) {
+	t.Helper()
+	return holdFull(t, []*peer{h.sessionOf(t, machineID).p}, &wire.LeaseExtend{Envelope: env(), CID: token.RandomID16()})
+}
+
+func holdFull(t testing.TB, held []*peer, msg any) (release func()) {
+	t.Helper()
+	for _, p := range held {
+		p.wmu.Lock()
+		// The other end sees its socket open before the hub has it.
+		for p.ws == nil {
+			p.wmu.Unlock()
+			runtime.Gosched()
+			p.wmu.Lock()
+		}
+	}
+	release = sync.OnceFunc(func() {
+		for _, p := range held {
+			p.wmu.Unlock()
+		}
+	})
+	t.Cleanup(release)
+	for _, p := range held {
+		fill := func() (slow bool) {
+			ok, slow := p.enqueue(msg)
+			if !ok && !slow {
+				t.Fatal("a peer's queue takes nothing")
+			}
+			return slow
+		}
+		fill()
+		for len(p.out) > 0 {
+			runtime.Gosched()
+		}
+		for !fill() {
+		}
+	}
+	return release
+}
+
+type toldHolder struct {
+	holder
+	telling func()
+}
+
+func (x toldHolder) to() func(msg any) bool {
+	x.telling()
+	return x.holder.to()
+}
+
+// OpenWhenTold counts the connections of the machine whose browser is told of something while the
+// machine's session, the one it has now, is not ended.
+func (h *Hub) OpenWhenTold(t testing.TB, machineID string) (told, open *atomic.Int32) {
+	t.Helper()
+	a := h.sessionOf(t, machineID)
+	told, open = new(atomic.Int32), new(atomic.Int32)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, c := range h.conns {
+		if c.machineID == machineID {
+			c.holder = toldHolder{c.holder, func() {
+				told.Add(1)
+				if !a.p.closed() {
+					open.Add(1)
+				}
+			}}
+		}
+	}
+	return told, open
 }
 
 func (h *Hub) SlowUpgrades(d time.Duration) {
