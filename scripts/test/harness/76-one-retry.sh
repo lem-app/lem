@@ -198,7 +198,7 @@ for r in 0 cp engine holder; do
     eval 'or_test "$r" report "$F1" "$P1" && [ "$(or_rows "$OR/out" "map(.test + \", \" + .engine) | unique | .[]" | paste -sd,)" = "\"m/a › TestA, $([ "$r" = 0 ] && echo go || echo "go -race")\",\"m/a › TestB/sub, $([ "$r" = 0 ] && echo go || echo "go -race")\"" ]'
 done
 check "one retry, go-test.sh (holder): ... each half's in a container of its own, by the half's names" \
-  eval '[ "$(wc -l <"$OR/boxes")" = 5 ] && [ "$(sed 1,4d "$OR/calls" | sort | uniq -c | sed "s/^ *//" | paste -sd,)" = "2 test -json -race -count=1 -timeout 15m -run ^(TestA)\$ m/a,2 test -json -race -count=1 -timeout 15m -run ^(TestB)\$ m/a" ]'
+  eval '[ "$(wc -l <"$OR/boxes")" = 3 ] && [ "$(sed 1,2d "$OR/calls" | sort | uniq -c | sed "s/^ *//" | paste -sd,)" = "1 test -json -race -count=1 -timeout 15m -run ^(TestA)\$ m/a,1 test -json -race -count=1 -timeout 15m -run ^(TestB)\$ m/a" ]'
 check "one retry, go-test.sh: a pass on retry is red where it is not reported" eval '! or_test cp strict "$F1" "$P1" && or_none'
 check "one retry, go-test.sh: failed twice is red after two containers, and no record" eval '! or_test cp report "$F1" "$F1" && or_none && [ "$(wc -l <"$OR/boxes")" = 2 ]'
 check "one retry, go-test.sh: a race is red after one" eval '! or_test cp report "$RACED" "$P1" && or_none && [ "$(wc -l <"$OR/boxes")" = 1 ]'
@@ -210,7 +210,7 @@ check "one retry guard, go-test.sh: what to run again is lost with its container
 check "one retry, go-test.sh: green is green, from one container" eval 'or_test cp report "$OKB" && [ "$(wc -l <"$OR/boxes")" = 1 ]'
 check "one retry guard, go-test.sh: reported with nowhere to put it: nothing starts" eval '! OR_OUT= or_test cp report "$OKB" && [ ! -e "$OR/boxes" ]'
 check "one retry guard, go-test.sh: every go test but a selection's goes through go_tests" \
-  test "$(sed -E '/^ *#/d; s/echo "[^"]*"//g' scripts/go-test.sh | grep -oE '(^|[^_a-z])go test -[a-z]+( -list)?' | sed 's/^[^g]*//' | paste -sd,)" = "go test -race -list,go test -count,go test -c"
+  test "$(sed -E '/^ *#/d; s/echo "[^"]*"//g' scripts/go-test.sh scripts/lib/go-tests.sh | grep -oE '(^|[^_a-z])go test (-[a-z]+|"\$@" -[a-z]+)' | sed 's/^[^g]*//' | paste -sd,)" = 'go test -count,go test -c,go test -json,go test "$@" -list'
 
 # scripts/harness-test.sh: the failed sections alone, once.
 cat >"$OR/bin/docker" <<'EOF2'
