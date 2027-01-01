@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -37,9 +38,7 @@ func (c *collector) drawn() int {
 // all the same, at once: what a guest makes a terminal's snapshots cost is never paid in the
 // owner's other terminals' time.
 func TestAGuestCannotKeepTheOwnersOtherTerminalsWaiting(t *testing.T) {
-	// Alone: under the race detector on four CPUs the owner's first frame of a screen this full
-	// takes some seven of the ten seconds the engine waits for one, with no other harness
-	// running; beside another, it can take all ten.
+	// Alone: the guest's program keeps the machine busy for half a minute and more under the race detector.
 	alone(t)
 	e := newEnv(t)
 	id, other := e.createTerminal("shared"), e.createTerminal("other")
@@ -61,15 +60,65 @@ func TestAGuestCannotKeepTheOwnersOtherTerminalsWaiting(t *testing.T) {
 	if size[0] == 0 {
 		t.Fatalf("the guest's size was not taken: %v", e.size(id))
 	}
-	_, _ = g.Write(fmt.Appendf(nil, `awk 'BEGIN{a="\033[1;3;4;38;2;1;2;3;48;2;4;5;6;58;2;7;8;9mx";b="\033[22;23;24;38;2;7;8;9;48;2;10;11;12;58;2;13;14;15my";r="";`+
-		`for(i=0;i<%d;i++)r=r a b;for(j=0;j<3*%d;j++)printf "%%s",r;print "\033[0mpainted-" 6*7}'`+"\r", size[0]/2, size[1]))
-	if !eventually(3*time.Minute, func() bool { return gc.has("painted-42") }) {
-		t.Fatal("the guest's program never painted the screen")
+	// Nothing is written before the guest's second line or after the last cell, so the screen is
+	// full, and stays as it is, once the holder has counted that many bytes more.
+	const pair = `\033[1;3;4;38;2;1;2;3;48;2;4;5;6;58;2;7;8;9mx\033[22;23;24;38;2;7;8;9;48;2;10;11;12;58;2;13;14;15my`
+	_, _ = g.Write(fmt.Appendf(nil, `stty -echo; echo ready-$((6*7)); read go; awk 'BEGIN{for(i=0;i<%d;i++)r=r "%s";for(j=0;j<3*%d;j++)printf "%%s",r}'; read end`+"\r", size[0]/2, pair, size[1]))
+	if !eventually(10*time.Second, func() bool { return gc.has("ready-42\r\n") }) {
+		t.Fatalf("the guest's program did not start: %q", gc.text())
 	}
-	// As many tabs of the owner's on the shared terminal as it takes beside the guest's, on a
+	full := e.hold.info(id).Output + uint64(size[0]/2)*3*uint64(size[1])*uint64(len(strings.ReplaceAll(pair, `\033`, "\033")))
+	_, _ = g.Write([]byte("\r"))
+	// The guest's tab goes, and comes back once the screen is full. What a guest is sent of a
+	// busy screen is rationed by how long it took to make, minutes on a loaded machine, so it
+	// does not say when the screen is full.
+	_ = g.Close()
+	if !eventually(3*time.Minute, func() bool { return e.hold.info(id).Output >= full }) {
+		t.Fatalf("the guest's program painted the screen to byte %d of %d", e.hold.info(id).Output, full)
+	}
+	// Describing a screen this full can take longer than the engine waits for a tab's first
+	// snapshot. A subscription of the owner's that reads no more than the snapshot's head waits
+	// for that, and the tabs are given the snapshot it holds.
+	first, err := e.hold.Provider().View(context.Background(), id, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = first.Close() })
+	first.Pieces()
+	_ = first.SetReadDeadline(time.Now().Add(2 * time.Minute))
+	if ev, err := first.Next(); err != nil || ev.Kind != ptyholder.EventSnapshot {
+		t.Fatalf("the shared terminal's snapshot: %v %v", ev.Kind, err)
+	}
+	// As many tabs of the owner's on the shared terminal as it takes beside the guest's, all on a
 	// line that takes nothing.
 	for range 7 {
 		e.attachAt(id, provider.AttachView, 80, 24)
+	}
+	// The guest can type and has the terminal's own size, so the snapshot stays the one there is.
+	guest := func() *TermStream {
+		s, err := e.m.openTerminal(context.Background(), e.guestLease(typist, shrB, trm(id), protocol.ActTerminalAttach), trm(id), provider.AttachControl, size[0], size[1])
+		if err != nil {
+			t.Fatalf("guest attach: %v", err)
+		}
+		t.Cleanup(func() { _ = s.Close() })
+		return s
+	}
+	held := func() int64 {
+		st, err := e.hold.c.Stats(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.Snapshots
+	}
+	// A guest that goes gives back the room its snapshot took. One comes again, and stays.
+	owners := held()
+	_ = guest().Close()
+	if !eventually(10*time.Second, func() bool { return held() == owners }) {
+		t.Fatalf("the holder counts %d bytes of snapshots once the guest has gone, %d before it came", held(), owners)
+	}
+	guest()
+	if held() <= owners {
+		t.Fatal("the guest that stays holds no snapshot: the test shows nothing")
 	}
 	time.Sleep(time.Second)
 	began := time.Now()
