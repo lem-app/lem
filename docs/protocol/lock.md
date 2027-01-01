@@ -621,7 +621,8 @@ sealed as a machine's other names are.
 
 ### The machines in your network
 
-No page or control plane offers this yet.
+No release offers this yet: a control session of version 17 has to be offered first. The dashboard shows none of it
+until a machine's signed report has `roster_seq`.
 
 The owner's list of the machines in their network is a statement that a passkey signs, a roster. It opens
 nothing by itself and changes nothing about who may sign.
@@ -631,7 +632,8 @@ nothing by itself and changes nothing about who may sign.
 | Roster    | `lem-net-roster-v1` | lock ID, `text` account ID, `hash` epoch, `u32` sequence, `u8` count and that many machines        |
 
 A machine is `text` machine ID, `u32` key version, `text` the key's algorithm and `hash` its ID, the RFC 7638
-thumbprint. There are 1 to 128, in ascending order of machine ID and no ID twice. The algorithm is 1 to 32
+thumbprint. There are 0 to 128, in ascending order of machine ID and no ID twice: with none the last machine is taken
+out. The algorithm is 1 to 32
 characters of `A-Z a-z 0-9 -`. One that the engine does not implement is no reason to refuse the roster: that
 machine alone cannot be verified there. The head of a roster is the SHA-256 of `lem-net-roster-head-v1`, a zero
 byte and the statement. The cases are in `rosters` in the corpus.
@@ -672,6 +674,29 @@ From control version 17 a roster also comes from [the control plane's copy](#the
 it reads the next message. So the control plane can hold a roster back, and can do nothing else to one: it cannot
 make, change or reorder it. The owner sees what was held back in the report, which the machine signs and which has
 the number and head of the roster it goes by. That none came tells the machine nothing.
+
+**The browser** signs each list whole, with one touch, after it asked every machine that is there for a newer one: made
+from an older list it would undo what another browser signed. The touch signs what is on the screen, and is not asked
+for where a newer list has come since. A machine that is in the list keeps the key it has there. Which of two keys is
+the newer is the control plane's word, so a touch for something else never changes one. Another key gets in where the
+machine is switched off, with one touch, and on again, and then only one that a person vouched for in that browser. So
+no machine is in a list because the control plane named it. It keeps the newest list of the epoch, takes a newer one
+from any machine's report, and brings it, sealed, to each machine whose report shows an older one. It never gives a
+list to the control plane. The page names each machine that has not signed for the number and head of the newest list,
+those it never met too, but for one that a signed list left out and that is gone from the account. The control plane
+can use that to hide a machine that was switched off and from which it keeps the change: it has to leave the machine
+out of the account's list too, and the page names it again once it is back there. The control plane can leave `roster`
+out of the question, so a report without `roster_seq` never says that a machine has no list: what it signed for last
+stands. A machine that took another list under the same number is named too, and the owner's next touch signs the
+number after it.
+
+Lock on is no reason to go on giving access to a machine that is gone. A browser renews access unasked only in its own
+signed-in, trusted and unlocked state, and by the machine's signed report. Access for all the machines in the network is
+renewed where that report shows the newest list this browser knows, unless a machine removed in this browser is still in
+it. Access for one machine is renewed unless this browser removed that machine, a list dropped it, its key is another
+than the one held here, or the control plane says that it is gone. It takes away what names a machine that was removed
+in it, by the signed report too. Access that Lock ended comes back on the owner's press alone, and that press takes away
+for good only what the owner chose not to keep.
 
 **With Lock off** nobody signs the list. The control plane sends the account's machines in `network.roster`, each
 with its key ID, and the machine goes by that as it goes by the control plane's word for everything else then. It

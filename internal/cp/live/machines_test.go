@@ -877,7 +877,8 @@ func TestWhatIsBetweenMachinesIsListedForAPageThatAsks(t *testing.T) {
 	link := wire.LinkItem{ID: grant2, Host: wire.LinkedMachine{Machine: w.laptop.ID, KeyVersion: 1, Alg: protocol.KeyAlgEd25519,
 		KeyID: protocol.EncodeBase64URL(fp[:])}, Resource: svc2, NotAfter: w.h.Clock.Now().Add(time.Hour).UnixMilli()}
 	item := w.access(grant, svc, w.laptop)
-	w.devbox.ctl.Send(snapshotOf(w.devbox, []wire.MachineGrantItem{item}, []wire.LinkItem{link}))
+	snap := snapshotOf(w.devbox, []wire.MachineGrantItem{item}, []wire.LinkItem{link})
+	w.devbox.ctl.Send(snap)
 	cptest.Expect[wire.InventoryAck](t, w.devbox.ctl, wait)
 
 	list := func(query string) (wire.ResourceListResponse, string) {
@@ -886,7 +887,7 @@ func TestWhatIsBetweenMachinesIsListedForAPageThatAsks(t *testing.T) {
 		return cptest.Body[wire.ResourceListResponse](t, r, "resource.list.response"), string(r.Body)
 	}
 	before, raw := list("?names=1&terminals=1")
-	for _, word := range []string{"service", "svc_", "machine_grants", "links", "mgr_"} {
+	for _, word := range []string{"service", "svc_", "access_rev", "machine_grants", "links", "mgr_"} {
 		if strings.Contains(raw, word) {
 			t.Errorf("a page that did not ask was given %q: %s", word, raw)
 		}
@@ -896,7 +897,7 @@ func TestWhatIsBetweenMachinesIsListedForAPageThatAsks(t *testing.T) {
 	}
 	asked, _ := list("?machines=1")
 	if len(asked.Resources) != 3 || len(asked.MachineGrants) != 1 || asked.MachineGrants[0] != (wire.ListedMachineGrant{MachineGrantItem: item}) ||
-		len(asked.Links) != 1 || asked.Links[0] != link {
+		len(asked.Links) != 1 || asked.Links[0] != link || asked.AccessRev != snap.AccessRev {
 		t.Fatalf("a page that asks reads %+v", asked)
 	}
 	w.devbox.ctl.Close()

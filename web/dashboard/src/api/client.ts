@@ -26,6 +26,8 @@ import type {
   ShareItem,
   ShareListResponse,
   SharedListResponse,
+  InventoryItem,
+  ResourceListAnswer,
   ResourceListResponse,
   SealedPutRequest,
   SealedResponse,
@@ -314,13 +316,18 @@ export class HttpApi implements Api {
     const r = must(
       await this.call(
         'GET',
-        `/v1/machines/${encodeURIComponent(machineId)}/resources?names=1&terminals=1`,
+        `/v1/machines/${encodeURIComponent(machineId)}/resources?names=1&terminals=1&machines=1`,
         'resource.list.response',
         200,
       ),
     );
     if (r.machine_id !== machineId) throw new Error('resource list for another machine');
-    return this.names === null ? r : this.names.open(r);
+    const list: ResourceListResponse = {
+      ...r,
+      resources: r.resources.filter(hasScreen),
+      unknown: r.unknown.filter((ref) => ref.kind !== 'service'),
+    };
+    return this.names === null ? list : this.names.open(list);
   }
 
   async createConnection(req: ConnectionCreateRequest): Promise<ConnectionCreateResponse> {
@@ -644,6 +651,9 @@ export class HttpApi implements Api {
 }
 
 const sharePath = (shareId: string): string => `/v1/shares/${encodeURIComponent(shareId)}`;
+
+const hasScreen = (r: ResourceListAnswer['resources'][number]): r is InventoryItem =>
+  r.ref.kind !== 'service';
 
 function must<T>(v: T | null): T {
   if (v === null) throw new Error('empty response');

@@ -108,6 +108,9 @@ func TestTheRosterKeptIsTheNewestThatVerifies(t *testing.T) {
 	nine := l.Roster(w.other, 9, machinesOf("m_0")...)
 	w.mustAddRoster(t, "m_1", nine)
 	w.keepsRoster(t, "a later one", nine, 1, false)
+	none := l.Roster(w.key, 10)
+	w.mustAddRoster(t, "m_1", none)
+	w.keepsRoster(t, "one with nobody in it", none, 1, false)
 }
 
 func TestARosterIsTheOwnersActiveMachinesAlone(t *testing.T) {

@@ -21,6 +21,7 @@ import { passkeyCode } from '@/lock/name';
 import { addedAt, called, keeperName, UNKNOWN } from '@/lock/passkey-kind';
 import { Busy } from './AddPasskey';
 import { useAttempt } from './attempt';
+import { KeepAccess } from './KeepAccess';
 import { KeepShares, useKeepShares } from './KeepShares';
 import { MachineNames, useActive, useNotTaken } from './MachineNames';
 import { untold, UNTOLD } from './standing';
@@ -112,6 +113,7 @@ export function RemovePasskeyDialog({ passkey, close }: { passkey: PasskeyView; 
         )}
         {signed && view.lost !== 'remove' && <MachineNames label="May still open" ids={still} />}
         <KeepShares machineIds={ids} {...keep.props} />
+        {signed && <KeepAccess />}
         {busy && <Busy>Waiting for your passkey…</Busy>}
         {failed !== null && (
           <p role="alert" className="text-sm text-red-700">

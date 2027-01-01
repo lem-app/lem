@@ -13,6 +13,8 @@ import { ProblemError } from '@/api/client';
 import { OperationUnsettled, type HeldSecret, type OperationOutcome } from '@/api/operations';
 import type { LockResult } from '@/api/signaling';
 import type {
+  HeldGrant,
+  HeldLink,
   HostKey,
   LockCreateRequest,
   LockReport,
@@ -24,7 +26,7 @@ import type { AskDeps } from '@/lock/ask';
 import { onceKey, openBox, reportMessage, sealBox } from '@/lock/box';
 import { extend, newLock, openChain, type Chain, type History } from '@/lock/chain';
 import { changeIn } from '@/lock/changes';
-import { concat, same, sha256, text, u32 } from '@/lock/codec';
+import { concat, same, sha256, text, u32, type LockError } from '@/lock/codec';
 import { LockKeeper } from '@/lock/core';
 import {
   OFF,
@@ -45,16 +47,19 @@ import {
   type Binding,
   type OperationProof,
 } from '@/lock/proof';
+import type { Roster } from '@/lock/roster';
 import { MAX_LIFE, verifyPass } from '@/lock/state';
 import { decodeFirst, encodeFirst, ES256, type Passkey } from '@/lock/statements';
 import {
   later,
   longer,
+  newer,
   outdone,
   putAway,
   replaced,
   sameHistory,
   type KeptChain,
+  type KeptRoster,
   type KnownMachine,
   type LockStore,
   type Me,
@@ -240,6 +245,11 @@ export class LockedMachine {
   /** Null: it cannot read them. */
   shares: LockShare[] | null = [];
   sharesCut = false;
+  /** Its engine and the control plane know the machines in a network. */
+  networks = false;
+  roster: { list: Roster; head: string; signed: string } | null = null;
+  grants: HeldGrant[] = [];
+  links: HeldLink[] = [];
   /** Added with a lock, whose chain it still waits for. */
   waits: { lockId: Uint8Array; head: Uint8Array } | null = null;
   /** The locks that were turned off here, by a Change or by hand: none of them starts again. */
@@ -334,7 +344,14 @@ export class LockedMachine {
     this.chain = null;
     this.waits = null;
     this.namesKey = null;
+    this.endAccess();
     await this.renew();
+  }
+
+  private endAccess(): void {
+    this.roster = null;
+    this.grants = this.grants.map((g) => ({ ...g, ended: true }));
+    this.links = this.links.map((l) => ({ ...l, ended: true }));
   }
 
   /** It is added with a lock that is on at this head elsewhere. */
@@ -413,10 +430,44 @@ export class LockedMachine {
       const refused = await (this.waits === null ? this.takeChanges(t) : this.arrive(t));
       if (refused === undefined && t.names_key !== undefined)
         await this.keepNamesKey(decodeBase64Url(t.names_key));
+      if (refused === undefined && t.roster !== undefined)
+        this.rosterRefused = await this.takeRoster(t.roster);
       return refused;
     } catch {
       return 'refused';
     }
+  }
+
+  private rosterRefused: LockReport['roster_refused'];
+
+  private async takeRoster(signed: string): Promise<LockReport['roster_refused']> {
+    if (this.chain === null) return 'gap';
+    // Not at the top: scripts/lock-same.sh runs this file on a tree that may have no such module.
+    const { follows, rosterHead, verifyRoster } = await import('@/lock/roster');
+    const list = await verifyRoster(this.chain.state, decodeBase64Url(signed)).catch(() => null);
+    if (list === null) return 'refused';
+    try {
+      if (this.roster !== null && !follows(list, this.roster.list)) return undefined;
+    } catch (e) {
+      return (e as LockError).code === 'fork' ? 'fork' : 'refused';
+    }
+    this.roster = { list, head: encodeBase64Url(await rosterHead(list)), signed };
+    return undefined;
+  }
+
+  /** What a report has of access between machines, for whoever asks for it. */
+  private between(q: Pick<LockCreateRequest, 'machines' | 'roster'>, more: boolean): Partial<LockReport> {
+    if (!this.networks) return {};
+    const { roster } = this;
+    return {
+      ...(q.roster !== undefined && {
+        roster_seq: roster?.list.seq ?? 0,
+        ...(roster !== null && { roster_head: roster.head }),
+        ...(roster !== null && !more && q.roster.head !== roster.head && { roster: roster.signed }),
+        ...(this.rosterRefused !== undefined && { roster_refused: this.rosterRefused }),
+      }),
+      ...(q.machines === true && !more && { machine_grants: this.grants, links: this.links }),
+    };
   }
 
   private dropOffer(): void {
@@ -508,6 +559,7 @@ export class LockedMachine {
   private end(c: Chain): void {
     this.state = 'off';
     this.namesKey = null;
+    this.endAccess();
     this.ended.add(encodeBase64Url(c.state.lockId));
   }
 
@@ -521,7 +573,10 @@ export class LockedMachine {
     const none = new Uint8Array();
     if (!same(next.state.namesKeyId ?? none, was.state.namesKeyId ?? none)) this.namesKey = null;
     if (!next.state.locked) this.end(next);
-    if (!next.state.locked || !same(next.state.epoch, was.state.epoch)) await this.renew();
+    if (!next.state.locked || !same(next.state.epoch, was.state.epoch)) {
+      this.endAccess();
+      await this.renew();
+    }
     return undefined;
   }
 
@@ -561,13 +616,18 @@ export class LockedMachine {
     this.chain = chain;
     this.offered = null;
     this.state = 'on';
+    this.endAccess();
     await this.renew();
     return true;
   }
 
-  async answer(request: Uint8Array, names = false): Promise<{ sealed: Uint8Array; sig: Uint8Array }> {
+  async answer(
+    request: Uint8Array,
+    q: Pick<LockCreateRequest, 'names' | 'machines' | 'roster'> = {},
+  ): Promise<{ sealed: Uint8Array; sig: Uint8Array }> {
     const from = new DataView(request.buffer, request.byteOffset).getUint32(65);
     let refused: LockReport['refused'];
+    this.rosterRefused = undefined;
     if (request.length > 69) {
       const take = await openBox(
         'lem-lock-take-v1',
@@ -581,9 +641,11 @@ export class LockedMachine {
           ? 'unreadable'
           : await this.take(JSON.parse(new TextDecoder().decode(take)) as LockTake);
     }
+    const report = this.report(from);
     const doc = {
-      ...this.report(from),
-      ...(names ? await this.named() : {}),
+      ...report,
+      ...(q.names ? await this.named() : {}),
+      ...this.between(q, report.more === true),
       ...(refused === undefined ? {} : { refused }),
     };
     return this.seal(request, doc);
@@ -644,7 +706,7 @@ export class FakeControlPlane implements Pick<AskDeps, 'api' | 'signaling'> {
   };
 
   private async pass(m: LockedMachine, q: LockCreateRequest): Promise<void> {
-    const { sealed, sig } = await m.answer(decodeBase64Url(q.request), q.names);
+    const { sealed, sig } = await m.answer(decodeBase64Url(q.request), q);
     const out = await this.relay(
       {
         v: 1,
@@ -867,7 +929,16 @@ export class MemoryLockStore implements LockStore {
     const kept = this.mes.get(a);
     if (kept !== undefined && same(kept.pass, me.pass)) this.mes.delete(a);
   };
+  private readonly rosters = new Map<string, KeptRoster>();
+  roster = async (a: string) => this.rosters.get(a) ?? null;
+  keepRoster = async (a: string, r: KeptRoster, on: Pick<KeptChain, 'lockId' | 'changes'>) => {
+    if (!sameHistory(this.chains.get(a) ?? null, on)) return null;
+    const next = newer(this.rosters.get(a) ?? null, r);
+    this.rosters.set(a, next);
+    return next;
+  };
   forget = async (a: string) => {
+    this.rosters.delete(a);
     this.mes.delete(a);
     this.over.delete(a);
     if (this.pendings.has(a)) return true;
@@ -927,6 +998,7 @@ export function fakeLock(first: Partial<LockView> = {}): FakeLock {
       return call('turnOn', { locked: ids(true), notLocked: ids(false) })(k, name, list, created);
     },
     change: call('change', 'done'),
+    signNetwork: call('signNetwork', 'done'),
     lockMachine: call('lockMachine', undefined),
     taken: call('taken', undefined),
     trust: call('trust', true),

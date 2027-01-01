@@ -10,6 +10,7 @@ import { vi } from 'vitest';
 import type { MachineSummary } from '@/api/types';
 import { ARM_MS } from '@/lib/arming';
 import type { Lock, LockView, MachineView, Standing } from '@/lock/keeper';
+import type { NetworkView } from '@/lock/network';
 import type { Passkey } from '@/lock/statements';
 import type { FakeLock } from '@/test-lock';
 import { fakeClock, list, machine, renderSignedIn, terminal } from '@/test-utils';
@@ -31,6 +32,11 @@ export const at = (stands: Standing, more: Partial<MachineView> = {}): MachineVi
   vouched: false,
   shares: null,
   sharesCut: false,
+  grants: null,
+  links: null,
+  accessCut: false,
+  inStep: false,
+  pinned: null,
   ...more,
 });
 // A machine on a side of its own, with the passkeys that open it.
@@ -72,3 +78,17 @@ export function showLocked(ui: ReactNode, lock: FakeLock, machines: MachineSumma
     lem: { lock },
   });
 }
+
+/** The machines in the network, as this browser knows them. */
+export const network = (over: Partial<NetworkView> = {}): NetworkView => ({
+  head: over.members === undefined ? undefined : 'h',
+  members: [],
+  rekeyed: [],
+  were: [],
+  dropped: [],
+  may: ['m_a', 'm_b'],
+  waiting: [],
+  split: [],
+  lastBy: null,
+  ...over,
+});

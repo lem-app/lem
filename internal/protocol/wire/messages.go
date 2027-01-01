@@ -1367,6 +1367,7 @@ type ResourceListResponse struct {
 	Resources     []InventoryItem      `json:"resources"`
 	Unknown       []Ref                `json:"unknown"`
 	TerminalsLack []string             `json:"terminals_lack,omitempty"`
+	AccessRev     string               `json:"access_rev,omitempty"`
 	MachineGrants []ListedMachineGrant `json:"machine_grants,omitempty"`
 	Links         []LinkItem           `json:"links,omitempty"`
 }

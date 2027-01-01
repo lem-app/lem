@@ -8,8 +8,9 @@
 
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import type { HeldSecret, OperationOutcome } from '@/api/operations';
-import type { HostKey, LockCode, MachineSummary, OperationDoc } from '@/api/types';
+import type { HeldGrant, HeldLink, HostKey, LockCode, MachineSummary, OperationDoc } from '@/api/types';
 import type { AskDeps } from './ask';
+import type { NetworkView } from './network';
 import type { News } from './news';
 import type { Created } from './passkey';
 import type { NamesKeyStore } from './passkey-names';
@@ -84,6 +85,15 @@ export interface MachineView {
   // those in force came first.
   shares: readonly MachineShare[] | null;
   sharesCut: boolean;
+  // The access of other machines to what is here, and its own to theirs, told as the shares are. accessCut:
+  // there is more.
+  grants: readonly HeldGrant[] | null;
+  links: readonly HeldLink[] | null;
+  accessCut: boolean;
+  // It signed that it goes by the newest list of the machines in the network that this browser knows.
+  inStep: boolean;
+  // The key this browser holds it to, by its ID. Null: none, or not known yet.
+  pinned: { keyVersion: number; keyId: string } | null;
 }
 
 export interface PasskeyView extends Passkey {
@@ -188,6 +198,8 @@ export interface LockView {
   fresh: readonly string[];
   // The news the person asked to see, until Lock in Settings has shown it.
   reviewing: News | null;
+  // Null where no machine has signed that it keeps such a list, and a person hears nothing of one.
+  network: NetworkView | null;
 }
 
 // The most passkeys a lock can have.
@@ -278,6 +290,15 @@ export interface Lock {
   // a machine is asked for first. The screen that offers it calls look() when it opens: those that said
   // nothing then are not waited for after the press, and the browser's dialog comes sooner.
   change(c: Change, k: Pick<Passkeys, 'touch'>, machines: readonly MachineSummary[]): Promise<Outcome>;
+  // One touch: these machines, and no others, are in the network. shown: the head of the list that the person
+  // chose them from; 'lost' where that is not the newest any more. In force on a machine once it has signed for
+  // it, which the view tells.
+  signNetwork(
+    shown: NetworkView['head'],
+    ids: readonly string[],
+    k: Pick<Passkeys, 'touch'>,
+    machines: readonly MachineSummary[],
+  ): Promise<Outcome>;
   // Resolves once this machine has signed that it stands where this browser does, or with Lock over or never on,
   // that it is off. Rejects with the stop where it stands elsewhere, and waits while it does not answer. Not
   // needed after turnOn(): each machine it names as locked has signed that since.
@@ -366,6 +387,7 @@ export const OFF: LockView = {
   news: null,
   fresh: [],
   reviewing: null,
+  network: null,
 };
 
 const AT_MACHINE: readonly Stop[] = ['unlock', 'stuck', 'ended', 'old'];

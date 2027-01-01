@@ -1417,7 +1417,7 @@ func (h *Hub) tabTeardown(match func(tabID, jkt string) bool, code int, reason s
 		h.revokeConns(context.Background(), cs, "revoked")
 	}
 	for _, b := range socks {
-		b.p.close(code, reason)
+		b.p.hangUp(code, reason)
 	}
 }
 
