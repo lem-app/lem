@@ -99,8 +99,10 @@ test('files dropped anywhere on the conversation go with the next message, and i
   await expect(again.getByRole('list', { name: 'Files' }).locator('canvas')).toBeHidden();
 });
 
+const keyed = (key: string) => ({ ...SESSION, key, cwd: '/home/rt/dev/web' });
+
 test('a file dropped on a session with a key goes to that session\'s folder, not the terminal\'s', async ({ page }) => {
-  await agent.session({ ...SESSION, key: 'fedcba9876543210', cwd: '/home/rt/dev/web' });
+  await agent.session(keyed('fedcba9876543210'));
   await agent.say(says('a1', 'Ready.'), state('idle'));
   const f = await inView(page, await terminal(page));
   expect(await drag(f, '.lem-agent-scroll', ['dragover', 'drop'])).toEqual([true, true]);
@@ -123,7 +125,7 @@ const carries = (f: Frame, ...names: string[]) =>
 test.describe('the session a file was dropped on', () => {
   const [A, B] = ['fedcba9876543210', '0123456789abcdef'];
   const showing = async (key: string) => {
-    await agent.session({ ...SESSION, key, cwd: '/home/rt/dev/web' });
+    await agent.session(keyed(key));
     await agent.say(says('a1', `Ready, ${key}.`), state('idle'));
   };
   // A runs on where termA's page does not show it.
@@ -155,7 +157,7 @@ test.describe('the session a file was dropped on', () => {
 
   test('is where each goes, whatever is shown by the time it is sent', async ({ page }) => {
     const t0 = Date.now();
-    await elsewhere({ ...SESSION, key: A });
+    await elsewhere(keyed(A));
     const f = await movedMidway(page);
     await letGo(f);
     await expect.poll(async () => (await filesSince(t0)).map((l) => [l['name'], l['session']])).toEqual([['one.txt', A], ['two.txt', A]]);
@@ -170,7 +172,7 @@ test.describe('the session a file was dropped on', () => {
     await again.click();
     await expect(file(f, 'two.txt')).toContainText('two.txt could not be sent');
     expect((await filesSince(t0)).filter((l) => l['name'] === 'two.txt')).toEqual([]);
-    await elsewhere({ ...SESSION, key: A });
+    await elsewhere(keyed(A));
     await again.click();
     await expect.poll(async () => (await filesSince(t0)).filter((l) => l['name'] === 'two.txt').map((l) => l['session'])).toEqual([A]);
   });
