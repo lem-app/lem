@@ -73,7 +73,7 @@ retry_ok() { # path, line
 # names, so those it may use are named here.
 suite_ok() { # path, line
   local plain='^        run: ([A-Z_]+=[a-z0-9]+ )?\./scripts/('"$SUITES"')\.sh( [a-zA-Z0-9"$/._ -]+)?$'
-  local uses='^ +(- )?uses: ((actions/(checkout|download-artifact|setup-go|setup-node|upload-artifact)|pnpm/action-setup)@[0-9a-f]{40}( #.*)?|\./\.github/workflows/[a-z0-9-]+\.yml)$'
+  local uses='^ +(- )?uses: ((actions/(cache/(restore|save)|checkout|download-artifact|setup-go|setup-node|upload-artifact)|pnpm/action-setup)@[0-9a-f]{40}( #.*)?|\./\.github/workflows/[a-z0-9-]+\.yml)$'
   # The nightly watch reads the log of its one run, and no merge waits for it.
   [ "$1$2" != '.github/workflows/flake-watch.yml          ./scripts/go-test.sh -timeout 15m 2>&1 | tee "$DEST/log.txt" || rc=$?' ] || return 0
   [[ "$2" =~ ^\ +(-\ )?(name|description):\  ]] || [[ "$2" =~ $plain ]] || [[ "$2" =~ $uses ]]

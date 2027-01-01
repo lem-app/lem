@@ -305,14 +305,20 @@ Design system (types, lint, format, tests, catalog)|'!cancelled()'
 Each entry's pull request run tested this base, and all its change needs (scripts/queue-entries.sh)|github.event_name == 'merge_group'
 Failed runs to the job summary|${{ failure() && steps.live.outcome != 'failure' }}
 Format (prettier --check)|'!cancelled()'
+Harness script tests (scripts/harness-test.sh)|${{ !contains(fromJSON(inputs.stands || '[]'), 'go / go (harness tests)') }}
 Lint (eslint)|'!cancelled()'
 Main is open (scripts/main-open.sh)|github.event_name == 'merge_group'
 No queue commit's message skips main's CI (scripts/check-pr-title.sh)|github.event_name == 'merge_group'
 Quarantined tests to the job summary|${{ always() && steps.live.outcome != 'failure' }}
+Release pipeline tests (scripts/release-test.sh)|${{ !contains(fromJSON(inputs.stands || '[]'), 'installer / release pipeline') }}
 Retried tests to the job summary|${{ always() && steps.live.outcome != 'failure' }}
-Teardown leaves nothing (scripts/e2e-teardown-test.sh)|matrix.lanes == 'samesite:2/3 allowance'
+Run the bundle test (scripts/bundle-test.sh, part ${{ matrix.part }})|${{ !contains(fromJSON(inputs.stands || '[]'), format('bundle / bundle (part {0})', matrix.part)) }}
+Run the end-to-end harness (scripts/e2e.sh, these lanes)|${{ !contains(fromJSON(inputs.stands || '[]'), format('e2e / e2e ({0})', matrix.lanes)) }}
+Run the runtime harness (scripts/runtime-e2e.sh)|${{ !contains(fromJSON(inputs.stands || '[]'), format('runtime / runtime-e2e ({0})', matrix.part)) }}
+Teardown leaves nothing (scripts/e2e-teardown-test.sh)|${{ matrix.lanes == 'samesite:2/3 allowance' && !contains(fromJSON(inputs.stands || '[]'), format('e2e / e2e ({0})', matrix.lanes)) }}
 Tests (vitest)|'!cancelled()'
-The clean script's guards (scripts/e2e-clean-test.sh)|matrix.lanes == 'samesite:2/3 allowance'
+The clean script's guards (scripts/e2e-clean-test.sh)|${{ matrix.lanes == 'samesite:2/3 allowance' && !contains(fromJSON(inputs.stands || '[]'), format('e2e / e2e ({0})', matrix.lanes)) }}
+The installer, bootstrap and against a real systemd --user (scripts/installer-test.sh)|${{ !contains(fromJSON(inputs.stands || '[]'), 'installer / installer (debian12, ubuntu2204, alma9)') }}
 The page does what it did (scripts/lock-same.sh)|${{ !cancelled() && github.event_name == 'pull_request' }}
 The title and the base, as they are now (scripts/pr-now.sh)|github.event_name == 'pull_request'
 This queue group is still live|github.event_name == 'merge_group'
@@ -325,6 +331,10 @@ Upload the quarantined tests' record|${{ always() && steps.live.outcome != 'fail
 Upload the retried tests' first attempts|${{ always() && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
 Upload the retried tests' record|${{ always() && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
 Upload what passed only on its retry|${{ always() && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
+What an earlier run on the same inputs holds (scripts/ci-stands.sh)|github.event_name == 'pull_request'
+go test -race over internal/cp and internal/protocol (scripts/go-test.sh)|${{ !contains(fromJSON(inputs.stands || '[]'), 'go / go -race (control plane, protocol)') }}
+go test -race over the engine, cmd/lem, the installer and release code, but the holder's job (scripts/go-test.sh)|${{ !contains(fromJSON(inputs.stands || '[]'), 'go / go -race (engine, installer)') }}
+go test -race over the terminal holder and the screen, each in two halves at once (scripts/go-test.sh)|${{ !contains(fromJSON(inputs.stands || '[]'), 'go / go -race (terminal holder, screen)') }}
 launchd state and logs|${{ always() && steps.live.outcome != 'failure' }}
 IFS_PINNED
 )"

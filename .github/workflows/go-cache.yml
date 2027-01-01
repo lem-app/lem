@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+#
+# The Go build cache the merge queue's build starts from (gate.yml's `build`),
+# made anew each night from main. No test runs before it is saved, so nothing
+# but the compiler wrote it, and GitHub lets no pull request's run write over it.
+#
+# A run of a pull request that changes this file proves it, and what that one
+# saves only the same pull request can read.
+
+name: Go cache
+
+on:
+  schedule:
+    - cron: "37 3 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/go-cache.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  go-cache:
+    name: Go build cache
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the module and its tests, and run none (scripts/go-test.sh)
+        env:
+          LEM_GO_BUILD_CACHE: ${{ runner.temp }}/go-build
+          LEM_GO_TEST_RUN: "0"
+          LEM_GO_TEST_RACE: "0"
+        run: ./scripts/go-test.sh
+      - name: Save it
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/go-build
+          key: go-build-${{ github.run_id }}-${{ github.run_attempt }}

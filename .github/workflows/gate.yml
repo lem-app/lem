@@ -67,6 +67,7 @@ jobs:
       macos_installer: ${{ steps.plan.outputs.macos_installer }}
       burn_in: ${{ steps.plan.outputs.burn_in }}
       quick: ${{ steps.plan.outputs.quick }}
+      stands: ${{ steps.stands.outputs.stands }}
       plan_ok: ${{ steps.plan.outputs.plan_ok }}
       retried_pass: ${{ steps.retried.outputs.retried_pass }}
     steps:
@@ -118,6 +119,18 @@ jobs:
             base="$(git merge-base HEAD "refs/remotes/origin/$b")"
           fi
           scripts/ci-paths.sh "${part[@]}" "$base" HEAD | tee -a "$GITHUB_OUTPUT"
+
+      # Such a job ends green without its tests. It never fails this job: what it
+      # cannot read runs again.
+      - name: What an earlier run on the same inputs holds (scripts/ci-stands.sh)
+        id: stands
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: timeout 120 scripts/ci-stands.sh >>"$GITHUB_OUTPUT" || echo "stands=[]" >>"$GITHUB_OUTPUT"
 
       - name: Main is open (scripts/main-open.sh)
         if: github.event_name == 'merge_group'
@@ -219,7 +232,16 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Compiled from main last night; without it the build only takes longer.
+      - name: Go's build cache (go-cache.yml)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/go-build
+          key: go-build-${{ github.run_id }}
+          restore-keys: go-build-
       - name: Build and type-check the merged tree (scripts/merged-build.sh)
+        env:
+          LEM_GO_BUILD_CACHE: ${{ runner.temp }}/go-build
         run: ./scripts/merged-build.sh
 
   dashboard:
@@ -239,6 +261,7 @@ jobs:
     with:
       only: ${{ needs.static.outputs.go }}
       retried_pass: ${{ needs.static.outputs.retried_pass }}
+      stands: ${{ needs.static.outputs.stands }}
 
   runtime:
     needs: static
@@ -247,6 +270,7 @@ jobs:
     with:
       parts: ${{ needs.static.outputs.runtime }}
       retried_pass: ${{ needs.static.outputs.retried_pass }}
+      stands: ${{ needs.static.outputs.stands }}
 
   e2e:
     needs: static
@@ -255,6 +279,7 @@ jobs:
     with:
       lanes: ${{ needs.static.outputs.e2e }}
       retried_pass: ${{ needs.static.outputs.retried_pass }}
+      stands: ${{ needs.static.outputs.stands }}
 
   bundle:
     needs: static
@@ -262,6 +287,7 @@ jobs:
     uses: ./.github/workflows/bundle.yml
     with:
       retried_pass: ${{ needs.static.outputs.retried_pass }}
+      stands: ${{ needs.static.outputs.stands }}
 
   installer:
     needs: static
@@ -269,6 +295,7 @@ jobs:
     uses: ./.github/workflows/installer.yml
     with:
       retried_pass: ${{ needs.static.outputs.retried_pass }}
+      stands: ${{ needs.static.outputs.stands }}
 
   macos:
     needs: static

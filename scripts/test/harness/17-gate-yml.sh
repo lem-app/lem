@@ -227,11 +227,15 @@ calls_ok() { # gate.yml
   done
 }
 check "gate.yml: the Go, runtime and e2e calls get the jobs the plan asks for" calls_ok "$GY"
+for c in go runtime e2e bundle installer; do
+  check "gate.yml: $c is told which of its jobs stand" eval 'sed -n "/^  $c:\$/,/^  [a-z]/p" "$GY" | grep -qxF "      stands: \${{ needs.static.outputs.stands }}"'
+done
+check "full.yml: main's run is told of none: it tests everything" not grep -q "stands" .github/workflows/full.yml
 for c in only parts lanes; do
   sed "/^      $c: /d" "$GY" >"$GP/calls.yml"
   check "gate.yml guard: a call without its $c (it would run them all) fails" not calls_ok "$GP/calls.yml"
 done
-check "e2e.yml: the harness guards run on a lane every full run has" bash -c '[ "$(grep -c "^        if: matrix.lanes == '"'"'samesite:2/3 allowance'"'"'$" "$1")" = 2 ]' _ .github/workflows/e2e.yml
+check "e2e.yml: the harness guards run on a lane every full run has" bash -c '[ "$(grep -cF "        if: \${{ matrix.lanes == '"'"'samesite:2/3 allowance'"'"' && " "$1")" = 2 ]' _ .github/workflows/e2e.yml
 
 # The darwin cross-build: skipped on a pull request alone, whose merge the
 # queue's build job cross-builds.

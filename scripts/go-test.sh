@@ -28,6 +28,8 @@
 # this checkout's, lem-go-cache-<checkout id>. A run's tests can write anything
 # into it and a later run would link it, so its result is never evidence: the
 # full run, the race modes, CI and release builds mount no such volume.
+# LEM_GO_BUILD_CACHE=<directory> keeps one there for a run with LEM_GO_TEST_RUN=0
+# alone, in which nothing but the compiler writes to it (go-cache.yml).
 #
 # Only RACE_CP and RACE_ENGINE run under -race: the rest of the module,
 # imported upstream code, is not race-clean.
@@ -185,6 +187,13 @@ if [ "$SELECT" = 1 ] && [ "$RACE" != cp ] && [ "$RACE" != engine ] && [ "$RACE" 
     exit 1
   fi
   CACHE=(--mount "type=volume,src=$CACHE_VOLUME,dst=/home/lem/.cache/go-build")
+fi
+if [ -n "${LEM_GO_BUILD_CACHE:-}" ]; then
+  [ "$RUN_TESTS:$SELECT" = 0:0 ] || { echo "go-test: LEM_GO_BUILD_CACHE is for LEM_GO_TEST_RUN=0: a test could write anything into it" >&2; exit 2; }
+  # The container's user is not this one.
+  mkdir -p "$LEM_GO_BUILD_CACHE" && chmod -R a+rwX "$LEM_GO_BUILD_CACHE"
+  CACHE=(--mount "type=bind,src=$(realpath "$LEM_GO_BUILD_CACHE"),dst=/home/lem/.cache/go-build")
+  echo "==> Go build cache: $(du -sm "$LEM_GO_BUILD_CACHE" | cut -f1) MB in $LEM_GO_BUILD_CACHE"
 fi
 PRELUDE='if [ -n "$CACHE_VOLUME" ]; then s="$(du -sm "$GOCACHE" | cut -f1)"
   if [ "${s:-0}" -gt "$CACHE_MAX_MB" ]; then echo "==> build cache $s MB, over $CACHE_MAX_MB MB: emptied (docker volume rm $CACHE_VOLUME removes it)"; go clean -cache
@@ -472,7 +481,7 @@ fi
 # The test-key pass keeps its own arguments: a `-tags` there would replace
 # lem_testkeys.
 rc=0
-test_container \
+test_container "${CACHE[@]}" \
   --env RACE="$RACE" \
   --env DARWIN="$DARWIN" \
   --env RUN_TESTS="$RUN_TESTS" \

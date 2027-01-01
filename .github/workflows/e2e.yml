@@ -16,6 +16,10 @@ on:
         description: How each job ended, by id, for gate.yml
         value: e2e=${{ jobs.e2e.result }}
     inputs:
+      stands:
+        description: The names of the jobs whose result an earlier run holds, a JSON list, as gate.yml's plan found (scripts/ci-stands.sh)
+        type: string
+        default: "[]"
       called:
         description: Not to be passed. True in a call alone, whose caller reads the jobs itself and needs no verdict
         type: boolean
@@ -71,6 +75,7 @@ jobs:
         run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"
 
       - name: Run the end-to-end harness (scripts/e2e.sh, these lanes)
+        if: ${{ !contains(fromJSON(inputs.stands || '[]'), format('e2e / e2e ({0})', matrix.lanes)) }}
         env:
           E2E_OUT: ${{ runner.temp }}/e2e-out
           E2E_LANES: ${{ matrix.lanes }}
@@ -130,13 +135,13 @@ jobs:
           if-no-files-found: ignore
 
       - name: Teardown leaves nothing (scripts/e2e-teardown-test.sh)
-        if: matrix.lanes == 'samesite:2/3 allowance'
+        if: ${{ matrix.lanes == 'samesite:2/3 allowance' && !contains(fromJSON(inputs.stands || '[]'), format('e2e / e2e ({0})', matrix.lanes)) }}
         env:
           E2E_OUT: ${{ runner.temp }}/e2e-out
         run: ./scripts/e2e-teardown-test.sh
 
       - name: The clean script's guards (scripts/e2e-clean-test.sh)
-        if: matrix.lanes == 'samesite:2/3 allowance'
+        if: ${{ matrix.lanes == 'samesite:2/3 allowance' && !contains(fromJSON(inputs.stands || '[]'), format('e2e / e2e ({0})', matrix.lanes)) }}
         run: ./scripts/e2e-clean-test.sh
 
       # For a person who judges the layout: a green run's too.

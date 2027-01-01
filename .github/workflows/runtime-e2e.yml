@@ -11,6 +11,10 @@ on:
         description: How each job ended, by id, for gate.yml
         value: runtime-e2e=${{ jobs.runtime-e2e.result }}
     inputs:
+      stands:
+        description: The names of the jobs whose result an earlier run holds, a JSON list, as gate.yml's plan found (scripts/ci-stands.sh)
+        type: string
+        default: "[]"
       called:
         description: Not to be passed. True in a call alone, whose caller reads the jobs itself and needs no verdict
         type: boolean
@@ -75,6 +79,7 @@ jobs:
           printf 'engine=%s\nshard=%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" | tee -a "$GITHUB_OUTPUT"
 
       - name: Run the runtime harness (scripts/runtime-e2e.sh)
+        if: ${{ !contains(fromJSON(inputs.stands || '[]'), format('runtime / runtime-e2e ({0})', matrix.part)) }}
         env:
           RT_OUT: ${{ runner.temp }}/rt-out
           RT_ALL_ENGINES: "1"

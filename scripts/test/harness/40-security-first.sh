@@ -12,7 +12,7 @@ SF_CLASSES='release-build|go race-engine harness installer macos bundle|internal
 release|go race-engine harness installer macos|install.sh lem-release.pub internal/install/update.go internal/units/lem-engine.service internal/canary/a.go scripts/installer-test.sh docker/release.Dockerfile docker/installer.Dockerfile docker/macos-x e2e/installer/cases.sh e2e/macos/install.sh internal/engine/pty/pty_darwin.go
 relay-config|go harness e2e samesite probe cut bundle|deploy/coturn/turnserver.conf deploy/pins.env
 deploy|go harness bundle|deploy/nginx/lem.conf deploy/bin/lem-green deploy/control/compose.yaml deploy/host/provision.sh internal/deploytest/a.go scripts/bundle-test.sh
-pipeline|every|scripts/ci-table.txt scripts/ci-paths.sh scripts/queue-entries.sh scripts/main-open.sh scripts/ci-main-red.sh scripts/ci-full-green.sh .github/workflows/gate.yml .github/workflows/full.yml
+pipeline|every|scripts/ci-table.txt scripts/ci-paths.sh scripts/ci-stands.sh scripts/queue-entries.sh scripts/main-open.sh scripts/ci-main-red.sh scripts/ci-full-green.sh .github/workflows/gate.yml .github/workflows/full.yml
 ci-static|harness|.github/workflows/ci.yml
 ci-web|web harness|.github/workflows/dashboard.yml
 ci-lock-net|lock-net harness|.github/workflows/lock-net.yml scripts/faults.sh scripts/lock-same.sh

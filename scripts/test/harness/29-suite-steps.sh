@@ -140,6 +140,7 @@ go (What a pass only on retry does (scripts/retried-pass.sh))
 go
 - name: Build, vet and test in Docker, the race pass in the jobs beside it (scripts/go-test.sh)
   env:
+    LEM_GO_TEST_RUN: ${{ contains(fromJSON(inputs.stands || '[]'), 'go / go') && '0' || '1' }}
     LEM_GO_TEST_DARWIN: ${{ github.event_name == 'pull_request' && '0' || '1' }}
     LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
     LEM_RETRIED_OUT: ${{ runner.temp }}/retried
@@ -149,6 +150,7 @@ go-race-cp (This queue group is still live)
 go-race-cp (What a pass only on retry does (scripts/retried-pass.sh))
 go-race-cp
 - name: go test -race over internal/cp and internal/protocol (scripts/go-test.sh)
+  if: ${{ !contains(fromJSON(inputs.stands || '[]'), 'go / go -race (control plane, protocol)') }}
   env:
     LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
     LEM_RETRIED_OUT: ${{ runner.temp }}/retried
@@ -158,6 +160,7 @@ go-race-engine (This queue group is still live)
 go-race-engine (What a pass only on retry does (scripts/retried-pass.sh))
 go-race-engine
 - name: go test -race over the engine, cmd/lem, the installer and release code, but the holder's job (scripts/go-test.sh)
+  if: ${{ !contains(fromJSON(inputs.stands || '[]'), 'go / go -race (engine, installer)') }}
   env:
     LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
     LEM_RETRIED_OUT: ${{ runner.temp }}/retried
@@ -167,6 +170,7 @@ go-race-holder (This queue group is still live)
 go-race-holder (What a pass only on retry does (scripts/retried-pass.sh))
 go-race-holder
 - name: go test -race over the terminal holder and the screen, each in two halves at once (scripts/go-test.sh)
+  if: ${{ !contains(fromJSON(inputs.stands || '[]'), 'go / go -race (terminal holder, screen)') }}
   env:
     LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
     LEM_RETRIED_OUT: ${{ runner.temp }}/retried
@@ -176,6 +180,7 @@ go-harness (This queue group is still live)
 go-harness (What a pass only on retry does (scripts/retried-pass.sh))
 go-harness
 - name: Harness script tests (scripts/harness-test.sh)
+  if: ${{ !contains(fromJSON(inputs.stands || '[]'), 'go / go (harness tests)') }}
   env:
     LEM_HARNESS_BUDGET: ${{ github.event_name == 'pull_request' && '360' || '' }}
     LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
@@ -203,6 +208,7 @@ runtime-e2e
     printf 'engine=%s\nshard=%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" | tee -a "$GITHUB_OUTPUT"
 runtime-e2e
 - name: Run the runtime harness (scripts/runtime-e2e.sh)
+  if: ${{ !contains(fromJSON(inputs.stands || '[]'), format('runtime / runtime-e2e ({0})', matrix.part)) }}
   env:
     RT_OUT: ${{ runner.temp }}/rt-out
     RT_ALL_ENGINES: "1"
@@ -227,6 +233,7 @@ e2e (This queue group is still live)
 e2e (What a pass only on retry does (scripts/retried-pass.sh))
 e2e
 - name: Run the end-to-end harness (scripts/e2e.sh, these lanes)
+  if: ${{ !contains(fromJSON(inputs.stands || '[]'), format('e2e / e2e ({0})', matrix.lanes)) }}
   env:
     E2E_OUT: ${{ runner.temp }}/e2e-out
     E2E_LANES: ${{ matrix.lanes }}
@@ -237,13 +244,13 @@ e2e
 e2e (Retried tests to the job summary)
 e2e
 - name: Teardown leaves nothing (scripts/e2e-teardown-test.sh)
-  if: matrix.lanes == 'samesite:2/3 allowance'
+  if: ${{ matrix.lanes == 'samesite:2/3 allowance' && !contains(fromJSON(inputs.stands || '[]'), format('e2e / e2e ({0})', matrix.lanes)) }}
   env:
     E2E_OUT: ${{ runner.temp }}/e2e-out
   run: ./scripts/e2e-teardown-test.sh
 e2e
 - name: The clean script's guards (scripts/e2e-clean-test.sh)
-  if: matrix.lanes == 'samesite:2/3 allowance'
+  if: ${{ matrix.lanes == 'samesite:2/3 allowance' && !contains(fromJSON(inputs.stands || '[]'), format('e2e / e2e ({0})', matrix.lanes)) }}
   run: ./scripts/e2e-clean-test.sh
 verdict:     if: ${{ !cancelled() && !inputs.called }}
 verdict (This queue group is still live)
@@ -258,6 +265,7 @@ bundle (This queue group is still live)
 bundle (What a pass only on retry does (scripts/retried-pass.sh))
 bundle
 - name: Run the bundle test (scripts/bundle-test.sh, part ${{ matrix.part }})
+  if: ${{ !contains(fromJSON(inputs.stands || '[]'), format('bundle / bundle (part {0})', matrix.part)) }}
   env:
     BUNDLE_PART: ${{ matrix.part }}
     BUNDLE_OUT: ${{ runner.temp }}/bundle-out
@@ -272,6 +280,7 @@ installer (This queue group is still live)
 installer (What a pass only on retry does (scripts/retried-pass.sh))
 installer
 - name: The installer, bootstrap and against a real systemd --user (scripts/installer-test.sh)
+  if: ${{ !contains(fromJSON(inputs.stands || '[]'), 'installer / installer (debian12, ubuntu2204, alma9)') }}
   env:
     LEM_INSTALLER_OUT: ${{ runner.temp }}/installer-out
     LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
@@ -281,6 +290,7 @@ release (This queue group is still live)
 release (What a pass only on retry does (scripts/retried-pass.sh))
 release
 - name: Release pipeline tests (scripts/release-test.sh)
+  if: ${{ !contains(fromJSON(inputs.stands || '[]'), 'installer / release pipeline') }}
   env:
     LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
     LEM_RETRIED_OUT: ${{ runner.temp }}/retried
@@ -446,6 +456,7 @@ CMDS
 check "suite steps guard: e2e.yml's lanes swapped for one fail" ss_plant e2e 's/^( +E2E_LANES: ).*/\1cut/'
 check "suite steps guard: ... the runtime's shard" ss_plant runtime-e2e 's/^( +RT_SHARD: ).*/\11\/99/'
 check "suite steps guard: ... the bundle's part" ss_plant bundle 's/^( +BUNDLE_PART: ).*/\11/'
+check "suite steps guard: ... a job standing on another's result" ss_plant bundle "s/part \{0\}\)', matrix.part/part 1)', matrix.part/"
 check "suite steps guard: a shard left out of e2e.yml's matrix fails" ss_plant e2e 's/^      matrix:$/&\n        exclude:\n          - lanes: cut/'
 check "suite steps guard: ... or of the runtime's" ss_plant runtime-e2e 's/^      matrix:$/&\n        exclude:\n          - part: webkit 1\/6/'
 check "suite steps guard: ... or of the bundle's" ss_plant bundle 's/^      matrix:$/&\n        exclude:\n          - part: 1/'
