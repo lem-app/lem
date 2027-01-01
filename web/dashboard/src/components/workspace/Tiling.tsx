@@ -357,9 +357,13 @@ export function Tiling({
   useEffect(() => {
     if (dragNow !== null) closeMenus();
   }, [dragNow]);
+  const menusAt = `${tiles.current.id} ${headsAt}`;
+  const menusBefore = useRef(menusAt);
   useEffect(() => {
+    if (menusBefore.current === menusAt) return;
+    menusBefore.current = menusAt;
     closeMenus();
-  }, [headsAt, tiles.current.id]);
+  }, [menusAt]);
 
   const coverUp = dragNow === 'move';
   const slotsOff = dragNow !== null || settling;
