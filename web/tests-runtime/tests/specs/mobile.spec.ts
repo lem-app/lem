@@ -100,6 +100,7 @@ test('a pinch sizes the font live, refits on release, and the size comes back af
   const g = await resourceFrame(page, RES.termA);
   await expect.poll(async () => (await grid(g)).font).toBe(after.font);
 
+  await activateFrame(page, g, { tap: true });
   const back = await Finger.on(page, g, browserName);
   const gg = await grid(g);
   await back.pinch({ x: gg.left + gg.width / 2, y: gg.top + gg.height / 2 }, 160, 40);
