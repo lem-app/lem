@@ -749,7 +749,8 @@ web/tests-runtime/images/Dockerfile dash-deps
 web/tests-runtime/images/Dockerfile playwright-deps
 e2e/images/Dockerfile go-deps
 e2e/images/Dockerfile dash-deps
-e2e/images/Dockerfile playwright-deps'
+e2e/images/Dockerfile playwright-deps
+e2e/images/Dockerfile turnserver'
 
 lem_deps_stage() {
   awk -v want="$2" '

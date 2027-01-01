@@ -8,6 +8,7 @@ import (
 	"io"
 	"sync"
 
+	"github.com/lem-app/lem/internal/cp/live"
 	"github.com/lem-app/lem/internal/cp/store"
 	"github.com/lem-app/lem/internal/release"
 )
@@ -26,6 +27,17 @@ func version() string {
 		return v
 	}
 	return "dev"
+}
+
+// The control versions that this build takes from an engine, for the check of a built release.
+func printProtocol(args []string, w io.Writer) bool {
+	if len(args) != 2 || args[0] != "version" || args[1] != "--protocol" {
+		return false
+	}
+	for _, v := range live.SupportedProto {
+		fmt.Fprintln(w, v)
+	}
+	return true
 }
 
 func printVersion(args []string, w io.Writer) bool {

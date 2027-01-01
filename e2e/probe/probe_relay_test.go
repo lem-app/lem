@@ -25,6 +25,7 @@ import (
 	"github.com/pion/turn/v4"
 
 	cpturn "github.com/lem-app/lem/internal/cp/turn"
+	"github.com/lem-app/lem/internal/engine/session"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
@@ -767,6 +768,115 @@ func TestRelayAbandoned(t *testing.T) {
 	}
 	if f := free(t, cred()); f != base+len(cases) {
 		t.Logf("MEASURE: free allocations %d after the closes, %d before them", f, base)
+	}
+}
+
+// Data at the rate Lem sends arrives whole, whatever the client asks coturn meanwhile, and
+// data at twice max-bps is held to max-bps. A request before every burst makes one the
+// first packet of each of coturn's seconds, which is when it sets its counters back.
+func TestRelayBandwidth(t *testing.T) {
+	const (
+		size  = 1000
+		burst = 100 * time.Millisecond
+		secs  = 10
+	)
+	run := func(t *testing.T, rate int) (sent, got int) {
+		r, code, err := rawAllocate(selfMinted(t, "turn.test:3478", "bandwidthzzzzzzz", time.Minute), "udp", 4, 17)
+		if err != nil || code != 0 {
+			t.Fatalf("allocate: %d %v", code, err)
+		}
+		defer r.Release()
+		ip := r.conn.LocalAddr().(*net.UDPAddr).IP
+		peer, err := net.ListenUDP("udp4", &net.UDPAddr{IP: ip})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer peer.Close()
+		relay := &net.UDPAddr{IP: r.Relayed, Port: r.RelayedPort}
+		pkt := make([]byte, size)
+		for next, end := time.Now(), time.Now().Add(secs*time.Second); next.Before(end); {
+			if code, err := r.Permit(ip.String()); err != nil || code != 0 {
+				t.Fatalf("CreatePermission: %d %v", code, err)
+			}
+			for range rate / size / int(time.Second/burst) {
+				if _, err := peer.WriteToUDP(pkt, relay); err != nil {
+					t.Fatal(err)
+				}
+				sent += size
+			}
+			next = next.Add(burst)
+			for wait := time.Until(next); wait > 0; wait = time.Until(next) {
+				if b, _, err := r.Recv(wait); err == nil {
+					got += len(b)
+				}
+			}
+		}
+		t.Logf("%d bytes a second sent, %d arrived", sent/secs, got/secs)
+		return sent, got
+	}
+	t.Run("under max-bps", func(t *testing.T) {
+		if sent, got := run(t, session.RelayRate); got < sent*99/100 {
+			t.Errorf("%d of %d bytes arrived", got, sent)
+		}
+	})
+	t.Run("over max-bps", func(t *testing.T) {
+		// The run's ends are no whole seconds of coturn's: a tenth either way, and more
+		// below, where a busy machine loses some of what is sent.
+		if _, got := run(t, 2*maxBPS); got < secs*maxBPS*8/10 || got > secs*maxBPS*11/10 {
+			t.Errorf("%d bytes a second arrived, want max-bps, %d", got/secs, maxBPS)
+		}
+	})
+}
+
+// coturn's relay threads each count their seconds from where in one they began
+// (e2e/config/coturn-edge.sh). Data under max-bps arrives whole where that was a second's edge.
+// Begun in its middle shows that nothing else about that relay loses any.
+func TestRelaySecond(t *testing.T) {
+	const (
+		size  = 1000
+		rate  = 560_000 // RelayRate as it is on the wire, with headers and acks
+		burst = 25 * time.Millisecond
+		secs  = 10
+	)
+	for _, began := range []int{0, 500} {
+		t.Run(fmt.Sprintf("%d ms", began), func(t *testing.T) {
+			top.Ask(t, fmt.Sprintf("coturn-edge %d", began), time.Minute)
+			r, code, err := rawAllocate(selfMinted(t, fmt.Sprintf("turn.test:%d", 3000+began), "secondzzzzzzzzzz", time.Minute), "udp", 4, 17)
+			if err != nil || code != 0 {
+				t.Fatalf("allocate: %d %v", code, err)
+			}
+			defer r.Release()
+			ip := r.conn.LocalAddr().(*net.UDPAddr).IP
+			peer, err := net.ListenUDP("udp4", &net.UDPAddr{IP: ip})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer peer.Close()
+			if code, err := r.Permit(ip.String()); err != nil || code != 0 {
+				t.Fatalf("CreatePermission: %d %v", code, err)
+			}
+			relay := &net.UDPAddr{IP: r.Relayed, Port: r.RelayedPort}
+			pkt := make([]byte, size)
+			var sent, got int
+			for next, end := time.Now(), time.Now().Add(secs*time.Second); next.Before(end); {
+				for range rate / size / int(time.Second/burst) {
+					if _, err := peer.WriteToUDP(pkt, relay); err != nil {
+						t.Fatal(err)
+					}
+					sent += size
+				}
+				next = next.Add(burst)
+				for wait := time.Until(next); wait > 0; wait = time.Until(next) {
+					if b, _, err := r.Recv(wait); err == nil {
+						got += len(b)
+					}
+				}
+			}
+			t.Logf("%d bytes a second sent, %d arrived", sent/secs, got/secs)
+			if got < sent*99/100 {
+				t.Errorf("%d of %d bytes arrived", got, sent)
+			}
+		})
 	}
 }
 

@@ -127,7 +127,7 @@ func (s *session) framesWrite(id uint32, text string) bool {
 	// The screen's answers to the program's queries go to the program as the engine types
 	// them: logged as its input, one answer an entry, as the byte stream's come from xterm.js.
 	for _, r := range splitReplies(e.Reply) {
-		logbook.add("stdin", map[string]any{"machine": s.c.m.id, "terminal": s.claims.Res, "data": r})
+		logbook.add("stdin", map[string]any{"machine": s.c.m.id, "terminal": s.claims.Res, "by": "engine", "data": r})
 	}
 	s.framesSend(id, f)
 	return true

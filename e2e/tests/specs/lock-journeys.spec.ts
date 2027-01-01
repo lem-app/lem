@@ -76,7 +76,7 @@ const TAKEN = join(tmpdir(), 'lem-lock-owners');
 // once for each account, or twice where a journey removes it.
 const ACCOUNTS_BETWEEN_RESTARTS = 6;
 
-const test = base.extend<{ added: MachineName[]; owner: Person; seat: (who?: Person, device?: { synced: boolean }) => Promise<Seat>; asked: Asked }>({
+const test = base.extend<{ added: MachineName[]; owner: Person; version17: void; seat: (who?: Person, device?: { synced: boolean }) => Promise<Seat>; asked: Asked }>({
   asked: async ({}, use) => {
     const asked: Asked = { browsers: 0, at: [], refused: [] };
     await use(asked);
@@ -109,6 +109,18 @@ const test = base.extend<{ added: MachineName[]; owner: Person; seat: (who?: Per
     await addMachines(page, added);
     await context.close();
     await use(who);
+  },
+  // While the test runs, the control plane and the owner's machines offer the version at which machines reach
+  // each other. No release does.
+  version17: async ({ owner: _, added }, use) => {
+    try {
+      await ask('offer-version 17');
+      for (const m of added) await startAs(m, 17);
+      await use();
+    } finally {
+      await ask('offer-version shipped');
+      for (const m of added) await startAs(m, null);
+    }
   },
   // A browser of its own, signed in, on a device with no passkey yet.
   seat: async ({ browser, owner, asked }, use) => {
@@ -337,19 +349,26 @@ function overheard(context: BrowserContext): string[] {
   return all;
 }
 
+/** Starts machine m's engine anew, as this checkout's with other control versions, or as it is. */
+async function startAs(m: MachineName, version: 12 | 15 | 17 | null): Promise<void> {
+  for (const v of [12, 15, 17]) rmSync(`${LOGS}/${m}-engine-proto${v}`, { force: true });
+  const at = log(`${m}-engine.log`).length;
+  if (version !== null) writeFileSync(`${LOGS}/${m}-engine-proto${version}`, '');
+  // Only a and b can be restarted in one.
+  await ask(`stop ${m}-engine`);
+  await ask(`start ${m}-engine`);
+  const name = version === null ? "lem (this checkout's engine)" : `lem-proto${version}`;
+  await expect.poll(() => log(`${m}-engine.log`).slice(at), { timeout: 60_000 }).toContain(name);
+}
+
 /** While body runs, machine b's engine is this checkout's without the later control versions: 12 is from before
  * names, 15 from before the control plane's copy. */
 async function olderEngineB(version: 12 | 15, body: () => Promise<void>): Promise<void> {
-  const flag = `${LOGS}/b-engine-proto${version}`;
-  const at = log('b-engine.log').length;
-  writeFileSync(flag, '');
-  await ask('restart b-engine');
   try {
-    await expect.poll(() => log('b-engine.log').slice(at), { timeout: 60_000 }).toContain(`lem-proto${version}`);
+    await startAs('b', version);
     await body();
   } finally {
-    rmSync(flag, { force: true });
-    await ask('restart b-engine');
+    await startAs('b', null);
   }
 }
 
@@ -417,6 +436,8 @@ test.describe('the screens', () => {
     await locks('b', 'on');
     await expect(lockRow(me.page, 'b')).toContainText('Locked', { timeout: 60_000 });
     await picture(me.page, 'settings-on', { tall: true });
+    // No release offers the version at which machines reach each other.
+    await expect(me.page.getByText(/in your network|All machines|Keep access/i)).toHaveCount(0);
     for (const m of ['a', 'b'] as const)
       await marked(me.page, await createTerminal(me.page, await machineId(me.page, m)));
     expect(me.device.signed, 'a touch for a terminal, after the one that turned Lock on').toBe(touches);
@@ -1170,6 +1191,48 @@ test.describe('the passkeys', () => {
     await expect(bar(me.page), 'the browser that added it').toContainText('Passkey removed', { timeout: 60_000 });
     await two.page.reload();
     await expect(bar(two.page)).toContainText('Passkey removed', { timeout: 60_000 });
+  });
+
+  test('a machine taken out of the network while the control plane keeps that from another: the other one is named until it has the change', async ({
+    version17: _,
+    seat,
+  }) => {
+    test.setTimeout(400_000);
+    const all = ['a', 'b', 'c'] as const;
+    const me = await seat();
+    const { page } = me;
+    await turnOn(me);
+    const card = page.getByRole('list', { name: 'In your network' });
+    const row = (m: MachineName) => card.getByRole('listitem').filter({ hasText: MACHINES[m] });
+    const touch = async () => {
+      const use = page.getByRole('button', { name: 'Use passkey', exact: true });
+      await expect(use).not.toHaveAttribute('aria-disabled', 'true');
+      await use.click();
+      await expect(use).toHaveCount(0, { timeout: 60_000 });
+    };
+    for (const m of all) await row(m).getByRole('switch').click();
+    await touch();
+    await expect(card.getByText('Waiting for a change')).toHaveCount(0, { timeout: 60_000 });
+    for (const m of all) await statusSays(m, new RegExp(await machineId(page, 'c')));
+
+    // Connected at a version from before there were lists, a machine is asked nothing of its own and is brought none.
+    await startAs('b', null);
+    await expect(lockRow(page, 'b')).toContainText('Locked', { timeout: 60_000 });
+    await row('c').getByRole('switch').click();
+    await touch();
+    await expect(row('b')).toContainText('Waiting for a change', { timeout: 60_000 });
+    for (const m of ['a', 'c'] as const) await expect(row(m)).not.toContainText('Waiting for a change');
+    await page.reload();
+    await expect(row('b')).toContainText('Waiting for a change', { timeout: 60_000 });
+    await expect(lockRow(page, 'b')).toContainText('Locked', { timeout: 60_000 });
+    await expect(row('b')).toContainText('Waiting for a change');
+    expect((await lockStatus('b')).text, 'b still lets c in').toContain(await machineId(page, 'c'));
+
+    await startAs('b', 17);
+    await allOnline(page);
+    await page.reload();
+    await expect(card.getByText('Waiting for a change')).toHaveCount(0, { timeout: 90_000 });
+    expect((await lockStatus('b')).text).not.toContain(await machineId(page, 'c'));
   });
 
   test('changed in two browsers while different machines are off: the machine is named, and put right by hand', async ({
@@ -1942,23 +2005,27 @@ test.describe('a browser the person does not trust', () => {
     const [me, next] = [await seat(), await seat()];
     const { context, page } = next;
     const t = await createTerminal(page, await machineId(page, 'a'));
-    const onDisk = () =>
+    const onDisk = (since = 0) =>
       page.evaluate(
-        () =>
+        (since) =>
           new Promise<number>((resolve, reject) => {
             const r = indexedDB.open('lem-screens');
             r.onerror = () => reject(r.error);
             r.onsuccess = () => {
-              const n = r.result.transaction('screens').objectStore('screens').count();
+              const all = r.result.transaction('screens').objectStore('screens').getAll();
               r.result.close();
-              n.onsuccess = () => resolve(n.result);
+              all.onsuccess = () => resolve((all.result as { at: number }[]).filter((s) => s.at >= since).length);
             };
           }),
+        since,
       );
     const typed = async (words: string) => {
       await open(page, t);
       await typeIn(page, await resourceFrame(page, t), `echo ${words}\r`, words);
-      await expect.poll(onDisk, { timeout: 30_000 }).toBe(1);
+      // The one on disk can be from before the words: one taken after a line more has them.
+      const shown = await page.evaluate(() => Date.now());
+      await page.keyboard.press('Enter');
+      await expect.poll(() => onDisk(shown), { timeout: 30_000 }).toBe(1);
     };
     const inFrame = async (words: string) => {
       const f = await resourceFrame(page, t);
@@ -1972,7 +2039,7 @@ test.describe('a browser the person does not trust', () => {
     await go(page, '/workspace');
     await page.reload();
     await expect(page.getByTestId('pane-locked').getByTestId('unlock-card')).toBeVisible({ timeout: 60_000 });
-    await expect.poll(onDisk).toBe(0);
+    await expect.poll(() => onDisk()).toBe(0);
 
     await me.device.syncTo(next.device);
     await unlock(next);
@@ -1988,7 +2055,7 @@ test.describe('a browser the person does not trust', () => {
     }, 31 * 86_400_000);
     await page.reload();
     await expect(page.getByTestId('unlock-card').first()).toBeVisible({ timeout: 60_000 });
-    await expect.poll(onDisk).toBe(0);
+    await expect.poll(() => onDisk()).toBe(0);
   });
 
   test('trusted again after an unlock, then no longer: that unlock is over too, in each of its tabs', async ({ owner, seat }) => {

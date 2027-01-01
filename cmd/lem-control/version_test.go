@@ -5,10 +5,13 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/lem-app/lem/internal/cp/store"
+	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 // deploy/bin/lem-deploy.sh compares the output as a number.
@@ -23,6 +26,18 @@ func TestSchema(t *testing.T) {
 	for _, args := range [][]string{nil, {"version"}, {"schema", "x"}} {
 		if printSchema(args, &b) {
 			t.Errorf("%q taken for schema", args)
+		}
+	}
+}
+
+func TestProtocol(t *testing.T) {
+	var b bytes.Buffer
+	if !printProtocol([]string{"version", "--protocol"}, &b) || !strings.HasPrefix(b.String(), "1\n") || !strings.HasSuffix(b.String(), fmt.Sprintf("\n%d\n", wire.NewestOffered)) {
+		t.Fatalf("version --protocol: %q", b.String())
+	}
+	for _, args := range [][]string{nil, {"version"}, {"version", "--keys"}} {
+		if printProtocol(args, &b) {
+			t.Errorf("%q taken for version --protocol", args)
 		}
 	}
 }

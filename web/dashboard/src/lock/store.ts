@@ -14,6 +14,7 @@ import type { History } from './chain';
 import { keysFrom, mustWrite, read, write } from './local';
 import { forgetMade } from './made';
 import { decodeSigned } from './passkey';
+import { decodeRoster } from './roster';
 import { passIn, type Passkey } from './statements';
 import { forgetTransports } from './transports';
 
@@ -63,6 +64,20 @@ export interface KnownMachine {
   // The ID of the names key under which this browser gave the lock its first name, with this machine in the
   // person's list. It may have that key and no other: another browser's first name may be taken instead.
   begun?: Uint8Array;
+  // Its list of the machines in the network, as it last signed for one: seq 0 for none. Absent where it never
+  // did, which is not to say that it has none.
+  roster?: { seq: number; head: Uint8Array | null };
+}
+
+// The newest list of the machines in the network that this browser has seen signed. One of an epoch that is
+// over names whom the owner had in it.
+export interface KeptRoster {
+  lockId: Uint8Array;
+  epoch: Uint8Array;
+  seq: number;
+  signed: Uint8Array;
+  // Those that an earlier list named and this one does not.
+  dropped: readonly string[];
 }
 
 type Kept = Pick<KeptChain, 'lockId' | 'changes'>;
@@ -101,6 +116,10 @@ export interface LockStore {
   // Not where the history kept is another than on: a tab that took it further kept the pass that goes with it,
   // and this one is over. Looked at in one transaction with the write.
   keepMe(account: string, me: Me, on: Kept): Promise<boolean>;
+  roster(account: string): Promise<KeptRoster | null>;
+  // Gives back what is kept now: a list with a higher number of the same epoch stays, and so does the first
+  // of two with one number. Null where the history kept is another than on, under which it was checked.
+  keepRoster(account: string, r: KeptRoster, on: Kept): Promise<KeptRoster | null>;
   // Every account's key and pass. Chains and pins stay: they are no secret and let nobody in, and
   // without them the next sign-in here would believe whatever lock it is shown. So does a pending
   // Change: it counts by its passkey and not by who hands it over, and somebody who removed a stolen
@@ -156,6 +175,21 @@ export function later(kept: KnownMachine | null, next: KnownMachine): KnownMachi
   return { ...next, ...(vouched && { vouched }), ...(begun && { begun }) };
 }
 
+export const newer = (kept: KeptRoster | null, next: KeptRoster): KeptRoster =>
+  kept !== null && same(kept.lockId, next.lockId) && same(kept.epoch, next.epoch) && kept.seq >= next.seq
+    ? kept
+    : kept !== null && same(kept.lockId, next.lockId)
+      ? { ...next, dropped: droppedBy(kept, next) }
+      : next;
+
+const listIn = (r: KeptRoster): string[] =>
+  decodeRoster(decodeSigned(r.signed).statement).machines.map((m) => m.id);
+
+function droppedBy(kept: KeptRoster, next: KeptRoster): string[] {
+  const there = new Set(listIn(next));
+  return [...new Set([...kept.dropped, ...listIn(kept)])].filter((id) => !there.has(id));
+}
+
 const MAX_ENDED = 8;
 
 export const putAway = (ended: readonly KeptChain[], old: KeptChain): KeptChain[] =>
@@ -167,6 +201,10 @@ const ENDED = 'ended';
 const PENDING = 'pending';
 const ME = 'me';
 const MACHINES = 'machines';
+
+// Beside the account's chain: a store of its own would take a new version of the database, which a page of an
+// earlier release could not open any more.
+const rosterOf = (account: string): IDBValidKey => [account, 'roster'];
 
 function request<T>(r: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -350,6 +388,25 @@ export class IdbLockStore implements LockStore {
     });
   }
 
+  roster = (account: string) => this.get<KeptRoster>(CHAINS, rosterOf(account));
+
+  keepRoster(account: string, r: KeptRoster, on: Kept): Promise<KeptRoster | null> {
+    return this.runAll(
+      [CHAINS],
+      'readwrite',
+      async (tx) => {
+        const s = tx.objectStore(CHAINS);
+        const chain = (await request(s.get(account))) as KeptChain | undefined;
+        if (!sameHistory(chain ?? null, on)) return null;
+        const kept = (await request(s.get(rosterOf(account)))) as KeptRoster | undefined;
+        const next = newer(kept ?? null, r);
+        await request(s.put(next, rosterOf(account)));
+        return next;
+      },
+      STRICT,
+    );
+  }
+
   async forgetMe(): Promise<void> {
     await this.run(ME, 'readwrite', (s) => request(s.clear()));
   }
@@ -364,6 +421,7 @@ export class IdbLockStore implements LockStore {
   forget(account: string): Promise<boolean> {
     return this.runAll([CHAINS, ENDED, PENDING, ME, MACHINES], 'readwrite', async (tx) => {
       for (const s of [ME, ENDED]) await request(tx.objectStore(s).delete(account));
+      await request(tx.objectStore(CHAINS).delete(rosterOf(account)));
       if ((await request(tx.objectStore(PENDING).get(account))) !== undefined) return true;
       await request(tx.objectStore(CHAINS).delete(account));
       const machines = tx.objectStore(MACHINES);
