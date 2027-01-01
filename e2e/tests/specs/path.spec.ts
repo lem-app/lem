@@ -114,10 +114,13 @@ async function bothWaysThrough(page: Page, f: Frame, during: () => Promise<void>
   return longest;
 }
 
-test.afterEach(async ({}, testInfo) => {
+test.afterEach(async ({ page }, testInfo) => {
   if (testInfo.status !== testInfo.expectedStatus) {
     for (const name of ['c-engine.log', 'coturn.log']) await testInfo.attach(name, { body: log(name), contentType: 'text/plain' });
   }
+  // A connection still open would begin a restart as its path goes, and the machine would look for this
+  // browser on the relay for 30 s, into the next test's count.
+  await page.goto('about:blank');
   await ask('nodirect c');
   await ask('delay c 0');
 });
@@ -268,7 +271,8 @@ for (const [when, during] of [['soon after its restart', false], ['during its re
     await expect(path).toHaveAttribute('data-path', 'relay', { timeout: 40_000 });
   });
   console.log(`MEASURE path: ${browserName}: the direct path stalled, then died: ${quiet} ms without output`);
-  expect(await signalled('connection.restart'), 'a restart for each loss').toBe(2);
+  // The first can end on the relay before the direct path is back, and then the second loss is none.
+  expect([1, 2], 'a restart for each loss').toContain(await signalled('connection.restart'));
   expect(await signalled('connection.open'), 'no new connection was opened').toBe(opened);
 });
 
