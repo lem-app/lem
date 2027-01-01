@@ -56,12 +56,12 @@ changed_jobs() {
   [ "$comments" = 0 ] || echo "go / go"
   [ "${#files[@]}" -gt 0 ] || return 0
   printf '%s\n' "${files[@]}" >"$W/files"
-  scripts/ci-paths.sh --jobs --files "$W/files" >"$W/jobs" || return 1
-  cat "$W/jobs"
+  scripts/ci-paths.sh --jobs --files "$W/files" >"$W/reached" || return 1
+  cat "$W/reached"
   # A suite's own specs and harness, which the table leaves to another suite, and
   # the engines it leaves to main.
-  if grep -q '^web/tests-' "$W/files" || grep -q '^runtime / ' "$W/jobs"; then sed -n 's/^job both page[^ ]* *//p' scripts/ci-table.txt; fi
-  if grep -q '^e2e/' "$W/files" || grep -q '^e2e / ' "$W/jobs"; then sed -nE 's/^job both +[^ ]+ +(e2e \/ )/\1/p' scripts/ci-table.txt; fi
+  if grep -q '^web/tests-' "$W/files" || grep -q '^runtime / ' "$W/reached"; then sed -n 's/^job both page[^ ]* *//p' scripts/ci-table.txt; fi
+  if grep -q '^e2e/' "$W/files" || grep -q '^e2e / ' "$W/reached"; then sed -nE 's/^job both +[^ ]+ +(e2e \/ )/\1/p' scripts/ci-table.txt; fi
   if grep -q '^e2e/' "$W/files"; then sed -nE 's/^job both +bundle +//p' scripts/ci-table.txt; fi
 }
 

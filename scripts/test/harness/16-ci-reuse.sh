@@ -477,6 +477,9 @@ event_lines() {
         lanes: ${{ fromJSON(inputs.lanes || '*
     if: ${{ !inputs.only || contains(fromJSON(inputs.only), 'go*
     if: ${{ !cancelled() && !inputs.called }}
+        if: ${{ !contains(fromJSON(inputs.stands || '[]'), *
+        if: ${{ matrix.lanes == 'samesite:2/3 allowance' && !contains(fromJSON(inputs.stands || '[]'), *
+          LEM_GO_TEST_RUN: ${{ contains(fromJSON(inputs.stands || '[]'), 'go / go') && '0' || '1' }}
           RT_ALL_ENGINES: "1"
           E2E_FULL: ${{ github.event_name != 'pull_request' && '1' || '' }}
           LEM_GO_TEST_DARWIN: ${{ github.event_name == 'pull_request' && '0' || '1' }}
