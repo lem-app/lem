@@ -638,9 +638,10 @@ func TestAHandshakeEndsWithEitherMachinesSession(t *testing.T) {
 	}
 	w.ended(pc, "the other machine went")
 	w.connect(w.devbox)
-	if r := w.list(w.devbox, w.access(grant, svc, w.laptop)); !slices.Contains(r.permits, jti(t, pc.Permit)) {
-		t.Fatalf("back, the other machine was told %+v, want the end of what it may have made since", r)
-	}
+	// It may have made the connection since. The asking machine is told first, so it can be back, and its
+	// report answered, before this is sent.
+	w.permitRevoked(w.devbox, pc)
+	w.list(w.devbox, w.access(grant, svc, w.laptop))
 	w.opened()
 }
 
