@@ -55,6 +55,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   restart OpenCode.
 - Removing a machine ends its sessions and its open connections at once, and "unless seen since" counts
   only a machine that is online.
+- A machine an admin removes with `lem-admin revoke-machine` has its sessions ended too, within about 2
+  minutes, and is no longer listed as online.
 - The Agent view and the list of sessions keep an agent in a herdr pane when the pane is moved to another
   workspace, and find it again after herdr updated in place. Until now it went missing.
 - A terminal or app opened in Chrome or Edge, from a session's row on Home or anywhere else, has the keyboard

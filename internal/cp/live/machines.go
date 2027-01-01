@@ -125,6 +125,7 @@ func (m *machine) actor(e audit.Event) audit.Event {
 // session it would go to.
 type accessList struct {
 	from   *engineSession
+	rev    string
 	grants map[string]wire.MachineGrantItem
 	links  []wire.LinkItem
 }
@@ -162,7 +163,7 @@ func (h *Hub) recordAccess(ctx context.Context, a *engineSession, snap *wire.Inv
 	if h.engine(a.machineID) != a {
 		return nil, false
 	}
-	l := &accessList{from: a, grants: make(map[string]wire.MachineGrantItem, len(snap.MachineGrants)), links: snap.Links}
+	l := &accessList{from: a, rev: snap.AccessRev, grants: make(map[string]wire.MachineGrantItem, len(snap.MachineGrants)), links: snap.Links}
 	// A degraded engine admits nobody, whatever it lists, and what waits for it goes on waiting.
 	if !a.degraded {
 		var err error
@@ -511,7 +512,7 @@ func (h *Hub) between(ctx context.Context, res *wire.ResourceListResponse) error
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if l := h.access[res.MachineID]; l != nil {
-		res.Links = l.links
+		res.AccessRev, res.Links = l.rev, l.links
 	}
 	return nil
 }

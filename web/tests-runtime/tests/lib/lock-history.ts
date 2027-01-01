@@ -79,6 +79,9 @@ export type Step = Passkey[] | 'off';
 export interface Made {
   lock: string;
   heads: string[];
+  epoch: Buffer;
+  // The first statement's epoch, which one that took a passkey out has ended.
+  before: Buffer;
   chain: Record<'lockId' | 'first' | 'genesis', number[]> & { changes: number[][] };
   me: { key: number[]; browserKey: number[]; pass: number[] };
 }
@@ -125,6 +128,8 @@ export function made(start: Passkey[], steps: Step[], life = 30 * DAY): Made {
   return {
     lock: lockId.toString('base64url'),
     heads: heads.map((h) => h.toString('base64url')),
+    epoch,
+    before: lockId,
     chain: { lockId: [...lockId], first: [...first], genesis: [...genesis], changes },
     me: {
       key: [...(browser.privateKey.export({ type: 'pkcs8', format: 'der' }) as Buffer)],
@@ -132,6 +137,27 @@ export function made(start: Passkey[], steps: Step[], life = 30 * DAY): Made {
       pass: [...first],
     },
   };
+}
+
+export interface Listed {
+  id: string;
+  pub: Buffer;
+}
+export const keyIdOf = (pub: Buffer): Buffer => sha256(Buffer.from(`{"crv":"Ed25519","kty":"OKP","x":"${pub.toString('base64url')}"}`));
+
+/** The machines in the network, in ascending order of ID, as a passkey signed them. */
+export function rosterOf(m: Made, by: Passkey, epoch: Buffer, seq: number, machines: Listed[]) {
+  const statement = Buffer.concat([
+    domain('lem-net-roster-v1'),
+    Buffer.from(m.chain.lockId),
+    prefixed(U1),
+    epoch,
+    u32(seq),
+    Buffer.of(machines.length),
+    ...machines.map((x) => Buffer.concat([prefixed(x.id), u32(1), prefixed('Ed25519'), keyIdOf(x.pub)])),
+  ]);
+  const head = sha256(Buffer.concat([domain('lem-net-roster-head-v1'), statement]));
+  return { epoch, seq, head, signed: signed(statement, by) };
 }
 
 /** What a browser noted of the lock when the person last looked at it. */

@@ -88,6 +88,21 @@ export const haveNoNames = (ids: Ids): Question => ({
 // Which are under the lock as its first name is given.
 export const underLock = (ids: Ids): Which => ({ of: ids, by: 'last', silent: 'no', tooOld: 'no' });
 
+/* The machines in the network. */
+
+// Whether any of them keeps the owner's list.
+export const KEEPS_LIST: Question = {
+  of: 'known',
+  by: 'last',
+  silent: 'left out',
+  tooOld: 'left out',
+  nobody: false,
+  list: 'not needed',
+};
+
+// Which may go by a list. The control plane's word on who there is takes none of them off.
+export const MAY_KEEP_LIST: Which = { of: 'known', by: 'last', silent: 'yes', tooOld: 'no' };
+
 /* Is a passkey in nothing any more. */
 
 // Of one that was made here and left. Accident A4: an empty list settles that, and not REMOVED.

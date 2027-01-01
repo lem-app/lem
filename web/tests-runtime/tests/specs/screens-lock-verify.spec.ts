@@ -4,41 +4,16 @@
 // Screenshots for design review, not a test: scripts/preview.sh screens-lock-verify
 // Lock was on and is off again, and the one machine answers under another key than this browser knows it by.
 
-import { createCipheriv, createECDH, createHash, generateKeyPairSync, hkdfSync, randomBytes, sign } from 'node:crypto';
 import type { Page, WebSocketRoute } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { DAY, keep, made, now, passkey } from '../lib/lock-history.ts';
+import { lockMachine } from '../lib/lock-machine.ts';
 import { D, U1, signIn } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 240_000 });
 
-const sha256 = (b: Buffer) => createHash('sha256').update(b).digest();
-const str16 = (s: string) => Buffer.concat([Buffer.of(s.length >> 8, s.length & 0xff), Buffer.from(s)]);
-const domain = (tag: string) => Buffer.from(`${tag}\0`);
-const point = () => {
-  const e = createECDH('prime256v1');
-  e.generateKeys();
-  return e;
-};
-const machine = generateKeyPairSync('ed25519');
-const pub = (machine.publicKey.export({ type: 'spki', format: 'der' }) as Buffer).subarray(-32);
-const sealTo = point().getPublicKey();
-
-/** A machine's signed answer that it has no lock, as docs/protocol/lock.md writes it. */
-function answer(id: string, request: Buffer) {
-  const binding = Buffer.concat([str16(D), str16(id), Buffer.of(0, 0, 0, 1)]);
-  const once = request.subarray(0, 65);
-  const e = point();
-  const info = Buffer.concat([domain('lem-lock-answer-v1'), binding, once, e.getPublicKey()]);
-  const key = Buffer.from(hkdfSync('sha256', e.computeSecret(once), Buffer.alloc(0), info, 32));
-  const iv = randomBytes(12);
-  const c = createCipheriv('aes-256-gcm', key, iv);
-  const plain = JSON.stringify({ state: 'off', key: sealTo.toString('base64url'), reads: 2 });
-  const sealed = Buffer.concat([e.getPublicKey(), iv, c.update(plain), c.final(), c.getAuthTag()]);
-  const message = Buffer.concat([domain('lem-lock-report-v1'), binding, sha256(request), sha256(sealed)]);
-  return { sealed: sealed.toString('base64url'), sig: sign(null, message, machine.privateKey).toString('base64url') };
-}
+const machine = lockMachine();
 
 async function world(page: Page): Promise<void> {
   let socket: WebSocketRoute | null = null;
@@ -59,9 +34,9 @@ async function world(page: Page): Promise<void> {
   });
   await page.route(`${D}/v1/locks`, async (r) => {
     const { machine_id, key, request } = r.request().postDataJSON() as Record<'machine_id' | 'key' | 'request', string>;
-    await r.fulfill({ status: 202, json: { key, host_key: { pub: pub.toString('base64url'), key_version: 1 } } });
+    await r.fulfill({ status: 202, json: { key, host_key: { pub: machine.pub.toString('base64url'), key_version: 1 } } });
     const at = '0123456789ABCDEFGHJKMNPQRS';
-    const said = answer(machine_id, Buffer.from(request, 'base64url'));
+    const said = machine.answer(machine_id, Buffer.from(request, 'base64url'), { state: 'off', reads: 2 });
     socket?.send(JSON.stringify({ v: 1, id: at, type: 'lock.result', machine_id, key, ...said }));
   });
   await signIn(page);
@@ -91,7 +66,7 @@ async function world(page: Page): Promise<void> {
       db.close();
       localStorage.setItem(`lem.lock.v1:${account}`, 'off');
     },
-    { account: U1, id, lockId: m.chain.lockId, lockKey: [...sealTo], head: [...Buffer.from(m.heads[1] ?? '', 'base64url')] },
+    { account: U1, id, lockId: m.chain.lockId, lockKey: [...machine.sealTo], head: [...Buffer.from(m.heads[1] ?? '', 'base64url')] },
   );
 }
 

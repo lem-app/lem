@@ -140,6 +140,24 @@ func TestARosterIsTaken(t *testing.T) {
 	r.holds(nine, "after a passkey was added")
 }
 
+func TestTheLastMachineIsTakenOut(t *testing.T) {
+	r := newRig(t)
+	r.turnOn()
+	first := r.lock.Roster(r.passkey, 1, machines("m_a")...)
+	if refused := r.bring(first); refused != "" {
+		t.Fatalf("the first: %q", refused)
+	}
+	none := r.lock.Roster(r.passkey, 2)
+	if refused := r.bring(none); refused != "" {
+		t.Fatalf("one with nobody in it: %q", refused)
+	}
+	r.holds(none, "one with nobody in it")
+	if refused := r.bring(first); refused != refusedBad {
+		t.Errorf("the one before it: %q, want %q", refused, refusedBad)
+	}
+	r.holds(none, "after the one before it")
+}
+
 func TestARosterThatIsNotGoodIsRefused(t *testing.T) {
 	r := newRig(t)
 	r.turnOn()
@@ -176,7 +194,6 @@ func TestARosterThatIsNotGoodIsRefused(t *testing.T) {
 		"of another account":                      {anotherAccounts.Roster(r.passkey, 5, machines("m_a")...), refusedBad},
 		"out of order":                            {r.lock.Roster(r.passkey, 5, machines("m_b", "m_a")...), refusedBad},
 		"with one machine twice":                  {r.lock.Roster(r.passkey, 5, machines("m_a", "m_a")...), refusedBad},
-		"with no machine":                         {r.lock.Roster(r.passkey, 5), refusedBad},
 		"with 129 machines":                       {r.lock.Roster(r.passkey, 5, machines(many...)...), refusedBad},
 		"over 16 KiB":                             {r.passkey.Sign(make([]byte, 16<<10+1)), refusedBad},
 		"over 16 KiB in long names":               {r.lock.Roster(r.passkey, 5, machines(long...)...), refusedBad},

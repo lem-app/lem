@@ -1464,8 +1464,8 @@
     {
       "id": "names-take-no-head",
       "file": "lock/core.ts",
-      "find": "const take = { head: b64(m.head ?? NONE), changes: []",
-      "put": "const take = { head: b64(NONE), changes: []",
+      "find": "const take = { head: b64(m.head ?? NONE), changes: [], names_key",
+      "put": "const take = { head: b64(NONE), changes: [], names_key",
       "test": {
         "file": "lock/names-core.test.ts",
         "name": "the key to the names > goes to a machine that was added here, once it has the lock"
@@ -2374,8 +2374,8 @@
     {
       "id": "hands-on-though-closed",
       "file": "lock/core.ts",
-      "find": "isOver: () => this.over,\n      chain: () => this.chain,\n      judged:",
-      "put": "isOver: () => false,\n      chain: () => this.chain,\n      judged:",
+      "find": "isOver: () => this.over,\n      chain: () => this.chain,\n      roster: () => this.network.place,\n      judged:",
+      "put": "isOver: () => false,\n      chain: () => this.chain,\n      roster: () => this.network.place,\n      judged:",
       "test": {
         "file": "lock/every-machine.test.ts",
         "name": "a machine that is handed what it lacks in several parts > is given no more by a page that was closed, as at a sign-out (off)"
@@ -3204,8 +3204,8 @@
     {
       "id": "secrets-cleared-before-the-machines-are-read",
       "file": "lock/core.ts",
-      "find": "      this.machines.load(machines);\n      if (this.holdsUntrusted) {\n        this.secretsToGo = false;\n        void this.dropSecrets();\n      }\n",
-      "put": "      if (this.holdsUntrusted) {\n        this.secretsToGo = false;\n        void this.dropSecrets();\n      }\n      this.machines.load(machines);\n",
+      "find": "      this.machines.load(machines);\n      this.network.load(roster);\n      if (this.holdsUntrusted) {\n        this.secretsToGo = false;\n        void this.dropSecrets();\n      }\n",
+      "put": "      if (this.holdsUntrusted) {\n        this.secretsToGo = false;\n        void this.dropSecrets();\n      }\n      this.machines.load(machines);\n      this.network.load(roster);\n",
       "test": {
         "file": "lock/trust.test.ts",
         "name": "an unlock of 30 days > takes the machines’ secrets with it once, in a page opened after the trust ended too"

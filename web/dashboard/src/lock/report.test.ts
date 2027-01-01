@@ -6,13 +6,21 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { LockReport } from '@/api/types';
-import { joined, sharesIn } from './report';
+import { joined, sharesIn, toldIn } from './report';
 
 it('that was refused what it was handed says so in one part, and that counts for all of them', () => {
   const said = { state: 'on', key: 'k', refused: 'gap', more: true } as LockReport;
   const rest = { state: 'on', key: 'k' } as LockReport;
   expect(joined(said, rest)).toMatchObject({ refused: 'gap' });
   expect(joined(rest, said)).toMatchObject({ refused: 'gap' });
+  const list = { state: 'on', key: 'k', roster_refused: 'fork', more: true } as LockReport;
+  expect(joined(list, rest)).toMatchObject({ roster_refused: 'fork' });
+});
+
+it.each(['machine_grants_cut', 'links_cut'])('that has more access than it told says so: %s', (cut) => {
+  const said = { state: 'on', key: 'k', machine_grants: [], links: [] } as unknown as LockReport;
+  expect(toldIn(said).accessCut).toBe(false);
+  expect(toldIn({ ...said, [cut]: true }).accessCut).toBe(true);
 });
 
 const vectors = JSON.parse(

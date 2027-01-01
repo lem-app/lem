@@ -31,6 +31,7 @@ function page(chain: Chain | null = null) {
     now: () => 0,
     isOver: () => isOver,
     chain: () => chain,
+    roster: () => ({ seq: 0 }),
     judged: vi.fn(() => Promise.resolve()),
     sweep: vi.fn(),
     brought: vi.fn(() => Promise.resolve()),
@@ -49,7 +50,7 @@ function says(...parts: Part[]) {
     return { report: { state: 'on', ...r } as LockReport, machineKey: by, keyVersion: version };
   });
 }
-const asked = () => vi.mocked(askLock).mock.calls.map(([, , from, h]) => [from, h !== undefined]);
+const asked = () => vi.mocked(askLock).mock.calls.map(([, , { from }, h]) => [from, h !== undefined]);
 
 beforeEach(() => vi.mocked(askLock).mockReset());
 
