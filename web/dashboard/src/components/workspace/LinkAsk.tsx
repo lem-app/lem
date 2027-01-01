@@ -166,10 +166,11 @@ export function LinkAsk({ tab }: { tab: Tab }) {
 
   if (away && tab.idle === null) return <AwayNote label={tab.label} onDismiss={() => setAway(false)} />;
   if (opens.page !== null && opens.page.app === undefined) {
-    const { href, back } = opens.page;
+    const { href, host, back } = opens.page;
     if (opens.signIn !== null)
       return (
         <SignInReturn
+          site={host}
           signIn={opens.signIn}
           connected={opens.connected}
           label={tab.label}

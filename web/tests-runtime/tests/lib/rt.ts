@@ -141,6 +141,8 @@ export interface HostSession {
   folder: string;
   state: 'idle' | 'working' | 'blocked';
   since: number;
+  session?: string;
+  terminals?: string[];
 }
 
 /** What r's machine says on its sessions stream from now on: these sessions; 'refuse', which every
@@ -149,6 +151,13 @@ export interface HostSession {
 export async function hostSessions(r: { machine: string }, say: HostSession[] | 'refuse' | 'end' | { raw: string }, more = false): Promise<void> {
   const body = Array.isArray(say) ? `${JSON.stringify({ sessions: say, more })}\n` : typeof say === 'string' ? '' : say.raw;
   const res = await fetch(`${HOST_API}/sessions?machine=${r.machine}&do=${typeof say === 'string' ? say : 'say'}`, { method: 'POST', body });
+  expect(res.status).toBe(204);
+}
+
+/** What r's machine says from now on to a page that asks for the sessions of every pane, which it refuses
+ * as an older engine does until told; hostSessions first, for one that does not ask. */
+export async function hostEveryPane(r: { machine: string }, say: HostSession[]): Promise<void> {
+  const res = await fetch(`${HOST_API}/sessions?machine=${r.machine}&do=say&panes=every`, { method: 'POST', body: `${JSON.stringify({ sessions: say, more: false })}\n` });
   expect(res.status).toBe(204);
 }
 

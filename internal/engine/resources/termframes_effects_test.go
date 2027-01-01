@@ -172,16 +172,17 @@ func TestFramesBellIsRatedAndNeverReplayed(t *testing.T) {
 	ty := e.attachFrames(id, provider.AttachControl)
 	vw := e.attachFrames(id, provider.AttachView)
 	te, ve := readEffects(t, ty), readEffects(t, vw)
+	began := time.Now()
 	_, _ = ty.Write([]byte("for i in $(seq 1 50); do printf '\\a'; sleep 0.01; done; echo rung$((6*7))\r"))
 	if !eventually(15*time.Second, func() bool { return te.r.has("rung42") }) {
 		t.Fatal("the bells did not ring")
 	}
+	most := 1 + int(time.Since(began)/(200*time.Millisecond))
 	time.Sleep(300 * time.Millisecond)
 	_, tb := te.state()
 	_, vb := ve.state()
-	// Fifty bells over at least half a second: at most one in 200 ms.
-	if tb == 0 || vb == 0 || tb > 8 || vb > 8 {
-		t.Fatalf("bells: %d to the typist, %d to the view", tb, vb)
+	if tb == 0 || vb == 0 || tb > most || vb > most {
+		t.Fatalf("bells: %d to the typist, %d to the view, at most %d", tb, vb, most)
 	}
 	late := readEffects(t, e.attachFrames(id, provider.AttachView))
 	time.Sleep(500 * time.Millisecond)

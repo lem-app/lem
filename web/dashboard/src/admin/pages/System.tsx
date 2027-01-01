@@ -100,7 +100,7 @@ export function SystemPage() {
                 [
                   'Relay allowance',
                   d.config.turn_allowance_bytes > 0
-                    ? `${bytes(d.config.turn_allowance_bytes)} per user a month for their own machines, ${bytes(d.config.turn_shared_allowance_bytes)} for what is shared with them`
+                    ? `${bytes(d.config.turn_allowance_bytes)} per user a month for their own machines, ${bytes(d.config.turn_shared_allowance_bytes)} for what is shared with them, ${bytes(d.config.turn_machines_allowance_bytes)} between their machines`
                     : 'none',
                 ],
                 [

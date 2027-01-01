@@ -25,7 +25,7 @@ import (
 )
 
 func main() {
-	if printVersion(os.Args[1:], os.Stdout) || printSchema(os.Args[1:], os.Stdout) {
+	if printVersion(os.Args[1:], os.Stdout) || printProtocol(os.Args[1:], os.Stdout) || printSchema(os.Args[1:], os.Stdout) {
 		return
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

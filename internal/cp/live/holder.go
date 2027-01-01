@@ -5,6 +5,7 @@ package live
 
 import (
 	"context"
+	"time"
 
 	"github.com/lem-app/lem/internal/cp/audit"
 	"github.com/lem-app/lem/internal/cp/turn"
@@ -28,6 +29,10 @@ type holder interface {
 	is(who identity) bool
 	ofSession(sid string) bool
 	ofTab(match func(tabID, jkt string) bool) bool
+	// Whether that machine asked for it, of another.
+	askedBy(machineID string) bool
+	// Whether what the machine it goes to says of who may reach it leaves it standing.
+	grantedBy(l *accessList, at time.Time) bool
 	// The open socket that has the connection where b does not.
 	rival(b *browserSession) *browserSession
 
@@ -38,6 +43,8 @@ type holder interface {
 	// The user whose allowances it counts in.
 	account() string
 	pool(c *conn) turn.Pool
+	// The machine whose count of relay credentials it is in.
+	relays(c *conn) string
 	actor(e audit.Event) audit.Event
 }
 
@@ -82,6 +89,10 @@ func (p *person) ofSession(sid string) bool { return p.sid == sid }
 func (p *person) ofTab(match func(tabID, jkt string) bool) bool {
 	return p.tabID != "" && match(p.tabID, p.jkt)
 }
+
+func (p *person) askedBy(string) bool { return false }
+
+func (p *person) grantedBy(*accessList, time.Time) bool { return true }
 
 func (p *person) rival(b *browserSession) *browserSession {
 	if p.browser == nil || p.lost || p.browser == b || p.browser.p.closed() {
@@ -138,6 +149,8 @@ func (p *person) pool(c *conn) turn.Pool {
 	}
 	return turn.Own
 }
+
+func (p *person) relays(c *conn) string { return c.machineID }
 
 func (p *person) actor(e audit.Event) audit.Event {
 	e.ActorID, e.SessionSID = p.userID, p.sid

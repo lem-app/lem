@@ -178,6 +178,14 @@ func (d *dir) unlink(name string) error {
 	return nil
 }
 
+func (d *dir) dropSockets(names ...string) {
+	for _, name := range names {
+		if st, ok, _ := d.lstat(name); ok && st.Mode&unix.S_IFMT == unix.S_IFSOCK {
+			_ = d.unlink(name)
+		}
+	}
+}
+
 func (d *dir) rmdir(name string) (bool, error) {
 	err := unix.Unlinkat(d.fd(), name, unix.AT_REMOVEDIR)
 	switch {

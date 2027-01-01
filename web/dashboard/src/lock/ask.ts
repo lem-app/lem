@@ -9,7 +9,7 @@ import { parseStrictJSON, validateType } from '@lem/runtime/lem-wire.js';
 import { ProblemError, type Api } from '@/api/client';
 import { TIMERS, type Timers } from '@/api/operations';
 import type { LockResult, Signaling } from '@/api/signaling';
-import type { LockReport, LockTake } from '@/api/types';
+import type { LockReport, LockTake, RosterPlace } from '@/api/types';
 import { SCHEMA } from '@/api/wire';
 import { opKey } from '@/lib/ids';
 import { lockRequest, onceKey, openReport, sealBox } from './box';
@@ -39,16 +39,22 @@ export interface Hand {
   take: LockTake;
 }
 
+export interface Held {
+  // The last sequence number this browser holds, 0 for none.
+  from: number;
+  // Its list of the machines in the network.
+  roster: RosterPlace;
+}
+
 // The control plane's word that the machine's engine is from before Lock, and could sign no answer.
 export const OUTDATED = 'outdated';
 
 // Null when no answer came that the named key signed for this request. Throws the 'busy' stop where the
-// control plane took it for one too many: the machine was not asked. from is the last sequence number this
-// browser holds, 0 for none.
+// control plane took it for one too many: the machine was not asked.
 export async function askLock(
   d: AskDeps,
   machineId: string,
-  from: number,
+  held: Held,
   hand?: Hand,
 ): Promise<Answer | typeof OUTDATED | null> {
   const timers = d.timers ?? TIMERS;
@@ -61,7 +67,7 @@ export async function askLock(
     const doc = new TextEncoder().encode(JSON.stringify(hand.take));
     sealed = await sealBox('lem-lock-take-v1', b, hand.lockKey, doc);
   }
-  const request = lockRequest(once.pub, from, sealed);
+  const request = lockRequest(once.pub, held.from, sealed);
   let off = () => {};
   let over = false;
   let timer: unknown;
@@ -84,6 +90,8 @@ export async function askLock(
         key,
         request: encodeBase64Url(request),
         names: true,
+        machines: true,
+        roster: held.roster,
       });
       const machineKey = decodeBase64Url(host_key.pub);
       const b = { cpOrigin: d.cpOrigin, machineId, keyVersion: host_key.key_version };

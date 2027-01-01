@@ -542,9 +542,15 @@ test.describe('key bar, touch', () => {
         return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
       });
       await watch(1500);
+      // The rest of a tap comes at once: the frame's clock stands still until it has, whatever the machine's load.
+      await f.evaluate(() => {
+        const at = performance.now();
+        performance.now = () => at;
+      });
       await key(f, 'Hide keyboard').tap();
       await expect(toolbar(f)).toBeHidden();
       expect(await restOfTap(at), 'the grid is under the finger once the bar has gone').toBe(true);
+      await f.evaluate(() => { delete (performance as Partial<Performance>).now; });
       // As the system's keyboard does once the input lost the focus.
       await keyboardDown(page, PHONE);
       expect(await watched(), `round ${round}: the tap that hid the keyboard focused the terminal again`).toBe('kept away');

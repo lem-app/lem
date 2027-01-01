@@ -14,6 +14,7 @@ import { stepUpUrl } from '@/api/client';
 import { useLem } from '@/app-context';
 import { AddButton, CodeLine, NameField, useNewName } from '@/components/AddForm';
 import { NewLocked, NewUp, NotListed, useEnrolFlow, useNewUp } from '@/components/dialogs/AddMachineDialog';
+import { useJoinNetwork } from '@/components/lock/JoinNetwork';
 import { UnlockCard } from '@/components/lock/UnlockCard';
 import { UNSURE_TITLE, UnsureButtons, UnsureText } from '@/components/UnsureCard';
 import { ENROL_TEXT, type EnrolFlow, type EnrolState } from '@/machine/link';
@@ -62,6 +63,7 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
   const [round, setRound] = useState(0);
   const { flow, state } = useEnrolFlow(round, (f: EnrolFlow) => f.open(link.rid, link.secret));
   const up = useNewUp(state);
+  const join = useJoinNetwork(state.s === 'added' ? state.machineId : null);
   const s = state.s;
   const rid = encodeBase64Url(link.rid);
   const [came] = useState(() => afterAdd(takeAddTrip(), session, rid));
@@ -210,13 +212,18 @@ function AddLink({ link, account }: { link: { rid: Uint8Array; secret: Uint8Arra
             <NewUp up={up} />
             <NewLocked machineId={state.machineId} />
           </div>
-          <Button
-            size="lg"
-            className="w-full sm:w-auto sm:self-end"
-            onClick={() => navigate(machinePath(state.machineId))}
-          >
-            Open machine
-          </Button>
+          {join.text}
+          {join.buttons === null ? (
+            <Button
+              size="lg"
+              className="w-full sm:w-auto sm:self-end"
+              onClick={() => navigate(machinePath(state.machineId))}
+            >
+              Open machine
+            </Button>
+          ) : (
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">{join.buttons}</div>
+          )}
         </Frame>
       );
     case 'silent':

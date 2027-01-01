@@ -4,32 +4,23 @@
 package peer
 
 import (
+	"errors"
 	"net"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
 
-// Of is the effective user and the process the kernel recorded for the other end when it
-// connected.
-func Of(c *net.UnixConn) (uid, pid int, err error) {
-	rc, err := c.SyscallConn()
+func userOf(fd int) (int, error) {
+	cred, err := unix.GetsockoptXucred(fd, unix.SOL_LOCAL, unix.LOCAL_PEERCRED)
 	if err != nil {
-		return -1, 0, err
+		return -1, err
 	}
-	var cred *unix.Xucred
-	var gerr error
-	if err := rc.Control(func(fd uintptr) {
-		if cred, gerr = unix.GetsockoptXucred(int(fd), unix.SOL_LOCAL, unix.LOCAL_PEERCRED); gerr == nil {
-			pid, gerr = unix.GetsockoptInt(int(fd), unix.SOL_LOCAL, unix.LOCAL_PEERPID)
-		}
-	}); err != nil {
-		return -1, 0, err
-	}
-	if gerr != nil {
-		return -1, 0, gerr
-	}
-	return int(cred.Uid), pid, nil
+	return int(cred.Uid), nil
+}
+
+func processOf(fd int) (int, error) {
+	return unix.GetsockoptInt(fd, unix.SOL_LOCAL, unix.LOCAL_PEERPID)
 }
 
 // hold has nothing to keep the process that connected by.
@@ -49,4 +40,22 @@ func status(pid int) (parent int, start uint64, ok bool) {
 	}
 	st := k.Proc.P_starttime
 	return int(k.Eproc.Ppid), uint64(st.Sec)*1_000_000 + uint64(st.Usec), true
+}
+
+// broken asks a kqueue, as poll says of no connection that it broke, and to read the error off the socket would take
+// it from the read it is meant for. The state does not tell: closed is also one that both ends have ended well.
+func broken(fd uintptr) bool {
+	kq, err := unix.Kqueue()
+	if err != nil {
+		return false
+	}
+	defer unix.Close(kq)
+	ev := make([]unix.Kevent_t, 1)
+	unix.SetKevent(&ev[0], int(fd), unix.EVFILT_READ, unix.EV_ADD)
+	for {
+		n, err := unix.Kevent(kq, ev, ev, &unix.Timespec{})
+		if !errors.Is(err, unix.EINTR) {
+			return err == nil && n == 1 && ev[0].Flags&unix.EV_EOF != 0 && ev[0].Fflags != 0
+		}
+	}
 }

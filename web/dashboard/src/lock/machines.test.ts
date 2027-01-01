@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { LockReport } from '@/api/types';
 import type { OwnChain } from './chain';
 import { Machines, type Of, type Question, type Seen } from './machines';
-import { sharesIn } from './report';
+import { toldIn } from './report';
 import type { KnownMachine } from './store';
 
 const bytes = (n: number) => Uint8Array.of(n);
@@ -23,7 +23,7 @@ const seen = (state: LockReport['state'], key = ITS): Seen => ({
   changes: [],
   from: 0,
   at: 5,
-  told: sharesIn(undefined),
+  told: toldIn(undefined),
 });
 const pin = (machineId: string, m: Partial<KnownMachine> = {}): KnownMachine => ({
   account: 'u_1',

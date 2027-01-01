@@ -186,6 +186,8 @@ for (const transport of ['direct', 'relay'] as const) {
     const app = await connectApp(page, await machineId(page, 'b'));
     await open(page, app);
     if (transport === 'relay') {
+      // A page whose connection goes while it loads stays the error it was answered with.
+      await contentFrame(page, app);
       await relayOnly(page, app);
       await expect(tab(page, app)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
     }
@@ -295,6 +297,8 @@ for (const transport of ['direct', 'relay'] as const) {
     const app = await connectApp(page, await machineId(page, 'a'));
     await open(page, app);
     if (transport === 'relay') {
+      // A page whose connection goes while it loads stays the error it was answered with.
+      await contentFrame(page, app);
       await relayOnly(page, app);
       await expect(tab(page, app)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
     }

@@ -559,6 +559,9 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 	if v, ok := st.syn["follow"]; ok {
 		line["follow"] = v
 	}
+	if v, ok := st.syn["panes"]; ok {
+		line["panes"] = v
+	}
 	logbook.add("syn", line)
 	ok := res == s.claims.Res
 	switch st.kind {

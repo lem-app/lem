@@ -104,9 +104,17 @@ func (a *Engine) recheckAll() {
 // lockMoved is for after whatever may have changed the lock.
 func (a *Engine) lockMoved() {
 	a.recheckAll()
-	if c := a.session(); c != nil {
-		c.sendPlace()
+	a.networkMoved()
+	// Another process may have changed the lock since, and what is said here the next ping does not see.
+	if c := a.session(); c != nil && c.sendPlace() {
+		a.networkMoved()
 	}
+}
+
+// networkMoved ends the connections of what is no longer in the owner's network, from there and to there.
+func (a *Engine) networkMoved() {
+	a.verifier.PolicyChanged()
+	a.accessMoved()
 }
 
 func (a *Engine) lockTaken(from, refused string) {
@@ -115,6 +123,10 @@ func (a *Engine) lockTaken(from, refused string) {
 		a.logf("lock: state %d, epoch %s, on %t, %d passkeys", st.Trust.Seq, hex.EncodeToString(st.Trust.Epoch[:8]), st.On, len(st.Trust.Passkeys))
 	}
 	a.logf("%s: changes taken: %t %s", from, refused == "", refused)
+}
+
+func (a *Engine) rosterTaken(from, refused string) {
+	a.logf("%s: list of machines taken: %t %s", from, refused == "", refused)
 }
 
 // A refusal of the gate's, signed by nobody: the browser takes it for a hint of what to do before
@@ -305,6 +317,7 @@ func (a *Engine) accessProven(op protocol.VerifiedOperation, epoch uint32, r *wi
 			seen = after
 		}
 		err = a.gate.AccessGiven(id, args.NotAfter, seen, epoch, renews)
+		a.accessMoved() // with Lock on it is good from here, and not since the list had it
 	}
 	if err != nil {
 		a.logf("lock: machine access %s: %v", id, err)
@@ -384,7 +397,7 @@ func (a *Engine) ranBefore(op protocol.VerifiedOperation) *resource.Error {
 
 // What the machine holds of Lock, for the owner's browser: signed by the machine, sealed to the
 // key the browser made for the question. Changes it brings are taken first.
-func (a *Engine) onLockRequest(m *wire.LockRequestMsg) {
+func (a *Engine) onLockRequest(m *wire.LockRequestMsg, version int) {
 	refuse := func(err error) {
 		reason := protocol.ReasonMalformed
 		var re *protocol.RejectError
@@ -404,20 +417,24 @@ func (a *Engine) onLockRequest(m *wire.LockRequestMsg) {
 		refuse(err)
 		return
 	}
-	refused := ""
+	refused, roster := "", gate.RosterAnswer{Held: m.Roster}
 	if len(req.Take) > 0 {
-		if t, err := a.gate.OpenTake(req.Take); err != nil {
+		t, err := a.gate.OpenTake(req.Take, version)
+		if err != nil {
 			refused = "refused"
 		} else {
-			refused = a.gate.Take(t)
+			refused, roster.Refused = a.gate.TakeAll(t)
 		}
 		a.lockTaken("lock request "+m.ID, refused)
+		if t.Roster != "" && refused == "" {
+			a.rosterTaken("lock request "+m.ID, roster.Refused)
+		}
 	}
 	var machines *gate.MachineAccess
 	if m.Machines {
 		machines = a.lockMachines()
 	}
-	report, err := a.gate.Report(req.From, refused, a.lockShares(), m.Names, machines)
+	report, err := a.gate.Report(req.From, refused, a.lockShares(), m.Names, machines, roster)
 	if err != nil {
 		refuse(err)
 		return

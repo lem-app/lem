@@ -568,6 +568,13 @@ the one with the service whom it lets in, by that machine's key, and the other w
 for the service. Both records come from operations sealed to the machine. With Lock on they are the owner's
 alone. With Lock off the control plane can get the machine's secret and make them itself.
 
+Access may also be for all [the machines in your network](#the-machines-in-your-network). That record names no
+machine. The one with the service looks up whoever asks in its own list, at each use, and holds it to the key and
+key version that the list has. The machine that asks may likewise hold the other one by ID alone, and then trusts
+the key that its own list has. A machine with no list lets nobody in on such a record. When the list changes, a
+connection ends unless its machine is in the new one under the same key and version. Access for one machine by its
+key does not depend on the list.
+
 Under Lock either record counts as a share does: under the lock and epoch it was proven in, and until the
 end the owner proved, by the machine's own clock. Turning Lock on and a new epoch end them all, and the
 owner proves again each they keep. No renewal does that unasked.
@@ -579,12 +586,98 @@ Lock on, by the machine's own clock too. An operation that gives or renews acces
 revision its maker saw, and the machine compares it in the write to its list. So what the control plane
 held back until after that does nothing.
 
+Deleting a service takes every machine's access to it away in the same write.
+
 The record is written before its entry in `lock.json`, and is taken away before it. An entry with no
 record lets nobody in; the next write of the file drops it. Until then no grant is given under its ID, and
 no record of another machine's service is made under it before the entry has ended.
 
 The report has both lists for a browser that asks for them, each row whole but for its names, which are
 sealed as a machine's other names are.
+
+### The machines in your network
+
+No release offers this yet: a control session of version 17 has to be offered first. The dashboard shows none of it
+until a machine's signed report has `roster_seq`.
+
+The owner's list of the machines in their network is a statement that a passkey signs, a roster. It opens
+nothing by itself and changes nothing about who may sign.
+
+| Statement | Tag                 | Fields after the tag                                                                              |
+| --------- | ------------------- | ------------------------------------------------------------------------------------------------- |
+| Roster    | `lem-net-roster-v1` | lock ID, `text` account ID, `hash` epoch, `u32` sequence, `u8` count and that many machines        |
+
+A machine is `text` machine ID, `u32` key version, `text` the key's algorithm and `hash` its ID, the RFC 7638
+thumbprint. There are 0 to 128, in ascending order of machine ID and no ID twice: with none the last machine is taken
+out. The algorithm is 1 to 32
+characters of `A-Z a-z 0-9 -`. One that the engine does not implement is no reason to refuse the roster: that
+machine alone cannot be verified there. The head of a roster is the SHA-256 of `lem-net-roster-head-v1`, a zero
+byte and the statement. The cases are in `rosters` in the corpus.
+
+A machine takes a roster, whoever brings it, when:
+
+- Lock is on there and the machine has its chain,
+- the lock ID, the account and the epoch are its state's,
+- a passkey of the current set signed it, by the rules of [an assertion](#a-passkeys-assertion), and
+- its sequence is higher than that of the one it holds.
+
+The clock has no part in it. The same statement again changes nothing, whichever passkey signed it, unless the
+one held has lapsed (below). Another with the same sequence is refused as `fork`, and the machine keeps its own.
+Each roster is whole, so a machine that was away takes the newest without those between.
+
+**The sequence belongs to the epoch.** It starts at 1 and only rises. Whoever holds a passkey of the set can sign
+the highest there is, and no roster can follow that one. The passkey's removal takes a new epoch, and the
+machine drops its roster, sequence included, in the write that ends the shares. Turning Lock off drops it too. A
+roster of another epoch is refused, so nothing older comes back, and one for a new epoch is refused until the
+machine has the Change that made it.
+
+A Change can take away the origin a roster was signed at and keep the epoch. The roster then counts for
+nothing and names no machine, as a pass from there opens nothing, but its sequence still counts. It has lapsed.
+The same statement signed again, by a passkey and at an origin that are good now, takes its place and mends it.
+
+A `lock_take` with `roster` brings one. It is taken after the Changes, and not looked at where they were
+refused. `refused` in the report says what happened to the Changes alone. `roster_refused` says why the roster was
+not taken: `fork`, `refused`, `gap` where the machine has no chain, or `unreadable` or `unwritable`. So a good
+Change is taken with a roster that is not, and with neither member both were taken. On a session below version 17
+the whole take is refused, its Changes too: a browser that brings a roster there broke the protocol.
+
+A `lock.request` with `roster` says which one the browser holds. The report then has `roster_seq` and
+`roster_head`, 0 and no head for none, and the signed roster itself in its last part where the browser's head is
+another. It has neither where the machine cannot read its lock.
+
+From control version 17 a roster also comes from [the control plane's copy](#the-control-planes-copy) as
+`lock.roster`, to a machine that was off when it was made. The machine checks it as it checks a browser's, before
+it reads the next message. So the control plane can hold a roster back, and can do nothing else to one: it cannot
+make, change or reorder it. The owner sees what was held back in the report, which the machine signs and which has
+the number and head of the roster it goes by. That none came tells the machine nothing.
+
+**The browser** signs each list whole, with one touch, after it asked every machine that is there for a newer one: made
+from an older list it would undo what another browser signed. The touch signs what is on the screen, and is not asked
+for where a newer list has come since. A machine that is in the list keeps the key it has there. Which of two keys is
+the newer is the control plane's word, so a touch for something else never changes one. Another key gets in where the
+machine is switched off, with one touch, and on again, and then only one that a person vouched for in that browser. So
+no machine is in a list because the control plane named it. It keeps the newest list of the epoch, takes a newer one
+from any machine's report, and brings it, sealed, to each machine whose report shows an older one. It never gives a
+list to the control plane. The page names each machine that has not signed for the number and head of the newest list,
+those it never met too, but for one that a signed list left out and that is gone from the account. The control plane
+can use that to hide a machine that was switched off and from which it keeps the change: it has to leave the machine
+out of the account's list too, and the page names it again once it is back there. The control plane can leave `roster`
+out of the question, so a report without `roster_seq` never says that a machine has no list: what it signed for last
+stands. A machine that took another list under the same number is named too, and the owner's next touch signs the
+number after it.
+
+Lock on is no reason to go on giving access to a machine that is gone. A browser renews access unasked only in its own
+signed-in, trusted and unlocked state, and by the machine's signed report. Access for all the machines in the network is
+renewed where that report shows the newest list this browser knows, unless a machine removed in this browser is still in
+it. Access for one machine is renewed unless this browser removed that machine, a list dropped it, its key is another
+than the one held here, or the control plane says that it is gone. It takes away what names a machine that was removed
+in it, by the signed report too. Access that Lock ended comes back on the owner's press alone, and that press takes away
+for good only what the owner chose not to keep.
+
+**With Lock off** nobody signs the list. The control plane sends the account's machines in `network.roster`, each
+with its key ID, and the machine goes by that as it goes by the control plane's word for everything else then. It
+holds the list in memory, over control sessions, until another comes. It drops it in the moment that Lock is on,
+and takes none while Lock is on, while it waits for the lock it was added with, or with a lock it cannot read.
 
 ### The report
 
@@ -637,11 +730,11 @@ whether it goes on from that chain or from the offer.
 ### A machine added while Lock is on
 
 A browser that knows no lock asks the account's machines before it adds one, unless it never knew one and the
-control plane offers no Lock. One that has a lock settles it, and that there is none takes the word of each that
-is online, and of one at least where the list has any. Until it is settled the browser adds nothing, unless the
-person says to add the machine without Lock. One that the control plane calls too old for Lock, or that answers
-under another key than the browser holds it to, has said nothing. One that is offline is not waited for, unless
-the browser knew a lock and lost what it kept of it.
+control plane offers no Lock. One that has a lock settles it, and that there is none takes the word of each on
+the list. Until it is settled the browser adds nothing, unless the person says to add the machine without Lock.
+One that is offline, that the control plane calls too old for Lock, or that answers under another key than the
+browser holds it to, has said nothing. Where the browser knew a lock and lost what it kept of it, no machine's word
+settles that there is none.
 
 The browser that adds a machine names the lock's ID and head in its sealed reply, in `enrol.lock`, and
 only if it checked the chain itself. The machine writes both down before it is enrolled. From its
@@ -737,13 +830,14 @@ Turning Lock off ends nothing and keeps the chain, for the owner's other machine
 
 | File             | Holds                                                                                               |
 | ---------------- | --------------------------------------------------------------------------------------------------- |
-| `lock.json`      | the lock ID, First, Changes, head and when it came on; every lock ID turned off; the least epoch of the secret; the lock a machine was added with; the shares and the access between machines in force, and for a day the shares that ended; the names key |
+| `lock.json`      | the lock ID, First, Changes, head and when it came on; every lock ID turned off; the least epoch of the secret; the lock a machine was added with; the shares and the access between machines in force, and for a day the shares that ended; the names key; the signed list of the machines in the network |
 | `lock.exists`    | nothing: it is there once `lock.json` was, so that a file gone missing admits nobody                |
 | `lock-used.json` | the key of each operation that ran, until 30 seconds past its end, and the latest end it has forgotten |
 | `lock-told.json` | the lock ID and the head up to which the owner was told what changed. How far each start since then told it, three at most. Without it, the news begins with the next Change |
 
-`lock.json` is in format 2 from the first statement with names on, and in format 1 before. An engine from
-before names reads only the first, so a lock that has none can still go back to one.
+`lock.json` is in format 3 while it holds a list of the machines in the network. Otherwise it is in format 2
+from the first statement with names on, and in format 1 before. An engine from before either reads only the
+formats it knows, so a machine that has no such list, or a lock without names, can still go back to one.
 
 `lock.json` and `lock-used.json` hold a SHA-256 of their content and are written whole, with `fsync`, before
 anything acts on them. The state is made anew from the passkeys' signatures each time `lock.json` is read.
@@ -751,7 +845,9 @@ The new secret's epoch is written with the Change that calls for it, so a crash 
 replaced is made good at the next start. When `lock-used.json` is lost the machine makes a new
 secret, which opens none of the operations sealed before.
 
-`lem lock status` reads the file and changes nothing. `lem lock off` asks at a terminal, turns Lock off for
+`lem lock status` reads the file and changes nothing. It lists the machines in the network by ID and by the
+first 100 bits of the key's ID, with the passkey that signed the list, and gives this machine's own key ID to
+compare. The machine key it also shows is a hash of another kind. `lem lock off` asks at a terminal, turns Lock off for
 this machine alone, drops the chain and makes a new secret. Its lock ID does not start there again, unless the
 machine is added again with that lock.
 `lem uninstall` leaves the files with the rest of the state, and `--purge-state` sets all of it
@@ -770,6 +866,11 @@ machine that was off gets a Change it missed as it connects, with no browser ope
 - **It keeps what verifies**, by the code a machine checks with: what follows the newest state it has, for that
   account and RP ID. There is one history for a lock. Of two branches it keeps the one that reached it first,
   sends a machine on the other nothing, and repairs nothing.
+- **From version 17 it keeps the newest [roster](#the-machines-in-your-network) of a lock**, one and not those
+  before it, after the check a machine makes. The machine says in `lock.place` which roster it goes by. One with an
+  older roster, or none, is sent the newest after the Changes it lacks. One with a newer roster is asked for it in
+  `lock.ask`. The roster goes with its epoch, and with the lock. One that has lapsed is sent to nobody. An engine
+  that names no roster in `lock.place` is sent none and asked for none.
 - **It compares heads.** A machine is sent what follows its own before the control plane counts it as online. A
   machine that has not said where it stands within 5 seconds is online without.
 - **It decides nothing.** What it sends counts by the signatures in it, at the machine.
@@ -786,6 +887,8 @@ machine that was off gets a Change it missed as it connects, with no browser ope
   the copy ends at. Otherwise it sends nothing. An answer is one `lock.changes` of at most 64 Changes and 128 KiB
   as sent. It holds as many as fit, and the control plane asks for the rest. One that is larger ends the session, so
   a machine that packs by count alone would be asked the same as it reconnects and never stay online.
+- It hands over the roster it has taken when a `lock.ask` names an older one or none, and never one it refused or
+  one that has lapsed.
 - It takes a `lock.changes` only for the lock it is on or was added with, by `lock_id`. With Lock off or no lock
   it takes nothing and keeps nothing: unlike a browser's, such a message never begins a lock on offer.
 - A machine that joins starts only from a chain that has the head it was added with. It holds the parts before
@@ -804,7 +907,9 @@ machine that was off gets a Change it missed as it connects, with no browser ope
   beside that, and the authenticator's data: that the person was present and verified, whether the passkey can be
   synced and is backed up, its count of signatures, and what extensions answered;
 - of each pass that came with a statement, the browser's public key, and when the pass starts and ends;
-- the genesis: a public key that was used once, and its signature.
+- the genesis: a public key that was used once, and its signature;
+- of the roster, its number and its machines, each with its ID, key version and key ID: which of the account's
+  machines, all of which the control plane knows already, the owner put in their network.
 
 Beside the copy it keeps, for each machine, the lock it is on and the number of the last statement it is known to
 have, so whoever has the database or a backup can see which machine may still accept a removed passkey.
@@ -863,6 +968,8 @@ until it is written over, and in a backup until that expires.
 - An engine from before Lock knows nothing of it and admits any browser. The installer does not go
   back to one while there is a lock, but an older release's own installer does not know that rule.
 - A browser that has never seen a lock can be told that there is none.
+- The list of a person's machines is the control plane's word. It can leave a locked machine off the list it
+  shows a browser that never knew the lock, and that browser then adds a machine without asking.
 - A browser learns of a Change from the machines that have it. If such a machine is off, or its answer is
   held up on the way, the notice comes later. Until then the browser opens no machine whose passkeys
   changed, except in a tab of a resource's own, which shows no head. A machine whose Lock was turned off

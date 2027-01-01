@@ -354,12 +354,14 @@ func TestDiscoverTitleFollowsNoRedirect(t *testing.T) {
 	target := serve(t, answer("200 OK", "<title>target</title>"))
 	r := serve(t, func(c net.Conn, s *server) {
 		readRequest(c, s)
-		_, _ = io.WriteString(c, fmt.Sprintf("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:%d/\r\nContent-Length: 22\r\n\r\n<title>moved</title>xx", target.port()))
+		_, _ = io.WriteString(c, fmt.Sprintf("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:%d/moved\r\nContent-Length: 22\r\n\r\n<title>moved</title>xx", target.port()))
 	})
 	d, _ := discoverTitles(t, DiscoverRequest{ProcRoot: loopbacktest.OwnProc(t), Skip: map[uint16]bool{target.port(): true}}, r.port())
-	time.Sleep(100 * time.Millisecond)
-	if d.Title != "" || target.accepts.Load() != 0 {
-		t.Fatalf("redirect: title %q, target accepts %d", d.Title, target.accepts.Load())
+	target.mu.Lock()
+	defer target.mu.Unlock()
+	// By its path: another process here may still hold the address of whatever had the port before.
+	if d.Title != "" || slices.ContainsFunc(target.reqs, func(r string) bool { return strings.HasPrefix(r, "GET /moved ") }) {
+		t.Fatalf("redirect: title %q, the target was asked %q", d.Title, target.reqs)
 	}
 }
 

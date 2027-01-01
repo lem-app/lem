@@ -69,7 +69,7 @@ func (h *agentSetupHandler) OnSYN(s streamtype.Stream, payload []byte, _ bool) e
 			return
 		}
 		if s.WriteSYN(nil) == nil {
-			pumpRead(s, setupBody{bytes.NewReader(doc)})
+			pumpRead(s, setupBody{bytes.NewReader(doc)}, readBuffered)
 		}
 	}()
 	return nil
@@ -81,6 +81,5 @@ func (h *agentSetupHandler) OnFIN(streamtype.Stream, []byte) error { return nil 
 // setupBody is the answer on its way, a few KiB: nothing stops it but the stream's own end.
 type setupBody struct{ io.Reader }
 
-func (setupBody) Close() error                        { return nil }
-func (setupBody) Info() (string, string, int64, bool) { return "", "", 0, false }
-func (setupBody) Done() <-chan struct{}               { return nil }
+func (setupBody) Close() error          { return nil }
+func (setupBody) Done() <-chan struct{} { return nil }

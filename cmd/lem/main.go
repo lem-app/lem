@@ -39,7 +39,7 @@ const usage = `usage:
   lem uninstall [--yes] [--purge-state] [--disable-linger] [--remove-from-account | --keep-in-account]
   lem plugin | lem plugin add AGENT | lem plugin remove [AGENT] [--yes]   (AGENT: claude-code, opencode)
   lem open ADDRESS   (in a terminal of Lem's: asks you in your browser)
-  lem version [--keys | --formats]
+  lem version [--keys | --formats | --protocol]
 `
 
 // Run by the engine, never typed: the process that owns the shells' terminals.
@@ -108,6 +108,8 @@ func runWith(newDeps depsFunc, args []string, stdin io.Reader, stdout, stderr io
 		if len(args) == 2 {
 			return openPage(args[1:])
 		}
+	case "connect":
+		return runConnect(args[1:], stdin, stdout, stderr)
 	case "status":
 		if len(args) == 1 {
 			return runStatus(stdout, stderr)

@@ -175,9 +175,9 @@ func TestVerifiedOperationRunsOnce(t *testing.T) {
 	}
 }
 
-// Below the version for machines the operations on their access are ones this engine does not know: each is
+// Below the version for machines the operations on services and the access to them are ones this engine does not know: each is
 // not found, and leaves nothing in the state.
-func TestLinkOperationsAreNotRunBelowTheirVersion(t *testing.T) {
+func TestServiceAndLinkOperationsAreNotRunBelowTheirVersion(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
 	ve := newVerifier(t, e)
@@ -187,6 +187,9 @@ func TestLinkOperationsAreNotRunBelowTheirVersion(t *testing.T) {
 		kind, act protocol.Action
 		target    protocol.Ref
 	}{
+		{protocol.ActServiceCreate, protocol.ActMachineOperate, protocol.Ref{Kind: protocol.KindMachine, ID: machineID}},
+		{protocol.ActServiceDelete, protocol.ActMachineOperate, protocol.Ref{Kind: protocol.KindService, ID: service}},
+		{protocol.ActServiceRename, protocol.ActMachineOperate, protocol.Ref{Kind: protocol.KindService, ID: service}},
 		{protocol.ActLinkGrant, protocol.ActMachineOperateRecent, protocol.Ref{Kind: protocol.KindService, ID: service}},
 		{protocol.ActLinkRenew, protocol.ActMachineOperate, protocol.Ref{Kind: protocol.KindService, ID: service}},
 		{protocol.ActLinkRevoke, protocol.ActMachineOperate, protocol.Ref{Kind: protocol.KindService, ID: service}},
