@@ -30,11 +30,14 @@ import {
 } from '../lib/lem.ts';
 import type { Frame, Page } from '@playwright/test';
 
-/** Longer than either end lets a path go unanswered before it says disconnected (5 s). */
+/** Longer than either end lets a path go unanswered before it says disconnected (at most 5 s). */
 const WINDOW_MS = 10_000;
+/** The longest time without output when a direct path is lost: 2 s of silence, one look and the restart. */
+const LOST_MS = 5_000;
 /** From the loss of a direct path until the next is tried (directWait in internal/engine/host). */
 const WAIT_MS = 30_000;
-/** A keepalive every 2 s from either end, and its answer, with room for the page's own traffic. */
+/** The machine's check every 500 ms, the browser's every 2 s or so and the answers, with room for the
+ * page's own traffic. */
 const IDLE_RELAY_PACKETS = 60;
 /** Chromium and WebKit go on checking the relayed pair a few times by themselves. */
 const BROWSERS_OWN_CHECKS = 5;
@@ -180,6 +183,7 @@ test('a terminal works over the relay, moves to a direct path that opens later a
     await expect(path).toHaveAttribute('data-path', 'relay', { timeout: 40_000 });
   });
   console.log(`MEASURE path: ${browserName}: the direct path died: ${gone} ms without output`);
+  expect(gone, 'ms without output').toBeLessThan(LOST_MS);
   expect(await signalled('connection.restart'), 'one restart brought it back').toBe(restarts + 1);
 
   let back = 0;
@@ -195,6 +199,39 @@ test('a terminal works over the relay, moves to a direct path that opens later a
   });
   console.log(`MEASURE path: ${browserName}: direct again ${back} ms after the path died; ${again} ms without output meanwhile`);
   expect(await signalled('connection.restart'), 'no restart to be on the direct path again').toBe(restarts + 1);
+  expect(await signalled('connection.open'), 'no new connection was opened').toBe(opened);
+});
+
+for (const [when, during] of [['soon after its restart', false], ['during its restart', true]] as const) test(`a direct path that stalls, works again and is lost ${when}: the same connection comes back over the relay, with every key typed meanwhile`, async ({
+  page,
+  browserName,
+}) => {
+  test.setTimeout(240_000);
+  const lists = listRequests(page);
+  const { seen } = await tapSignaling(page);
+  await signIn(page);
+  await relayIdle(page);
+  await ask('direct c');
+  const t = await createTerminal(page, await onlineC(page));
+  const path = tab(page, t);
+  await expect(path).toHaveAttribute('data-path', 'direct', { timeout: 15_000 });
+  const f = await resourceFrame(page, t);
+  const signalled = async (type: string) => {
+    await Promise.all(lists.map((l) => l.read));
+    return seen.filter((s) => s.type === type && !lists.some((l) => l.cid === s.cid)).length;
+  };
+  const opened = await signalled('connection.open');
+  const established = await signalled('connection.established');
+  const quiet = await bothWaysThrough(page, f, async () => {
+    await ask('stall c');
+    // wait-ok: the path works for half a second, which is shorter than its restart takes.
+    if (during) await page.waitForTimeout(500);
+    else await expect.poll(() => signalled('connection.established'), { timeout: 20_000, intervals: [50], message: 'the restart after the stall' }).toBe(established + 1);
+    await ask('nodirect c');
+    await expect(path).toHaveAttribute('data-path', 'relay', { timeout: 40_000 });
+  });
+  console.log(`MEASURE path: ${browserName}: the direct path stalled, then died: ${quiet} ms without output`);
+  expect(await signalled('connection.restart'), 'a restart for each loss').toBe(2);
   expect(await signalled('connection.open'), 'no new connection was opened').toBe(opened);
 });
 

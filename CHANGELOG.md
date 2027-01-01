@@ -44,6 +44,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 - Where Lock is offered, adding a machine in a browser that does not know your lock now asks first while any of
   your machines is offline: **Check again** once it is on, or **Add without Lock**. A machine you added a moment
   ago is given time to connect before Lem asks.
+- A terminal whose connection goes quiet comes back about 3 seconds sooner. Update the machine with
+  `lem update`.
 
 ### Fixed
 

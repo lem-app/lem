@@ -18,7 +18,7 @@
  *           restart  an ICE restart of the open connection: the
  *                    host's new offer, checked by D (HP, fp_H unchanged),
  *                    and the fresh ICE servers. Taken only for this cid,
- *                    with the session open and no restart in flight, and
+ *                    with the session open and no restart to answer, and
  *                    only when its fp_H is the first offer's (checked here
  *                    again); anything else ends the connection. The same
  *                    certificate, the same ICE transport policy.
@@ -584,8 +584,8 @@ export class ResourceFrame {
     }
 
     // restart: the host's new offer on the open connection.
-    // Only for this cid, with the session open and no round of its own in
-    // flight; the offer's fp_H by the strict grammar, and it must be the one
+    // Only for this cid, with the session open and no offer of its own
+    // still to answer; the offer's fp_H by the strict grammar, and it must be the one
     // the connection was opened with (D checked it and HP; a frame that
     // finds another ends the connection). The certificate stays (no
     // setConfiguration can change it), and so does the ICE transport policy:
@@ -593,7 +593,8 @@ export class ResourceFrame {
     // servers replace the old ones. The answer must carry fp_b, as the first.
     async onRestart(msg) {
         const pc = this.pc;
-        if (pc === null || msg.cid !== this.cid || this.session === null || this.restart !== null) return;
+        if (pc === null || msg.cid !== this.cid || this.session === null) return;
+        if (this.restart !== null && this.restart !== 'answered') return;
         let fp = null;
         try {
             fp = parseSdpFingerprint(msg.sdp);
