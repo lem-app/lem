@@ -60,6 +60,8 @@ const RECHECK_MAX_MS = 8_000;
 export const CHECK_TIMEOUT_MS = 5_000;
 // Every page reopens its socket at once after a CP restart: spread their checks.
 export const OPEN_JITTER_MS = 2_000;
+// A page shown this recently, or back online, is no part of that crowd.
+export const BACK_MS = 10_000;
 const SHARE_MS = 1_000;
 // 12 + 4 + 10 s stays inside the host's ICE failure (about 30 s) and Firefox's DTLS close (about 25
 // s).
@@ -352,6 +354,9 @@ export class ResourceConnection {
   private firstSign: number | null = null;
   private hintAt = 0;
   private hintTimer: ReturnType<typeof setTimeout> | null = null;
+  // The frame said its connection is gone, and another is to come: what to say if none does.
+  private held: { timer: ReturnType<typeof setTimeout>; end: Partial<ConnSnapshot> } | null = null;
+  private backAt = -Infinity;
   private readonly liveness: Liveness;
   private pongs = 0;
   // The frame has no document that took an init: it never loaded, or it was taken down (Stopped).
@@ -412,7 +417,7 @@ export class ResourceConnection {
     // when shown.
     const onVisible = () => {
       this.set({});
-      if (document.visibilityState === 'visible') this.recheckIn(0);
+      if (document.visibilityState === 'visible') this.back();
     };
     document.addEventListener('visibilitychange', onVisible);
     const onOffline = () => this.sawSign();
@@ -949,7 +954,10 @@ export class ResourceConnection {
         return;
       }
       const l = this.lost;
-      if (recovery && l !== null && e instanceof ProblemError && WAIT_AGAIN.has(e.problem.code)) {
+      // fetch's own failure is a TypeError: the network is not back yet.
+      const later =
+        e instanceof ProblemError ? WAIT_AGAIN.has(e.problem.code) : asked && e instanceof TypeError;
+      if (recovery && l !== null && later) {
         // A burst of reconnects after a restart, or an engine not yet routable: not spent.
         this.d.limiter.refund(this.key);
         l.busy = false;
@@ -1205,6 +1213,46 @@ export class ResourceConnection {
     void this.connect(true, false, true);
   }
 
+  // Nothing waits out a delay that was set while the person, or the network, was away.
+  private back(): void {
+    this.backAt = Date.now();
+    if (this.held !== null) this.hold(this.held.end);
+    if (!this.signalingOpen && (this.attempt !== null || this.lost !== null))
+      this.d.signaling.ready().catch(() => {});
+    this.recheckIn(0);
+  }
+
+  private jitter(): number {
+    return Date.now() - this.backAt < BACK_MS ? 0 : Math.random() * OPEN_JITTER_MS;
+  }
+
+  // Whether this page connects again by itself now that a's connection is gone: on the host's word, on the
+  // control plane's, or once signaling is back.
+  private comesBack(a: Attempt): boolean {
+    // A list is asked for again by whoever asked for it, who has to hear at once.
+    if (this.d.list !== undefined) return false;
+    if (a.established || this.lost !== null) return this.d.limiter.left(this.key) > 0;
+    return a.retry;
+  }
+
+  // HINT_MAX_MS at most, as for the frame's other word: its host has given the connection up by then. Not
+  // counted while the page is hidden, where nobody waits and timers run late.
+  private hold(end: Partial<ConnSnapshot>): void {
+    this.letGo();
+    const timer = setTimeout(() => {
+      if (document.visibilityState !== 'visible') return;
+      this.held = null;
+      // Each of these has an end of its own.
+      if (this.lost === null && this.attempt?.restart == null) this.set(end);
+    }, HINT_MAX_MS);
+    this.held = { timer, end };
+  }
+
+  private letGo(): void {
+    if (this.held !== null) clearTimeout(this.held.timer);
+    this.held = null;
+  }
+
   private sawSign(): void {
     const now = Date.now();
     const stale =
@@ -1374,7 +1422,7 @@ export class ResourceConnection {
     this.set({ reconnecting: undefined });
     const l = this.lost;
     if (l !== null) {
-      this.recheckIn(Math.random() * OPEN_JITTER_MS);
+      this.recheckIn(this.jitter());
       return;
     }
     if (!this.again()) return;
@@ -1388,6 +1436,7 @@ export class ResourceConnection {
 
   private onOnline(): void {
     this.sawSign();
+    this.back();
     const a = this.attempt;
     if (a === null || this.lost !== null) return;
     this.tryRestart(a, true);
@@ -1427,7 +1476,10 @@ export class ResourceConnection {
       timer: null,
       busy: false,
     };
-    this.set(this.attempt === null ? { status: 'connecting', path: null, detail } : { detail });
+    // A failure already shown is not the last word any more.
+    const gone = STOPPED.has(this.snap.status) && this.d.limiter.left(this.key) > 0;
+    if (this.attempt === null || gone) this.set({ status: 'connecting', path: null, detail });
+    else if (this.held === null) this.set({ detail });
   }
 
   private onSignalingOpen(): void {
@@ -1437,7 +1489,7 @@ export class ResourceConnection {
     lists.delete(this.d.api);
     const a = this.attempt;
     if (this.lost !== null && a !== null && this.tryRestart(a)) return;
-    this.recheckIn(Math.random() * OPEN_JITTER_MS);
+    this.recheckIn(this.jitter());
   }
 
   private waitExpired(): void {
@@ -1497,7 +1549,7 @@ export class ResourceConnection {
       return;
     }
     if (machine?.status === 'active' && opens !== this.opens) {
-      this.recheckIn(Math.random() * OPEN_JITTER_MS);
+      this.recheckIn(this.jitter());
       return;
     }
     if (machine?.status !== 'active') {
@@ -1678,6 +1730,7 @@ export class ResourceConnection {
           // Taken during a restart too: one may begin before the frame's first open, which it never
           // sends again.
           a.opened = true;
+          this.letGo();
           this.drew = true;
           this.restored = false;
           if (this.unkept) void this.giveScreen(this.d.screen?.open());
@@ -1705,8 +1758,10 @@ export class ResourceConnection {
             detail: 'No direct path yet; the relay is tried next.',
           });
         } else {
+          // Said again, it holds nothing for longer.
+          if (this.held !== null) return;
           const failed = noPath(a) ? NO_PATH : 'The connection failed.';
-          this.set({
+          const end: Partial<ConnSnapshot> = {
             status: m.s,
             path: null,
             reconnecting: undefined,
@@ -1714,7 +1769,13 @@ export class ResourceConnection {
               m.s === 'failed'
                 ? `${failed} ${relayNote(a, this.d.guest !== undefined)}`.trim()
                 : relayNote(a, this.d.guest !== undefined),
-          });
+          };
+          if (STOPPED.has(this.snap.status) || !this.comesBack(a)) {
+            this.set(end);
+            return;
+          }
+          this.hold(end);
+          this.set({ status: 'connecting', path: null, reconnecting: undefined, detail: '' });
         }
         return;
       }
@@ -1849,6 +1910,7 @@ export class ResourceConnection {
     if (!keepWaiting) this.stopWaiting();
     if (a === null) return;
     this.attempt = null;
+    this.letGo();
     if (a.fallback !== null) clearTimeout(a.fallback);
     a.fallback = null;
     if (a.restart !== null) clearTimeout(a.restart.timer);
