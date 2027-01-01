@@ -7,6 +7,7 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { D, HOST_API, RES, cpState, open, resourceFrame, setGlobalHooks, signIn, since, tab, workspace } from '../lib/rt.ts';
+import { coloursIn } from '../lib/screen.ts';
 
 async function relayOnly(page: Page): Promise<void> {
   await page.route(`${D}/v1/connections`, async (route) => {
@@ -28,7 +29,7 @@ const hint = (page: Page) => workspace(page).getByTestId('still-loading');
 
 test.afterEach(async () => {
   await setGlobalHooks([]);
-  await fetch(`${HOST_API}/app?never-image=0`);
+  await fetch(`${HOST_API}/app`);
 });
 
 // The pane's hint waits this long after open (StillLoading.tsx), plus a margin.
@@ -56,6 +57,63 @@ test('a first visit whose worker claims late, to an app with an image that never
   if (left > 0) await page.waitForTimeout(left);
   await expect(hint(page), 'no hint over an app whose document has committed').toBeHidden();
   await expect(tab(page, RES.a1)).toHaveAttribute('data-status', 'open');
+});
+
+/** The colours of the app's pane below its words and the test app's few lines, which paint no background. */
+async function paneColours(page: Page): Promise<string[]> {
+  const box = await workspace(page).getByTestId(`slot-${RES.a1.id}`).boundingBox();
+  if (box === null) return [];
+  const part = { x: 8, y: box.height / 2, width: box.width - 16, height: box.height / 4 };
+  return (await coloursIn(page, box, { part })).part ?? [];
+}
+
+// Polled: the shield against a press meant for the page before tints the pane until it lifts.
+const looks = (page: Page, message: string, colour: string) =>
+  expect.poll(() => paneColours(page), { message }).toEqual([colour]);
+
+for (const colorScheme of ['light', 'dark'] as const)
+  test(`an app still to come, ${colorScheme}: the pane says so on the page's own background, and the app gets a browser's white`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    await setGlobalHooks(['sw-late-claim']);
+    await signIn(page);
+    await open(page, RES.a1);
+    const loading = workspace(page).getByRole('status').filter({ hasText: `Loading ${RES.a1.label}…` });
+    await expect(loading).toBeVisible();
+    await looks(page, 'before the app', '#fcfbf7');
+    expect(await appShown(page), 'the app came before its pane was looked at').toBe('');
+    await expect.poll(() => appShown(page), { timeout: 20_000 }).toBe(RES.a1.id);
+    await expect(loading).toBeHidden();
+    await looks(page, 'the app', '#ffffff');
+  });
+
+test("a refresh: a pane that is still being checked has the page's own background", async ({ page }) => {
+  await signIn(page);
+  await open(page, RES.a1);
+  await expect.poll(() => appShown(page), { timeout: 20_000 }).toBe(RES.a1.id);
+  let go = () => {};
+  const held = new Promise<void>((r) => (go = r));
+  await page.route(/\/v1\/machines/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.reload();
+  const checking = workspace(page).getByText('Checking this tab…');
+  await expect(checking).toBeVisible();
+  await looks(page, 'while checking', '#fcfbf7');
+  await expect(checking).toBeVisible();
+  go();
+  await expect.poll(() => appShown(page), { timeout: 20_000 }).toBe(RES.a1.id);
+});
+
+test("an app on the screen before its document is parsed has a browser's white at once", async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', "Playwright's WebKit reports no paint: the white comes once the document is parsed");
+  await fetch(`${HOST_API}/app?slow-script=1`);
+  await signIn(page);
+  await open(page, RES.a1);
+  await expect.poll(() => appShown(page), { timeout: 20_000 }).toBe(RES.a1.id);
+  await looks(page, 'the app', '#ffffff');
+  const kid = (await resourceFrame(page, RES.a1)).childFrames()[0];
+  expect(await kid?.evaluate(() => document.readyState), 'precondition: the script still blocks').toBe('loading');
 });
 
 test('a label worker that does not come up: the pane says so at once, and Reload loads the frame again', async ({ page }) => {

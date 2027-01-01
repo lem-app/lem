@@ -24,6 +24,9 @@ const MaxGrantDays = 90
 
 const agentViewDefault = true
 
+// Where relay is metered and turn.machines_allowance does not say otherwise.
+const MachineRelayBytes = 5_000_000_000
+
 // The wire's u53.
 const maxBytes = int64(1) << 53
 
@@ -51,6 +54,8 @@ type Entitlements struct {
 	RelayBytes int64 // per UTC month
 	// Its own pool, so that a shared app cannot spend what the user's own machines need.
 	SharedRelayBytes int64
+	// A pool of its own too, so that what machines send each other cannot either.
+	MachineRelayBytes int64
 
 	// Never a plan's: only an override turns it off, for one account.
 	AgentView bool
@@ -113,15 +118,19 @@ var Keys = []Key{
 	{Name: "api_access", Kind: Switch, Doc: "API and webhook access",
 		get: func(e *Entitlements) int64 { return boolInt(e.APIAccess) },
 		set: func(e *Entitlements, v int64) { e.APIAccess = v == 1 }},
-	key("relay", Bytes, "relay to their own machines per UTC month (to cut a user, set relay_shared too)", func(e *Entitlements) *int64 { return &e.RelayBytes }),
+	key("relay", Bytes, "relay to their own machines per UTC month (to cut a user, set relay_shared and relay_machines too)", func(e *Entitlements) *int64 { return &e.RelayBytes }),
 	key("relay_shared", Bytes, "relay for what is shared with them per UTC month",
 		func(e *Entitlements) *int64 { return &e.SharedRelayBytes }),
+	key("relay_machines", Bytes, "relay between their own machines per UTC month",
+		func(e *Entitlements) *int64 { return &e.MachineRelayBytes }),
 	{Name: agentViewKey, Kind: Switch, Doc: "agent view, on unless turned off for the user (never set by a plan)",
 		get: func(e *Entitlements) int64 { return boolInt(e.AgentView) },
 		set: func(e *Entitlements, v int64) { e.AgentView = v == 1 }},
 }
 
-func (k Key) IsRelay() bool { return k.Name == relayKey || k.Name == sharedRelayKey }
+func (k Key) IsRelay() bool {
+	return k.Name == relayKey || k.Name == sharedRelayKey || k.Name == machinesRelayKey
+}
 
 func (k Key) IsAgentView() bool { return k.Name == agentViewKey }
 
@@ -246,8 +255,9 @@ func FreePlan(relay int64) Entitlements {
 		CustomHostnames:          1,
 		APIAccess:                false,
 
-		RelayBytes:       relay,
-		SharedRelayBytes: relay,
+		RelayBytes:        relay,
+		SharedRelayBytes:  relay,
+		MachineRelayBytes: machineRelay(relay),
 
 		AgentView: agentViewDefault,
 	}
@@ -273,15 +283,23 @@ func Unconfigured(relay int64) Entitlements {
 		CustomHostnames:          Unlimited,
 		APIAccess:                false,
 
-		RelayBytes:       relay,
-		SharedRelayBytes: relay,
+		RelayBytes:        relay,
+		SharedRelayBytes:  relay,
+		MachineRelayBytes: machineRelay(relay),
 
 		AgentView: agentViewDefault,
 	}
 }
 
+func machineRelay(relay int64) int64 {
+	if relay == Unlimited {
+		return Unlimited
+	}
+	return MachineRelayBytes
+}
+
 func (e Entitlements) PlanValues() map[string]string {
-	out := make(map[string]string, len(Keys)-3)
+	out := make(map[string]string, len(Keys)-4)
 	for _, k := range Keys {
 		switch {
 		case k.IsRelay(), k.IsAgentView():
@@ -298,14 +316,15 @@ func KnownPlan(plan string) bool { return plan == Free }
 
 // The relay allowances stay the deployment's turn settings, with their own fail-closed meter.
 const (
-	relayKey       = "relay"
-	sharedRelayKey = "relay_shared"
-	agentViewKey   = "agent_view"
+	relayKey         = "relay"
+	sharedRelayKey   = "relay_shared"
+	machinesRelayKey = "relay_machines"
+	agentViewKey     = "agent_view"
 )
 
-func parsePlan(name string, values map[string]string, relay, shared int64) (Entitlements, error) {
+func parsePlan(name string, values map[string]string, relay, shared, machines int64) (Entitlements, error) {
 	e := Unconfigured(relay)
-	e.SharedRelayBytes = shared
+	e.SharedRelayBytes, e.MachineRelayBytes = shared, machines
 	e.Plan = name
 	var errs []error
 	for k := range values {
@@ -313,6 +332,8 @@ func parsePlan(name string, values map[string]string, relay, shared int64) (Enti
 			errs = append(errs, fmt.Errorf("plans.%s.relay: the relay allowance is turn.allowance, not a plan's", name))
 		} else if k == sharedRelayKey {
 			errs = append(errs, fmt.Errorf("plans.%s.relay_shared: the shared relay allowance is turn.shared_allowance, not a plan's", name))
+		} else if k == machinesRelayKey {
+			errs = append(errs, fmt.Errorf("plans.%s.relay_machines: the machines' relay allowance is turn.machines_allowance, not a plan's", name))
 		} else if k == agentViewKey {
 			errs = append(errs, fmt.Errorf("plans.%s.agent_view: it is set per user (admin entitle), not by a plan", name))
 		} else if _, ok := KeyByName(k); !ok {
@@ -325,7 +346,7 @@ func parsePlan(name string, values map[string]string, relay, shared int64) (Enti
 		}
 		s, ok := values[k.Name]
 		if !ok {
-			errs = append(errs, fmt.Errorf("plans.%s.%s is missing: a plan names every limit but relay, relay_shared and agent_view", name, k.Name))
+			errs = append(errs, fmt.Errorf("plans.%s.%s is missing: a plan names every limit but relay, relay_shared, relay_machines and agent_view", name, k.Name))
 			continue
 		}
 		v, err := k.Parse(s)
@@ -349,9 +370,13 @@ func freeOf(cfg *config.Config) (Entitlements, error) {
 			shared = cfg.TURN.SharedAllowance
 		}
 	}
+	machines := machineRelay(relay)
+	if cfg != nil && cfg.TURN.MachinesAllowance > 0 {
+		machines = cfg.TURN.MachinesAllowance
+	}
 	if cfg == nil || cfg.Plans == nil {
 		e := Unconfigured(relay)
-		e.SharedRelayBytes = shared
+		e.SharedRelayBytes, e.MachineRelayBytes = shared, machines
 		return e, nil
 	}
 	for name := range cfg.Plans {
@@ -363,7 +388,7 @@ func freeOf(cfg *config.Config) (Entitlements, error) {
 	if !ok {
 		return Entitlements{}, fmt.Errorf("config: plans must hold %q", Free)
 	}
-	return parsePlan(Free, free, relay, shared)
+	return parsePlan(Free, free, relay, shared, machines)
 }
 
 // Refused at start-up rather than run with limits other than those written.

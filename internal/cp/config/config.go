@@ -157,6 +157,8 @@ type TURN struct {
 	Allowance int64
 	// A pool apart from Allowance, so a shared app cannot spend what the user's own machines need.
 	SharedAllowance int64
+	// Of what a user's machines relay to each other. 0: entitlements.MachineRelayBytes, under an Allowance.
+	MachinesAllowance int64
 }
 
 // Under an allowance a credential outlives its user's last report by at most its TTL,
@@ -475,12 +477,13 @@ type fileConfig struct {
 		RelayBudget string `json:"relay_budget"`
 	} `json:"admin"`
 	TURN *struct {
-		URLs            []string `json:"urls"`
-		Secret          string   `json:"secret"`
-		SecretFile      string   `json:"secret_file"`
-		TTL             string   `json:"ttl"`
-		Allowance       string   `json:"allowance"`
-		SharedAllowance string   `json:"shared_allowance"`
+		URLs              []string `json:"urls"`
+		Secret            string   `json:"secret"`
+		SecretFile        string   `json:"secret_file"`
+		TTL               string   `json:"ttl"`
+		Allowance         string   `json:"allowance"`
+		SharedAllowance   string   `json:"shared_allowance"`
+		MachinesAllowance string   `json:"machines_allowance"`
 	} `json:"turn"`
 }
 
@@ -690,6 +693,13 @@ func Load(env Env, readFile func(string) ([]byte, error)) (*Config, error) {
 				errs = append(errs, fmt.Errorf("config: turn shared_allowance: %w", err))
 			}
 			c.TURN.SharedAllowance = n
+		}
+		if f.TURN.MachinesAllowance != "" {
+			n, err := ParseBytes(f.TURN.MachinesAllowance)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("config: turn machines_allowance: %w", err))
+			}
+			c.TURN.MachinesAllowance = n
 		}
 		if f.TURN.Secret != "" {
 			sources++
@@ -1089,6 +1099,12 @@ func (c *Config) Validate() error {
 	}
 	if c.TURN.SharedAllowance > 0 && c.TURN.Allowance <= 0 {
 		bad("a turn shared_allowance needs a turn allowance: without one nothing is metered")
+	}
+	if c.TURN.MachinesAllowance < 0 {
+		bad("turn machines_allowance must be positive")
+	}
+	if c.TURN.MachinesAllowance > 0 && c.TURN.Allowance <= 0 {
+		bad("a turn machines_allowance needs a turn allowance: without one nothing is metered")
 	}
 	if c.TURN.Allowance > 0 && c.TURN.TTL > MaxMeteredTURNTTL {
 		bad("turn ttl %s must be at most %s under an allowance", c.TURN.TTL, MaxMeteredTURNTTL)

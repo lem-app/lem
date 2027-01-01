@@ -752,9 +752,10 @@ describe('MachineChannels', () => {
 
   // The rule every way out of a round keeps: what is to be done later has a timer or a change to
   // wait for, so a look that nothing called for finds nothing to do.
-  it('leaves nothing that only another look would find', async () => {
-    const ms = Array.from({ length: MOST + 2 }, (_, i) => aMachine(`m${i}`));
-    for (let seed = 1; seed <= 150; seed++) {
+  it.each(Array.from({ length: 150 }, (_, i) => i + 1))(
+    'leaves nothing that only another look would find (seed %i)',
+    async (seed) => {
+      const ms = Array.from({ length: MOST + 2 }, (_, i) => aMachine(`m${i}`));
       let n = seed;
       const draw = (below: number) => (n = (n * 48271) % 2147483647) % below;
       const x = channels([]);
@@ -808,12 +809,10 @@ describe('MachineChannels', () => {
         expect(x.live().length).toBeLessThanOrEqual(MOST);
         list();
         await later(0);
-        expect(x.made.length, `seed ${seed}: ${did.join(', ')}`).toBe(made);
+        expect(x.made.length, did.join(', ')).toBe(made);
       }
-      x.c.close();
-      setVisible(true);
-    }
-  });
+    },
+  );
 
   it('closes them all once the page was hidden for its time, and makes them again when it is back', async () => {
     const x = channels([[A, [aTerminal('1')]]]);

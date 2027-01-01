@@ -14,23 +14,14 @@ import (
 	"github.com/lem-app/lem/internal/cp/audit"
 )
 
-type Continuity int
-
-const (
-	ContinuityCurrent Continuity = iota
-	ContinuityPending
-	// The session is still accepted; the caller raises machine.clone_or_rollback.
-	ContinuityMismatch
-)
-
 func equalHash(a, b []byte) bool {
 	return len(a) > 0 && len(a) == len(b) && subtle.ConstantTimeCompare(a, b) == 1
 }
 
-// nextHash is persisted as pending before the caller sends it.
-func (d *DB) RotateContinuity(ctx context.Context, machineID string, presentedHash, nextHash []byte) (Continuity, error) {
-	var out Continuity
-	err := d.tx(ctx, func(tx *sql.Tx) error {
+// nextHash is persisted as pending before the caller sends it. alert is recorded with it on a mismatch,
+// or neither is: the next sign-in would not see the mismatch again.
+func (d *DB) RotateContinuity(ctx context.Context, machineID string, presentedHash, nextHash []byte, now time.Time, alert audit.Event) error {
+	return d.tx(ctx, func(tx *sql.Tx) error {
 		var cur, pending []byte
 		err := tx.QueryRowContext(ctx, `SELECT continuity_cur_hash, continuity_pending_hash FROM machines WHERE id = ?`,
 			machineID).Scan(&cur, &pending)
@@ -42,18 +33,44 @@ func (d *DB) RotateContinuity(ctx context.Context, machineID string, presentedHa
 		}
 		switch {
 		case equalHash(presentedHash, cur):
-			out = ContinuityCurrent
 		case equalHash(presentedHash, pending):
-			out, cur = ContinuityPending, pending
+			cur = pending
 		default:
-			out = ContinuityMismatch
+			if err := insertAudit(ctx, tx, now, alert); err != nil {
+				return err
+			}
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE machines SET continuity_cur_hash = ?, continuity_pending_hash = ?
 			WHERE id = ?`, cur, nextHash, machineID)
 		return err
 	})
-	return out, err
 }
+
+// Whether the machine came back with an older copy's state and its owner has not said since that it was
+// them. By row and not by time: two rows may have one second. SQLite would look for the newest row through
+// (type, id), past the alerts of every other account.
+func (d *DB) HeldAsCopy(ctx context.Context, tenantID, machineID string) (held bool, err error) {
+	err = d.db.QueryRowContext(ctx, heldAsCopySQL, tenantID, machineID,
+		string(audit.MachineCloneAlert), string(audit.MachineCopySeen)).Scan(&held)
+	return held, err
+}
+
+// CopySeen lifts the hold. Where there is none it leaves no record.
+func (d *DB) CopySeen(ctx context.Context, machineID string, now time.Time, ev audit.Event) error {
+	return d.tx(ctx, func(tx *sql.Tx) error {
+		var held bool
+		if err := tx.QueryRowContext(ctx, heldAsCopySQL, ev.TenantID, machineID,
+			string(audit.MachineCloneAlert), string(audit.MachineCopySeen)).Scan(&held); err != nil || !held {
+			return err
+		}
+		ev.Type, ev.MachineID = audit.MachineCopySeen, machineID
+		return insertAudit(ctx, tx, now, ev)
+	})
+}
+
+const heldAsCopySQL = `SELECT
+	coalesce((SELECT max(id) FROM audit_events INDEXED BY audit_events_tenant_type_at WHERE tenant_id = ?1 AND type = ?3 AND machine_id = ?2), 0) >
+	coalesce((SELECT max(id) FROM audit_events INDEXED BY audit_events_tenant_type_at WHERE tenant_id = ?1 AND type = ?4 AND machine_id = ?2), 0)`
 
 func (d *DB) AckContinuity(ctx context.Context, machineID string, pendingHash []byte) error {
 	_, err := d.exec(ctx, `UPDATE machines SET continuity_cur_hash = continuity_pending_hash,

@@ -27,7 +27,7 @@ import (
 
 const appPort = 8080
 
-var neverImage atomic.Bool
+var neverImage, slowScript atomic.Bool
 
 const neverImagePath = "/never-ends.png"
 
@@ -42,6 +42,9 @@ func testApp(app string) http.Handler {
 		extra := ""
 		if neverImage.Load() {
 			extra = `<img id=never alt="" src="` + neverImagePath + `">`
+		}
+		if slowScript.Load() {
+			extra += `<script src="` + slowPrefix + `script"></script>`
 		}
 		page(w, "Test app", `<p><a id=self href="/landed">same-origin link</a> <a id=ext href="https://evil.test/landing">external link</a></p>`+extra)
 	})
@@ -584,10 +587,12 @@ func main() {
 	mux.HandleFunc("/opens", opensAPI)
 	mux.HandleFunc("/app", func(w http.ResponseWriter, r *http.Request) {
 		neverImage.Store(r.URL.Query().Get("never-image") == "1")
+		slowScript.Store(r.URL.Query().Get("slow-script") == "1")
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("/reset", func(w http.ResponseWriter, _ *http.Request) {
 		neverImage.Store(false)
+		slowScript.Store(false)
 		snapshotOn.Store(false)
 		snapshotHeld.Store(false)
 		viewFrames.Store(false)

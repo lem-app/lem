@@ -240,7 +240,7 @@ type fakeGrants struct {
 	afterRead func()
 }
 
-func (s *fakeGrants) MachineGrant(id string) (MachineGrant, bool) {
+func (s *fakeGrants) MachineGrant(id, _ string) (MachineGrant, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	g, ok := s.m[id]
@@ -646,7 +646,7 @@ func TestMachineRestartKeepsItsCertificate(t *testing.T) {
 	}
 }
 
-func TestLinkOperations(t *testing.T) {
+func TestServiceAndLinkOperations(t *testing.T) {
 	o := newOpFixture(t)
 	service, here := Ref{Kind: KindService, ID: testService}, Ref{Kind: KindMachine, ID: o.machine()}
 	doc := func(kind Action, target Ref) string {
@@ -660,6 +660,9 @@ func TestLinkOperations(t *testing.T) {
 		kind, act, other Action
 		target, wrong    Ref
 	}{
+		{ActServiceCreate, ActMachineOperate, ActMachineOperateRecent, here, service},
+		{ActServiceDelete, ActMachineOperate, ActMachineOperateRecent, service, here},
+		{ActServiceRename, ActMachineOperate, ActMachineOperateRecent, service, here},
 		{ActLinkGrant, ActMachineOperateRecent, ActMachineOperate, service, here},
 		{ActLinkRenew, ActMachineOperate, ActMachineOperateRecent, service, here},
 		{ActLinkRevoke, ActMachineOperate, ActMachineOperateRecent, service, here},

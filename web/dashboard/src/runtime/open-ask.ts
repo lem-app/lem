@@ -48,6 +48,14 @@ export function openPage(url: string): OpenPage | null {
   };
 }
 
+// host in two, of which the second is never cut short: whose site it is reads from its end. It has room
+// for the longest suffix of publicsuffix.org, of seven labels, and the name registered under it.
+export function hostEnds(host: string): [start: string, end: string] {
+  const labels = host.split('.');
+  const end = labels.splice(-8).join('.');
+  return [labels.map((l) => `${l}.`).join(''), end];
+}
+
 // The address the sign-in ended on, from what the user copied: some browsers leave out the scheme,
 // and what follows a # is not for the program. null for one that is not back's.
 export function pastedReturn(back: string, text: string): string | null {

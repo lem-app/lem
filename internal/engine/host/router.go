@@ -48,6 +48,7 @@ func refusalFor(err error) *session.Refusal {
 
 type synHead struct {
 	typ, resource, mode string
+	members             int
 }
 
 // Runs on the data channel's receive path, so it must not block: the resource side's
@@ -87,6 +88,8 @@ func (hc *hostConn) admitSteps(syn []byte) (streamtype.StreamHandler, protocol.R
 		if head.resource == a.verifier.SecretBinding().MachineID {
 			ref, act = protocol.Ref{Kind: protocol.KindMachine, ID: head.resource}, protocol.ActSessionsList
 		}
+	case string(StreamTCP):
+		ref, act = protocol.Ref{Kind: protocol.KindService, ID: head.resource}, protocol.ActServiceConnect
 	default:
 		return nil, protocol.Ref{}, "", refuseNotFound
 	}
@@ -95,7 +98,7 @@ func (hc *hostConn) admitSteps(syn []byte) (streamtype.StreamHandler, protocol.R
 		return nil, ref, act, refuseNotFound
 	}
 	owner := a.verifier.Owner()
-	if !mayAsk(g, owner) {
+	if !mayAsk(g, owner, act) {
 		return nil, ref, act, refuseNotFound
 	}
 	mode := AttachMode(head.mode)
@@ -108,6 +111,11 @@ func (hc *hostConn) admitSteps(syn []byte) (streamtype.StreamHandler, protocol.R
 		}
 	case StreamAgent:
 		if head.mode != "" {
+			return nil, ref, act, refuseNotFound
+		}
+	case StreamTCP:
+		// The type and the resource alone: whoever asks for a service says nothing of where it is.
+		if head.members != 2 {
 			return nil, ref, act, refuseNotFound
 		}
 	}
@@ -148,6 +156,8 @@ func (hc *hostConn) admitSteps(syn []byte) (streamtype.StreamHandler, protocol.R
 		return &sessionsHandler{hc: hc, ref: ref}, ref, act, nil
 	case StreamOpen:
 		return &openHandler{hc: hc, ref: ref}, ref, act, nil
+	case StreamTCP:
+		return hc.serviceHandler(ref), ref, act, nil
 	}
 	if ref.Kind == protocol.KindTerminal {
 		return &terminalHandler{hc: hc, ref: ref, mode: mode}, ref, act, nil
@@ -158,14 +168,18 @@ func (hc *hostConn) admitSteps(syn []byte) (streamtype.StreamHandler, protocol.R
 	return &httpHandler{hc: hc, ref: ref}, ref, act, nil
 }
 
-// mayAsk is whether whoever holds g is let ask for any stream at all: the owner, and under a share a
-// guest of the owner's account. No stream is for a machine.
-func mayAsk(g protocol.Grant, owner protocol.Principal) bool {
+// mayAsk is whether whoever holds g is let ask for a stream under act at all: the owner, under a share a guest
+// of the owner's account, and for a service a machine of the owner's under its access and nobody else.
+func mayAsk(g protocol.Grant, owner protocol.Principal, act protocol.Action) bool {
 	switch {
+	case (g.Principal.Machine != "") != (act == protocol.ActServiceConnect):
+		return false
 	case g.Principal == owner:
 		return true
 	case g.Principal.Machine != "":
-		return false
+		of := g.Principal
+		of.Machine = ""
+		return g.Via != "" && of == owner
 	}
 	return g.Via != "" && g.Principal.Issuer == owner.Issuer && g.Principal.Tenant == owner.Tenant
 }
@@ -185,7 +199,7 @@ func parseSYN(syn []byte) (synHead, bool) {
 	if err != nil {
 		return synHead{}, false
 	}
-	var h synHead
+	h := synHead{members: len(m)}
 	for name, dst := range map[string]*string{"type": &h.typ, "resource": &h.resource, "mode": &h.mode} {
 		raw, ok := m[name]
 		if !ok {

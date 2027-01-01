@@ -210,7 +210,8 @@ func (s *Session) runStream(st *streamState) {
 			return
 		case <-st.done:
 			return
-		case frame := <-st.queue:
+		case queued := <-st.queue:
+			frame := st.taken(queued)
 			if st.isClosed() {
 				st.dequeued(frame)
 				return

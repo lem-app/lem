@@ -23,6 +23,7 @@ import { useArming } from '@/lib/arming';
 import { passkeys } from '@/lock/keeper';
 import { Busy } from './AddPasskey';
 import { useAttempt } from './attempt';
+import { KeepAccess } from './KeepAccess';
 import { KeepShares, useKeepShares } from './KeepShares';
 import { MachineNames, useActive, useNotTaken } from './MachineNames';
 import { untold, UNTOLD } from './standing';
@@ -124,6 +125,7 @@ export function SignOutOthersDialog({ close, onEnded }: { close: () => void; onE
       <DialogBody className="gap-4">
         {signed && view.lost !== 'signOut' && <MachineNames label="May still open" ids={open} />}
         {!signIn && <KeepShares machineIds={ids} {...keep.props} />}
+        {signed && !ending && <KeepAccess />}
         {busy && <Busy>Waiting for your passkey…</Busy>}
         {ending && <Busy>Ending their sign-ins…</Busy>}
         {(failed !== null || accounts === 'failed' || accounts === 'stale') && (

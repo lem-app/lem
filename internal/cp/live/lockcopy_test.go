@@ -55,10 +55,18 @@ type copyMachine struct {
 
 func (w *copyWorld) machine(b *cptest.Browser) *copyMachine {
 	w.t.Helper()
+	return w.machineAt(b, wire.VersionLockCopy)
+}
+
+func (w *copyWorld) machineAt(b *cptest.Browser, proto int) *copyMachine {
+	w.t.Helper()
 	w.made++
 	m := &copyMachine{Machine: cptest.EnrollMachine(w.t, b, w.h.NewEngine(fmt.Sprintf("198.51.100.%d", w.made))), w: w}
-	m.Proto = []int{wire.Version, wire.VersionSealed, wire.VersionLockCopy}
+	m.Proto = []int{wire.Version, wire.VersionSealed, proto}
 	m.connect()
+	if m.Negotiated != proto {
+		w.t.Fatalf("met at %d", m.Negotiated)
+	}
 	return m
 }
 

@@ -6,12 +6,16 @@ package host
 import (
 	"errors"
 	"fmt"
+	"io"
 	"maps"
+	"net"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	swsp "github.com/lem-app/lem/internal/engine/protocol"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/lock/locktest"
@@ -47,6 +51,30 @@ type accessRig struct {
 	*lockRig
 	conns  map[string]*browser
 	device device
+	served sync.Map // by whose it is, the end of its connection to the service, nil while it lives
+}
+
+// heard is the service both machines use: whoever connects says first who it is.
+func (r *accessRig) heard(c *net.TCPConn) {
+	name := make([]byte, 64)
+	n, err := c.Read(name)
+	if err != nil {
+		return
+	}
+	who := string(name[:n])
+	r.served.Store(who, nil)
+	_, _ = c.Write(name[:n])
+	_, err = io.Copy(c, c)
+	r.served.Store(who, errors.Join(errors.New("over"), err))
+}
+
+func (r *accessRig) says(name string) {
+	r.t.Helper()
+	b := r.conns[name]
+	b.send(1, swsp.FlagDAT, []byte(name))
+	if f := b.nextOn(1); string(f.Payload) != name {
+		r.t.Fatalf("%s: the service says %q", name, f.Payload)
+	}
 }
 
 func (r *accessRig) guestsConnect() {
@@ -71,6 +99,13 @@ func (r *accessRig) machinesConnect(life time.Duration) {
 	}
 	r.conns[oneMachine] = r.establish(r.device.asks(linkID))
 	r.conns[otherMachine] = r.establish(r.device.asks(otherLinkID))
+	r.serviceIs(svcA, serves(r.t, r.heard))
+	for _, name := range []string{oneMachine, otherMachine} {
+		if _, reset := r.conns[name].open(1, tcpSYN(svcA)); reset != nil {
+			r.t.Fatalf("%s: %+v", name, reset)
+		}
+		r.says(name)
+	}
 }
 
 // bend changes the machine's own row of the grant and nothing else.
@@ -95,6 +130,13 @@ func (r *accessRig) revokesAccess() {
 	}
 }
 
+func (r *accessRig) deletesTheService() {
+	r.t.Helper()
+	if a := r.deliver(r.makes("key-delete", protocol.ActServiceDelete, `{}`)); a.State != "succeeded" {
+		r.t.Fatalf("service.delete: %+v %+v", a, a.Error)
+	}
+}
+
 func (r *accessRig) open() (names []string) {
 	for name, b := range r.conns {
 		if r.engine.conn(b.cid) != nil {
@@ -115,6 +157,11 @@ func (r *accessRig) endedOnly(ends []string) {
 	if got := r.open(); !slices.Equal(got, left) {
 		r.t.Fatalf("left %q, want %q", got, left)
 	}
+	for _, name := range ends {
+		if name == oneMachine || name == otherMachine {
+			waitFor(r.t, func() bool { end, _ := r.served.Load(name); return end != nil }, name+": the end at the service")
+		}
+	}
 	for _, name := range left {
 		if name == ownerHandshake {
 			continue
@@ -122,8 +169,12 @@ func (r *accessRig) endedOnly(ends []string) {
 		b, syn := r.conns[name], terminalSYN(trmA)
 		switch name {
 		case oneMachine, otherMachine:
-			if _, live := r.engine.conn(b.cid).lease.Grant(); !live {
-				r.t.Fatalf("%s, which nothing ended, has no lease", name)
+			if end, _ := r.served.Load(name); end != nil {
+				r.t.Fatalf("%s, which nothing ended, at the service: %v", name, end)
+			}
+			r.says(name)
+			if _, reset := b.open(3, tcpSYN(svcA)); reset != nil {
+				r.t.Fatalf("%s, which nothing ended, asks for more: %+v", name, reset)
 			}
 			continue
 		case ownerApp:
@@ -202,6 +253,7 @@ func TestWhatEndsAccessAtTheMachineEndsThatAndNoOther(t *testing.T) {
 			}
 		}, []string{oneMachine}},
 		{"the owner takes a machine's access away", (*accessRig).revokesAccess, []string{oneMachine}},
+		{"the service the machines use is deleted", (*accessRig).deletesTheService, []string{oneMachine, otherMachine}},
 		{"the control plane does", func(r *accessRig) {
 			r.revokes(wire.PolicyRevoke{MachineGrants: []string{linkID}})
 		}, []string{oneMachine}},
@@ -292,6 +344,7 @@ func TestWhatEndsAccessUnderLockEndsThatAndNoOther(t *testing.T) {
 		{"a passkey is added", func(r *accessRig) { r.change(r.passkey, locktest.Add(locktest.NewPasskey())) }, nil},
 		{"Lock is turned off", func(r *accessRig) { r.change(r.passkey, locktest.TurnOff) }, nil},
 		{"the owner takes a machine's proved access away", (*accessRig).revokesAccess, []string{oneMachine}},
+		{"the service the machines use is deleted", (*accessRig).deletesTheService, []string{oneMachine, otherMachine}},
 		{"the control plane does", func(r *accessRig) {
 			r.revokes(wire.PolicyRevoke{MachineGrants: []string{linkID}})
 		}, []string{oneMachine}},

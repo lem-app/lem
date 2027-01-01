@@ -44,8 +44,8 @@ started=$SECONDS
 say() { printf '==> %s\n' "$*"; }
 
 # Measured seconds per test or spec, to deal shards by; an unlisted one counts 60.
-PROBE_SECONDS="TestSharingApps=332 TestSharing=316 TestApp=180 TestRelayQuotaPerUser=77 TestBehindNAT=44 TestControlChannelBlipKeepsTheTerminal=31 TestRelayPoolsApart=13 TestRelayEgressPerUser=11 TestTerminals=4 TestRelayAllowanceCut=4 TestControlChannelCannotBeTakenOver=4 TestTerminalSurvivesEngineRestart=3 TestProxyTargetCannotBeChosen=3 TestPeerConnectionReachesOnlyItsOwnApp=3 TestForeignOriginIsRefusedByTheEngine=2 TestTURNCredentials=62 TestSignOutClosesLiveTerminals=1 TestTURNExpiry=0 TestSignIn=0 TestSecondAccountGetsUniformNotFound=0 TestRelayAllowanceMeterDown=0 TestRelayAbandoned=0 TestOwnTabs=0 TestOtherIDIsNeverTheSameID=0 TestEnrollmentAndMachinesOnline=0 TestCoturn=0 TestBundleTerminatorIdle=0 TestBundleTerminator=0 TestBundleSignUp=0 TestBundleRestored=0 TestBundleRelayDeniesInward=0 TestBundleRateLimit=0 TestBundlePageLoad=0 TestBundleHealthz=0 TestBundleHeaderTimeout=0 TestBundleHeaders=0 TestBundleConnLimitH2=0 TestBundleConnLimit=0 TestBundleBeforeSnapshot=0 TestAppDiscover=0 TestBundleTLS=0"
-PROBE_SECONDS_samesite="TestSharing=314 TestApp=184 TestRelayQuotaPerUser=77 TestBehindNAT=43 TestControlChannelBlipKeepsTheTerminal=16 TestRelayPoolsApart=13 TestRelayEgressPerUser=11 TestTerminals=4 TestControlChannelCannotBeTakenOver=4 TestProxyTargetCannotBeChosen=3 TestPeerConnectionReachesOnlyItsOwnApp=3 TestTerminalSurvivesEngineRestart=2 TestSharingApps=2 TestForeignOriginIsRefusedByTheEngine=2 TestTURNCredentials=62 TestSignOutClosesLiveTerminals=1 TestTURNExpiry=0 TestSignIn=0 TestSecondAccountGetsUniformNotFound=0 TestRelayAllowanceMeterDown=0 TestRelayAllowanceCut=0 TestRelayAbandoned=0 TestOwnTabs=0 TestOtherIDIsNeverTheSameID=0 TestEnrollmentAndMachinesOnline=0 TestCoturn=0 TestBundleTLS=0 TestBundleTerminatorIdle=0 TestBundleTerminator=0 TestBundleSignUp=0 TestBundleRestored=0 TestBundleRelayDeniesInward=0 TestBundleRateLimit=0 TestBundlePageLoad=0 TestBundleHealthz=0 TestBundleHeaderTimeout=0 TestBundleHeaders=0 TestBundleConnLimitH2=0 TestBundleConnLimit=0 TestBundleBeforeSnapshot=0 TestAppDiscover=0"
+PROBE_SECONDS="TestSharingApps=332 TestSharing=316 TestApp=180 TestRelayQuotaPerUser=77 TestBehindNAT=44 TestControlChannelBlipKeepsTheTerminal=31 TestRelayBandwidth=21 TestRelaySecond=23 TestRelayPoolsApart=13 TestRelayEgressPerUser=11 TestTerminals=4 TestRelayAllowanceCut=4 TestControlChannelCannotBeTakenOver=4 TestTerminalSurvivesEngineRestart=3 TestProxyTargetCannotBeChosen=3 TestPeerConnectionReachesOnlyItsOwnApp=3 TestForeignOriginIsRefusedByTheEngine=2 TestTURNCredentials=62 TestSignOutClosesLiveTerminals=1 TestTURNExpiry=0 TestSignIn=0 TestSecondAccountGetsUniformNotFound=0 TestRelayAllowanceMeterDown=0 TestRelayAbandoned=0 TestOwnTabs=0 TestOtherIDIsNeverTheSameID=0 TestEnrollmentAndMachinesOnline=0 TestCoturn=0 TestBundleTerminatorIdle=0 TestBundleTerminator=0 TestBundleSignUp=0 TestBundleRestored=0 TestBundleRelayDeniesInward=0 TestBundleRateLimit=0 TestBundlePageLoad=0 TestBundleHealthz=0 TestBundleHeaderTimeout=0 TestBundleHeaders=0 TestBundleConnLimitH2=0 TestBundleConnLimit=0 TestBundleBeforeSnapshot=0 TestAppDiscover=0 TestBundleTLS=0"
+PROBE_SECONDS_samesite="TestSharing=314 TestApp=184 TestRelayQuotaPerUser=77 TestBehindNAT=43 TestControlChannelBlipKeepsTheTerminal=16 TestRelayBandwidth=21 TestRelaySecond=23 TestRelayPoolsApart=13 TestRelayEgressPerUser=11 TestTerminals=4 TestControlChannelCannotBeTakenOver=4 TestProxyTargetCannotBeChosen=3 TestPeerConnectionReachesOnlyItsOwnApp=3 TestTerminalSurvivesEngineRestart=2 TestSharingApps=2 TestForeignOriginIsRefusedByTheEngine=2 TestTURNCredentials=62 TestSignOutClosesLiveTerminals=1 TestTURNExpiry=0 TestSignIn=0 TestSecondAccountGetsUniformNotFound=0 TestRelayAllowanceMeterDown=0 TestRelayAllowanceCut=0 TestRelayAbandoned=0 TestOwnTabs=0 TestOtherIDIsNeverTheSameID=0 TestEnrollmentAndMachinesOnline=0 TestCoturn=0 TestBundleTLS=0 TestBundleTerminatorIdle=0 TestBundleTerminator=0 TestBundleSignUp=0 TestBundleRestored=0 TestBundleRelayDeniesInward=0 TestBundleRateLimit=0 TestBundlePageLoad=0 TestBundleHealthz=0 TestBundleHeaderTimeout=0 TestBundleHeaders=0 TestBundleConnLimitH2=0 TestBundleConnLimit=0 TestBundleBeforeSnapshot=0 TestAppDiscover=0"
 SPEC_SECONDS="own-tabs=417 baseline=195 long=115 hostile=100 sharing-apps=94 relay=79 signout=49 nat=66 path=170 frame-site=44 sharing=43 mobile=42 sessions=255 workspace=33 admin=16 restart=11 signin=7 signup=4 own-tabs:548=125 own-tabs:441=51 own-tabs:582=51 own-tabs:391=48 own-tabs:643=42 own-tabs:300=18 own-tabs:324=17 own-tabs:603=16 own-tabs:181=13 own-tabs:224=13 own-tabs:356=13 own-tabs:271=12 own-tabs:721=0"
 SPEC_SECONDS_firefox="baseline=193 own-tabs=133 long=119 hostile=106 relay=88 signout=64 sharing-apps=56 nat=52 path=170 frame-site=50 workspace=31 signin=14 restart=12 signup=9 sessions=261"
 SPEC_SECONDS_webkit="baseline=217 hostile=136 relay=95 signout=72 sharing-apps=60 frame-site=53 nat=52 path=170 workspace=41 long=24 restart=16 signin=14 signup=9 own-tabs=0 sessions=271"
@@ -309,6 +309,9 @@ serve_requests() {
             res=ok
           else res="failed"; fi
           say "$out" ;;
+        "coturn-edge 0" | "coturn-edge 500")
+          say "asked: $action"
+          if timeout 60 "${COMPOSE[@]}" exec -T coturn sh /usr/local/bin/coturn-edge.sh "${action#* }" >/dev/null; then res=ok; else res="failed"; fi ;;
         "restart coturn")
           # The meter shares coturn's network namespace and loses it with the
           # old container, so it restarts too. The cut lane only: no relay
@@ -356,6 +359,22 @@ serve_requests() {
           if [ "${E2E_LANE:-}" = lock ] &&
             "${COMPOSE[@]}" exec -T -u 0 control sh -c 'sed -i "s/\"lock\": {\"enabled\": [a-z]*}/\"lock\": {\"enabled\": $1}/" "$LEM_CONFIG" && grep -q "\"enabled\": $1}," "$LEM_CONFIG"' sh "${action##* }" >/dev/null 2>&1 &&
             control_again; then res=ok; else res="failed"; fi ;;
+        "offer-version 17" | "offer-version shipped")
+          # The lock lane only: whether the control plane is the one that offers the version at which machines
+          # reach each other, or the one that ships (e2e/config/control.sh).
+          say "asked: $action"
+          how="rm -f"
+          [ "${action#* }" = shipped ] || how=touch
+          if [ "${E2E_LANE:-}" = lock ] &&
+            "${COMPOSE[@]}" exec -T -u 0 control sh -c "$how /etc/lem-control/proto17" >/dev/null 2>&1 &&
+            control_again; then res=ok; else res="failed"; fi ;;
+        "offers shipped")
+          # Asked of the program that runs, by the versions it says it offers.
+          # shellcheck disable=SC2016 # expanded in the container
+          if out="$("${COMPOSE[@]}" exec -T control sh -c 'for p in /proc/[0-9]*/exe; do
+              e="$(readlink "$p")" || continue
+              case "$e" in */lem-control*) echo "${e##*/}: $("$e" version --protocol | sort -n | tail -n 1)" ;; esac
+            done' 2>/dev/null)" && [ "$out" = "lem-control: 16" ]; then res=ok; else res="the control plane is ${out:-not running}"; fi ;;
         "reenrol all")
           # The lock lane only: the machines go to another account, with nothing
           # left of the one before. Its log goes too, or a link shown there
@@ -588,7 +607,7 @@ phase() {
 # The lock lane's tests are what shows that a machine refuses a browser, so
 # none may drop out unseen: how many there are, and the reasons for which one
 # may be skipped, a pattern. No reason: none may.
-LOCK_TESTS=42
+LOCK_TESTS=44
 # lock_lane_ok RESULTS LIST ARG...: RESULTS is Playwright's JSON report; LIST
 # its --list output, with the ARGs of this shard, or - for a whole lane. Every
 # test ran and passed: a skipped one is red too. Says it in one line.
@@ -638,6 +657,9 @@ spec_shard() {
   mapfile -t pw_shard < <(spec_args <<<"$got")
   say "browser shard $E2E_SHARD: ${pw_shard[*]}"
 }
+# Milliseconds. What is left of the job's 30 minutes builds the images, starts
+# the topology and uploads the logs. A green shard takes up to 18 minutes.
+shard_limit() { if [ "${E2E_LANE:-}" = lock ]; then echo 1200000; else echo 1440000; fi; }
 for ph in $PHASES; do
   case "$ph" in
     enroll) phase enroll playwright pnpm exec playwright test --project=enroll ;;
@@ -646,7 +668,7 @@ for ph in $PHASES; do
       # The limits of a part's tests, each run twice, come to more than the
       # job's (e2e.yml): stopped here, a bad run still says what it did.
       limit=()
-      if [ "${E2E_LANE:-}" = lock ] && [ -n "${E2E_SHARD:-}" ]; then limit=(--global-timeout=1200000); fi
+      [ -z "${E2E_SHARD:-}" ] || limit=(--global-timeout="$(shard_limit)")
       phase browsers playwright pnpm exec playwright test "${projects[@]}" "${pw_shard[@]}" "${limit[@]}" ${PW_ARGS:-}
       ;;
     probe) phase probe probe -test.v -test.timeout 45m -test.skip '^TestZZEgress$' ${probe_run:+-test.run "$probe_run"} "$@" ;;

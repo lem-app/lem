@@ -236,7 +236,7 @@ const PATH_AGAIN_MS = 1000;
 /** A restart's session.ping n: 16 bytes, base64url without padding. */
 const PING_N = /^[A-Za-z0-9_-]{22}$/;
 
-export const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'files', 'agent_ask', 'agent_start', 'agent_layout', 'overhang', 'sessions_ask', 'open_answer', 'open_return', 'agent_push', 'agent_unpush', 'screen', 'screen_off', 'wheel', 'touch', 'look', 'go']);
+export const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'files', 'agent_ask', 'agent_start', 'agent_layout', 'agent_panes', 'agent_session', 'overhang', 'sessions_ask', 'open_answer', 'open_return', 'agent_push', 'agent_unpush', 'screen', 'screen_off', 'wheel', 'touch', 'look', 'go']);
 
 /**
  * One resource frame. env carries what the browser provides, so the
@@ -264,10 +264,12 @@ export const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'cl
  *   onFiles()               a terminal: D asks it to open its Files panel
  *   onAgentAsk()            a terminal: D asks it to open its question about the
  *                           Claude Code plugin
+ *   onAgentPanes(panes)     a terminal: 'focused' or 'every', whose conversation it shows
+ *   onAgentSession(key)     a terminal: the user opened this session
  *   onOpenAnswer(id, state) a terminal: what became of an open_ask
  *   onOpenReturn(id, url)   a terminal: the address its sign-in ended on
- *   onSessionsAsk(on)       a terminal, or a machine's own connection: whether D wants the
- *                           machine's live agent sessions told
+ *   onSessionsAsk(on, panes) a terminal, or a machine's own connection: whether D wants the
+ *                           machine's live agent sessions told, and of which panes
  *   onAgentPush(sub)        a terminal: this browser's push subscription, for the machine
  *   onAgentUnpush(endpoint) a terminal: that subscription is over
  *   onScreen(msg)           a terminal: this browser may keep its last screen
@@ -290,6 +292,7 @@ export class ResourceFrame {
         this.parents = [];         // the admitted parent origins (start)
         this.parentOrigin = null;  // the accepted init's origin: the only one after it
         this.cert = null;          // this connection's RTCCertificate
+        this.first = null;         // the first connection's, from start() until its prepare
         this.fpB = null;           // its fingerprint, 32 bytes
         this.fpH = null;           // the host's, from the offer that opened the connection
         // A restart round: null | 'applying' (its offer not yet in place:
@@ -340,6 +343,9 @@ export class ResourceFrame {
             this.teardown('closed');
             for (const close of this.retired.values()) close();
         });
+        // The browser makes it on another thread, while this one goes on with the page.
+        this.first = this.makeCertificate();
+        this.first.catch(() => {});     // its prepare says so
         // To each admitted parent origin, each exactly.
         for (const o of this.parents) w.parent.postMessage({ v: 1, t: 'ready', build: this.config.build }, o);
         return true;
@@ -404,7 +410,9 @@ export class ResourceFrame {
         else if (t === 'agent_layout' && this.kind === 'terminal') this.hooks.onAgentLayout?.(msg.layout);
         // Never an app's: its realm is app script's, which is told nothing of the machine's agents.
         // Nor through a tab's shell, which shows one resource and is told of no other terminal.
-        else if (t === 'sessions_ask' && this.kind === 'terminal' && !this.viaTab) this.hooks.onSessionsAsk?.(msg.on === true);
+        else if (t === 'sessions_ask' && this.kind === 'terminal' && !this.viaTab) this.hooks.onSessionsAsk?.(msg.on === true, msg.panes ?? 'focused');
+        else if (t === 'agent_panes' && this.kind === 'terminal' && !this.viaTab) this.hooks.onAgentPanes?.(msg.panes);
+        else if (t === 'agent_session' && this.kind === 'terminal' && !this.viaTab) this.hooks.onAgentSession?.(msg.session);
         else if (t === 'open_answer' && this.kind === 'terminal' && !this.viaTab) this.hooks.onOpenAnswer?.(msg.id, msg.state);
         else if (t === 'open_return' && this.kind === 'terminal' && !this.viaTab) this.hooks.onOpenReturn?.(msg.id, msg.url);
         // A terminal's alone: an app's realm is app script's, which is never handed the browser's
@@ -476,31 +484,37 @@ export class ResourceFrame {
             : `http://127.0.0.1${u.port === 80 ? '' : `:${u.port}`}`;
     }
 
-    // prepare: a fresh certificate per connection, never
-    // stored, and its fingerprint from a throwaway offer. Ends any
-    // connection this frame still has.
+    // prepare: a fresh certificate per connection, never stored. Ends any connection this frame still has.
     async onPrepare() {
         this.teardown('closed');
         // No fingerprint, so no permit is minted for a frame that would only answer failed: the
         // dashboard's wait for it ends as a failed connection.
         if (this.broken) return;
         const gen = ++this.preparing;
-        const PC = this.rtc.RTCPeerConnection;
-        const cert = await PC.generateCertificate({ name: 'ECDSA', namedCurve: 'P-256' });
-        const probe = new PC({ certificates: [cert] });
-        let fp;
-        try {
-            probe.createDataChannel('probe');
-            const offer = await probe.createOffer();
-            fp = parseSdpFingerprint(offer.sdp);
-        } finally {
-            probe.close();
-        }
+        const first = this.first;
+        this.first = null;
+        const { cert, fp } = await (first ?? this.makeCertificate());
         // A later prepare won, or the page failed while the certificate was made.
         if (gen !== this.preparing || this.broken) return;
         this.cert = cert;
         this.fpB = fp;
         this.post({ v: 1, t: 'fp', fp_b: x5tS256(fp) });
+    }
+
+    async makeCertificate() {
+        const PC = this.rtc.RTCPeerConnection;
+        const cert = await PC.generateCertificate({ name: 'ECDSA', namedCurve: 'P-256' });
+        const said = cert.getFingerprints?.().find((f) => f.algorithm === 'sha-256');
+        if (said !== undefined) return { cert, fp: Uint8Array.from(said.value.split(':'), (h) => parseInt(h, 16)) };
+        // Else from an offer, though a page's first one can hold this thread for 100 ms and more.
+        const probe = new PC({ certificates: [cert] });
+        try {
+            probe.createDataChannel('probe');
+            const offer = await probe.createOffer();
+            return { cert, fp: parseSdpFingerprint(offer.sdp) };
+        } finally {
+            probe.close();
+        }
     }
 
     // offer: only for the certificate just reported, and only once. D has
