@@ -29,6 +29,8 @@ import type {
   InventoryItem,
   ResourceListAnswer,
   ResourceListResponse,
+  SealedPutRequest,
+  SealedResponse,
   MeResponse,
   SessionListResponse,
   RelayUsageResponse,
@@ -62,6 +64,10 @@ export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 export type WorkspacePut =
   | { kind: 'stored'; revision: number }
   | { kind: 'conflict'; userId: string; revision: number; state: WorkspaceState };
+
+// The revision of each document that was sent, 0 for the other.
+export type SealedPut =
+  { kind: 'stored'; names: number; workspace: number } | { kind: 'conflict'; now: SealedResponse };
 
 export interface Api {
   me(): Promise<MeResponse | null>;
@@ -162,6 +168,14 @@ export class HttpApi implements Api {
   names: {
     machines(list: readonly MachineSummary[]): void;
     open(list: ResourceListResponse): Promise<ResourceListResponse>;
+  } | null = null;
+  // What reads and writes the names of machines, where the control plane is not to (machine/sealed-account.ts).
+  account: {
+    machines(list: MachineSummary[]): Promise<MachineSummary[]>;
+    rename(machineId: string, name: string, readable: () => Promise<void>): Promise<void>;
+    claim(name: string, claim: (alias: string) => Promise<LinkClaim>): Promise<LinkClaim>;
+    share(s: ShareItem): ShareItem;
+    revoked(machineId: string): void;
   } | null = null;
   constructor(
     fetchImpl: Fetch = (i, init) => fetch(i, init),
@@ -295,7 +309,7 @@ export class HttpApi implements Api {
       }),
     );
     this.names?.machines(r.machines);
-    return r;
+    return this.account === null ? r : { machines: await this.account.machines(r.machines) };
   }
 
   async resources(machineId: string): Promise<ResourceListResponse> {
@@ -355,13 +369,17 @@ export class HttpApi implements Api {
   async revokeMachine(machineId: string, lastSeen?: number): Promise<void> {
     const unless = lastSeen === undefined ? '' : `?last_seen=${lastSeen}`;
     await this.call('POST', `/v1/machines/${encodeURIComponent(machineId)}/revoke${unless}`, null, 204);
+    this.account?.revoked(machineId);
   }
 
   async renameMachine(machineId: string, alias: string): Promise<void> {
-    await this.call('POST', `/v1/machines/${encodeURIComponent(machineId)}/rename`, null, 204, {
-      name: 'machine.rename.request',
-      value: { alias },
-    });
+    const readable = async () => {
+      await this.call('POST', `/v1/machines/${encodeURIComponent(machineId)}/rename`, null, 204, {
+        name: 'machine.rename.request',
+        value: { alias },
+      });
+    };
+    await (this.account === null ? readable() : this.account.rename(machineId, alias, readable));
   }
 
   async sessions(): Promise<SessionListResponse> {
@@ -408,41 +426,66 @@ export class HttpApi implements Api {
     state: WorkspaceState,
     resend = this.mayBeTrusted(),
   ): Promise<WorkspacePut> {
-    const res = await this.fetch('/v1/workspace', {
+    const body = encodeHttp('workspace.put.request', { user_id: userId, revision, state });
+    const { stored, text } = await this.put('/v1/workspace', body, true, resend);
+    if (stored) return { kind: 'stored', revision: decodeHttp('workspace.put.response', text).revision };
+    const c = decodeHttp('workspace.conflict', text);
+    return { kind: 'conflict', userId: c.user_id, revision: c.revision, state: c.state };
+  }
+
+  async sealed(): Promise<SealedResponse> {
+    return must(await this.call('GET', '/v1/sealed', 'sealed.response', 200));
+  }
+
+  // The layout alone may outlive the page, as putWorkspace: sealed it stays within the keepalive budget,
+  // and the names may not.
+  async putSealed(req: SealedPutRequest): Promise<SealedPut> {
+    const body = encodeHttp('sealed.put.request', req);
+    const { stored, text } = await this.put('/v1/sealed', body, req.names === undefined, this.mayBeTrusted());
+    if (!stored) return { kind: 'conflict', now: decodeHttp('sealed.conflict', text) };
+    const r = decodeHttp('sealed.put.response', text);
+    return { kind: 'stored', names: r.names_revision ?? 0, workspace: r.workspace_revision ?? 0 };
+  }
+
+  // Over the revision in it, or not at all: then the answer is what is there.
+  private async put(
+    path: string,
+    body: string,
+    keepalive: boolean,
+    resend: boolean,
+  ): Promise<{ stored: boolean; text: string }> {
+    const res = await this.fetch(path, {
       method: 'PUT',
       credentials: 'same-origin',
       redirect: 'error',
-      keepalive: true,
-      headers: this.headers('/v1/workspace', {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      }),
-      body: encodeHttp('workspace.put.request', { user_id: userId, revision, state }),
+      keepalive,
+      headers: this.headers(path, { 'Content-Type': 'application/json', Accept: 'application/json' }),
+      body,
     });
     const text = await res.text();
     if (text.length > MAX_BODY) throw new Error('response too large');
-    if (res.status === 200)
-      return { kind: 'stored', revision: decodeHttp('workspace.put.response', text).revision };
-    if (res.status === 409) {
-      const c = decodeHttp('workspace.conflict', text);
-      return { kind: 'conflict', userId: c.user_id, revision: c.revision, state: c.state };
-    }
+    if (res.status === 200 || res.status === 409) return { stored: res.status === 200, text };
     let problem: Problem;
     try {
       problem = decodeHttp('problem', text);
     } catch {
-      throw new Error(`unexpected ${res.status} from /v1/workspace`);
+      throw new Error(`unexpected ${res.status} from ${path}`);
     }
-    if (problem.status !== res.status) throw new Error(`unexpected ${res.status} from /v1/workspace`);
+    if (problem.status !== res.status) throw new Error(`unexpected ${res.status} from ${path}`);
     if (resend && this.cookieChanged(problem)) {
       await new Promise((r) => setTimeout(r, COOKIE_MS));
-      return this.putWorkspace(userId, revision, state, false);
+      return this.put(path, body, keepalive, false);
     }
     throw this.refused(problem);
   }
 
+  private named(s: ShareItem): ShareItem {
+    return this.account?.share(s) ?? s;
+  }
+
   async shares(): Promise<ShareListResponse> {
-    return must(await this.call('GET', '/v1/shares', 'share.list.response', 200));
+    const r = must(await this.call('GET', '/v1/shares', 'share.list.response', 200));
+    return { ...r, shares: r.shares.map((s) => this.named(s)) };
   }
 
   async createShare(req: ShareCreateRequest): Promise<ShareCreateResponse> {
@@ -458,13 +501,16 @@ export class HttpApi implements Api {
     // What the screen showed goes with the confirmation, so the CP refuses a share that changed
     // since.
     const body = { name: 'share.confirm.request', value: shown };
-    return must(await this.call('POST', `${sharePath(shareId)}/confirm`, 'share.response', 200, body)).share;
+    const r = must(await this.call('POST', `${sharePath(shareId)}/confirm`, 'share.response', 200, body));
+    return this.named(r.share);
   }
 
   async repinShare(shareId: string): Promise<ShareItem> {
     // Empty body: the control plane builds the grant from the share it holds, and never learns
     // which program serves the port.
-    return must(await this.call('POST', `${sharePath(shareId)}/repin`, 'share.response', 200)).share;
+    return this.named(
+      must(await this.call('POST', `${sharePath(shareId)}/repin`, 'share.response', 200)).share,
+    );
   }
 
   async revokeShare(shareId: string): Promise<void> {
@@ -564,12 +610,14 @@ export class HttpApi implements Api {
   }
 
   async claimLink(rid: string, tenantId: string, alias: string): Promise<LinkClaim> {
-    return must(
-      await this.call('POST', `/v1/links/${encodeURIComponent(rid)}/claim`, 'link.claim.response', 200, {
-        name: 'link.claim.request',
-        value: { tenant_id: tenantId, alias },
-      }),
-    );
+    const claim = async (as: string) =>
+      must(
+        await this.call('POST', `/v1/links/${encodeURIComponent(rid)}/claim`, 'link.claim.response', 200, {
+          name: 'link.claim.request',
+          value: { tenant_id: tenantId, alias: as },
+        }),
+      );
+    return this.account === null ? claim(alias) : this.account.claim(alias, claim);
   }
 
   async linkHello(rid: string): Promise<LinkHello | null> {

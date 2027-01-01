@@ -1143,6 +1143,7 @@ type MeResponse struct {
 	ShortSession *ShortSession `json:"short_session,omitempty"`
 	CanTrust     bool          `json:"can_trust,omitempty"`
 	ScreenHalf   string        `json:"screen_half,omitempty"`
+	SealedNames  bool          `json:"sealed_names,omitempty"`
 }
 
 type ShortSession struct {

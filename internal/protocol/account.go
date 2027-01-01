@@ -339,7 +339,7 @@ func (k AccountKey) OpenDoc(kind DocKind, seen Seen, b []byte) ([]byte, Seen, er
 }
 
 // One machine in `names`: what it is called, the key it signs with, and N_m, which opens the names
-// it sealed while it is offline.
+// it sealed while it is offline. Pub is all zero until a browser has met the machine.
 type MachineNames struct {
 	MachineID  string
 	KeyVersion uint32
@@ -383,7 +383,7 @@ func ParseNames(b []byte) ([]MachineNames, error) {
 			NameKey: NameKey(r.take(NameKeyLen)), Pub: [32]byte(r.take(32))}
 		m.Name = string(r.take(r.u16()))
 		r.need(m.MachineID > last && m.KeyVersion >= 1 && (m.Epoch == 0) == (m.NameKey == NameKey{}))
-		r.need(!r.bad && strictPoint(m.Pub[:]) && ValidLabel(m.Name))
+		r.need(!r.bad && (m.Pub == [32]byte{} || strictPoint(m.Pub[:])) && ValidLabel(m.Name))
 		last = m.MachineID
 		out = append(out, m)
 	}

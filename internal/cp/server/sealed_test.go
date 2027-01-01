@@ -162,6 +162,31 @@ func TestSealedRoundTripAndConflict(t *testing.T) {
 	}
 }
 
+// Off, the first question is answered as ever. An account that has sealed goes on so where the switch
+// is off, or its next browser would write readable what the others have sealed.
+func TestSealedNamesAreAskedForOnlyWhereTurnedOn(t *testing.T) {
+	asked := func(b wsClient) bool {
+		return cptest.Body[wire.MeResponse](t, b.Do(http.MethodGet, "/v1/me", nil), "me.response").SealedNames
+	}
+	on := cptest.New(t, func(s *cptest.Setup) { s.Config.SealedNames = true })
+	if !asked(wsSignedIn(t, on, cptest.Alice.Subject)) {
+		t.Fatal("turned on, and not asked for")
+	}
+	h := cptest.New(t)
+	a, b := wsSignedIn(t, h, cptest.Alice.Subject), wsSignedIn(t, h, cptest.Bob.Subject)
+	if r := a.Do(http.MethodGet, "/v1/me", nil); bytes.Contains(r.Body, []byte("sealed")) {
+		t.Fatalf("off by default: %s", r.Body)
+	}
+	m := cptest.EnrollMachine(t, a.Browser, h.NewEngine("192.0.2.10"))
+	mustPutSealed(t, a, sealedOf(0, 1, "names"), nil, wrapSet(1, m.ID))
+	if !asked(a) || !asked(wsSignedIn(t, h, cptest.Alice.Subject)) {
+		t.Fatal("an account that has sealed is told to stop")
+	}
+	if asked(b) {
+		t.Fatal("asked of another account")
+	}
+}
+
 func TestSealedIsTheOwnersAlone(t *testing.T) {
 	h := cptest.New(t, cptest.WithFastTiming, cptest.WithSharing)
 	a := wsSignedIn(t, h, cptest.Alice.Subject)
