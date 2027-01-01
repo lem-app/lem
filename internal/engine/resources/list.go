@@ -78,15 +78,15 @@ func (fl *FolderList) JSON() []byte {
 // ListHome asks for the user's home folder.
 const ListHome = "~"
 
-// ListFolder lists a folder for the owner's typing permit of terminal ref: "" the folder of the
-// terminal's program in front, ListHome the user's home, or an absolute path. Anyone else, a guest
+// ListFolder lists a folder for the owner's typing permit of terminal ref: "" the folder a file
+// dropped on the terminal goes to (terminalFolder), ListHome the user's home, or an absolute path. Anyone else, a guest
 // who may type included, is refused as if the terminal did not exist.
 func (m *Manager) ListFolder(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, path string) (*FolderList, error) {
 	return m.listFolder(ctx, l, ref, path)
 }
 
 func (m *Manager) listFolder(ctx context.Context, l lease, ref protocol.Ref, path string) (*FolderList, error) {
-	folder, home, err := m.terminalFolder(ctx, l, ref)
+	folder, home, err := m.terminalFolder(ctx, l, ref, "")
 	if err != nil {
 		return nil, err
 	}

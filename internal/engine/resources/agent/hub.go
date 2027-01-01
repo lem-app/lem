@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lem-app/lem/internal/engine/resources/internal/peer"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -182,7 +183,7 @@ type session struct {
 
 	// For the list of live sessions (Live).
 	key   string
-	pid   int
+	agent peer.Process
 	title string
 	does  string
 	since time.Time
@@ -238,14 +239,14 @@ func (h *Hub) keyed(key string) *session {
 }
 
 // Where is the terminal or pane that the session of key runs in, and its agent's process.
-func (h *Hub) Where(key string) (in string, pid int, ok bool) {
+func (h *Hub) Where(key string) (in string, agent peer.Process, ok bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	s := h.keyed(key)
 	if s == nil {
-		return "", 0, false
+		return "", peer.Process{}, false
 	}
-	return s.term, s.pid, true
+	return s.term, s.agent, true
 }
 
 // shownTo is the session page sub reads: the one it named, else what its terminal shows.
@@ -298,7 +299,7 @@ func (h *Hub) begin(term string, l *link, m message) *session {
 	s := &session{h: h, term: term, link: l, conv: m.Conv, can: []string{}, who: *m.Session, epoch: digits(), cut: m.Cut, byID: map[string]*item{},
 		does: Idle, since: h.now()}
 	if l != nil {
-		s.pid, s.key = l.pid, l.key
+		s.agent, s.key = l.agent, l.key
 	}
 	for _, do := range takes {
 		if oneOf(do, m.Can...) {

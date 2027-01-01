@@ -11,7 +11,15 @@ import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { vi } from 'vitest';
 import { ProblemError } from '@/api/client';
 import type { CidMessage, Signaling } from '@/api/signaling';
-import type { AppItem, FrameIn, FrameOut, ProblemCode, SignalingOut, TerminalItem } from '@/api/types';
+import type {
+  AppItem,
+  FrameIn,
+  FrameOut,
+  IceServer,
+  ProblemCode,
+  SignalingOut,
+  TerminalItem,
+} from '@/api/types';
 import type { ConnectionLock } from '@/lock/tab';
 import { ResourceConnection, type ConnectionApi } from '@/runtime/connection';
 import type { FrameHostLike } from '@/runtime/frame-host';
@@ -80,6 +88,7 @@ export function setup(
     autoFp = true,
     autoReady = false,
     relay = false,
+    ice,
     vectorOn = 1,
     note,
     engineVersion,
@@ -91,6 +100,7 @@ export function setup(
     liveness = false,
     lock,
     screen,
+    page,
   }: {
     /** What is connected to: a terminal, or an app. */
     kind?: 'terminal' | 'app';
@@ -98,6 +108,8 @@ export function setup(
     /** The frame says it is ready whenever it is loaded. */
     autoReady?: boolean;
     relay?: boolean;
+    /** The ICE servers the CP hands out, in place of relay's. */
+    ice?: IceServer[];
     vectorOn?: number;
     note?: 'exhausted' | 'unavailable';
     engineVersion?: string;
@@ -114,6 +126,8 @@ export function setup(
     lock?: ConnectionLock;
     /** The terminal's last screen, kept for a page loaded again. */
     screen?: TerminalScreen;
+    /** An app's first page, and the key its frame keeps its page under. */
+    page?: { path?: string; hash?: string; pageKey?: string };
   } = {},
 ) {
   const posted: FrameOut[] = [];
@@ -198,12 +212,14 @@ export function setup(
         permit: v.permit,
         host_key: { pub: v.host_key, key_version: v.key_version },
         // relay: the CP handed out a relay, as the hosted service does.
-        ice_servers: relay
-          ? [
-              { urls: ['stun:turn.example:3478'] },
-              { urls: ['turns:turn.example:443?transport=tcp'], username: '1:h', credential: 'c' },
-            ]
-          : [],
+        ice_servers:
+          ice ??
+          (relay
+            ? [
+                { urls: ['stun:turn.example:3478'] },
+                { urls: ['turns:turn.example:443?transport=tcp'], username: '1:h', credential: 'c' },
+              ]
+            : []),
         // note: the CP handed out no relay, and says why (12).
         ...(note !== undefined ? { relay: note } : {}),
         ...(mode !== undefined ? { mode } : {}),
@@ -256,6 +272,7 @@ export function setup(
     ...(liveness ? { liveness: true as const } : {}),
     ...(lock !== undefined ? { lock } : {}),
     ...(screen !== undefined ? { screen } : {}),
+    ...page,
   };
   const conn = new ResourceConnection(deps);
   const frame = (m: FrameIn) => host.onMessage?.(m);
@@ -296,6 +313,7 @@ export async function connected(
   v: OfferVector,
   opts: {
     relay?: boolean;
+    ice?: IceServer[];
     vectorOn?: number;
     note?: 'exhausted' | 'unavailable';
     guest?: string;
@@ -304,6 +322,7 @@ export async function connected(
     liveness?: boolean;
     lock?: ConnectionLock;
     screen?: TerminalScreen;
+    page?: { path?: string; hash?: string; pageKey?: string };
   } = {},
 ) {
   const s = setup(v, opts);
