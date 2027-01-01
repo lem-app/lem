@@ -60,6 +60,9 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
   minutes, and is no longer listed as online.
 - The Agent view and the list of sessions keep an agent in a herdr pane when the pane is moved to another
   workspace, and find it again after herdr updated in place. Until now it went missing.
+- A file dropped on a herdr session goes to the folder that session works in, and one dropped on a terminal
+  with herdr in front to its focused pane's. Until now both went to the folder herdr was started in. The Files
+  panel opens in the focused pane's folder too. Update the machine with `lem update`.
 - A terminal or app opened in Chrome or Edge, from a session's row on Home or anywhere else, has the keyboard
   each time. Now and then it opened without it, and what you typed was lost until you clicked in the pane.
 

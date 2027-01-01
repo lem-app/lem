@@ -692,19 +692,26 @@ export class FileSender {
         return s;
     }
 
-    // Where a dropped file would go: { folder, home }.
-    async folder(swsp) {
-        const v = await this.open(swsp, { type: 'folder', rest: {} }).result.promise;
+    // Where a dropped file would go: { folder, home, session }. session is the key of the session it
+    // is for, null for the terminal, and is given back null by an engine that knows none.
+    async folder(swsp, session = null) {
+        let v;
+        try {
+            v = await this.open(swsp, { type: 'folder', rest: session === null ? {} : { session } }).result.promise;
+        } catch (e) {
+            if (session !== null && e.code === 'invalid_argument') return this.folder(swsp);
+            throw e;
+        }
         if (typeof v.folder !== 'string' || typeof v.home !== 'string') throw new FileError('unavailable');
-        return v;
+        return { folder: v.folder, home: v.home, session };
     }
 
     // Sends file; resolves to the path it is at on the machine. A dropped file ('here') names
     // the folder the user was shown when folder is one (the engine said it checks it), which the
-    // engine writes in only while it is still the terminal's. progress(fraction) after each
+    // engine writes in only while it is still the terminal's, or session's. progress(fraction) after each
     // piece. A failure rejects with a FileError whose code says why; nothing of the file is left.
-    async send(swsp, file, into, folder, progress = () => {}, signal = null) {
-        const where = into === 'here' && folder !== null ? { into, folder } : { into };
+    async send(swsp, file, into, folder, progress = () => {}, signal = null, session = null) {
+        const where = into === 'here' && folder !== null ? { into, ...(session === null ? {} : { session }), folder } : { into };
         const s = this.open(swsp, { type: 'file', rest: { ...where, name: file.name || '', size: file.size } });
         const id = s.id;
         try {
@@ -3643,20 +3650,23 @@ function terminal(frame, trip, early) {
         if (failed !== null) say(failed);
     }
     // The Agent view's files go by the same streams, one at a time behind the terminal's own, and
-    // only where the terminal takes files: the owner's typing stream. Their paths go with the
-    // message, never typed here.
+    // only where the terminal takes files: the owner's typing stream. One that is no picture goes to the
+    // folder of the session shown, by its key. Their paths go with the message, never typed here.
     // What the Agent view sent over a relayed connection since the user was last asked: the ask is
     // for what goes together, as for a drop of many files.
     let agentRelayed = 0;
     const agentFiles = {
         can: () => filesOn(),
-        send: (file, into, progress, signal) => {
+        // Where a file dropped on the session of that key goes, null where the engine does not check it.
+        folder: async (session) => (filesOn() && stream.folderChecked === true ? files.folder(stream.swsp, session) : null),
+        // to is what folder() gave, or { session } where the person was not told.
+        send: (file, into, to, progress, signal) => {
             const go = filesQueue.then(async () => {
                 if (!filesOn()) throw new FileError('disconnected');
                 if (signal?.aborted) throw new FileError('cancelled');
                 if (file.size > FILES.max) throw new FileError('too_large');
-                let folder = null;
-                if (into === 'here' && stream.folderChecked === true) ({ folder } = await files.folder(stream.swsp));
+                let { folder = null, session } = to;
+                if (into === 'here' && folder === null && stream.folderChecked === true) ({ folder, session } = await files.folder(stream.swsp, session));
                 if (frame.pc !== null && (await selectedPath(frame.pc)) === 'relay') {
                     agentRelayed += file.size;
                     if (agentRelayed > FILES.relayAsk) {
@@ -3667,7 +3677,7 @@ function terminal(frame, trip, early) {
                         agentRelayed = 0;
                     }
                 }
-                return files.send(stream.swsp, file, into, folder, progress, signal);
+                return files.send(stream.swsp, file, into, folder, progress, signal, session);
             });
             filesQueue = go.catch(() => {});
             return go;

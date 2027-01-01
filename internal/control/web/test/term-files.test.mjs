@@ -176,8 +176,37 @@ test('where a drop would go is asked on a stream of its own', async () => {
         fs.onFrame({ streamId: id, flags: FLAG_SYN, payload: new Uint8Array(0) });
         fs.onFrame({ streamId: id, flags: FLAG_FIN, payload: enc({ folder: '/home/u/dev', home: '/home/u' }) });
     });
-    assert.deepEqual(await fs.folder(ch), { folder: '/home/u/dev', home: '/home/u' });
+    assert.deepEqual(await fs.folder(ch), { folder: '/home/u/dev', home: '/home/u', session: null });
     assert.deepEqual(JSON.parse(ch.sent[0].payload), { type: 'folder', resource: 'trm_x' });
+});
+
+test('a file for a session names it by its key, with the folder the engine said', async () => {
+    const ch = new FakeChannel();
+    const fs = new FileSender({ resource: () => 'trm_x', sleep: async () => {} });
+    let end = { folder: '/home/u/web', home: '/home/u' };
+    ch.onSend = (id) => queueMicrotask(() => fs.onFrame({ streamId: id, flags: FLAG_FIN, payload: enc(end) }));
+    const at = await fs.folder(ch, 'fedcba9876543210');
+    assert.deepEqual(at, { folder: '/home/u/web', home: '/home/u', session: 'fedcba9876543210' });
+    assert.deepEqual(JSON.parse(ch.sent[0].payload), { type: 'folder', resource: 'trm_x', session: 'fedcba9876543210' });
+    end = { path: '/home/u/web/a' };
+    await fs.send(ch, new File([blob(1)], 'a'), 'here', at.folder, () => {}, null, at.session);
+    assert.deepEqual(JSON.parse(ch.sent[1].payload), { type: 'file', resource: 'trm_x', into: 'here', session: 'fedcba9876543210', folder: '/home/u/web', name: 'a', size: 1 });
+});
+
+test('an engine that knows no session in a drop is asked for the terminal\'s folder; no other refusal is', async () => {
+    const ch = new FakeChannel();
+    const fs = new FileSender({ resource: () => 'trm_x' });
+    let code = 'invalid_argument';
+    ch.onSend = (id) => queueMicrotask(() => {
+        if ('session' in JSON.parse(ch.sent.at(-1).payload)) fs.onReset(id, code);
+        else fs.onFrame({ streamId: id, flags: FLAG_FIN, payload: enc({ folder: '/home/u/dev', home: '/home/u' }) });
+    });
+    assert.deepEqual(await fs.folder(ch, 'fedcba9876543210'), { folder: '/home/u/dev', home: '/home/u', session: null });
+    for (code of ['not_found', 'unsupported', 'permission_denied']) {
+        const n = ch.sent.length;
+        await assert.rejects(fs.folder(ch, 'fedcba9876543210'), (e) => e.code === code);
+        assert.equal(ch.sent.length, n + 1);
+    }
 });
 
 test('a dropped file names the folder the user was shown, and a pasted picture none', async () => {
@@ -201,12 +230,13 @@ test('only an engine that says it checks the folder shown is sent one', async ()
     ch.onSend = (id, flags) => {
         if (flags & FLAG_SYN) queueMicrotask(() => fs.onReset(id, 'cancelled'));
     };
-    // An engine from before: today's SYN, without the member it would refuse.
+    // An engine from before: today's SYN, without the members it would refuse.
     await assert.rejects(fs.send(ch, new File([blob(1)], 'a'), 'here', null));
-    assert.deepEqual(JSON.parse(ch.sent[0].payload), { type: 'file', resource: 'trm_x', into: 'here', name: 'a', size: 1 });
+    await assert.rejects(fs.send(ch, new File([blob(1)], 'a'), 'here', null, () => {}, null, 'fedcba9876543210'));
+    for (const { payload } of ch.sent) assert.deepEqual(JSON.parse(payload), { type: 'file', resource: 'trm_x', into: 'here', name: 'a', size: 1 });
     // An engine that checks it: the folder shown.
     await assert.rejects(fs.send(ch, new File([blob(1)], 'a'), 'here', '/home/u/dev'));
-    assert.equal(JSON.parse(ch.sent[1].payload).folder, '/home/u/dev');
+    assert.equal(JSON.parse(ch.sent.at(-1).payload).folder, '/home/u/dev');
 });
 
 test('files off behind an older terminal service point at lem status, not at an engine update', () => {

@@ -16,7 +16,8 @@ import (
 // The engine's "file" and "folder" streams, as the page sees them: a file is taken, its bytes
 // counted, and its path given back once its FIN is in; no file is written. The folder is one
 // under a fixed home, /home/rt/dev/api until a spec moves it (/folder?to=…); a drop for a folder
-// other than the one now is refused "folder_changed", as the engine does.
+// other than the one now is refused "folder_changed", as the engine does. A drop that
+// names a session by its key goes to that session's cwd.
 const (
 	fakeHome   = "/home/rt"
 	fakeFolder = "/home/rt/dev/api"
@@ -41,8 +42,28 @@ func folderAPI(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// folderOf is where a drop on st goes; not ok for a session there is not.
+func (s *session) folderOf(st *stream) (folder string, ok bool) {
+	key, named := st.syn["session"]
+	if !named {
+		return currentFolder(), true
+	}
+	agentMu.Lock()
+	defer agentMu.Unlock()
+	for _, a := range agents {
+		if session, _ := a.session.(map[string]any); session["key"] != nil && session["key"] == key {
+			return str(session, "cwd"), true
+		}
+	}
+	return "", false
+}
+
 func (s *session) openFile(id uint32, st *stream, fin bool) {
-	folder := currentFolder()
+	folder, ok := s.folderOf(st)
+	if !ok {
+		s.sendControl(map[string]any{"type": "stream_reset", "stream_id": id, "code": "not_found", "message": "not found"})
+		return
+	}
 	if st.kind == "folder" {
 		b, _ := json.Marshal(map[string]string{"folder": folder, "home": fakeHome})
 		s.send(id, flagSYN, nil)
@@ -75,12 +96,13 @@ func (s *session) fileData(id uint32, st *stream, flags uint16, payload []byte) 
 	name := strings.ReplaceAll(str(st.syn, "name"), "/", "_")
 	into := str(st.syn, "into")
 	logbook.add("file", map[string]any{"machine": s.c.m.id, "terminal": s.claims.Res, "into": into, "name": name,
-		"size": size, "got": st.body.Len()})
+		"session": st.syn["session"], "size": size, "got": st.body.Len()})
 	if int(size) != st.body.Len() {
 		s.sendControl(map[string]any{"type": "stream_reset", "stream_id": id, "code": "invalid_argument", "message": "invalid argument"})
 		return
 	}
-	path := currentFolder() + "/" + name
+	folder, _ := s.folderOf(st)
+	path := folder + "/" + name
 	if into == "paste" {
 		path = fakeHome + "/.lem/pasted/paste-20261217-101010.png"
 	}
