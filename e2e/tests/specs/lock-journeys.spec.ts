@@ -1387,6 +1387,7 @@ test.describe('the passkeys', () => {
     await controlIs('proto16');
     const me = await seat();
     const { page } = me;
+    await allOnline(page);
     await turnOn(me);
     const nothing = async (m: MachineName) => {
       await go(page, `/machines/${await machineId(page, m)}`);
