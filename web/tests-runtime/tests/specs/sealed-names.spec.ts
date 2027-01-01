@@ -26,6 +26,13 @@ class Host {
   heard: string[] = [];
   private user = '';
 
+  // Around each edit, for the page saves a second after it: the save of an earlier one could pass for this one's.
+  async saves(edit: () => Promise<void>): Promise<void> {
+    const before = this.sealed.workspace?.revision ?? 0;
+    await edit();
+    await expect.poll(() => this.sealed.workspace?.revision ?? 0, 'the layout was not saved').toBeGreaterThan(before);
+  }
+
   async take(ctx: BrowserContext): Promise<void> {
     ctx.on('request', (r) => this.heard.push(`${r.method()} ${r.url()} ${r.postData() ?? ''}`));
     ctx.on('page', (p) =>
@@ -82,15 +89,15 @@ test('sealed, no name and no layout leaves the page readable, and a second brows
   await field.press('Enter');
   await expect(title(page, 'moonbase')).toBeVisible();
 
-  await open(page, RES.termA);
-  const before = host.sealed.workspace?.revision ?? 0;
-  await page.getByRole('button', { name: 'New workspace' }).first().click();
-  await page.getByTestId('workspace-list-sidebar').locator('[data-ws-entry]').last().locator('button').first().dblclick();
-  const called = page.getByRole('textbox', { name: 'Workspace name' });
-  await called.fill('tax fraud');
-  await called.press('Enter');
-  await expect(page.getByTestId('workspace-list-sidebar')).toContainText('tax fraud');
-  await expect.poll(() => host.sealed.workspace?.revision ?? 0, 'the layout was not saved').toBeGreaterThan(before);
+  await host.saves(() => open(page, RES.termA));
+  await host.saves(() => page.getByRole('button', { name: 'New workspace' }).first().click());
+  await host.saves(async () => {
+    await page.getByTestId('workspace-list-sidebar').locator('[data-ws-entry]').last().locator('button').first().dblclick();
+    const called = page.getByRole('textbox', { name: 'Workspace name' });
+    await called.fill('tax fraud');
+    await called.press('Enter');
+    await expect(page.getByTestId('workspace-list-sidebar')).toContainText('tax fraud');
+  });
   const text = host.heard.join('\n');
   expect(text).toContain('PUT https://app.lem.test/v1/sealed');
   expect(text).not.toMatch(/moonbase|tax fraud|\/rename|"panes"|"workspaces"|PUT \S+\/v1\/workspace\b/);
