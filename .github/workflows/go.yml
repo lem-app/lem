@@ -12,6 +12,10 @@ on:
   workflow_dispatch:
   workflow_call:
     inputs:
+      stands:
+        description: The names of the jobs whose result an earlier run holds, a JSON list, as gate.yml's plan found (scripts/ci-stands.sh)
+        type: string
+        default: "[]"
       called:
         description: Not to be passed. True in a call alone, whose caller reads the jobs itself and needs no verdict
         type: boolean
@@ -64,9 +68,16 @@ jobs:
           GIVEN: ${{ inputs.retried_pass }}
         run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"
 
+      - name: Only what this job's suite declares it reads (scripts/ci-stands.sh)
+        if: github.event_name == 'pull_request'
+        env:
+          JOB: go / go
+        run: ./scripts/ci-stands.sh --only "$JOB"
+
       - name: Build, vet and test in Docker, the race pass in the jobs beside it (scripts/go-test.sh)
         env:
           # The merge queue's build and main's run have the darwin cross-build.
+          LEM_GO_TEST_RUN: ${{ contains(fromJSON(inputs.stands || '[]'), 'go / go') && '0' || '1' }}
           LEM_GO_TEST_DARWIN: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
           LEM_RETRIED_OUT: ${{ runner.temp }}/retried
@@ -109,7 +120,14 @@ jobs:
           GIVEN: ${{ inputs.retried_pass }}
         run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"
 
+      - name: Only what this job's suite declares it reads (scripts/ci-stands.sh)
+        if: github.event_name == 'pull_request'
+        env:
+          JOB: go / go -race (control plane, protocol)
+        run: ./scripts/ci-stands.sh --only "$JOB"
+
       - name: go test -race over internal/cp and internal/protocol (scripts/go-test.sh)
+        if: ${{ !contains(fromJSON(inputs.stands || '[]'), 'go / go -race (control plane, protocol)') }}
         env:
           LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
           LEM_RETRIED_OUT: ${{ runner.temp }}/retried
@@ -152,7 +170,14 @@ jobs:
           GIVEN: ${{ inputs.retried_pass }}
         run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"
 
+      - name: Only what this job's suite declares it reads (scripts/ci-stands.sh)
+        if: github.event_name == 'pull_request'
+        env:
+          JOB: go / go -race (engine, installer)
+        run: ./scripts/ci-stands.sh --only "$JOB"
+
       - name: go test -race over the engine, cmd/lem, the installer and release code, but the holder's job (scripts/go-test.sh)
+        if: ${{ !contains(fromJSON(inputs.stands || '[]'), 'go / go -race (engine, installer)') }}
         env:
           LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
           LEM_RETRIED_OUT: ${{ runner.temp }}/retried
@@ -195,7 +220,14 @@ jobs:
           GIVEN: ${{ inputs.retried_pass }}
         run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"
 
+      - name: Only what this job's suite declares it reads (scripts/ci-stands.sh)
+        if: github.event_name == 'pull_request'
+        env:
+          JOB: go / go -race (terminal holder, screen)
+        run: ./scripts/ci-stands.sh --only "$JOB"
+
       - name: go test -race over the terminal holder and the screen, each in two halves at once (scripts/go-test.sh)
+        if: ${{ !contains(fromJSON(inputs.stands || '[]'), 'go / go -race (terminal holder, screen)') }}
         env:
           LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
           LEM_RETRIED_OUT: ${{ runner.temp }}/retried
@@ -238,7 +270,14 @@ jobs:
           GIVEN: ${{ inputs.retried_pass }}
         run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"
 
+      - name: Only what this job's suite declares it reads (scripts/ci-stands.sh)
+        if: github.event_name == 'pull_request'
+        env:
+          JOB: go / go (harness tests)
+        run: ./scripts/ci-stands.sh --only "$JOB"
+
       - name: Harness script tests (scripts/harness-test.sh)
+        if: ${{ !contains(fromJSON(inputs.stands || '[]'), 'go / go (harness tests)') }}
         env:
           # Well under this job's limit, on a pull request alone, and at least half
           # as much again as the run takes: a busy runner is up to 1.4 times as slow.

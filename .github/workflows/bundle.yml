@@ -9,6 +9,10 @@ on:
   workflow_dispatch:
   workflow_call:
     inputs:
+      stands:
+        description: The names of the jobs whose result an earlier run holds, a JSON list, as gate.yml's plan found (scripts/ci-stands.sh)
+        type: string
+        default: "[]"
       called:
         description: Not to be passed. True in a call alone, whose caller reads the jobs itself and needs no verdict
         type: boolean
@@ -63,7 +67,14 @@ jobs:
           GIVEN: ${{ inputs.retried_pass }}
         run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"
 
+      - name: Only what this job's suite declares it reads (scripts/ci-stands.sh)
+        if: github.event_name == 'pull_request'
+        env:
+          JOB: bundle / bundle (part ${{ matrix.part }})
+        run: ./scripts/ci-stands.sh --only "$JOB"
+
       - name: Run the bundle test (scripts/bundle-test.sh, part ${{ matrix.part }})
+        if: ${{ !contains(fromJSON(inputs.stands || '[]'), format('bundle / bundle (part {0})', matrix.part)) }}
         env:
           BUNDLE_PART: ${{ matrix.part }}
           BUNDLE_OUT: ${{ runner.temp }}/bundle-out

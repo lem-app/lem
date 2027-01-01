@@ -90,6 +90,25 @@ bash scripts/go-test.sh -run TestFoo >/tmp/gorun.out 2>&1 || rc=$?
 check "go-test: a cache volume of another checkout's is refused before any run" \
   bash -c '[ "$1" = 1 ] && grep -q "is not this checkout" /tmp/gorun.out && ! grep -q "^run " "$2"' _ "$rc" "$FAKE/calls"
 
+# CI's cache is for what runs no test: one could leave anything in it.
+for how in "" "LEM_GO_TEST_RACE=cp" "LEM_GO_TEST_RACE=0"; do
+  fake_reset; rc=0
+  env $how LEM_GO_BUILD_CACHE=/tmp/go-build bash scripts/go-test.sh >/tmp/gorun.out 2>&1 || rc=$?
+  check "go-test: LEM_GO_BUILD_CACHE in a run with tests (${how:-the full one}): refused, and nothing is built or run" \
+    eval '[ "$rc" = 2 ] && grep -q "a test could write anything into it" /tmp/gorun.out && not_called "buildx build" && not_called "type=bind"'
+done
+fake_reset
+LEM_GO_BUILD_CACHE=/tmp/go-build LEM_GO_TEST_RUN=0 LEM_GO_TEST_RACE=0 bash scripts/go-test.sh >/tmp/gorun.out 2>&1
+check "go-test: ... with LEM_GO_TEST_RUN=0: on GOCACHE" called "type=bind,src=/tmp/go-build,dst=/home/lem/.cache/go-build"
+go_cache_ok() { # the workflows directory: saved by go-cache.yml alone, after a run with no test, and read by the queue's build alone
+  [ "$(grep -lE 'actions/cache(/save)?@' "$1"/*.yml | sed 's#.*/##')" = go-cache.yml ] && [ "$(grep -lE 'actions/cache|LEM_GO_BUILD_CACHE' "$1"/*.yml | sed 's#.*/##' | paste -sd' ')" = "gate.yml go-cache.yml" ] &&
+    [ "$(grep -cE '^ +(- )?run:' "$1/go-cache.yml")" = 1 ] && grep -qx '          LEM_GO_TEST_RUN: "0"' "$1/go-cache.yml" &&
+    [ "$(sed -n '/^  build:$/,/^  [a-z]/p' "$1/gate.yml" | grep -c 'LEM_GO_BUILD_CACHE\|actions/cache/restore')" = 2 ] && [ "$(grep -c 'LEM_GO_BUILD_CACHE\|actions/cache' "$1/gate.yml")" = 2 ]
+}
+check "go-cache.yml: saves the cache, of a run with no test, for the queue's build alone" go_cache_ok .github/workflows
+rm -rf /tmp/go-cache && cp -r .github/workflows /tmp/go-cache && sed -i '/LEM_GO_TEST_RUN/d' /tmp/go-cache/go-cache.yml
+check "go-cache.yml guard: ... of a run with tests is caught" not go_cache_ok /tmp/go-cache
+
 # The full run's container script itself, run here: the docker below runs
 # its `sh -c` with fake go, gofmt and node, so the darwin links' exit counts.
 GB=/work/bin-gotest

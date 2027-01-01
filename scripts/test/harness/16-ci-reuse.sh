@@ -477,6 +477,9 @@ event_lines() {
         lanes: ${{ fromJSON(inputs.lanes || '*
     if: ${{ !inputs.only || contains(fromJSON(inputs.only), 'go*
     if: ${{ !cancelled() && !inputs.called }}
+        if: ${{ !contains(fromJSON(inputs.stands || '[]'), *
+        if: ${{ matrix.lanes == 'samesite:2/3 allowance' && !contains(fromJSON(inputs.stands || '[]'), *
+          LEM_GO_TEST_RUN: ${{ contains(fromJSON(inputs.stands || '[]'), 'go / go') && '0' || '1' }}
           RT_ALL_ENGINES: "1"
           E2E_FULL: ${{ github.event_name != 'pull_request' && '1' || '' }}
           LEM_GO_TEST_DARWIN: ${{ github.event_name == 'pull_request' && '0' || '1' }}
@@ -493,6 +496,9 @@ event_free() { # the workflows directory
       s && /^        run: / {s = 0; if ($0 != want) print "not retried-pass.sh: github.event"; next}
       !s {print}
       END {if (s) print "no run: github.event"}' <<<"$body")"
+    # On a pull request alone, and it tests nothing: it takes away what the suite does not declare.
+    body="$(awk -v step="      - name: Only what this job's suite declares it reads (scripts/ci-stands.sh)" '
+      last == step && $0 == "        if: github.event_name == \047pull_request\047" {next} {print; last = $0}' <<<"$body")"
     # The queue's liveness check stops a replaced run and changes nothing a run tests.
     body="${body//"$QUEUE_LIVE"/}"
     while IFS= read -r l; do
@@ -513,6 +519,7 @@ plant() { # file, after this line (fixed string), insert this line
 event_differs() { plant "$@" && ! event_free "$WFT"; }
 event_plant() { check "suites plant: $1 fails" event_differs "${@:2}"; }
 event_plant "a main-only step in bundle.yml" bundle.yml '    steps:' "      - if: github.event_name == 'push'"
+event_plant "a step but that one for a pull request alone" bundle.yml '    steps:' "      - if: github.event_name == 'pull_request'"
 event_plant "a value from github.ref in go.yml" go.yml '    steps:' '    env: { X: "${{ github.ref }}" }'
 event_plant "runtime-e2e's run step reading the event, as the decision step does," runtime-e2e.yml '          RT_SPLIT: "2"' '          EVENT: ${{ github.event_name }}'
 event_plant "a step reading GITHUB_EVENT_NAME in macos.yml" macos.yml '    steps:' '      - run: test "$GITHUB_EVENT_NAME" = push || exit 0'
