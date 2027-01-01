@@ -141,11 +141,32 @@ describe('ResourceConnection: a page that comes back', () => {
       expect(s.conn.snapshot.status).toBe('offline');
       expect(s.creates).toHaveLength(1);
       s.machine.online = true;
-      await vi.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(10_000 + RESTART_ACCEPT_MS + OPEN_JITTER_MS);
       await flush();
       expect(s.creates).toHaveLength(2);
       expect(s.conn.snapshot.status).toBe('connecting');
     });
+
+  it('a list that says offline covers no connection that is up, and has the host asked before it is made anew', async () => {
+    const asked = () => s.sent.filter((m) => m.type === 'connection.restart').length;
+    for (let n = 1; n <= 2; n++) {
+      s.machine.online = false;
+      shown('visible');
+      await vi.advanceTimersByTimeAsync(HINT_MAX_MS);
+      expect(s.conn.snapshot.status).toBe('open');
+      s.machine.online = true;
+      for (let ms = 0; ms < 10_000 && asked() < n; ms += 500) await vi.advanceTimersByTimeAsync(500);
+      expect(asked()).toBe(n);
+      s.signal(base.cid, { type: 'connection.restarting', cid: base.cid, ice_servers: [] });
+      s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+      await vi.waitFor(() => expect(s.posted.filter((m) => m.t === 'restart')).toHaveLength(n));
+      s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
+      s.signal(base.cid, { type: 'connection.established', cid: base.cid });
+      await vi.advanceTimersByTimeAsync(HINT_MAX_MS);
+    }
+    expect(s.creates).toHaveLength(1);
+    expect(new Set(statuses)).toEqual(new Set(['open']));
+  });
 
   it('the machine is offline, and only the frame has said a word: nothing is asked or connected on it', async () => {
     s.machine.online = false;
@@ -232,6 +253,7 @@ describe('ResourceConnection: a page that comes back', () => {
   });
 
   it('a network not back yet as it connects again: waits and asks again, spending nothing on it', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.99);
     const left = s.limiter.left(s.key);
     s.signalingClosed(1006, true);
     s.frame(gone('failed'));

@@ -366,6 +366,8 @@ export class ResourceConnection {
   private generation = 0;
   private closed = false;
   private lost: {
+    // Begun on the machine list alone, which says nothing of a connection that is up.
+    looked: boolean;
     deadline: ReturnType<typeof setTimeout>;
     wait: number;
     timer: ReturnType<typeof setTimeout> | null;
@@ -1322,7 +1324,7 @@ export class ResourceConnection {
     const m = await this.machine().catch(() => undefined);
     if (a !== this.attempt || this.lost !== null || this.closed) return;
     if (m?.status !== 'active' || m.online) return;
-    this.startWaiting(this.snap.detail);
+    this.startWaiting(this.snap.detail, true);
     this.recheckIn(0);
   }
 
@@ -1554,9 +1556,10 @@ export class ResourceConnection {
     this.recheckLater();
   }
 
-  private startWaiting(detail: string): void {
+  private startWaiting(detail: string, looked = false): void {
     // The lease bound is its own timer: no check, however slow, holds it up.
     this.lost = {
+      looked,
       deadline: setTimeout(() => this.waitExpired(), LOST_MAX_MS),
       wait: RECHECK_MS,
       timer: null,
@@ -1656,6 +1659,12 @@ export class ResourceConnection {
     else if (this.held?.told === 'offline') this.holdAnew(this.held);
     if (!machine.online || (this.attempt !== null && !this.signalingOpen)) {
       this.recheckLater();
+      return;
+    }
+    // Whether it is up is the host's to say: only one it gives up is made anew.
+    if (l.looked && this.attempt?.noRestart === false) {
+      this.firstSign = Date.now();
+      if (!this.tryRestart(this.attempt)) this.recheckLater();
       return;
     }
     if (this.d.limiter.left(this.key) === 0) {

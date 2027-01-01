@@ -6,7 +6,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, closeConnections, dropSignaling, open, resourceFrame, setGlobalHooks, signIn, workspace } from '../lib/rt.ts';
+import { RES, activateFrame, closeConnections, contentFrame, cpState, dropSignaling, hostLog, open, resourceFrame, setGlobalHooks, signIn, splitOpen, workspace } from '../lib/rt.ts';
 import { agent, layoutButton, says, terminal, units } from '../lib/agent.ts';
 import { live, shellAt, tabRt } from '../lib/tab-shell.ts';
 
@@ -124,6 +124,49 @@ test('this device is offline: it says so, and connects by itself once it is back
   await network(page, true);
   await expect(card).toHaveCount(0);
   await expect(page.locator('[data-testid^="tab-"][data-status]').first()).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
+});
+
+test('live connections outlast a list that says their machine is offline: keys arrive, a WebSocket stays open', async ({ page }) => {
+  await signIn(page);
+  await open(page, RES.a1);
+  const c = await contentFrame(page, RES.a1);
+  await c.evaluate(async () => {
+    const ws = new WebSocket(`wss://${location.host}/ws`, ['chat.v1']);
+    (window as unknown as { __ws: WebSocket }).__ws = ws;
+    await new Promise((r) => (ws.onopen = r));
+  });
+  await splitOpen(page, RES.a1, RES.termA);
+  const f = await resourceFrame(page, RES.termA);
+  let offline = true;
+  let told = 0;
+  await page.route(/\/v1\/machines(\?|$)/, async (r) => {
+    const res = await r.fetch();
+    const j = (await res.json()) as { machines: { online: boolean }[] };
+    if (offline) for (const m of j.machines) m.online = false;
+    await r.fulfill({ response: res, json: j });
+    told++;
+  });
+  const made = (await cpState()).connections.length;
+  const kept = async () => (await hostLog('restarts')).filter((l) => l.phase === 'established').length;
+  const before = await kept();
+  await visibility(page, 'hidden');
+  await visibility(page, 'visible');
+  await expect.poll(() => told).toBeGreaterThan(0);
+  offline = false;
+  await activateFrame(page, f);
+  const t0 = Date.now();
+  // Typed on while the host is asked, and after.
+  let typed = '';
+  await expect(async () => {
+    typed += 'k';
+    await page.keyboard.type('k');
+    expect(await kept()).toBe(before + 2);
+  }).toPass({ timeout: 20_000, intervals: [100] });
+  await page.keyboard.type('end');
+  const got = async () => (await hostLog('stdin')).filter((l) => l.at >= t0).map((l) => String(l.data)).join('');
+  await expect.poll(got).toBe(`${typed}end`);
+  expect((await cpState()).connections.length).toBe(made);
+  expect(await c.evaluate(() => (window as unknown as { __ws: WebSocket }).__ws.readyState)).toBe(1);
 });
 
 test('connecting again fails, and nothing is to be tried after it: it says so, with Try again', async ({ page }) => {
