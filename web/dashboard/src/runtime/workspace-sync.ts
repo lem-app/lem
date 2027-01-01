@@ -43,6 +43,11 @@ export interface SyncHandle {
   stop(): void;
 }
 
+export interface WorkspaceApi extends Pick<Api, 'workspace' | 'putWorkspace'> {
+  // This will be written soon, and must then go out at once.
+  prepare?(state: WorkspaceState): void;
+}
+
 export interface SyncOptions<D> {
   debounceMs?: number;
   onForeign?: () => void;
@@ -54,7 +59,7 @@ const AS_IT_STANDS = new Set(['bad_request', 'too_large', 'forbidden_origin']);
 
 export class WorkspaceSync<D = WorkspaceDoc> implements SyncHandle {
   private readonly ws: SyncedDoc<D>;
-  private readonly api: Pick<Api, 'workspace' | 'putWorkspace'>;
+  private readonly api: WorkspaceApi;
   private readonly userId: string;
   private readonly debounceMs: number;
   private readonly onForeign: () => void;
@@ -80,12 +85,7 @@ export class WorkspaceSync<D = WorkspaceDoc> implements SyncHandle {
   private readonly listeners = new Set<() => void>();
   private readonly offs: (() => void)[] = [];
 
-  constructor(
-    ws: SyncedDoc<D>,
-    api: Pick<Api, 'workspace' | 'putWorkspace'>,
-    userId: string,
-    opts: SyncOptions<D> = {},
-  ) {
+  constructor(ws: SyncedDoc<D>, api: WorkspaceApi, userId: string, opts: SyncOptions<D> = {}) {
     this.ws = ws;
     this.api = api;
     this.userId = userId;
@@ -190,6 +190,7 @@ export class WorkspaceSync<D = WorkspaceDoc> implements SyncHandle {
       if (this.stillRefused()) return;
       this.refusedDoc = null;
       if (this.state !== 'unsaved') this.set('saving');
+      this.api.prepare?.(this.fmt.wire(this.ws.toDoc()));
       this.schedule(this.debounceMs);
     } else if (this.state === 'saving' && !this.busy) this.set('saved');
   };

@@ -29,6 +29,7 @@ export const at = (stands: Standing, more: Partial<MachineView> = {}): MachineVi
   unwritable: false,
   branch: null,
   other: false,
+  vouched: false,
   shares: null,
   sharesCut: false,
   grants: null,

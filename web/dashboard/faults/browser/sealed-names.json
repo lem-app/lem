@@ -1,0 +1,12 @@
+{
+  "spec": "sealed-names",
+  "faults": [
+    {
+      "id": "sealed-layout-sent-readable",
+      "file": "machine/sealed-account.ts",
+      "find": "    if (this.on !== true) return this.d.api.putWorkspace(userId, revision, state);\n    return this.turn(",
+      "put": "    void this.d.api.putWorkspace(userId, 1, state).catch(() => {});\n    return this.turn(",
+      "test": "sealed, no name and no layout leaves the page readable, and a second browser reads them"
+    }
+  ]
+}

@@ -132,7 +132,7 @@ export class AccountStore {
   private readonly mayKeep: () => boolean;
   private over = false;
 
-  // mayKeep: whether a machine's names key may be kept here now.
+  // mayKeep: whether a key may be kept here now.
   constructor(a: Account, mayKeep = () => true) {
     this.a = a;
     this.mayKeep = mayKeep;
@@ -179,7 +179,7 @@ export class AccountStore {
       await withStore((s) => {
         const r = s.get(this.a.id);
         r.onsuccess = () => {
-          if (this.over) return;
+          if (this.over || !this.mayKeep()) return;
           const was = readHeld(r.result, this.a);
           if (was === null || was.generation < h.generation) {
             s.put(h, this.a.id);
@@ -187,11 +187,28 @@ export class AccountStore {
           }
           if (was.generation > h.generation || !bytesEqual(was.id, h.id)) return;
           const seen = (d: DocKind) => newer(was.seen[d], h.seen[d]);
-          s.put({ ...h, seen: { names: seen('names'), workspace: seen('workspace') } }, this.a.id);
+          const vouched = [h.vouched, was.vouched].find((v) => typeof v === 'object') ?? h.vouched;
+          const removed = was.removed === true || h.removed === true;
+          s.put(
+            { ...h, vouched, removed, seen: { names: seen('names'), workspace: seen('workspace') } },
+            this.a.id,
+          );
         };
       });
     } catch {
       // Not kept: the next page asks a machine.
+    }
+  }
+
+  // False where it may still be there.
+  async dropAccount(): Promise<boolean> {
+    try {
+      await withStore((s) => {
+        if (!this.over) s.delete(this.a.id);
+      });
+      return !this.over;
+    } catch {
+      return false;
     }
   }
 

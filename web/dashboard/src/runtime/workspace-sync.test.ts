@@ -105,6 +105,20 @@ afterEach(() => {
 });
 
 describe('WorkspaceSync', () => {
+  it('says what it will write as soon as it changes, and not what was only read', async () => {
+    const { api } = cp({ revision: 7, state: doc(['tab_aaaa']) });
+    const ws = new FakeWs();
+    const prepare = vi.fn();
+    const sync = new WorkspaceSync(ws, { ...api, prepare }, U);
+    sync.start();
+    await tick();
+    expect(prepare).not.toHaveBeenCalled();
+    ws.set(doc(['tab_aaaa', 'tab_bbbb']));
+    expect(prepare.mock.calls).toEqual([[ws.doc]]);
+    expect(api.putWorkspace).not.toHaveBeenCalled();
+    sync.stop();
+  });
+
   it('writes nothing before the first read succeeded, so an empty page never wipes the document', async () => {
     const { api, puts, s } = cp({ revision: 7, state: doc(['tab_aaaa', 'tab_bbbb']) });
     let answer: (r: WorkspaceResponse) => void = () => {};

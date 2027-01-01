@@ -22,6 +22,7 @@ import { useInventory } from '@/lib/inventory';
 import { tidyLabel } from '@/lock/label';
 import { defaultName } from '@/lock/passkey-kind';
 import { LockStop, passkeys, STANDING_TEXT, STOP_TEXT, type LockView, type Standing } from '@/lock/keeper';
+import { VERIFY_FIRST } from '@/lock/stop';
 import { onThisDevice } from '@/lock/transports';
 import { FAILED, failure, OUTCOME_TEXT, useAttempt } from './attempt';
 import { KeepAccess } from './KeepAccess';
@@ -73,7 +74,7 @@ const SILENT = OUTCOME_TEXT['no-machine'];
 const unheard = (view: Pick<LockView, 'machines'>, machines: readonly MachineSummary[]) => {
   const verify = machines.filter((m) => view.machines.get(m.machine_id)?.stands === 'changed');
   if (verify.length === 0) return { why: SILENT };
-  return { why: `Verify ${verify.length === 1 ? 'this machine' : 'these machines'} first.`, verify };
+  return { why: verify.length === 1 ? VERIFY_FIRST : 'Verify these machines first.', verify };
 };
 const SAVED_HERE =
   'This device saved the passkey, so anyone who can unlock it could use it. Once Lock is on, add a passkey on your phone or a security key, then remove this one.';

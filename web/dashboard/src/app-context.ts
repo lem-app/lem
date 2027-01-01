@@ -9,6 +9,7 @@ import type { DashboardConfig } from '@/lib/config';
 import type { NoticesStore } from '@/lib/notices';
 import type { Lock, LockView } from '@/lock/keeper';
 import type { Names } from '@/machine/open-names';
+import type { SealedAccount } from '@/machine/sealed-account';
 import type { Workspaces } from '@/runtime/workspace';
 import type { SyncHandle } from '@/runtime/workspace-sync';
 import type { AddTrip } from '@/session/add-press';
@@ -25,6 +26,7 @@ export interface Lem {
   machineNotices: NoticesStore;
   lock: Lock;
   names?: Pick<Names, 'subscribe' | 'watchHidden' | 'link'>;
+  sealed?: Pick<SealedAccount, 'subscribe'>;
   signOut: () => void;
   signOutTo: (path: string) => void;
   signOutEverywhere: () => Promise<void>;
