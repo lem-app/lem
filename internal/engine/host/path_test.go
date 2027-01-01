@@ -441,7 +441,12 @@ func TestARelayedConnectionMovesToADirectPathBetweenTwoNATs(t *testing.T) {
 			}
 			keys := 0
 			echo := func() { b.echoes(fmt.Sprint("key", keys)); keys++ }
-			direct := func() bool { echo(); return h.pathOf(b) == lag.pair }
+			// Where every port is let through, a check can show an address the browser did not name.
+			direct := func() bool {
+				echo()
+				p := h.pathOf(b)
+				return p == lag.pair || p == "pair host/prflx"
+			}
 			through := func(d time.Duration, still func()) {
 				for end := time.Now().Add(d); time.Now().Before(end); {
 					echo()
