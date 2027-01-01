@@ -8,13 +8,14 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Timers } from '@/api/operations';
 import { FakeControlPlane, LockedMachine, makeLock } from '@/test-lock';
 import { sealedVectors } from '@/test-machine';
-import { askLock as asked, OUTDATED } from './ask';
+import { askLock as asked, OUTDATED, type Held } from './ask';
 import { lockRequest, openBox, openReport, reportMessage } from './box';
 import { sha256 } from './codec';
 
 const now = 1_800_000_000;
 const cpOrigin = 'https://app.lem.test';
 const un = (h: string) => new Uint8Array(Buffer.from(h, 'hex'));
+const NONE: Held = { from: 0, roster: { seq: 0 } };
 const hex = (b: Uint8Array | null) => (b === null ? null : Buffer.from(b).toString('hex'));
 
 // Time passes only when a test says so.
@@ -97,17 +98,17 @@ describe('asking a machine for its lock', () => {
   it('tells one that is too old, and one request too many, from silence', async () => {
     const { cp, d } = await setup();
     cp.refuse = () => 'engine_outdated';
-    expect(await asked(d, 'mch_1', 0)).toBe(OUTDATED);
+    expect(await asked(d, 'mch_1', NONE)).toBe(OUTDATED);
     cp.refuse = () => 'rate_limited';
-    await expect(asked(d, 'mch_1', 0)).rejects.toMatchObject({ what: 'busy' });
+    await expect(asked(d, 'mch_1', NONE)).rejects.toMatchObject({ what: 'busy' });
     cp.refuse = () => null;
     cp.drop = () => true;
-    expect(await asked(d, 'mch_1', 0)).toBeNull();
+    expect(await asked(d, 'mch_1', NONE)).toBeNull();
   });
 
   it('gets the whole chain, and the key that signed it', async () => {
     const { m, lock, d } = await setup();
-    const a = await askLock(d, 'mch_1', 0);
+    const a = await askLock(d, 'mch_1', NONE);
     expect(a?.report.state).toBe('on');
     expect(a?.report.lock_id).toBe(encodeBase64Url(lock.lockId));
     expect(decodeBase64Url(a?.report.first ?? '')).toEqual(lock.history.first);
@@ -128,7 +129,7 @@ describe('asking a machine for its lock', () => {
       old = { sealed: r.sealed, sig: r.sig };
       return [r];
     };
-    expect((await askLock(d, 'mch_1', 0))?.report.state).toBe('off');
+    expect((await askLock(d, 'mch_1', NONE))?.report.state).toBe('off');
     m.state = 'on';
     const lies: Record<string, FakeControlPlane['relay']> = {
       'the answer to an earlier request': (r) => [{ ...r, ...old }, r],
@@ -145,14 +146,14 @@ describe('asking a machine for its lock', () => {
     };
     for (const [what, lie] of Object.entries(lies)) {
       cp.relay = lie;
-      expect((await askLock(d, 'mch_1', 0))?.report.state, what).toBe('on');
+      expect((await askLock(d, 'mch_1', NONE))?.report.state, what).toBe('on');
     }
   });
 
   it('gives up on a machine that says nothing', async () => {
     const { cp, d, clock } = await setup();
     cp.relay = () => [];
-    const waits = askLock(d, 'mch_1', 0);
+    const waits = askLock(d, 'mch_1', NONE);
     await vi.waitFor(() => expect(cp.requests).toHaveLength(1));
     clock.late();
     expect(await waits).toBeNull();
@@ -162,15 +163,15 @@ describe('asking a machine for its lock', () => {
     const { m, cp, d } = await setup();
     const stranger = await LockedMachine.make('mch_1');
     cp.machines.set('mch_1', stranger);
-    const a = await askLock(d, 'mch_1', 0);
+    const a = await askLock(d, 'mch_1', NONE);
     expect(a?.machineKey).toEqual(stranger.machineKey);
     expect(a?.machineKey).not.toEqual(m.machineKey);
   });
 
   it('asks anew each time, under a key made for that request', async () => {
     const { cp, d } = await setup();
-    await askLock(d, 'mch_1', 0);
-    await askLock(d, 'mch_1', 0);
+    await askLock(d, 'mch_1', NONE);
+    await askLock(d, 'mch_1', NONE);
     const [a, b] = cp.requests.map((q) => hex(decodeBase64Url(q.request).slice(0, 65)));
     expect(a).not.toBe(b);
   });
@@ -179,10 +180,10 @@ describe('asking a machine for its lock', () => {
     const { m, lock, cp, d } = await setup();
     const head = m.chain?.heads[0] ?? new Uint8Array();
     const take = { head: encodeBase64Url(head), changes: [] };
-    const a = await askLock(d, 'mch_1', 0, { lockKey: m.lockKey, keyVersion: 1, take });
+    const a = await askLock(d, 'mch_1', NONE, { lockKey: m.lockKey, keyVersion: 1, take });
     expect(a?.report.refused).toBeUndefined();
     const other = { ...take, changes: [encodeBase64Url(await sha256(lock.lockId))] };
-    const b = await askLock(d, 'mch_1', 0, { lockKey: m.lockKey, keyVersion: 1, take: other });
+    const b = await askLock(d, 'mch_1', NONE, { lockKey: m.lockKey, keyVersion: 1, take: other });
     expect(b?.report.refused).toBe('refused');
     for (const q of cp.requests)
       expect(Buffer.from(decodeBase64Url(q.request)).toString('latin1')).not.toContain('"changes"');

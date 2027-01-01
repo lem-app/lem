@@ -16,6 +16,7 @@
 !e2e/tests/specs/
 !e2e/tests/lib/
 !e2e/config/*.json
+!e2e/config/control.sh
 !e2e/config/coturn.sh
 !e2e/**/*.go
 !e2e/installer/cases.sh
@@ -26,6 +27,8 @@
 !web/dashboard/scripts/check-rules.mjs
 !web/dashboard/faults/
 !docker/agents/
+!deploy/coturn/build-turnserver.sh
+!deploy/coturn/bandwidth-counters.patch
 !docker/go.Dockerfile
 !docker/go.Dockerfile.dockerignore
 !web/tests-runtime/images/Dockerfile

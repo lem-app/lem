@@ -84,3 +84,24 @@ func TestSignOutOthers(t *testing.T) {
 		t.Fatalf("the asking browser was signed out: %d", st)
 	}
 }
+
+func TestAPageThatDoesNotReadHoldsUpNoSignOut(t *testing.T) {
+	parallel(t)
+	w := setup(t, noLeaseRounds)
+	w.b.Signal()
+	w.h.Core.Hub.HoldFullPages(t)
+	reads := w.b.Signal()
+	answer := make(chan *cptest.Response, 1)
+	go func() { answer <- w.b.Do(http.MethodPost, "/auth/logout", nil) }()
+	if code := reads.CloseCode(wait); code != wire.SignalingSessionEnded {
+		t.Errorf("the page that reads closed with %d, want %d", code, wire.SignalingSessionEnded)
+	}
+	select {
+	case r := <-answer:
+		if r.Status != http.StatusNoContent {
+			t.Errorf("logout: %d %s", r.Status, r.Body)
+		}
+	case <-time.After(wait):
+		t.Error("the sign-out waits for the page that does not read")
+	}
+}

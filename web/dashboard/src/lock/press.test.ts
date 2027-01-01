@@ -79,7 +79,8 @@ const keys: Passkeys = {
 };
 
 async function world() {
-  const cp = new FakeControlPlane(await Promise.all(ALL.map((m) => LockedMachine.make(m.machine_id))), clock);
+  const machines = await Promise.all(ALL.map((m) => LockedMachine.make(m.machine_id)));
+  const cp = new FakeControlPlane(machines, clock);
   const store = new MemoryLockStore();
   const names = new MemoryNamesStore();
   const page = (o: { store?: MemoryLockStore } = {}) => {
@@ -90,7 +91,7 @@ async function world() {
       names: told(d.names),
     });
   };
-  return { store, page };
+  return { store, page, machines };
 }
 
 /** Lock turned on in one browser, and nothing left to do. */
@@ -142,7 +143,7 @@ describe('between a press and its passkey dialog', () => {
     await quiet();
     const on = pressed(() => lock.turnOn(keys, 'Lem', ALL, (again) => again()));
     expect(await on).toMatchObject({ notLocked: [] });
-    expect(dialogs).toEqual([{ turns: 538, waits: 46 }]);
+    expect(dialogs).toEqual([{ turns: 542, waits: 46 }]);
   });
 
   it('unlocking the lock kept here asks nobody', async () => {
@@ -172,13 +173,13 @@ describe('between a press and its passkey dialog', () => {
     const lock = page();
     await quiet();
     expect(await pressed(() => lock.unlock(keys))).toBe('done');
-    expect(dialogs).toEqual([{ turns: 701, waits: 66 }]);
+    expect(dialogs).toEqual([{ turns: 709, waits: 66 }]);
   });
 
   it('a Change asks each machine for its newest state', async () => {
     const { lock } = await locked();
     expect(await pressed(() => lock.change({ signOut: true }, keys, ALL))).toBe('done');
-    expect(dialogs).toEqual([{ turns: 990, waits: 90 }]);
+    expect(dialogs).toEqual([{ turns: 1006, waits: 90 }]);
   });
 
   it('a Change that adds a passkey seals its name too', async () => {
@@ -188,7 +189,14 @@ describe('between a press and its passkey dialog', () => {
     await lock.made(add.credentialId, false);
     await quiet();
     expect(await pressed(() => lock.change({ add, name: 'Key' }, keys, ALL))).toBe('done');
-    expect(dialogs).toEqual([{ turns: 1020, waits: 92 }]);
+    expect(dialogs).toEqual([{ turns: 1036, waits: 92 }]);
+  });
+
+  it('a list of the machines in the network waits for no more than a Change does', async () => {
+    const { lock, machines } = await locked();
+    for (const m of machines) m.networks = true;
+    expect(await pressed(() => lock.signNetwork(undefined, ['mch_1'], keys, ALL))).toBe('done');
+    expect(dialogs).toEqual([{ turns: 991, waits: 89 }]);
   });
 });
 

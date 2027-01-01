@@ -15,6 +15,7 @@ import {
 } from '@lem/design-system/react/dialog';
 import { stepUpUrl } from '@/api/client';
 import type { MachineSummary } from '@/api/types';
+import { LeaveNetworkDialog, useInNetwork } from '@/components/lock/LeaveNetwork';
 import { useInventory } from '@/lib/inventory';
 import { leavePage, problemCode } from '@/lib/sharing';
 import { countMachines, unseen, UNSEEN_DAYS } from '@/lib/unseen';
@@ -35,6 +36,8 @@ export function ReviewMachinesDialog({ close }: DialogProps<'review-machines'>) 
   // From the press on: a machine that comes back online keeps its row, which says so.
   const [asked, setAsked] = useState<readonly MachineSummary[] | null>(null);
   const [busy, setBusy] = useState(false);
+  const [left, setLeft] = useState<readonly MachineSummary[] | null>(null);
+  const inNetwork = useInNetwork();
   useHoldDialog(busy);
   const listed = asked ?? (inv.machines.state === 'ok' ? unseen(inv.machines.value) : []);
   const chosen = listed.filter((m) => ticked.has(m.machine_id));
@@ -75,9 +78,12 @@ export function ReviewMachinesDialog({ close }: DialogProps<'review-machines'>) 
     } catch (e) {
       for (const m of chosen) kept[m.machine_id] = whyNotRemoved(e);
     }
+    const leaves = inNetwork(chosen.filter((m) => kept[m.machine_id] === undefined));
+    if (leaves.length > 0) setLeft(leaves);
     void inv.reload();
     if (Object.keys(kept).length === 0) {
-      close();
+      if (leaves.length === 0) close();
+      setBusy(false);
       return;
     }
     setNotes(kept);
@@ -86,6 +92,13 @@ export function ReviewMachinesDialog({ close }: DialogProps<'review-machines'>) 
     setBusy(false);
   }
 
+  if (left !== null)
+    return (
+      <LeaveNetworkDialog
+        machines={left}
+        close={Object.keys(notes).length > 0 ? () => setLeft(null) : close}
+      />
+    );
   return (
     <Dialog open size="sm" onOpenChange={(o) => !o && !busy && close()}>
       <DialogHeader>

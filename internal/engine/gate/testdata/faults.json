@@ -273,17 +273,17 @@
     "Test": "TestARosterThatIsNotGoodIsRefused"
   },
   {
-    "ID": "roster-no-machine",
+    "ID": "roster-never-empty",
     "File": "../../protocol/lock/roster.go",
-    "Find": "len(r.Machines) < 1 || ",
-    "Put": "",
-    "Test": "TestARosterThatIsNotGoodIsRefused"
+    "Find": "len(r.Machines) > MaxRosterMachines",
+    "Put": "len(r.Machines) < 1 || len(r.Machines) > MaxRosterMachines",
+    "Test": "TestTheLastMachineIsTakenOut"
   },
   {
     "ID": "roster-too-many-machines",
     "File": "../../protocol/lock/roster.go",
-    "Find": "len(r.Machines) < 1 || len(r.Machines) > MaxRosterMachines",
-    "Put": "len(r.Machines) < 1",
+    "Find": "len(r.Machines) > MaxRosterMachines",
+    "Put": "len(r.Machines) > 255",
     "Test": "TestARosterThatIsNotGoodIsRefused"
   },
   {
