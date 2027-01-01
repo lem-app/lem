@@ -310,7 +310,7 @@ export class HttpApi implements Api {
     const r = must(
       await this.call(
         'GET',
-        '/v1/machines?removed_by=1&held=1&keys=1',
+        '/v1/machines?removed_by=1&held=1&keys=1&outdated=1',
         'machine.list.response',
         200,
         undefined,

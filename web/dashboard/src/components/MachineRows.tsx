@@ -39,10 +39,11 @@ export function MachineStatus({ m, className }: { m: MachineSummary; className?:
     );
   return (
     <span className={cn('flex items-center gap-1.5 text-xs text-muted-foreground', className)}>
-      <Dot tone={m.online ? 'green' : 'grey'} />
-      <span className={cn('capitalize', m.online && 'font-medium text-green-800')}>
+      <Dot tone={m.outdated ? 'amber' : m.online ? 'green' : 'grey'} />
+      <span className={cn('capitalize', m.online && !m.outdated && 'font-medium text-green-800')}>
         {m.online ? 'online' : 'offline'}
       </span>
+      {m.outdated && <span>· Cannot be opened until Lem is updated on it</span>}
       {!m.online && (
         <span>· {m.last_seen !== undefined ? `last seen ${since(m.last_seen)}` : 'never seen'}</span>
       )}

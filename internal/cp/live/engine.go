@@ -56,6 +56,8 @@ type engineSession struct {
 	proto int
 	// Set before attach, never changed. A degraded engine's inventory says nothing of what was deleted.
 	degraded bool
+	// Set before attach, never changed. A newer engine wrote the machine's state, so this one admits nobody.
+	outdated bool
 	// Set before attach, never changed.
 	engineVersion string
 	online        sync.Once
@@ -319,6 +321,7 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSess
 	}
 	a.proto = proto
 	a.degraded = hello.Degraded != ""
+	a.outdated = hello.Degraded == "newer_schema"
 	p.keepalive = true
 	a.engineVersion = hello.EngineVersion
 	h.mu.Lock()

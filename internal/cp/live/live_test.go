@@ -111,6 +111,25 @@ func connect(t *testing.T, w *world, sig *cptest.Socket) (wire.ConnectionCreateR
 	return cr, req
 }
 
+func TestAMachineWhoseEngineIsOlderThanItsStateIsListedAsOutdated(t *testing.T) {
+	parallel(t)
+	for degraded, want := range map[string]bool{"": false, "state_lost": false, "newer_schema": true} {
+		w := setup(t, func(s *cptest.Setup) {})
+		w.m.Degraded = degraded
+		w.m.Connect(t, w.h)
+		listed := func(query string) wire.MachineSummary {
+			r := w.b.Do(http.MethodGet, "/v1/machines"+query, nil)
+			return cptest.Body[wire.MachineListResponse](t, r, "machine.list.response").Machines[0]
+		}
+		if m := listed("?outdated=1"); !m.Online || m.Outdated != want {
+			t.Errorf("degraded %q: %+v", degraded, m)
+		}
+		if listed("").Outdated {
+			t.Errorf("degraded %q: told to a page that did not ask", degraded)
+		}
+	}
+}
+
 func TestEndToEnd(t *testing.T) {
 	parallel(t)
 	w := setup(t, withTURN)

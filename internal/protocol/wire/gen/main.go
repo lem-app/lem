@@ -1877,6 +1877,8 @@ func examples() map[string][]example {
 			{MachineID: machineID, Alias: "build box", Status: "revoked", KeyVersion: 1, RemovedBy: "machine"},
 		}}), ex("held", wire.MachineListResponse{Machines: []wire.MachineSummary{
 			{MachineID: machineID, Alias: "build box", Status: "active", Online: true, KeyVersion: 1, Held: true},
+		}}), ex("outdated", wire.MachineListResponse{Machines: []wire.MachineSummary{
+			{MachineID: machineID, Alias: "build box", Status: "active", Online: true, KeyVersion: 1, Outdated: true},
 		}})},
 		"http/resource.list.response": {ex("ok", wire.ResourceListResponse{MachineID: machineID, StateID: id16("state"), Seq: 8,
 			Resources: []wire.InventoryItem{termItem, appItem}, Unknown: []wire.Ref{{Kind: "app", ID: "app_01JDX5Q0Z8K3M4N5P6R7S8T9VY"}}}),

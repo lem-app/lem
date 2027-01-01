@@ -1115,6 +1115,7 @@ type MachineSummary struct {
 	EngineVersion string `json:"engine_version,omitempty"`
 	RemovedBy     string `json:"removed_by,omitempty"`
 	Held          bool   `json:"held,omitempty"`
+	Outdated      bool   `json:"outdated,omitempty"`
 
 	Key *MachineKeyID `json:"key,omitempty"`
 }
