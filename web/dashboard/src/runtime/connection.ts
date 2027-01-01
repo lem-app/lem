@@ -17,6 +17,7 @@ import {
   verifyOffer,
   ProtocolError,
 } from '@lem/runtime/lem-protocol.js';
+import { relayTiers, udpAnswers } from '@lem/runtime/lem-frame.js';
 import { ProblemError, type Api } from '@/api/client';
 import { newerEngineNeeded } from '@/lib/engine-features';
 import { parseVersion } from '@/lib/engine-version';
@@ -231,6 +232,9 @@ export const guestText = (kind: 'terminal' | 'app'): GuestWords =>
 interface Attempt {
   cid: string;
   resp: ConnectionCreateResponse;
+  // What the frame gathers on: fewer than resp's once UDP is known to work.
+  servers: IceServer[];
+  asked: Promise<void>;
   fpB: Uint8Array;
   offerSent: boolean;
   answered: boolean;
@@ -278,6 +282,16 @@ function sawCandidate(a: Attempt, side: 'local' | 'remote', candidate: string): 
   }
   const t = candidateType(candidate);
   if (t === 'srflx' || t === 'relay') a.paths.reflexive++;
+}
+
+// How long an offer that came first waits for the answer over UDP before the frame gets every server:
+// the Resolution Delay of RFC 8305, which prefers one path over another in the same way.
+const UDP_GRACE_MS = 50;
+
+// Asked while the host makes its offer, so that the wait is mostly over when that comes.
+async function askUdp(a: Attempt): Promise<void> {
+  const tiers = a.transport === 'auto' ? relayTiers(a.servers) : null;
+  if (tiers !== null && (await udpAnswers(RTCPeerConnection, a.servers))) a.servers = tiers[0];
 }
 
 function noPath(a: Attempt): boolean {
@@ -821,6 +835,8 @@ export class ResourceConnection {
       const a: Attempt = {
         cid: resp.cid,
         resp,
+        servers: resp.ice_servers,
+        asked: Promise.resolve(),
         fpB: decodeBase64Url(fp),
         offerSent: false,
         answered: false,
@@ -844,6 +860,8 @@ export class ResourceConnection {
         givenUp: false,
       };
       this.attempt = a;
+      // Chromium refuses a new RTCPeerConnection while some 500 closed ones wait to be collected.
+      a.asked = askUdp(a).catch(() => {});
       const note = relayNote(a, this.d.guest !== undefined);
       if (note !== '') this.set({ detail: note });
       a.off = this.d.signaling.onCid(resp.cid, (m) => void this.onSignal(a, m));
@@ -999,6 +1017,7 @@ export class ResourceConnection {
           this.set({ status: 'identity_failed', detail: 'Host identity check failed.' });
           return;
         }
+        await Promise.race([a.asked, new Promise((r) => setTimeout(r, UDP_GRACE_MS))]);
         if (a !== this.attempt) return;
         a.offerSent = true;
         // Every restart offer must carry this fp_H.
@@ -1008,7 +1027,7 @@ export class ResourceConnection {
           t: 'offer',
           cid: a.cid,
           sdp: m.sdp,
-          ice_servers: a.resp.ice_servers,
+          ice_servers: a.servers,
           transport: a.transport,
           ...offerMode(this.d.guest !== undefined, a.resp.mode, this.d.resource.ref.kind),
         });

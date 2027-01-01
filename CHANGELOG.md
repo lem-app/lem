@@ -54,6 +54,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 - The Agent view's Changes list has the files that OpenCode changes with its patch tool, as GPT models do:
   each file that a patch adds, changes, moves or deletes. Update the machine with `lem update`, then
   restart OpenCode.
+- A terminal or app opened in Chrome takes one place on the relay, not three. With six or more open, some
+  did not come back when their direct path was lost.
 - Removing a machine ends its sessions and its open connections at once, and "unless seen since" counts
   only a machine that is online.
 - The relay could drop data that was under its rate limit, which could end a large transfer. Self-hosters:
