@@ -440,24 +440,32 @@ async function giveToAll(page: Page, service: string, who: Person): Promise<void
 
 const MUCH = 3_000_000;
 
+interface State {
+  schema: number;
+  links?: { host: object }[];
+}
+
+/** What machine m keeps of its services and its access. */
+async function stateOf(m: MachineName): Promise<State> {
+  await ask(`read-state ${m}`);
+  return JSON.parse(readFileSync(`${LOGS}/${m}-state.json`, 'utf8')) as State;
+}
+
 /**
- * Gives machine m the access that another has, by its state file, and takes its lock away. The access is held to the key
+ * Gives machine m the access that had holds, by its state file, and takes its lock away. The access is held to the key
  * of the machine it goes to, so m's own engine does not ask whether either is in the network.
  */
-async function takesOver({ page }: Seat, m: MachineName, { from, to }: { from: MachineName; to: MachineName }): Promise<void> {
-  const file = (x: MachineName) => `${LOGS}/${x}-state.json`;
-  const held = (x: MachineName) => JSON.parse(readFileSync(file(x), 'utf8')) as { schema: number; links: { host: object }[] };
-  for (const x of [from, m]) await ask(`read-state ${x}`);
+async function takesOver({ page }: Seat, m: MachineName, had: State, to: MachineName): Promise<void> {
+  const own = await stateOf(m);
   const id = await machineId(page, to);
   const res = await page.request.get(`${D}/v1/machines?keys=1`, { headers: await asPage(page) });
   const { machines: all } = (await res.json()) as { machines: { machine_id: string; key_version: number; key: object }[] };
   const host = all.find((x) => x.machine_id === id);
-  if (host === undefined) throw new Error(`no ${to}`);
-  const { schema, links } = held(from);
-  const taken = links.map((l) => ({ ...l, host: { machine: id, key_version: host.key_version, ...host.key } }));
-  const state = JSON.stringify({ ...held(m), schema, links: taken });
-  rmSync(file(m));
-  writeFileSync(file(m), state, { mode: 0o644 });
+  if (host === undefined || had.links?.length !== 1) throw new Error(`no ${to}, or no access to it`);
+  const links = had.links.map((l) => ({ ...l, host: { machine: id, key_version: host.key_version, ...host.key } }));
+  const file = `${LOGS}/${m}-state.json`;
+  rmSync(file);
+  writeFileSync(file, JSON.stringify({ ...own, schema: had.schema, links }), { mode: 0o644 });
   await ask(`write-state ${m}`);
   await ask(`stop ${m}-engine`);
   await ask(`start ${m}-engine`);
@@ -468,6 +476,26 @@ async function takesOver({ page }: Seat, m: MachineName, { from, to }: { from: M
 const ECHO = (port: number) =>
   `perl -MIO::Socket::INET -e '$s=IO::Socket::INET->new(Listen=>9,LocalAddr=>"127.0.0.1",LocalPort=>${port}) or die;` +
   `print "ser","ves\\n";$SIG{CHLD}="IGNORE";while($c=$s->accept){if(!fork){while(sysread $c,$b,65536){print $c $b;$c->flush}exit}close $c}' &`;
+
+/** Turns Lock on, puts a and b in the network, and gives a service of a's to all machines. */
+async function echoForAll(me: Seat, who: Person, port: number): Promise<void> {
+  const { page } = me;
+  await turnOn(me);
+  await switchInNetwork(me, 'a', 'b');
+  await picture(page, 'network', { tall: true });
+  const atA = await shellAt(page, 'a');
+  await atA.runs(ECHO(port), 'serves');
+  await go(page, `/machines/${await machineId(page, 'a')}`);
+  await page.getByRole('button', { name: 'Add service' }).click();
+  const add = page.getByRole('dialog', { name: 'Add service' });
+  await add.getByLabel('Port').fill(`${port}`);
+  await add.getByLabel('Name').fill('echo');
+  await add.getByRole('button', { name: 'Add service' }).click();
+  await page.getByRole('button', { name: 'Access: echo' }).click();
+  await picture(page, 'service-access');
+  await giveToAll(page, 'echo', who);
+  await picture(page, 'services', { tall: true });
+}
 
 const marked = async (page: Page, r: Res): Promise<string> => {
   const word = uniq('w');
@@ -1316,21 +1344,7 @@ test.describe('the passkeys', () => {
     test.setTimeout(600_000);
     const me = await seat();
     const { page } = me;
-    await turnOn(me);
-    await switchInNetwork(me, 'a', 'b');
-    await picture(page, 'network', { tall: true });
-    const atA = await shellAt(page, 'a');
-    await atA.runs(ECHO(5432), 'serves');
-    await go(page, `/machines/${await machineId(page, 'a')}`);
-    await page.getByRole('button', { name: 'Add service' }).click();
-    const add = page.getByRole('dialog', { name: 'Add service' });
-    await add.getByLabel('Port').fill('5432');
-    await add.getByLabel('Name').fill('echo');
-    await add.getByRole('button', { name: 'Add service' }).click();
-    await page.getByRole('button', { name: 'Access: echo' }).click();
-    await picture(page, 'service-access');
-    await giveToAll(page, 'echo', owner);
-    await picture(page, 'services', { tall: true });
+    await echoForAll(me, owner, 5432);
 
     await go(page, `/machines/${await machineId(page, 'b')}`);
     const row = page.getByRole('list', { name: 'From other machines' }).getByRole('listitem');
@@ -1351,7 +1365,7 @@ test.describe('the passkeys', () => {
     const liesAt = log('a-engine.log').length;
     await controlIs('lies');
     await expect.poll(() => log('a-engine.log').slice(liesAt), { timeout: 60_000 }).toMatch(/network\.roster .* of 3 machines taken: /);
-    await takesOver(me, 'c', { from: 'b', to: 'a' });
+    await takesOver(me, 'c', await stateOf('b'), 'a');
     const atC = await shellAt(page, 'c');
     const refusedAt = log('a-engine.log').length;
     await atC.runs('lem connect', 'echo');
@@ -1377,6 +1391,39 @@ test.describe('the passkeys', () => {
     await expect(page.getByRole('list', { name: 'Services' })).toContainText('No machine', { timeout: 60_000 });
     await page.keyboard.press('Escape');
     await atB.says('ended');
+  });
+
+  // The attack: a control plane that says the removed machine is still in the network, and shows the list from before.
+  test('a machine taken out of the network that keeps its access is refused on the signed list alone', async ({
+    controlIs,
+    owner,
+    seat,
+  }) => {
+    test.setTimeout(600_000);
+    const me = await seat();
+    const { page } = me;
+    await echoForAll(me, owner, 5433);
+    const before = await shellAt(page, 'b');
+    await before.runs('until echo thr""ough | lem connect echo machine-a; do sleep 1; done', 'through');
+    const had = await stateOf('b');
+
+    await controlIs('lies');
+    await allOnline(page);
+    const removedAt = log('a-engine.log').length;
+    await switchInNetwork(me, 'b');
+    await expect
+      .poll(() => log('a-engine.log').slice(removedAt), { timeout: 60_000 })
+      .toMatch(/lock\.roster .*list of machines taken: false/);
+
+    // The terminal is left first: as it stops, the engine would write its own state over the one put back.
+    await page.goto('about:blank');
+    await page.goto(`${D}/machines`);
+    await takesOver(me, 'b', had, 'a');
+    const after = await shellAt(page, 'b');
+    const refusedAt = log('a-engine.log').length;
+    await after.runs('lem connect', 'echo');
+    await after.runs('echo thr""ough | lem connect echo machine-a || echo ref""used', 'refused');
+    await expect.poll(() => log('a-engine.log').slice(refusedAt)).toMatch(/permit refused: /);
   });
 
   test('with either side from before machines reached each other, terminals work and nothing of it is shown', async ({

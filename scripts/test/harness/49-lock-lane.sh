@@ -113,9 +113,9 @@ check "lock lane: one that there is not is refused" ll_says "refused: not on the
 check "lock lane: in another lane none is chosen" ll_says failed chromium "control-is lies"
 check "... and nothing ran" test ! -e "$LL/ran"
 check "lock lane: a control plane that is not the one that ships is said to be so" bash -c '[[ "$1" == "the control plane is "* ]]' _ "$(ll_asked scripts/e2e.sh lock "offers shipped")"
-# Two tests alone may leave the control plane that ships, by the fixture that puts it back: its type, it, and who asks for it.
-ll_ships() { [ "$(grep -hF "control-is" -r "$1/lib" "$1/specs" | wc -l)" = 2 ] && [ "$(grep -hw "controlIs[:,]" -r "$1/lib" "$1/specs" | wc -l)" = 4 ]; }
-check "lock lane: two tests alone run against a control plane that does not ship" ll_ships "$LL_SRC/tests"
+# Three tests alone may leave the control plane that ships, by the fixture that puts it back: its type, it, and who asks for it.
+ll_ships() { [ "$(grep -hF "control-is" -r "$1/lib" "$1/specs" | wc -l)" = 2 ] && [ "$(grep -hw "controlIs[:,]" -r "$1/lib" "$1/specs" | wc -l)" = 5 ]; }
+check "lock lane: three tests alone run against a control plane that does not ship" ll_ships "$LL_SRC/tests"
 mkdir -p "$LL/other" && cp -r "$LL_SRC/tests/lib" "$LL_SRC/tests/specs" "$LL/other/"
 echo "  await ask('control-is lies');" >>"$LL/other/specs/lock-base.spec.ts"
 check "lock lane guard: ... another that does is refused" not ll_ships "$LL/other"

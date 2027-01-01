@@ -488,5 +488,19 @@
     "Find": "\tcase g.shut() != nil:\n\t\treturn nil\n",
     "Put": "\tcase g.content.Joining != nil:\n\t\treturn nil\n",
     "Test": "TestNobodyIsInTheNetworkWhileTheLockCannotBeRead"
+  },
+  {
+    "ID": "network-keeps-who-was-removed",
+    "File": "roster.go",
+    "Find": "\t\treturn slices.Clone(h.list.Machines)\n\t}\n\treturn nil\n}\n",
+    "Put": "\t\tfor _, m := range h.list.Machines {\n\t\t\tif _, in := lock.MachineIn(everIn, m.ID); !in {\n\t\t\t\teverIn = append(everIn, m)\n\t\t\t}\n\t\t}\n\t\treturn slices.Clone(everIn)\n\t}\n\treturn nil\n}\n\nvar everIn []lock.RosterMachine\n",
+    "Test": "TestTheLastMachineIsTakenOut"
+  },
+  {
+    "ID": "network-of-the-hosts-under-lock",
+    "File": "roster.go",
+    "Find": "\tif !g.off() {\n\t\treturn false\n\t}\n\tg.network =",
+    "Put": "\tg.network =",
+    "Test": "TestTheHostsListCountsOnlyWhileLockIsOff"
   }
 ]
