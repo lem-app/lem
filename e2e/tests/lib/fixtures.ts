@@ -7,12 +7,13 @@
 import { test as base, expect } from '@playwright/test';
 import { commitsNavigations } from './committed.ts';
 import { leavesTheRelay } from './leave.ts';
+import { ask } from './lem.ts';
 import { loadKnownFailing, testKey } from './ratchet.ts';
 import { hookContext } from './term-hook.ts';
 
 const known = loadKnownFailing();
 
-export const test = base.extend<{ ratchet: void; relay: void; navigations: void }>({
+export const test = base.extend<{ ratchet: void; relay: void; navigations: void; shipped: void }>({
   ratchet: [
     async ({}, use, testInfo) => {
       const entry = known.get(testKey(testInfo.project.name, testInfo.titlePath.slice(1)));
@@ -38,6 +39,16 @@ export const test = base.extend<{ ratchet: void; relay: void; navigations: void 
       } finally {
         browser.newContext = make;
       }
+    },
+    { auto: true },
+  ],
+  // Each test of the lock lane meets the control plane that ships, and leaves it there.
+  shipped: [
+    async ({}, use, testInfo) => {
+      const isAsked = testInfo.project.name === 'lock';
+      if (isAsked) await ask('offers shipped');
+      await use();
+      if (isAsked) await ask('offers shipped');
     },
     { auto: true },
   ],
