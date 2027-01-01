@@ -39,8 +39,11 @@ export const test = base.extend<{ termRenderer: Renderer; settled: (c: BrowserCo
     },
     { auto: true },
   ],
-  context: async ({ context, termRenderer, settled }, use) => {
+  context: async ({ context, browserName, termRenderer, settled }, use) => {
     await hookContext(context, termRenderer);
+    // In a box whose only network is the loopback, WebKit says that it is offline.
+    if (browserName === 'webkit')
+      await context.addInitScript(() => Object.defineProperty(navigator, 'onLine', { value: true, configurable: true }));
     settled(context);
     await use(context);
   },

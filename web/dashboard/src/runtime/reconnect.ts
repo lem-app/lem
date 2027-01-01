@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
+export const MACHINE_OFFLINE = 'Its machine is offline: it connects once the machine is back.';
+
 // Enforced here: the dashboard is the only party that decides to connect. Counted per pane's
 // resource, named by its machine and its id together (resourceKey): an engine reports its own
 // ids, so the id alone could be another machine's too, and that one would spend this one's.

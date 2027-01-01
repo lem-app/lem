@@ -576,7 +576,7 @@ export function PaneState({
           <p className="text-sm text-muted-foreground">
             {signIn && tab.guest !== undefined
               ? `Sign in again to type in ${plain(tab.guest.ownerName)}'s terminal. You'll come back here.`
-              : tab.idle === 'offline'
+              : s.status === 'offline'
                 ? `${atStart(tab.machineAlias)} is offline. ${tab.label} connects once it is back.`
                 : s.lock !== undefined && tab.guest === undefined
                   ? stopText(s.lock, lock, tab.machineId)

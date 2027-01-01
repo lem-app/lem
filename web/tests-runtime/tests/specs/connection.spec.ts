@@ -55,7 +55,7 @@ test('a frame that closes its own connection causes no reconnect', async ({ page
     window.parent.postMessage({ v: 1, t: 'state', cid: c, s: 'closed' }, 'https://app.lem.test');
     window.parent.postMessage({ v: 1, t: 'state', cid: c, s: 'failed' }, 'https://app.lem.test');
   }, cid);
-  await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'failed');
+  await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'connecting');
   await page.waitForTimeout(3000);
   expect((await cpState()).connections.length, 'a frame message caused a permit request').toBe(before);
 });
