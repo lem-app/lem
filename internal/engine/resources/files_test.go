@@ -87,7 +87,7 @@ func (e *env) put(id string, into FileInto, name, body string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	w, err := e.m.openFile(context.Background(), e.lease(trm(id), protocol.ActTerminalAttach), trm(id), into, shown, name, int64(len(body)))
+	w, err := e.m.openFile(context.Background(), e.lease(trm(id), protocol.ActTerminalAttach), trm(id), "", into, shown, name, int64(len(body)))
 	if err != nil {
 		return "", err
 	}
@@ -102,7 +102,7 @@ func (e *env) shown(id string, into FileInto) (string, error) {
 	if into != IntoHere {
 		return "", nil
 	}
-	folder, _, err := e.m.terminalFolder(context.Background(), e.lease(trm(id), protocol.ActTerminalAttach), trm(id))
+	folder, _, err := e.m.terminalFolder(context.Background(), e.lease(trm(id), protocol.ActTerminalAttach), trm(id), "")
 	return folder, err
 }
 
@@ -184,7 +184,7 @@ func TestDroppedFileRefusedWhenTheFolderChangedSinceShown(t *testing.T) {
 		t.Fatalf("shown %q (%v), want %q", shown, err, home)
 	}
 	e.cdInto(id, sub)
-	_, err = e.m.openFile(context.Background(), e.lease(trm(id), protocol.ActTerminalAttach), trm(id), IntoHere, shown, "a.txt", 1)
+	_, err = e.m.openFile(context.Background(), e.lease(trm(id), protocol.ActTerminalAttach), trm(id), "", IntoHere, shown, "a.txt", 1)
 	if !errors.Is(err, ErrFolderChanged) {
 		t.Fatalf("a drop for a folder the terminal left: %v, want ErrFolderChanged", err)
 	}
@@ -192,10 +192,10 @@ func TestDroppedFileRefusedWhenTheFolderChangedSinceShown(t *testing.T) {
 		t.Fatalf("the folder shown holds %q and the one the terminal went to %q", got, in)
 	}
 	// No folder at all is no drop; a paste names none.
-	if _, err := e.m.openFile(context.Background(), e.lease(trm(id), protocol.ActTerminalAttach), trm(id), IntoHere, "", "a.txt", 1); resource.CodeOf(err) != resource.ErrInvalidArgument {
+	if _, err := e.m.openFile(context.Background(), e.lease(trm(id), protocol.ActTerminalAttach), trm(id), "", IntoHere, "", "a.txt", 1); resource.CodeOf(err) != resource.ErrInvalidArgument {
 		t.Fatalf("a drop without the folder shown: %v", err)
 	}
-	if _, err := e.m.openFile(context.Background(), e.lease(trm(id), protocol.ActTerminalAttach), trm(id), IntoPaste, sub, "a.png", 1); resource.CodeOf(err) != resource.ErrInvalidArgument {
+	if _, err := e.m.openFile(context.Background(), e.lease(trm(id), protocol.ActTerminalAttach), trm(id), "", IntoPaste, sub, "a.png", 1); resource.CodeOf(err) != resource.ErrInvalidArgument {
 		t.Fatalf("a paste naming a folder: %v", err)
 	}
 	if path, err := e.put(id, IntoHere, "a.txt", "x"); err != nil || path != filepath.Join(sub, "a.txt") {
@@ -243,7 +243,7 @@ func TestDroppedFileFollowsNoLinkOnTheWayToTheFolder(t *testing.T) {
 	}
 	// The folder a dropped file would go to, as the holder reads it, has moved too: the drop is
 	// refused either way, and nothing reaches the link's target.
-	_, _ = e.m.openFile(context.Background(), e.lease(trm(id), protocol.ActTerminalAttach), trm(id), IntoHere, shown, "a.txt", 1)
+	_, _ = e.m.openFile(context.Background(), e.lease(trm(id), protocol.ActTerminalAttach), trm(id), "", IntoHere, shown, "a.txt", 1)
 	if got := names(t, filepath.Join(outside, "app")); len(got) != 0 {
 		t.Fatalf("a link was followed: the folder it names holds %q", got)
 	}
@@ -465,7 +465,7 @@ func TestFileCutShortLeavesNothing(t *testing.T) {
 	e, id, home := fileEnv(t)
 	open := func(l *fakeLease, size int64) *FileWrite {
 		t.Helper()
-		w, err := e.m.openFile(context.Background(), l, trm(id), IntoHere, home, "cut.bin", size)
+		w, err := e.m.openFile(context.Background(), l, trm(id), "", IntoHere, home, "cut.bin", size)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -522,12 +522,12 @@ func TestGuestPutsNoFile(t *testing.T) {
 		t.Fatal("share.grant")
 	}
 	for into, shown := range map[FileInto]string{IntoHere: home, IntoPaste: ""} {
-		_, err := e.m.openFile(context.Background(), e.guestLease(typist, shrB, trm(id), protocol.ActTerminalAttach), trm(id), into, shown, "g.txt", 1)
+		_, err := e.m.openFile(context.Background(), e.guestLease(typist, shrB, trm(id), protocol.ActTerminalAttach), trm(id), "", into, shown, "g.txt", 1)
 		if resource.CodeOf(err) != resource.ErrNotFound {
 			t.Fatalf("a guest's %s: %v, want not_found", into, err)
 		}
 	}
-	if _, _, err := e.m.terminalFolder(context.Background(), e.guestLease(typist, shrB, trm(id), protocol.ActTerminalAttach), trm(id)); resource.CodeOf(err) != resource.ErrNotFound {
+	if _, _, err := e.m.terminalFolder(context.Background(), e.guestLease(typist, shrB, trm(id), protocol.ActTerminalAttach), trm(id), ""); resource.CodeOf(err) != resource.ErrNotFound {
 		t.Fatalf("a guest was told the terminal's folder: %v", err)
 	}
 	if got := names(t, home); len(got) != 0 {
@@ -544,7 +544,7 @@ func TestGuestPutsNoFile(t *testing.T) {
 func TestFileOverTheLimitIsRefused(t *testing.T) {
 	parallel(t)
 	e, id, home := fileEnv(t)
-	_, err := e.m.openFile(context.Background(), e.lease(trm(id), protocol.ActTerminalAttach), trm(id), IntoHere, home, "big", MaxFileSize+1)
+	_, err := e.m.openFile(context.Background(), e.lease(trm(id), protocol.ActTerminalAttach), trm(id), "", IntoHere, home, "big", MaxFileSize+1)
 	if resource.CodeOf(err) != resource.ErrTooLarge {
 		t.Fatalf("over 1 GB: %v", err)
 	}

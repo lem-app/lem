@@ -46,51 +46,49 @@ func remoteKind(t *testing.T, h *harness, b *browser) string {
 	return pair.Remote.Typ.String()
 }
 
-// Every opening of a terminal waits for the engine to settle on a path. The library's own waits,
-// 500 ms for an address a STUN server told of and a second for one not signalled yet, are most of
-// the time an opening takes; the engine's shorter wait for one not signalled yet ends once the
-// browser has sent its last candidate. The best of a few tries is judged, for a busy machine's sake.
-func TestADirectPathIsTakenWithoutALongWait(t *testing.T) {
-	as := func(address, kind string) func(string) string {
-		return func(c string) string {
-			f := strings.Fields(c)
-			if len(f) < 8 || f[7] != "host" {
-				return c
-			}
-			if address != "" {
-				f[4] = address
-			}
-			f[7] = kind
-			if kind == "srflx" {
-				f = append(f[:8], append([]string{"raddr", "0.0.0.0", "rport", "0"}, f[8:]...)...)
-			}
-			return strings.Join(f, " ")
+// asCandidate has the browser signal its host candidates as of another kind, or at another address.
+func asCandidate(address, kind string) func(string) string {
+	return func(c string) string {
+		f := strings.Fields(c)
+		if len(f) < 8 || f[7] != "host" {
+			return c
 		}
+		if address != "" {
+			f[4] = address
+		}
+		f[7] = kind
+		if kind == "srflx" {
+			f = append(f[:8], append([]string{"raddr", "0.0.0.0", "rport", "0"}, f[8:]...)...)
+		}
+		return strings.Join(f, " ")
 	}
-	for _, c := range []struct {
-		name   string
-		mangle func(string) string
-		within time.Duration
-	}{
-		{"an address a STUN server told of", as("", "srflx"), 450 * time.Millisecond},
-		{"one hidden behind an mDNS name", as("0a1b2c3d4e5f60718293a4b5c6d7e8f9.local", "host"), 200 * time.Millisecond},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			// Each try says which candidate the browser's side of the path was: "host" for an
-			// address the engine named from its checks, "prflx" for one the library's wait let through.
-			var all []string
-			for range 4 {
-				h := newHarness(t, harnessOpts{})
-				b := h.newBrowser(browserOpts{res: trmA, mangleCandidate: c.mangle})
-				d := timeToOpen(t, b)
-				all = append(all, fmt.Sprintf("%v as %s", d, remoteKind(t, h, b)))
-				if d <= c.within {
-					t.Logf("open after %s", all[len(all)-1])
-					return
-				}
-			}
-			t.Errorf("open after %v, never within %v", all, c.within)
-		})
+}
+
+// Every opening of a terminal waits for the engine to settle on a path. The library's own wait for an
+// address a STUN server told of, 500 ms, is most of the time an opening takes. The best of a few
+// tries is judged, for a busy machine's sake.
+func TestAnAddressAStunServerToldOfIsTakenAtOnce(t *testing.T) {
+	const within = 450 * time.Millisecond
+	var all []time.Duration
+	for range 4 {
+		h := newHarness(t, harnessOpts{})
+		d := timeToOpen(t, h.newBrowser(browserOpts{res: trmA, mangleCandidate: asCandidate("", "srflx")}))
+		if d <= within {
+			return
+		}
+		all = append(all, d)
+	}
+	t.Errorf("open after %v, never within %v", all, within)
+}
+
+// The library's wait for an address not signalled is as good as endless here: only the engine naming it
+// opens the connection.
+func TestABrowserBehindAnMDNSNameIsNamedByItsChecks(t *testing.T) {
+	h := newHarness(t, harnessOpts{hooks: hooks{prflxWait: time.Hour}})
+	b := h.newBrowser(browserOpts{res: trmA, mangleCandidate: asCandidate("0a1b2c3d4e5f60718293a4b5c6d7e8f9.local", "host")})
+	b.waitOpen()
+	if kind := remoteKind(t, h, b); kind != "host" {
+		t.Errorf("open by a candidate of kind %s", kind)
 	}
 }
 

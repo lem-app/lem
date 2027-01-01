@@ -1366,6 +1366,7 @@ type ResourceListResponse struct {
 	Resources     []InventoryItem      `json:"resources"`
 	Unknown       []Ref                `json:"unknown"`
 	TerminalsLack []string             `json:"terminals_lack,omitempty"`
+	AccessRev     string               `json:"access_rev,omitempty"`
 	MachineGrants []ListedMachineGrant `json:"machine_grants,omitempty"`
 	Links         []LinkItem           `json:"links,omitempty"`
 }
@@ -1429,6 +1430,7 @@ type FrameInit struct {
 	Look       *TermLook      `json:"look,omitempty"`
 	Path       string         `json:"path,omitempty"`
 	Hash       string         `json:"hash,omitempty"`
+	PageKey    string         `json:"page_key,omitempty"`
 }
 
 // TermLook is how this browser draws a terminal (schema type term_look).

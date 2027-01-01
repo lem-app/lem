@@ -15,7 +15,8 @@ export interface IceServer {
 }
 
 export type ResourceRef = { kind: 'terminal'; id: string } | { kind: 'app'; id: string };
-export type Target = ResourceRef | { kind: 'machine'; id: string };
+export type ServiceRef = { kind: 'service'; id: string };
+export type Target = ResourceRef | ServiceRef | { kind: 'machine'; id: string };
 
 export interface TerminalItem {
   ref: { kind: 'terminal'; id: string };
@@ -62,6 +63,7 @@ export interface OpError {
     | 'state_unavailable'
     | 'too_large'
     | 'name_taken'
+    | 'changed'
     | 'internal'
     | 'expired';
   message: string;
@@ -149,6 +151,43 @@ export interface ResourceListResponse {
   unknown: ResourceRef[];
   // What the program that holds the machine's terminals, left running from an older release, cannot do.
   terminals_lack?: string[];
+  // What there is between the owner's machines. access_rev is the state of both lists that a change names.
+  access_rev?: string;
+  machine_grants?: (MachineGrantItem & { ending?: true })[];
+  links?: LinkItem[];
+}
+
+// With what no screen shows yet.
+export interface ResourceListAnswer extends Omit<ResourceListResponse, 'resources' | 'unknown'> {
+  resources: (InventoryItem | { ref: ServiceRef })[];
+  unknown: (ResourceRef | ServiceRef)[];
+}
+
+// A machine by the ID of its key.
+export interface PinnedMachine {
+  machine: string;
+  key_version: number;
+  alg: string;
+  key_id: string;
+}
+
+export type MachineGrantee = ({ kind: 'machine' } & PinnedMachine) | { kind: 'network' };
+
+export interface MachineGrantItem {
+  id: string;
+  resource: string;
+  grantee: MachineGrantee;
+  not_after: number;
+}
+
+export interface LinkItem {
+  id: string;
+  // By its ID alone it is the machine under the key that the network's list has for it.
+  host: PinnedMachine | { machine: string };
+  resource: string;
+  listen?: { port: number; kind: string };
+  not_after: number;
+  name?: string;
 }
 
 export type ConnectionCreateRequest = {
@@ -264,6 +303,14 @@ export interface LockCreateRequest {
   key: string;
   request: string;
   names?: true;
+  machines?: true;
+  roster?: RosterPlace;
+}
+
+// seq 0, and no head, for none.
+export interface RosterPlace {
+  seq: number;
+  head?: string;
 }
 
 export type LockCreateResponse = SecretCreateResponse;
@@ -295,7 +342,19 @@ export interface LockReport {
   shares_cut?: true;
   reads?: number;
   names_key?: string;
+  machine_grants?: HeldGrant[];
+  machine_grants_cut?: true;
+  links?: HeldLink[];
+  links_cut?: true;
+  roster_seq?: number;
+  roster_head?: string;
+  roster?: string;
+  roster_refused?: 'fork' | 'gap' | 'refused' | 'unreadable' | 'unwritable';
 }
+
+// As the machine signs them. Ended, neither lets anybody in until the owner proves it again.
+export type HeldGrant = MachineGrantItem & { ended?: true };
+export type HeldLink = LinkItem & { ended?: true };
 
 export interface LockShare {
   id: string;
@@ -314,6 +373,7 @@ export interface LockTake {
   genesis?: string;
   changes: string[];
   names_key?: string;
+  roster?: string;
 }
 
 export type ProblemCode =
@@ -631,7 +691,7 @@ export interface HttpBodies {
   'tab.me.response': TabMeResponse;
   'me.response': MeResponse;
   'machine.list.response': MachineListResponse;
-  'resource.list.response': ResourceListResponse;
+  'resource.list.response': ResourceListAnswer;
   'connection.create.response': ConnectionCreateResponse;
   'operation.create.response': OperationCreateResponse;
   'secret.create.response': SecretCreateResponse;
@@ -853,6 +913,7 @@ export type FrameInit =
       upstream: { port: number; family: Family };
       path?: string;
       hash?: string;
+      page_key?: string;
     };
 
 // How this browser draws terminals (schema type term_look).
@@ -980,6 +1041,19 @@ export type OperationDoc =
       key: string;
       target: { kind: 'terminal'; id: string };
       args: { label: string };
+    }
+  | {
+      kind: 'link.renew';
+      key: string;
+      target: ServiceRef;
+      args: { rev: string; grant_id: string; not_after: number; keep?: true };
+    }
+  | { kind: 'link.revoke'; key: string; target: ServiceRef; args: { grant_id: string } }
+  | {
+      kind: 'link.remove';
+      key: string;
+      target: { kind: 'machine'; id: string };
+      args: { link_id: string };
     }
   | { kind: 'app.rename'; key: string; target: { kind: 'app'; id: string }; args: { label: string } }
   // Only to a machine with Lock on, which takes a share from nobody but the owner's browser.

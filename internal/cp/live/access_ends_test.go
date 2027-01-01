@@ -486,3 +486,27 @@ func TestAControlPlaneRestartExtendsNothingFromBefore(t *testing.T) {
 		t.Fatalf("the machine was told %+v, want the end of %s, which ends what its guest has open", pr, s.ID)
 	}
 }
+
+func TestAMachineThatDoesNotReadHoldsUpNoLeaseRound(t *testing.T) {
+	parallel(t)
+	w := accessSetup(t)
+	w.otherCtl.Drain()
+	w.h.Core.Hub.HoldFullEngine(t, w.m.ID)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w.leaseRound()
+	}()
+	le := cptest.Expect[wire.LeaseExtend](t, w.otherCtl, wait)
+	if le.CID == w.conns[machineOut].cid {
+		le = cptest.Expect[wire.LeaseExtend](t, w.otherCtl, wait)
+	}
+	if le.CID != w.conns[aliceOther].cid {
+		t.Errorf("the other machine was told %+v, want a lease for its connection", le)
+	}
+	select {
+	case <-done:
+	case <-time.After(wait):
+		t.Error("the round waits for the machine that does not read")
+	}
+}

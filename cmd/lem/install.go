@@ -26,6 +26,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/display"
 	"github.com/lem-app/lem/internal/engine/enroll"
 	"github.com/lem-app/lem/internal/engine/gate"
+	"github.com/lem-app/lem/internal/engine/host"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/install"
 	"github.com/lem-app/lem/internal/release"
@@ -423,6 +424,10 @@ func runVersion(args []string, stdout, stderr io.Writer) int {
 	case len(args) == 1 && args[0] == "--formats":
 		for _, f := range formats() {
 			fmt.Fprintf(stdout, "format %s %d\n", f.Kind, f.Schema)
+		}
+	case len(args) == 1 && args[0] == "--protocol":
+		for _, v := range host.Offered() {
+			fmt.Fprintln(stdout, v)
 		}
 	default:
 		fmt.Fprint(stderr, usage)

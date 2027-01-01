@@ -1885,7 +1885,7 @@ func examples() map[string][]example {
 			ex("terminals", wire.ResourceListResponse{MachineID: machineID, StateID: id16("state"), Seq: 14,
 				Resources: []wire.InventoryItem{sealedTerm}, Unknown: []wire.Ref{}, TerminalsLack: []string{"agents", "fronts"}}),
 			ex("machines", wire.ResourceListResponse{MachineID: machineID, StateID: id16("state"), Seq: 15,
-				Resources: []wire.InventoryItem{service}, Unknown: []wire.Ref{},
+				Resources: []wire.InventoryItem{service}, Unknown: []wire.Ref{}, AccessRev: id16("rev"),
 				MachineGrants: []wire.ListedMachineGrant{{MachineGrantItem: wire.MachineGrantItem{ID: machineGrantID, Resource: serviceID,
 					Grantee: wire.MachineGrantee{Kind: wire.GranteeMachine, LinkedMachine: wire.LinkedMachine(laptop)}, NotAfter: now + 90*86400000}, Ending: true}},
 				Links: []wire.LinkItem{{ID: "mgr_01JDX5Q0Z8K3M4N5P6R7S8T9MH", Host: wire.LinkedMachine(laptop), Resource: serviceID,
@@ -1996,6 +1996,7 @@ func examples() map[string][]example {
 			ex("app-path-root-query", wire.FrameInit{FrameEnvelope: fenv(), Kind: "app", UserID: userID, MachineID: machineID, ResourceID: appID, Upstream: &wire.FrameUpstream{Port: 5173, Family: "v4"}, Path: "/?q=/__bb/x"}),
 			ex("app-path-dots-in-name", wire.FrameInit{FrameEnvelope: fenv(), Kind: "app", UserID: userID, MachineID: machineID, ResourceID: appID, Upstream: &wire.FrameUpstream{Port: 5173, Family: "v4"}, Path: "/.well-known/x/...a/b..?x=../y"}),
 			ex("app-path-hash", wire.FrameInit{FrameEnvelope: fenv(), Kind: "app", UserID: userID, MachineID: machineID, ResourceID: appID, Upstream: &wire.FrameUpstream{Port: 5173, Family: "v4"}, Path: "/chat", Hash: "#channel=general&msg=42"}),
+			ex("app-page-key", wire.FrameInit{FrameEnvelope: fenv(), Kind: "app", UserID: userID, MachineID: machineID, ResourceID: appID, Upstream: &wire.FrameUpstream{Port: 5173, Family: "v4"}, PageKey: cid}),
 		},
 		"frame/prepare": {ex("ok", wire.FramePrepare{FrameEnvelope: fenv()})},
 		"frame/offer": {ex("ok", wire.FrameOffer{FrameEnvelope: fenv(), CID: cid, SDP: sdp, ICEServers: ice, Transport: "relay"}),
@@ -2427,6 +2428,9 @@ func handRejects(channel string) []Case {
 		}
 	case wire.ChanFrame:
 		return []Case{
+			rj("init-page-key-terminal", "init", `{"v":1,"t":"init","kind":"terminal","user_id":"u","machine_id":"m","resource_id":"`+termID+`","page_key":"`+cid+`"}`, "a page is an app's"),
+			rj("init-page-key-long", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"page_key":"`+cid+cid+`"}`, "16 bytes"),
+			rj("init-page-key-path", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"page_key":"/setup?token=1"}`, "a key, never a page"),
 			rj("init-hash-terminal", "init", `{"v":1,"t":"init","kind":"terminal","user_id":"u","machine_id":"m","resource_id":"`+termID+`","hash":"#a"}`, "a fragment is an app's"),
 			rj("init-path-fragment", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"path":"/a#b"}`, "no fragment"),
 			rj("init-path-bb", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"path":"/__bb/x"}`, "never under /__bb"),

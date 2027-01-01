@@ -17,13 +17,15 @@ import { table, type Answers } from '@/test-lock-table';
 import { holdStill } from '@/test-still';
 import type { askLock as Ask } from './ask';
 
+// The base may ask with the number alone.
+const fromOf = (held: { from: number } | number) => (typeof held === 'number' ? held : held.from);
 const prepared = vi.hoisted(() => ({ answers: null as unknown }));
 vi.mock('./ask', async (real) => {
   const ask = await real<{ askLock: typeof Ask }>();
-  const askLock: typeof Ask = async (d, id, from, hand) =>
+  const askLock: typeof Ask = async (d, id, held, hand) =>
     prepared.answers === null
-      ? ask.askLock(d, id, from, hand)
-      : (prepared.answers as Answers)(id, from, hand);
+      ? ask.askLock(d, id, held, hand)
+      : (prepared.answers as Answers)(id, fromOf(held), hand);
   return { ...ask, askLock };
 });
 

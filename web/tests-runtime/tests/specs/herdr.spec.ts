@@ -16,13 +16,14 @@ let key: Record<Name, string>;
 let title: Record<Name, string>;
 const words = (n: Name) => `Said in ${n}.`;
 const each = <T>(fn: (n: Name) => T) => Object.fromEntries(NAMES.map((n) => [n, fn(n)])) as Record<Name, T>;
-const row = (n: Name): HostSession => ({ terminal: RES.termA.id, title: title[n], folder: `/home/rt/dev/${n}`, state: 'idle', since: 1_700_000_000_000 });
+const folder = (n: Name) => `/home/rt/dev/${n}`;
+const row = (n: Name): HostSession => ({ terminal: RES.termA.id, title: title[n], folder: folder(n), state: 'idle', since: 1_700_000_000_000 });
 
 test.beforeEach(async () => {
   key = each(() => crypto.randomUUID().replaceAll('-', '').slice(0, 16));
   title = each((n) => `${n} ${needle()}`);
   await agent.on();
-  await herdr.begin(NAMES.map((n) => ({ key: key[n], id: crypto.randomUUID(), story: [user('u1', `Do ${n}`), says('a1', words(n)), state('idle')] })));
+  await herdr.begin(NAMES.map((n) => ({ key: key[n], id: crypto.randomUUID(), cwd: folder(n), story: [user('u1', `Do ${n}`), says('a1', words(n)), state('idle')] })));
   await hostSessions(RES.termA, [row('login')]);
   await hostEveryPane(RES.termA, NAMES.map((n) => ({ ...row(n), session: key[n], terminals: [RES.termA.id] })));
 });
@@ -219,6 +220,43 @@ test('what is written and added before a session has begun is that one’s, also
   await shows(page, 'linter');
   await expect(box(f).field).toHaveValue('for the linter');
   await expect(box(f).files).toContainText(['notes.txt']);
+});
+
+test('a file dropped on the session shown goes to its folder, also before it has begun', async ({ page }) => {
+  await takesFiles();
+  await home(page);
+  const f = await opened(page, 'export');
+  await herdr.hold(key.linter, true);
+  await rowOf(page, 'linter').click();
+  await lastRead(key.linter);
+  const t0 = Date.now();
+  await f.locator('.lem-agent-scroll').evaluate((at) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File(['one'], 'notes.txt', { type: 'text/plain' }));
+    at.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }));
+  });
+  await expect(box(f).files).toContainText(['notes.txt']);
+  await expect.poll(async () => (await hostLog('file')).filter((l) => l.at >= t0).map((l) => l['session'])).toEqual([key.linter]);
+  await herdr.hold(key.linter, false);
+  await shows(page, 'linter');
+  await expect(box(f).files).toContainText(['notes.txt']);
+  await write(f, 'look');
+  await box(f).field.press('Enter');
+  await expect.poll(async () => (await agent.actions(t0)).map((a) => a['files'])).toEqual([['/home/rt/dev/linter/notes.txt']]);
+});
+
+test('files chosen after another session was opened are not added to that one', async ({ page }) => {
+  await takesFiles();
+  await home(page);
+  const f = await opened(page, 'export');
+  const chooser = page.waitForEvent('filechooser');
+  await f.getByRole('button', { name: 'Attach' }).click();
+  const chosen = await chooser;
+  await rowOf(page, 'linter').click();
+  await shows(page, 'linter');
+  await chosen.setFiles([{ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('one') }]);
+  await expect(f.locator('.lem-box-pickfile')).toHaveCount(0);
+  await boxEmpty(f);
 });
 
 const NOT_BEGUN: Record<string, { open: (page: Page) => Promise<void>; then: (page: Page, f: Frame) => Promise<void> }> = {

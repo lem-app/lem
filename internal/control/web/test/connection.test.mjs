@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { mock, test } from 'node:test';
-import { ADAPT, FLAG_DAT, FLAG_FIN, FLAG_MORE, FLAG_SYN, PROXY_MAX_STREAMS, ProxyRequests, RELAY_BURST, RELAY_RATE, RelayPace, StreamCredit, SWSP_CHUNK_SIZE, SocketBridge, SwspChannel, startLabelWorker } from '../connection.js';
+import { ADAPT, FLAG_DAT, FLAG_FIN, FLAG_MORE, FLAG_SYN, PROXY_MAX_STREAMS, ProxyRequests, RELAY_BURST, RELAY_RATE, RelayPace, StreamCredit, SWSP_CHUNK_SIZE, SocketBridge, SwspChannel, firstPage, keepPage, startLabelWorker } from '../connection.js';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -856,4 +856,47 @@ test('only a relayed connection paces what it sends, and a stream ended meanwhil
     t.mock.timers.tick(1000);
     assert.equal(await waits, false);
     assert.equal(c.sent.length, 5);
+});
+
+const APP = `https://a${'b'.repeat(20)}.u.lem.test`;
+const KEY = 'AAAAAAAAAAAAAAAAAAAAAA';
+
+function withStorage(t, over = {}) {
+    const m = new Map();
+    globalThis.sessionStorage = { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), ...over };
+    t.after(() => { delete globalThis.sessionStorage; });
+    return m;
+}
+
+test('firstPage: the page kept under the key init names, unless the user chose one', (t) => {
+    withStorage(t);
+    keepPage(KEY, '/a?b=1#c#d');
+    assert.equal(firstPage({ page_key: KEY }, APP), '/a?b=1#c#d');
+    assert.equal(firstPage({ page_key: KEY, path: '/chosen', hash: '#x' }, APP), '/chosen#x');
+    assert.equal(firstPage({ page_key: KEY, path: '/a/../b' }, APP), '/', 'a chosen page that is refused brought back the kept one');
+    assert.equal(firstPage({ page_key: 'BBBBBBBBBBBBBBBBBBBBBA' }, APP), '/');
+});
+
+test('firstPage: an init without a key, as from a tab shell, keeps nothing and opens as before', (t) => {
+    const m = withStorage(t);
+    keepPage(undefined, '/a');
+    assert.equal(m.size, 0);
+    assert.equal(firstPage({}, APP), '/');
+    assert.equal(firstPage({ path: '/a' }, APP), '/a');
+});
+
+test('firstPage: what is kept is held to the first path’s rule', (t) => {
+    withStorage(t);
+    for (const bad of ['https://evil.test/', '//evil.test/', '/\\evil.test/', 'javascript:alert(1)', '', 'a', '#c', '/a/../b', '/a b', '/%zz', '/__bb/start',
+        `/${'a'.repeat(2048)}`, `/a#${'c'.repeat(512)}`]) {
+        keepPage(KEY, bad);
+        assert.equal(firstPage({ page_key: KEY }, APP), '/', bad.slice(0, 40));
+    }
+});
+
+test('firstPage: storage that refuses opens the front page', (t) => {
+    const refuse = () => { throw new Error('refused'); };
+    withStorage(t, { getItem: refuse, setItem: refuse });
+    keepPage(KEY, '/a');
+    assert.equal(firstPage({ page_key: KEY }, APP), '/');
 });

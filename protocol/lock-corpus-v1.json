@@ -10287,7 +10287,7 @@
       },
       {
         "id": "no-machine",
-        "want": "machines",
+        "want": "",
         "fields": {
           "lock_id": "EXmMVT3RnNBg9sxCD8GiaYA5wXS4C1kT3wVFpR2Cw1M",
           "account_id": "u_01JDX5Q0Z8K3M4N5P6R7S8T9AB",
@@ -10296,7 +10296,8 @@
           "machines": []
         },
         "encoding": "bGVtLW5ldC1yb3N0ZXItdjEAEXmMVT3RnNBg9sxCD8GiaYA5wXS4C1kT3wVFpR2Cw1MAHHVfMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5QUK9RRfZNebjOlOLzPzyzjOPKQKIuYUOM1qtIi_3evDVRQAAAAMA",
-        "challenge": "jA8vEr9s168oCHSeEAR9lR0uzWiW3srJaXGHhn3EHYU"
+        "challenge": "jA8vEr9s168oCHSeEAR9lR0uzWiW3srJaXGHhn3EHYU",
+        "head": "wM7NOebNj-zVcDIbwVSNtahNrUGH1fvQn305Uvf6w14"
       },
       {
         "id": "first-sequence",

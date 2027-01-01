@@ -58,7 +58,7 @@ func parseAgentSYN(payload []byte) (key, epoch string, seq uint64, ok bool) {
 			return "", "", 0, false
 		}
 	}
-	if raw, there := m["session"]; there && (json.Unmarshal(raw, &key) != nil || !agentEpoch.MatchString(key)) {
+	if key, ok = sessionIn(m); !ok {
 		return "", "", 0, false
 	}
 	raw, there := m["from"]

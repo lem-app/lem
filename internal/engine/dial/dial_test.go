@@ -779,7 +779,7 @@ func TestARestartFollowsTheBrowsersRules(t *testing.T) {
 		n.lost(c)
 		n.until("the ask", func() bool { return restarts(n) == 1 })
 		n.d.Handle(&wire.PeerRestart{CID: c.cid, ICEServers: []wire.ICEServer{}})
-		n.until("the longer wait", func() bool { return !n.clock.waits(restartAccept) })
+		n.until("the longer wait", func() bool { return n.clock.waits(restartTimeout) && !n.clock.waits(restartAccept) })
 		n.clock.Advance(restartTimeout - time.Second)
 		n.echoes(st, 10)
 		n.clock.Advance(time.Second)

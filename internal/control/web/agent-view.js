@@ -10,7 +10,7 @@
 // The user's own words not sent yet, and the id of the last item seen, are kept in the tab
 // (sessionStorage) for each conversation, so that a reload loses neither.
 
-import { asTaken, createBox, drawPicture, isSent, shownMessage } from './agent-box.js';
+import { asTaken, createBox, drawPicture, fileInto, isSent, shownMessage } from './agent-box.js';
 import { CHANGES, CUT, HIDDEN, arrange, button, changeCounts, countsInto, diffRows, fileOf, isObject, make, member, pathOf, shortPath, shownText } from './agent-diff.js';
 import { createDecide } from './agent-decide.js';
 import { meantPath } from './agent-file.js';
@@ -19,6 +19,7 @@ import { AgentPanel, panelKey } from './agent-panel.js';
 import { AgentStream, ID, TurnMark, working } from './agent-stream.js';
 import { isSessionKey } from './lem-wire.js';
 import { MD, markdown } from './markdown.js';
+import { homeShort } from './folder.js';
 import { fullPath } from './paths.js';
 
 // first, more: units drawn at once; few, as a phone draws them between two frames of a scroll.
@@ -29,6 +30,7 @@ import { fullPath } from './paths.js';
 // bar take at the end of the grid, and some. copied: how long Copy says that it did.
 export const VIEW = Object.freeze({ more: 20, words: 20000, near: 2, far: 5, line: 80, room: 40, still: 300, frames: 18, lines: 40, label: 200, both: 720, askWait: 300, under: 120, endWait: 1000, copied: 1500 });
 export const LAYOUTS = Object.freeze(['agent', 'terminal', 'both']);
+const DROP = 'Drop files to attach';
 const LAYOUT_KEY = 'lem.term.agent.v1';
 // The session the conversation stays on, for a reload of this tab.
 const STAYS_KEY = 'lem.term.agent.session.v1';
@@ -447,7 +449,7 @@ export class AgentView {
         // Whether what the agent asks is asked on the box, and so only told of in the conversation.
         this.decides = false;
         // Over the whole conversation while files are dragged on it, where they may go with a message.
-        this.dropping = make('div', 'lem-agent-drop', 'Drop files to attach');
+        this.dropping = make('div', 'lem-agent-drop', DROP);
         this.dropping.hidden = true;
         this.foot = foot;
         this.panel = new AgentPanel({
@@ -554,11 +556,16 @@ export class AgentView {
             },
             // Its row let go of (Dismiss, Edit, Send again, which sends anew): it is no longer this page's.
             dropped: (id) => this.forgetSent(this.sending.find((r) => r.id === id && !r.landed)),
-            files: this.host.files ?? null,
+            files: this.host.files === undefined ? null : {
+                ...this.host.files,
+                to: () => ({ session: this.sessionKey }),
+            },
         });
         this.panel.host.box = this.box;
         this.boxEl.append(this.box.element);
     }
+
+    get sessionKey() { return this.stream.key; }
 
     // Files dropped anywhere on the conversation go with the next message, on the owner's page
     // only; elsewhere they do nothing, and nothing shows. A drop here is never the terminal's, nor
@@ -566,9 +573,27 @@ export class AgentView {
     // field is written there, as the browser does; anywhere else it goes nowhere.
     drops() {
         let timer = 0;
+        // What this drag was told: the session it was over, and where a file dropped on that goes.
+        let told = null;
         const hide = () => {
             clearTimeout(timer);
             this.dropping.hidden = true;
+            told = null;
+        };
+        const tell = (dt) => {
+            const session = this.sessionKey;
+            if (told?.session === session) return;
+            const asked = { session, to: null };
+            told = asked;
+            this.dropping.textContent = DROP;
+            // A picture goes to Lem's paste folder, and a browser may not say what is dragged.
+            const dragged = Array.from(dt.items ?? []).filter((i) => i.kind === 'file');
+            if (dragged.length === 0 || dragged.some((i) => fileInto(i) !== 'here')) return;
+            this.host.files.folder(session).then((to) => {
+                if (told !== asked || to === null) return;
+                asked.to = to;
+                this.dropping.textContent = `Drop into ${homeShort(to.folder, to.home)}`;
+            }, () => {});
         };
         const files = (dt) => Array.from(dt?.types ?? []).includes('Files');
         const inField = (t) => t instanceof HTMLTextAreaElement && this.boxEl.contains(t);
@@ -583,6 +608,7 @@ export class AgentView {
             e.preventDefault();
             const on = this.box.attachable;
             e.dataTransfer.dropEffect = on ? 'copy' : 'none';
+            if (on) tell(e.dataTransfer);
             this.dropping.hidden = !on;
             // A drag that leaves the frame may say nothing of it.
             clearTimeout(timer);
@@ -593,13 +619,14 @@ export class AgentView {
         });
         this.pane.addEventListener('drop', (e) => {
             e.stopPropagation();
+            const to = told?.session === this.sessionKey ? told.to : null;
             hide();
             if (!files(e.dataTransfer)) {
                 if (!inField(e.target)) e.preventDefault();
                 return;
             }
             e.preventDefault();
-            if (this.box.attachable) this.box.drop(e.dataTransfer);
+            if (this.box.attachable) this.box.drop(e.dataTransfer, to ?? undefined);
         });
     }
 

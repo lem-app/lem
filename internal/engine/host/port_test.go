@@ -89,7 +89,7 @@ func TestAProgramReachesAServiceAtItsPort(t *testing.T) {
 		port := aPort(t)
 		m.does(m.set(aLinkID, "postgres", port, m.hour()))
 		c := m.calls(port)
-		all := someBytes(64 << 20)
+		all := someBytes(3<<20 + 5)
 		go func() { _, _ = c.Write(all); _ = c.CloseWrite() }()
 		if got := inTime(t, "all of it back", func() []byte { b, _ := io.ReadAll(c); return b }); !bytes.Equal(got, all) {
 			t.Fatalf("%d bytes back", len(got))

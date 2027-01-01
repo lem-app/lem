@@ -17,12 +17,14 @@ const AGENTS = {
   opencode: {
     state: { model: 'anthropic/claude-opus-5-5', mode: 'Build', context: { used: 76000, max: 200000 } },
     models: [{ name: 'anthropic/claude-opus-5-5', label: 'Claude Opus 5.5' }],
+    modes: ['Build', 'Plan'].map((name) => ({ name, label: name })),
     question: { question: 'Which database should the tests use?', header: 'Database', multi: false, only: true, options: [{ label: 'SQLite', description: 'In memory, fastest' }, { label: 'Postgres', description: 'As in production' }] },
     dialog: ' How many workers?\r\n\r\n > ',
   },
   pi: {
     state: { model: 'claude-opus-5-5', context: { used: 76000, max: 200000 } },
     models: [{ name: 'claude-opus-5-5', label: 'Claude Opus 5.5' }],
+    modes: [],
     question: { question: '⚠️ Dangerous command\nrm -rf build\n\nAllow?', header: '', multi: false, only: true, options: [{ label: 'Yes', description: '' }, { label: 'No', description: '' }] },
     dialog: ' Name the branch\r\n\r\n > ',
   },
@@ -40,7 +42,7 @@ test.afterEach(async () => {
 for (const [id, look] of Object.entries(AGENTS)) {
   const begin = async () => {
     await agent.session({ ...SESSION, agent: id });
-    await agent.say(...STORY, { kind: 'choices', models: look.models, modes: [] }, state('idle', look.state));
+    await agent.say(...STORY, { kind: 'choices', models: look.models, modes: look.modes }, state('idle', look.state));
   };
   for (const w of WIDTHS) {
     const phone = w < 600;

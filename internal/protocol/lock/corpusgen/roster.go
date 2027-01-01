@@ -105,7 +105,7 @@ func rosterSection(c *corpus) {
 	add("one-machine", "", func(f *rosterFields) { f.Machines = f.Machines[:1] })
 	add("128-machines", "", func(f *rosterFields) { f.Machines = rosterOf(numbered(128)...) })
 	add("129-machines", "machines", func(f *rosterFields) { f.Machines = rosterOf(numbered(129)...) })
-	add("no-machine", "machines", func(f *rosterFields) { f.Machines = []rosterMachine{} })
+	add("no-machine", "", func(f *rosterFields) { f.Machines = []rosterMachine{} })
 	add("first-sequence", "", func(f *rosterFields) { f.Seq = 1 })
 	add("highest-sequence", "", func(f *rosterFields) { f.Seq = 1<<32 - 1 })
 	add("sequence-zero", "number", func(f *rosterFields) { f.Seq = 0 })
