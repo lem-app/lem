@@ -65,6 +65,18 @@ files() {
 no_folders() { while IFS= read -r p; do [ -d "$p" ] || echo "$p"; done; }
 # Records of the past name what was there then.
 docs() { files | grep -E '\.md$' | grep -vxE 'CHANGELOG\.md|THIRD_PARTY_NOTICES\.md' | no_folders | sort; }
+# memo FUNCTION ARG...: the function's output in REPLY, and its status; run once
+# for the same arguments, which the documents repeat by the hundred.
+declare -A kept=()
+memo() {
+  local k="$*" out rc=0
+  if [ -z "${kept["$k"]:-}" ]; then
+    out="$("$@")" || rc=$?
+    kept["$k"]="$rc $out"
+  fi
+  REPLY="${kept["$k"]#* }"
+  return "${kept["$k"]%% *}"
+}
 # There, or ignored: the path, or a directory above it (a pattern ending in
 # / matches only what git can tell is a directory).
 exists() {
@@ -84,18 +96,23 @@ executable() {
 # Lines of code, comment lines dropped (a line opening with * is a case
 # arm, not a comment, unless it is a block comment's).
 code_lines() { grep -vE '^[[:space:]]*(#|//|/\*|\*([[:space:]]|/|$))' || true; }
-# NAME is in code: a line that is no comment, in a file that is no
-# document or text (a shell expansion, a Go or TS string, a template's
-# @NAME@, lem.env's key). With paths, only in those (files or directories).
-read_by_code() { # NAME [path ...]
-  local name="$1"
+# The lines of code with a match, in files that are no document or text. With
+# paths, only in those (files or directories).
+in_code_files() { # REGEX [path ...]
+  local re="$1"
   shift
-  local re="(^|[^A-Za-z0-9_])$name([^A-Za-z0-9_]|\$)"
   if [ "$DIR_MODE" = 1 ]; then
     grep -rhE --exclude='*.md' --exclude='*.txt' -- "$re" "${@:-.}" 2>/dev/null
   else
     git grep -h -I -E -e "$re" -- "${@:-.}" ':!*.md' ':!*.txt' 2>/dev/null
-  fi | code_lines | grep . >/dev/null
+  fi | code_lines
+}
+# NAME is in code: a line that is no comment (a shell expansion, a Go or TS
+# string, a template's @NAME@, lem.env's key).
+read_by_code() { # NAME path ...
+  local name="$1"
+  shift
+  in_code_files "(^|[^A-Za-z0-9_])$name([^A-Za-z0-9_]|\$)" "$@" | grep . >/dev/null
 }
 # What a script reaches: itself, and the directories of the repository
 # paths its code names (the compose file, the specs and probe it runs, the
@@ -191,6 +208,11 @@ tops="$(files | cut -d/ -f1 | sort -u)"
 families="$(files | grep -E '^(scripts/|deploy/bin/)' | while IFS= read -r f; do [ -f "$f" ] && code_lines <"$f"; done |
   grep -oE '\$\{[A-Z][A-Z0-9]*_[A-Z0-9_]*[A-Z0-9]:?-' | sed -E 's/^\$\{//; s/:?-$//' | sort -u |
   sed -E 's/^([A-Z][A-Z0-9]*_).*/\1/' | uniq -c | awk '$1 >= 3 { print $2 }' | paste -sd'|' || true)"
+# Every word of those families in the tree's code.
+declare -A in_code=()
+if [ -n "$families" ]; then
+  while IFS= read -r w; do in_code["$w"]=1; done < <(in_code_files "$families" | grep -oE '[A-Za-z0-9_]+' | grep -E "^($families)" | sort -u || true)
+fi
 pubkey="$(sed -n 2p lem-release.pub 2>/dev/null || true)"
 pubid="$(sed -n '1s/.* //p' lem-release.pub 2>/dev/null || true)"
 
@@ -325,18 +347,20 @@ check_command() { # doc, line, after a cd (1 or 0), then the command's words
     esac
   done
   [ -n "$script" ] || return 0
-  exists "$script" || { fail "$doc" "$ln" "$script does not exist"; return 0; }
+  memo exists "$script" || { fail "$doc" "$ln" "$script does not exist"; return 0; }
   [ -f "$script" ] || return 0
-  is_command "$script" && { executable "$script" || fail "$doc" "$ln" "$script is not executable"; }
+  is_command "$script" && { memo executable "$script" || fail "$doc" "$ln" "$script is not executable"; }
   local r
-  r="$(reach "$script")"
+  memo reach "$script"
+  r="$REPLY"
   for w in ${env[@]+"${env[@]}"}; do
     # shellcheck disable=SC2086
-    read_by_code "$w" $r || fail "$doc" "$ln" "$w: neither $script nor what it runs reads it"
+    memo read_by_code "$w" $r || fail "$doc" "$ln" "$w: neither $script nor what it runs reads it"
   done
   local opts fwd=""
-  opts="$(parsed_options "$script")"
-  forwards "$script" && fwd="$(forwarded_options "$script")"
+  memo parsed_options "$script"
+  opts="$REPLY"
+  memo forwards "$script" && memo forwarded_options "$script" && fwd="$REPLY"
   for w in "$@"; do
     case "$w" in
       --) break ;;
@@ -360,8 +384,8 @@ while IFS= read -r doc; do
     w="$(sed -E 's/[.,:;)]+$//' <<<"$w")"
     case "$w" in *'<'* | *'*'* | *'$'*) continue ;; esac
     p="$(script_of "$w" "$dir")"
-    if exists "$p" || { [ "${w#../}" = "$w" ] && [ -e "$dir/$p" ]; }; then
-      [ ! -f "$p" ] || ! is_command "$p" || executable "$p" || fail "$doc" "$ln" "$p is not executable"
+    if memo exists "$p" || { [ "${w#../}" = "$w" ] && [ -e "$dir/$p" ]; }; then
+      [ ! -f "$p" ] || ! is_command "$p" || memo executable "$p" || fail "$doc" "$ln" "$p is not executable"
     else
       fail "$doc" "$ln" "$w does not exist"
     fi
@@ -389,9 +413,9 @@ while IFS= read -r doc; do
         done < <(words <<<"$text")
         ;;
     esac
-    if [ -n "$families" ]; then
+    if [ -n "$families" ] && [[ "$text" =~ ($families) ]]; then
       for w in $(grep -oE "(^|[^A-Za-z0-9_])($families)[A-Z0-9_]*[A-Z0-9]" <<<"$text" | grep -oE '[A-Z][A-Z0-9_]*$' | sort -u || true); do
-        read_by_code "$w" || fail "$doc" "$ln" "$w: no code reads it"
+        [ -n "${in_code["$w"]:-}" ] || fail "$doc" "$ln" "$w: no code reads it"
       done
     fi
     case "$text" in
@@ -400,7 +424,7 @@ while IFS= read -r doc; do
         p="${p%/}"
         case "$p" in *[!A-Za-z0-9_./-]* | /* | .. | ../*) continue ;; esac
         grep -qxF -- "${p%%/*}" <<<"$tops" || continue
-        exists "$p" || exists "$dir/$p" || fail "$doc" "$ln" "$p does not exist"
+        memo exists "$p" || memo exists "$dir/$p" || fail "$doc" "$ln" "$p does not exist"
         ;;
     esac
   done < <(md code "$doc")
@@ -429,7 +453,7 @@ while IFS= read -r doc; do
       /*) t="${t#/}" ;;
       *) t="$dir/$t" ;;
     esac
-    exists "$t" || { fail "$doc" "$ln" "link $l: no such file"; continue; }
+    memo exists "$t" || { fail "$doc" "$ln" "link $l: no such file"; continue; }
     # An anchor beyond ASCII or percent-encoded is not compared.
     case "$a" in '' | *%* | *[![:print:]]*) continue ;; esac
     LC_ALL=C grep -q '[^ -~]' <<<"$a" && continue
