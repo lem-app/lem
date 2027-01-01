@@ -38,8 +38,8 @@ check "ci-paths: a change gets the suites of all its paths" runs "go web page sm
 check "ci-paths: the Chromium lanes take the smoke lane's place" runs "web harness e2e samesite go page" e2e/tests/specs/sharing.spec.ts web/dashboard/src/components/MachineView.tsx README.md
 check "ci-paths: a release carries the unit templates" eval 'for f in internal/units/lem-engine.service internal/units/gg.lem.engine.plist; do has installer "$f" && has macos "$f" || exit 1; done'
 check "ci-paths: the calls get their jobs as lists, by what tells them apart" \
-  eval '[ "$(out e2e internal/protocol/lock/x.go)" = '"'"'["smoke","lock:1/6 lock:2/6 lock:3/6","lock:4/6 lock:5/6 lock:6/6"]'"'"' ] && [ "$(out go README.md)" = '"'"'["go"]'"'"' ] && [ "$(out runtime README.md)" = "[]" ] && [ "$(out macos_installer install.sh | jq length)" = 3 ]'
-check "ci-paths: --jobs names them as GitHub does" eval '[ "$(printf "README.md\n" >"$CP/files"; bash scripts/ci-paths.sh --jobs --files "$CP/files")" = "go / go" ]'
+  eval '[ "$(out e2e internal/protocol/lock/x.go)" = '"'"'["smoke","lock:1/6 lock:2/6 lock:3/6","lock:4/6 lock:5/6 lock:6/6"]'"'"' ] && [ "$(out go README.md)" = '"'"'["go","go (slow packages)"]'"'"' ] && [ "$(out runtime README.md)" = "[]" ] && [ "$(out macos_installer install.sh | jq length)" = 3 ]'
+check "ci-paths: --jobs names them as GitHub does" eval '[ "$(printf "README.md\n" >"$CP/files"; bash scripts/ci-paths.sh --jobs --files "$CP/files")" = "$(printf "go / go\ngo / go (slow packages)")" ]'
 mkdir -p web/tests-runtime/tests/specs && : >web/tests-runtime/tests/specs/cp-new.spec.ts
 check "ci-paths: a runtime spec runs its burn-in" runs "web burn-in" web/tests-runtime/tests/specs/cp-new.spec.ts
 rm web/tests-runtime/tests/specs/cp-new.spec.ts
@@ -59,7 +59,7 @@ check "ci-paths --draft: a path of no class is refused as ever" eval 'echo newdi
 check "ci-paths: the plan says which it is" eval 'echo README.md >"$CP/files"; bash scripts/ci-paths.sh --draft --files "$CP/files" | grep -x quick=true >/dev/null && bash scripts/ci-paths.sh --files "$CP/files" | grep -x quick=false >/dev/null'
 # queue-entries.sh and queue.sh hold a run to --jobs, which is never a part.
 check "ci-paths --jobs: every job of the change, not a draft's" \
-  eval 'echo scripts/ci-table.txt >"$CP/files"; [ "$(bash scripts/ci-paths.sh --jobs --files "$CP/files" | wc -l)" -ge 50 ] && [ "$(bash scripts/ci-paths.sh --draft --jobs --files "$CP/files" | wc -l)" = 7 ]'
+  eval 'echo scripts/ci-table.txt >"$CP/files"; [ "$(bash scripts/ci-paths.sh --jobs --files "$CP/files" | wc -l)" -ge 50 ] && [ "$(bash scripts/ci-paths.sh --draft --jobs --files "$CP/files" | wc -l)" = 9 ]'
 
 # A path no class matches is no plan, and the refusal says what to do.
 refused() { ! suites "$@" >"$CP/out" 2>"$CP/err" && ! grep -q plan_ok "$CP/out"; }

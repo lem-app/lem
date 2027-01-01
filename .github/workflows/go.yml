@@ -27,7 +27,7 @@ on:
     outputs:
       jobs:
         description: How each job ended, by id, for gate.yml
-        value: go=${{ jobs.go.result }} go-race-cp=${{ jobs.go-race-cp.result }} go-race-engine=${{ jobs.go-race-engine.result }} go-race-holder=${{ jobs.go-race-holder.result }} go-harness=${{ jobs.go-harness.result }}
+        value: go=${{ jobs.go.result }} go-slow=${{ jobs.go-slow.result }} go-race-cp=${{ jobs.go-race-cp.result }} go-race-cp-live=${{ jobs.go-race-cp-live.result }} go-race-engine=${{ jobs.go-race-engine.result }} go-race-holder=${{ jobs.go-race-holder.result }} go-harness=${{ jobs.go-harness.result }}
 
 # No concurrency group: a call runs under its caller's.
 
@@ -64,8 +64,9 @@ jobs:
           GIVEN: ${{ inputs.retried_pass }}
         run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"
 
-      - name: Build, vet and test in Docker, the race pass in the jobs beside it (scripts/go-test.sh)
+      - name: Build, vet and test in Docker, the race pass and the slow packages in the jobs beside it (scripts/go-test.sh)
         env:
+          LEM_GO_TEST_SLOW: "0"
           # The merge queue's build and main's run have the darwin cross-build.
           LEM_GO_TEST_DARWIN: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
@@ -76,6 +77,50 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: retried-tests-go-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/retried
+          retention-days: 14
+          if-no-files-found: ignore
+
+  go-slow:
+    name: go (slow packages)
+    if: ${{ !inputs.only || contains(fromJSON(inputs.only), 'go (slow packages)') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      # A replaced queue group's ref is deleted: its run stops here. Only
+      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
+      - name: This queue group is still live
+        id: live
+        if: github.event_name == 'merge_group'
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: What a pass only on retry does (scripts/retried-pass.sh)
+        id: retried
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          GIVEN: ${{ inputs.retried_pass }}
+        run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"
+
+      - name: go test over the packages that wait for minutes, each in two halves at once (scripts/go-test.sh)
+        env:
+          LEM_GO_TEST_SLOW: "only"
+          LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
+          LEM_RETRIED_OUT: ${{ runner.temp }}/retried
+        run: LEM_GO_TEST_RACE=0 ./scripts/go-test.sh
+      - name: Upload what passed only on its retry
+        if: ${{ always() && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: retried-tests-go-slow-${{ github.run_attempt }}
           path: ${{ runner.temp }}/retried
           retention-days: 14
           if-no-files-found: ignore
@@ -109,8 +154,9 @@ jobs:
           GIVEN: ${{ inputs.retried_pass }}
         run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"
 
-      - name: go test -race over internal/cp and internal/protocol (scripts/go-test.sh)
+      - name: go test -race over internal/cp and internal/protocol, but cp/live (scripts/go-test.sh)
         env:
+          LEM_GO_TEST_SLOW: "0"
           LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
           LEM_RETRIED_OUT: ${{ runner.temp }}/retried
         run: LEM_GO_TEST_RACE=cp ./scripts/go-test.sh
@@ -119,6 +165,50 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: retried-tests-go-race-cp-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/retried
+          retention-days: 14
+          if-no-files-found: ignore
+
+  go-race-cp-live:
+    name: go -race (control plane, live)
+    if: ${{ !inputs.only || contains(fromJSON(inputs.only), 'go -race (control plane, live)') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      # A replaced queue group's ref is deleted: its run stops here. Only
+      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
+      - name: This queue group is still live
+        id: live
+        if: github.event_name == 'merge_group'
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: What a pass only on retry does (scripts/retried-pass.sh)
+        id: retried
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          GIVEN: ${{ inputs.retried_pass }}
+        run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"
+
+      - name: go test -race over internal/cp/live, in two halves at once (scripts/go-test.sh)
+        env:
+          LEM_GO_TEST_SLOW: "only"
+          LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
+          LEM_RETRIED_OUT: ${{ runner.temp }}/retried
+        run: LEM_GO_TEST_RACE=cp ./scripts/go-test.sh
+      - name: Upload what passed only on its retry
+        if: ${{ always() && steps.retried.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: retried-tests-go-race-cp-live-${{ github.run_attempt }}
           path: ${{ runner.temp }}/retried
           retention-days: 14
           if-no-files-found: ignore
@@ -261,7 +351,7 @@ jobs:
     # For a run started by hand. Not always(): in a cancelled run it would only wait
     # for a runner. Neither skipped nor cancelled is green to any reader.
     if: ${{ !cancelled() && !inputs.called }}
-    needs: [go, go-race-cp, go-race-engine, go-race-holder, go-harness]
+    needs: [go, go-slow, go-race-cp, go-race-cp-live, go-race-engine, go-race-holder, go-harness]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

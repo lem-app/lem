@@ -114,15 +114,17 @@ go_halves() (
   exit "$fail"
 )
 
-# go_split PACKAGES SLOW FLAG...: go_tests of the packages, those that SLOW names
-# too by go_halves beside the rest.
+# go_split PACKAGES HALVED FLAG...: go_tests of the packages, those that HALVED
+# names too by go_halves beside the rest; SLOW=only is those alone, SLOW=0 the rest.
 go_split() (
-  packages="$(go list $1)" && slow="${2:+$(go list $2)}" || exit 1
+  packages="$(go list $1)" && halved="${2:+$(go list $2)}" || exit 1
   shift 2
-  rest="$(printf '%s\n' "$packages" | grep -vxF "$slow" || true)"
-  slow="$(printf '%s\n' "$packages" | grep -xF "$slow" || true)"
+  rest="$(printf '%s\n' "$packages" | grep -vxF "$halved" || true)"
+  halved="$(printf '%s\n' "$packages" | grep -xF "$halved" || true)"
+  case "${SLOW:-1}" in only) rest="" ;; 0) halved="" ;; esac
+  [ -n "$rest$halved" ] || { echo "go-test: no package to test" >&2; exit 1; }
   out="$(mktemp)" fail=0
-  go_halves "$slow" "$@" >"$out" 2>&1 &
+  go_halves "$halved" "$@" >"$out" 2>&1 &
   [ -z "$rest" ] || go_tests "$rest" "$@" || fail=1
   wait "$!" || fail=1
   cat "$out"

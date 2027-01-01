@@ -196,6 +196,23 @@ check "go-test: LEM_GO_TEST_RACE=holder runs each package in two halves, every t
 check "go-test: ... =engine the host package" halves_ok engine "-race -count=1 -timeout 15m" ./internal/engine/host
 check "go-test: ... =cp the live package" halves_ok cp "-race -count=1 -timeout 15m" ./internal/cp/live
 check "go-test: ... and the full run without them all four" halves_ok 0 "-count=1 -timeout 30m" $GO_HOLDER ./internal/engine/host ./internal/cp/live
+# LEM_GO_TEST_SLOW: what the two jobs of a pass run is what the pass does.
+pass_tests() { # LEM_GO_TEST_RACE, go test's flags, LEM_GO_TEST_SLOW: the packages and halves go test was given
+  gofull LEM_GO_TEST_RACE="$1" LEM_GO_TEST_SLOW="$3" || return 1
+  sed -n "s/^go test $2 //p" /tmp/gocalls | grep -v '^-list ' | sed 's/^\(-run [^ ]*\) /\1+/; s/^-run /-run+/' | tr ' ' '\n'
+}
+slow_split_ok() { # LEM_GO_TEST_RACE, go test's flags
+  local all rest slow
+  all="$(pass_tests "$1" "$2" 1)" && rest="$(pass_tests "$1" "$2" 0)" && slow="$(pass_tests "$1" "$2" only)" || return 1
+  [ -n "$rest" ] && [ -n "$slow" ] && ! grep -q -- -run <<<"$rest" && ! grep -qv -- -run <<<"$slow" && [ "$(sort <<<"$rest"$'\n'"$slow")" = "$(sort <<<"$all")" ]
+}
+check "go-test: LEM_GO_TEST_SLOW=0 and =only split the run without the race pass" slow_split_ok 0 "-count=1 -timeout 30m"
+check "go-test: ... and the control plane's race pass" slow_split_ok cp "-race -count=1 -timeout 15m"
+slow_builds() { gofull LEM_GO_TEST_SLOW=0 && grep -qx "go vet ./..." /tmp/gocalls && grep -q -- "-tags lem_testkeys" /tmp/gocalls; }
+check "go-test: ... the build, vet and the test-key pass stay in the first" slow_builds
+slow_refused() { ! gofull "$@" && [ ! -s /tmp/gocalls ]; }
+check "go-test: LEM_GO_TEST_SLOW takes no other value, and no pass that has no second job" \
+  eval 'slow_refused LEM_GO_TEST_SLOW=2 && slow_refused LEM_GO_TEST_RACE=engine LEM_GO_TEST_SLOW=0 && slow_refused LEM_GO_TEST_RACE=1 LEM_GO_TEST_SLOW=only'
 own_run() { # the caller's -run is the one that holds
   fake_reset
   rm -f /tmp/gocalls
@@ -227,7 +244,7 @@ race_limit_ok() {
   local m job
   m="$(sed -n 's/^RACE_TIMEOUT=\([0-9][0-9]*\)m$/\1/p' scripts/go-test.sh)"
   [ -n "$m" ] || return 1
-  for job in go-race-cp go-race-engine go-race-holder; do
+  for job in go-race-cp go-race-cp-live go-race-engine go-race-holder; do
     [ "$(awk -v j="  $job:" '$0 == j {f = 1; next} f && /^  [a-z]/ {f = 0} f && /timeout-minutes:/ {print $2}' .github/workflows/go.yml)" -ge "$((m + 3))" ] || return 1
   done
   [ "$m" -ge 10 ] && grep -c -- '-timeout "$RACE_TIMEOUT"' scripts/go-test.sh | grep -x 2 >/dev/null

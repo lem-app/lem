@@ -53,7 +53,7 @@ svplant() { # file, sed script
   rm -rf "$SVD" && cp -r .github/workflows "$SVD" && sed -i "$2" "$SVD/$1"
   ! cmp -s ".github/workflows/$1" "$SVD/$1" && ! verdicts_ok "$SVD" 2>/dev/null
 }
-check "suite verdicts guard: a job missing from go.yml's verdict's needs fails" svplant go.yml 's/^    needs: \[go, go-race-cp, go-race-engine, go-race-holder, go-harness\]$/    needs: [go, go-race-cp, go-race-holder, go-harness]/'
+check "suite verdicts guard: a job missing from go.yml's verdict's needs fails" svplant go.yml 's/^    needs: \[go, go-slow, go-race-cp, go-race-cp-live, go-race-engine, go-race-holder, go-harness\]$/    needs: [go, go-slow, go-race-cp, go-race-cp-live, go-race-holder, go-harness]/'
 check "suite verdicts guard: a new job in bundle.yml its verdict does not need fails" svplant bundle.yml '/^  verdict:$/i\  extra:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: true\n'
 check "suite verdicts guard: a new job with a capital in its id that bundle.yml's verdict does not need fails" svplant bundle.yml '/^  verdict:$/i\  Extra:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: true\n'
 check "suite verdicts guard: the verdict on always() (a replaced run holds the new one back) fails" svplant installer.yml 's/^    if: ${{ !cancelled() && !inputs.called }}$/    if: always()/'
@@ -125,8 +125,8 @@ sv_gate_ok() ( # the step's script; a shell of its own, whose children are the s
   sv_gate "$1" '.bundle = {result: "skipped", outputs: {}} | .static.outputs.bundle = "[]"' || { echo "gate red on a suite not planned" >&2; return 1; }
   sv_red "$1" "a suite that ran unplanned" '.static.outputs.bundle = "[]"' || return 1
   # Of Go's jobs, those asked for and no other.
-  sv_gate "$1" '.static.outputs.go = "[\"go\"]" | .go.outputs.jobs = "go=success go-race-cp=skipped go-race-engine=skipped go-race-holder=skipped go-harness=skipped"' || { echo "gate red on Go alone" >&2; return 1; }
-  sv_red "$1" "a race pass asked for and skipped" '.static.outputs.go = "[\"go\",\"go -race (engine, installer)\"]" | .go.outputs.jobs = "go=success go-race-cp=skipped go-race-engine=skipped go-race-holder=skipped go-harness=skipped"' || return 1
+  sv_gate "$1" '.static.outputs.go = "[\"go\"]" | .go.outputs.jobs = "go=success go-slow=skipped go-race-cp=skipped go-race-cp-live=skipped go-race-engine=skipped go-race-holder=skipped go-harness=skipped"' || { echo "gate red on Go alone" >&2; return 1; }
+  sv_red "$1" "a race pass asked for and skipped" '.static.outputs.go = "[\"go\",\"go -race (engine, installer)\"]" | .go.outputs.jobs = "go=success go-slow=skipped go-race-cp=skipped go-race-cp-live=skipped go-race-engine=skipped go-race-holder=skipped go-harness=skipped"' || return 1
   # The plan itself, whole.
   sv_red "$1" "static red" '.static.result = "failure"' || return 1
   sv_red "$1" "no plan_ok" 'del(.static.outputs.plan_ok)' || return 1
@@ -263,6 +263,8 @@ e2e / e2e (webkit)
 full verdict
 go / go
 go / go (harness tests)
+go / go (slow packages)
+go / go -race (control plane, live)
 go / go -race (control plane, protocol)
 go / go -race (engine, installer)
 go / go -race (terminal holder, screen)
@@ -365,7 +367,7 @@ check "suite verdicts guard: a runtime-e2e shard dropped fails" svpplant runtime
 check "suite verdicts guard: a runtime-e2e shard renumbered fails" svpplant runtime-e2e.yml 's/"firefox 4\/4"/"firefox 4\/5"/'
 check "suite verdicts guard: an e2e lane dropped fails" svpplant e2e.yml 's/, "cut"//'
 check "suite verdicts guard: go (harness tests) removed from go.yml fails" \
-  svpplant go.yml '/^  go-harness:$/,/^  verdict:$/{/^  verdict:$/!d}; s/^    needs: \[go, go-race-cp, go-race-engine, go-race-holder, go-harness\]$/    needs: [go, go-race-cp, go-race-engine, go-race-holder]/'
+  svpplant go.yml '/^  go-harness:$/,/^  verdict:$/{/^  verdict:$/!d}; s/^    needs: \[go, go-slow, go-race-cp, go-race-cp-live, go-race-engine, go-race-holder, go-harness\]$/    needs: [go, go-slow, go-race-cp, go-race-cp-live, go-race-engine, go-race-holder]/'
 check "suite verdicts guard: the installer's job gone fails" svpplant installer.yml 's/^    name: installer (debian12, ubuntu2204, alma9)$/    name: installer (debian12)/'
 check "suite verdicts guard: a matrix include, which this cannot read, fails" \
   svpplant bundle.yml 's/^        part: \[1, 2, 3, 4, 5\]$/&\n        exclude:\n          - part: 5/'

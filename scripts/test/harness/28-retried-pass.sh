@@ -89,7 +89,7 @@ wiring_ok() { # the workflows directory
     f="$d/$f.yml"
     # One step a job that runs a suite decides, from the event and the ref,
     # with the script.
-    case "${f##*/}" in installer.yml) k=2 ;; go.yml) k=5 ;; *) k=1 ;; esac
+    case "${f##*/}" in installer.yml) k=2 ;; go.yml) k=7 ;; *) k=1 ;; esac
     [ "$(grep -c 'run: scripts/retried-pass\.sh' "$f")" = "$k" ] && [ "$(grep -cx '        id: retried' "$f")" = "$k" ] || { echo "$f: not $k steps running retried-pass.sh" >&2; return 1; }
     for ((n = 1; n <= k; n++)); do
       awk -v k="$n" '/^        id: retried$/ {i++; p = (i == k)} p {print} p && /^        run: / {exit}' "$f" >"$RQ/step"

@@ -39,7 +39,7 @@ jobs:
       # half the account's.
       max-parallel: 8
       matrix:
-        part: ${{ fromJSON(inputs.parts || '["webkit 1/6", "webkit 2/6", "webkit 3/6", "webkit 4/6", "webkit 5/6", "webkit 6/6", "firefox 1/4", "firefox 2/4", "firefox 3/4", "firefox 4/4", "chromium 1/6", "chromium 2/6", "chromium 3/6", "chromium 4/6", "chromium 5/6", "chromium 6/6"]') }}
+        part: ${{ fromJSON(inputs.parts || '["webkit 1/6", "webkit 2/6", "webkit 3/6", "webkit 4/6", "webkit 5/6", "webkit 6/6", "firefox 1/4", "firefox 2/4", "firefox 3/4", "firefox 4/4", "chromium 1/7", "chromium 2/7", "chromium 3/7", "chromium 4/7", "chromium 5/7", "chromium 6/7", "chromium 7/7"]') }}
     timeout-minutes: 30
     steps:
       # A replaced queue group's ref is deleted: its run stops here. Only
