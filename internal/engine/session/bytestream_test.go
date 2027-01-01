@@ -69,6 +69,30 @@ func TestAByteStreamHoldsAWholeWindowInPiecesOfAnySize(t *testing.T) {
 	}
 }
 
+// A peer may send its whole window behind the SYN, before the handler has taken that.
+func TestAWholeWindowBehindTheSYNIsTaken(t *testing.T) {
+	const frames = protocol.InitialStreamWindow / protocol.MaxChunkSize
+	start, came := make(chan struct{}), make(chan int, frames)
+	s, sent := newFlowTestSession(t, 4, &testHandler{
+		onSYN: func(streamtype.Stream, []byte, bool) error { <-start; return nil },
+		onDAT: func(_ streamtype.Stream, p []byte) error { came <- len(p); return nil },
+	})
+	openTestStream(s, 1, false)
+	for range frames {
+		dat(s, make([]byte, protocol.MaxChunkSize))
+	}
+	if onlyStream(s, 1) == nil {
+		t.Fatal("reset with its window not passed")
+	}
+	close(start)
+	for range frames {
+		<-came
+	}
+	if resets := sent.controls(protocol.ControlStreamReset); len(resets) != 0 {
+		t.Errorf("reset with its window not passed: %v", resets)
+	}
+}
+
 // Pieces that join count as those that do not, against the window and in what the stream gives back at its end.
 func TestAByteStreamPastItsWindowIsReset(t *testing.T) {
 	for name, size := range map[string]int{"pieces that join": 1024, "whole frames": protocol.MaxChunkSize} {

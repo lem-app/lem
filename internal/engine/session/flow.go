@@ -110,8 +110,10 @@ func (st *streamState) enqueue(frame protocol.Frame) error {
 	}
 	plain := st.joins && !frame.IsSYN() && !frame.IsFIN() && !frame.IsMORE()
 	join := plain && st.last != nil && len(st.last.Payload)+bytes <= protocol.MaxChunkSize
+	// With flow control the window above bounds what waits. The queue also holds the SYN, which no window
+	// counts, and the frame at the handler, whose credit the peer may have back already.
 	if !join && st.queuedFrames >= protocol.MaxQueuedStreamFrames ||
-		bytes > protocol.InitialStreamWindow-st.queuedBytes {
+		!st.flow && bytes > protocol.InitialStreamWindow-st.queuedBytes {
 		return &streamReceiveError{
 			code:    "receive_overflow",
 			message: fmt.Sprintf("stream %d receive queue is full", st.id),
