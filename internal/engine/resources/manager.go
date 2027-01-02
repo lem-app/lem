@@ -229,8 +229,9 @@ type hooks struct {
 	heldSweep func(sweep func())
 }
 
-// Well past the 3 s ShellHandler.Close takes at most to kill an attach client.
-const closeWait = 10 * time.Second
+// How long each part of the engine's stop waits at most for what may never end. Well past the 3 s
+// ShellHandler.Close takes at most to kill an attach client.
+const CloseWait = 10 * time.Second
 
 var errKilled = errors.New("resources: killed (test hook)")
 
@@ -297,7 +298,7 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 		kick:      make(chan struct{}, 1),
 		adopt:     cfg.Opened.Lost,
 		origins:   cfg.Origins,
-		closeWait: closeWait,
+		closeWait: CloseWait,
 
 		guestAgents: map[string]map[*agent.Sub]string{},
 		follows:     map[string]*follower{},

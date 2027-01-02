@@ -55,6 +55,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ### Fixed
 
+- When a machine's engine stops or restarts, as `lem update` has it do, every open page is told before it
+  ends. One could be missed, and its terminal then stood still for up to 30 seconds.
 - Where your browser and your machine are each behind a router of their own, a terminal that opened over
   the relay moves to the direct path once that works. It could stay on the relay for as long as it was open.
 - A terminal on a direct path that stops carrying data goes back to the relay after a few seconds. It
