@@ -82,7 +82,7 @@ func TestSlowLockWaitIsLogged(t *testing.T) {
 
 // A write that holds the lock long says so, and names itself; a quick one says nothing.
 func TestSlowLockHoldIsLogged(t *testing.T) {
-	t.Cleanup(store.SlowLockAfter(50 * time.Millisecond))
+	t.Cleanup(store.SlowLockAfter(time.Hour))
 	logs := captureLog(t)
 	db := open(t, filepath.Join(t.TempDir(), "cp.db"))
 
@@ -92,6 +92,7 @@ func TestSlowLockHoldIsLogged(t *testing.T) {
 	if out := logs.String(); out != "" {
 		t.Fatalf("a quick write logged:\n%s", out)
 	}
+	store.SlowLockAfter(50 * time.Millisecond)
 	if err := db.HoldWriteLock(context.Background(), 200*time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
