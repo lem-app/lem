@@ -29,7 +29,9 @@ const KEY_VERIFIED = 'Machine key changed. Switch it off and on.';
 export function LockNetwork() {
   const network = useNetwork();
   const isToKeep = useBefore().length > 0;
-  return network === null || isToKeep ? null : <NetworkCard network={network} />;
+  const isAlone = useActive().length < 2;
+  if (network === null || isToKeep || (isAlone && listedIn(network).length === 0)) return null;
+  return <NetworkCard network={network} />;
 }
 
 function NetworkCard({ network }: { network: NetworkView }) {

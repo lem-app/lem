@@ -45,7 +45,8 @@ func (r *lockRig) says(what string, want wire.LockPlace) {
 
 func (r *lockRig) place(state string) wire.LockPlace {
 	id, head := r.lock.ID, r.lock.Head()
-	return wire.LockPlace{State: state, LockID: protocol.EncodeBase64URL(id[:]), Head: protocol.EncodeBase64URL(head[:]), Seq: 1 + len(r.lock.Changes)}
+	return wire.LockPlace{State: state, LockID: protocol.EncodeBase64URL(id[:]), Head: protocol.EncodeBase64URL(head[:]), Seq: 1 + len(r.lock.Changes),
+		Roster: &wire.RosterPlace{}}
 }
 
 // gives is the control plane handing over what its copy has of l.
@@ -78,7 +79,7 @@ func (r *lockRig) firstSaid() any {
 func TestTheMachineSaysWhereItsLockStands(t *testing.T) {
 	parallel(t)
 	r := newLockRig(t, harnessOpts{hooks: hooks{pingInterval: 200 * time.Millisecond}})
-	r.says("with no lock", wire.LockPlace{State: wire.LockNone})
+	r.says("with no lock", wire.LockPlace{State: wire.LockNone, Roster: &wire.RosterPlace{}})
 	r.turnOn()
 	r.says("turned on", r.place(wire.LockOn))
 	r.change(r.passkey, locktest.Add(locktest.NewPasskey()))
@@ -107,7 +108,7 @@ func TestTheMachineSaysWhereItsLockStands(t *testing.T) {
 	if err := gate.Forget(r.dir); err != nil {
 		t.Fatal(err)
 	}
-	r.says("after lem lock off, which tells the engine nothing", wire.LockPlace{State: wire.LockNone})
+	r.says("after lem lock off, which tells the engine nothing", wire.LockPlace{State: wire.LockNone, Roster: &wire.RosterPlace{}})
 }
 
 // The machine was off when a passkey was removed, and no browser is there to tell it.

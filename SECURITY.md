@@ -108,7 +108,8 @@ permit-signing key alone mints permits but cannot deliver them to a machine.
 
 ### What the engine enforces by itself
 
-The engine opens no TCP listener and uses no fixed or well-known port; while a connection is open
+The engine opens no TCP listener and uses no fixed or well-known port, unless you turn on a **Local port** for a
+[service of another of your machines](#access-between-your-machines): that one is on `127.0.0.1` alone. While a connection is open
 it holds ordinary ephemeral UDP sockets for that connection only. It connects out to the one
 control plane it enrolled with and checks every permit itself, whatever the control plane says: the signature against the keys it
 pinned at enrolment, that the permit names this machine, your account and the exact resource, its
@@ -131,6 +132,33 @@ machine install a genuine, newer Lem release.
 Anything running as your user on the machine has your authority there: it can connect to Lem's
 terminal holder and read the engine's key and state. That includes a container that mounts your home or runtime
 directory.
+
+### Access between your machines
+
+A machine reaches a service on another of your machines once you give it access, and none has any before that.
+The bytes go over the same kind of connection as a terminal's, and the control plane and the relay cannot read
+them. The machine with the service keeps the list of who has access, and checks the other machine's key against
+it on every connection. Access lasts 90 days, and your unlocked or signed-in dashboard renews it.
+
+- **A grant gives the port,** not a part of it: whatever the service lets a client do, that machine may do. A
+  service that asks for no password is open to every machine you give access, and one on an SSH port gives a shell.
+- **On the machine that has access,** every program of the user Lem runs as can use it, through `lem connect` or the
+  socket behind it. A **Local port** is open to more: as **TCP**, to every program and user of that machine, to
+  containers on its network, and to web pages opened there, as far as the service takes what a browser sends. As
+  **HTTP**, requests from pages of other sites are refused; other programs and users are not. Another user of the
+  machine can also use up the port's places and so keep you out of the service while the port is on.
+- **With Lock off** the control plane can give access between your machines, as it can open a terminal. With Lock
+  on it can give none, and **All machines** means those in the list your passkey signed.
+- **It goes on without you.** Signing out, everywhere too, ends no access between machines. Taking the access away
+  ends it, and so do removing either machine and disabling the account; so, under Lock, do turning Lock on, removing
+  a passkey and signing out other browsers, after which you choose what to keep. A machine you removed may still be
+  trusted by one that is off, or that the control plane keeps the change from, until that access runs out.
+- **The control plane sees** which machine reaches which service, when, for how long, and from which addresses, and a
+  relay sees how much. The control plane stores, by ID, who has access to what on each machine as that machine
+  last reported it, the access you took away that a machine has yet to hear of, and, with Lock on, the signed list
+  of the machines in your network, by ID and key. The names of services are encrypted and not read.
+- **A copy of a machine** has the access of the original. A machine that comes back with an older copy's state is
+  let reach none of the others until you say it was you, or remove it.
 
 ### Browser isolation
 
@@ -197,7 +225,8 @@ original is removed from your account too. To uninstall only the copy, answer no
 There is no key rotation. If a machine's key is lost, the machine is reinstalled, or you think its
 state was copied, remove the machine in the dashboard, run `lem uninstall --purge-state` on it if
 you still can, and add it again as a new machine. The control plane records an alert in its audit
-log when a copy and the original both connect; while the original is offline, a copy goes unnoticed.
+log when a copy and the original both connect, and lets that machine reach none of your others until you answer the
+notice in the dashboard; while the original is offline, a copy goes unnoticed.
 
 ### Accepted risks
 

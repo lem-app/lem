@@ -128,7 +128,6 @@ export class InventoryStore {
   private readers = 0;
   // Counts the times a person changed the access between the machines here.
   accessTurn = 0;
-  private asksHeld = false;
 
   constructor(api: Pick<Api, 'machines' | 'resources'>, concurrency = CONCURRENCY) {
     this.api = api;
@@ -138,12 +137,6 @@ export class InventoryStore {
   accessMoved = (): void => {
     this.accessTurn++;
     for (const fn of this.listeners) fn();
-  };
-
-  askHeld = (asks: boolean): void => {
-    if (asks === this.asksHeld) return;
-    this.asksHeld = asks;
-    if (asks) void this.reload();
   };
 
   subscribe = (fn: () => void): (() => void) => {
@@ -187,7 +180,7 @@ export class InventoryStore {
   private async readMachines(signal?: AbortSignal): Promise<void> {
     const gen = ++this.machinesGen;
     const at = stamp();
-    const list = (await this.api.machines({ signal, held: this.asksHeld })).machines;
+    const list = (await this.api.machines({ signal })).machines;
     if (gen !== this.machinesGen) return;
     const active = list.filter((m) => m.status === 'active');
     const resources: Record<string, Loaded<ResourceListResponse>> = {};

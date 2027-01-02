@@ -228,7 +228,6 @@ type Hub struct {
 	restartProbed     atomic.Pointer[func(start bool)]
 	restartChecked    atomic.Pointer[func()]
 	frameQueried      atomic.Pointer[func()]
-	speaks            atomic.Pointer[[]int] // in place of SupportedProto
 	serving           sync.WaitGroup
 	tabs              *tabs
 	tabMux            *http.ServeMux

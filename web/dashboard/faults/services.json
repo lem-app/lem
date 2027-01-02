@@ -279,23 +279,33 @@
       }
     },
     {
-      "id": "hold-without-network",
-      "file": "components/MachineNotices.tsx",
-      "find": "if (!hasNetwork) return null;",
+      "id": "services-alone",
+      "file": "components/services/Services.tsx",
+      "find": " || (active.length < 2 && services.length === 0)",
       "put": "",
       "test": {
         "file": "components/services/services.test.tsx",
-        "name": "a machine that came back as an older copy > is not asked about where there is no network, nor is the control plane"
+        "name": "to an account with one machine > nothing of it is shown"
       }
     },
     {
-      "id": "hold-asked-without-network",
+      "id": "relay-alone",
+      "file": "components/services/use-access.ts",
+      "find": "active.length > 1 && active.some",
+      "put": "active.some",
+      "test": {
+        "file": "components/RelayUsage.test.tsx",
+        "name": "has a line for what goes between the machines, once one of them has that"
+      }
+    },
+    {
+      "id": "hold-alone",
       "file": "components/MachineNotices.tsx",
-      "find": "askHeld(hasNetwork)",
-      "put": "askHeld(true)",
+      "find": "if (active.length < 2) return null;",
+      "put": "",
       "test": {
         "file": "components/services/services.test.tsx",
-        "name": "a machine that came back as an older copy > is not asked about where there is no network, nor is the control plane"
+        "name": "a machine that came back as an older copy > is not spoken of where it is the only machine"
       }
     },
     {
@@ -305,7 +315,17 @@
       "put": "false",
       "test": {
         "file": "components/services/services.test.tsx",
-        "name": "a machine that came back as an older copy > is asked about, and it is one press to say it was me"
+        "name": "a machine that came back as an older copy > is told of with Lock off, and it is one press to say it was me"
+      }
+    },
+    {
+      "id": "hold-no-sign-in",
+      "file": "components/MachineNotices.tsx",
+      "find": "if (problemCode(e) === 'reauth_required') stepUp(tabStorage(), location.pathname);\n      else setFailed(id);",
+      "put": "setFailed(id);",
+      "test": {
+        "file": "components/services/services.test.tsx",
+        "name": "a machine that came back as an older copy > takes a sign-in first where the last one is too long ago, and comes back to where it was"
       }
     },
     {

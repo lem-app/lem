@@ -13,13 +13,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
 	"github.com/lem-app/lem/internal/engine/dial"
 	"github.com/lem-app/lem/internal/engine/resources/connector"
-	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/lock/locktest"
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -203,30 +201,6 @@ func TestARequestForAPortIsRefusedAndOpensNone(t *testing.T) {
 	}
 	if l := m.res.Links(); len(l) != 1 || l[0].Listen != nil {
 		t.Errorf("%+v", l)
-	}
-}
-
-func TestNoSocketAndNoPortAreThereAtAVersionOffered(t *testing.T) {
-	parallel(t)
-	if OffersMachines() {
-		t.Error("a release says that it reaches other machines")
-	}
-	sock, port := connectSock(t), aPort(t)
-	h := newHarness(t, harnessOpts{connectSock: sock, cp: sharingCP})
-	h.barrier()
-	if err := h.res.store.Update(func(st *state.State) error {
-		st.Links = append(st.Links, state.Link{ID: aLinkID, Resource: svcFar, Name: "postgres", MachineName: "devbox", NotAfter: h.cp.cpNow().Add(time.Hour), Listen: &state.Listen{Port: port, Kind: "tcp"},
-			Host: state.PinnedMachine{Machine: hostID, KeyVersion: 1, Alg: protocol.KeyAlgEd25519, KeyID: protocol.EncodeBase64URL(make([]byte, 32))}})
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(200 * time.Millisecond) // wait-ok: nothing is to happen
-	if _, err := os.Lstat(filepath.Dir(sock)); !os.IsNotExist(err) {
-		t.Errorf("%v", err)
-	}
-	if _, err := dialPort(port); !errors.Is(err, syscall.ECONNREFUSED) {
-		t.Errorf("at the port: %v", err)
 	}
 }
 

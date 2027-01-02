@@ -160,7 +160,7 @@ func Catalogue() []byte {
 	w("  not list closes %d too.\n", CloseVersion)
 	w("- A change is a new version, never a tolerated unknown member or a new `hello.capabilities` value.\n")
 	w("  What is marked \"from vN\" is refused, like an unknown member, in a message of an earlier version.\n")
-	w("- Versions are cumulative, and the CP offers 1 to %d and %d to %d: %d and %d are retired, offered by\n", VersionAgentView, VersionSealed, NewestOffered, VersionAgentView+1, VersionSealed-1)
+	w("- Versions are cumulative, and the CP offers 1 to %d and %d to %d: %d and %d are retired, offered by\n", VersionAgentView, VersionSealed, MaxVersion, VersionAgentView+1, VersionSealed-1)
 	w("  nobody. Below %d the CP sends no sealed operation and no `secret.request`: only `machine.update`,\n", VersionSealed)
 	w("  in the clear, so an engine that cannot read a sealed one can still be updated from the dashboard;\n")
 	w("  any other operation asked of it is 409 `engine_outdated`.\n")
@@ -180,9 +180,6 @@ func Catalogue() []byte {
 		}
 		if !ok || len(marked) == 0 {
 			panic(fmt.Sprintf("wire: version %d has no name or nothing marked from it", v))
-		}
-		if v > NewestOffered {
-			name += "; neither end offers it yet"
 		}
 		w("| %d | %s | %s |\n", v, name, strings.Join(marked, ", "))
 	}
@@ -752,11 +749,13 @@ func Catalogue() []byte {
 	w("- A reset, or the end of the connection, before the asking machine's FIN cuts the socket off (RST), so\n")
 	w("  that the service never takes a part for the whole. A socket that breaks is a reset, never a FIN.\n")
 	w("- What waits for a service that does not read is bounded in bytes, however small the pieces: by the\n")
-	w("  stream's window, by 16 MiB for a connection and by 16 MiB for a service, for all the machines\n")
-	w("  connected to it together. Past either 16 MiB the stream is reset `busy`.\n")
+	w("  stream's window, and for a service by 8 MiB from one machine and by 16 MiB from all the machines\n")
+	w("  connected to it together. Past either the stream is reset `busy`.\n")
 	w("- The owner's machines together hold at most 128 streams on one machine, and 32 MiB of what waits,\n")
 	w("  which neither the owner's browsers nor a guest's share. Past the 32 MiB a stream is reset `busy`\n")
 	w("  once more than 64 KiB wait on it, so that all 128 come to 40 MiB at most.\n")
+	w("- One machine holds at most 64 of those streams and 16 MiB of what waits, over all services, so that it\n")
+	w("  does not keep the others out. Past either a stream is reset `busy`.\n")
 	w("\n")
 	w("### Open stream\n")
 	w("\n")

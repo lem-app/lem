@@ -498,6 +498,26 @@
       }
     },
     {
+      "id": "network-alone",
+      "file": "components/lock/LockNetwork.tsx",
+      "find": " || (isAlone && listedIn(network).length === 0)",
+      "put": "",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "until machines keep such a list, nobody hears of one > nor where there is one machine: Lock in Settings"
+      }
+    },
+    {
+      "id": "network-first-alone",
+      "file": "components/lock/use-network.ts",
+      "find": "isNew && network.may.length > 1",
+      "put": "isNew",
+      "test": {
+        "file": "components/lock/network.test.tsx",
+        "name": "until machines keep such a list, nobody hears of one > nor where there is one machine: after Lock was turned on"
+      }
+    },
+    {
       "id": "keep-removed",
       "file": "components/lock/use-network.ts",
       "find": " && !removed.has(id)",
@@ -1160,7 +1180,7 @@
     {
       "id": "keep-offers-all",
       "file": "components/lock/use-network.ts",
-      "find": ": isNew ? network.may : []",
+      "find": ": isFirst ? network.may : []",
       "put": ": network.may",
       "test": {
         "file": "components/lock/network.test.tsx",

@@ -5,9 +5,11 @@ package live
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/lem-app/lem/internal/cp/store"
+	"github.com/lem-app/lem/internal/engine/host"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -40,18 +42,38 @@ func TestNegotiate(t *testing.T) {
 	}
 }
 
-// The schema has version 17 before both ends are whole. Until the control plane serves machines it
-// meets no engine there.
-func TestVersion17IsNotOffered(t *testing.T) {
+// The engine and the control plane of a release are each met by what is built here as they met each other.
+func TestEveryReleaseIsMetAsBefore(t *testing.T) {
 	t.Parallel()
-	if newest := SupportedProto[len(SupportedProto)-1]; newest != wire.NewestOffered || newest >= wire.VersionMachines {
-		t.Fatalf("the newest offered is %d, and the catalogue says %d", newest, wire.NewestOffered)
+	upTo := func(newest int) []int {
+		return slices.DeleteFunc(slices.Clone(SupportedProto), func(v int) bool { return v > newest })
 	}
-	if v, ok := negotiate(SupportedProto, []int{1, wire.VersionLockCopy, wire.VersionMachines}); !ok || v != wire.VersionLockCopy {
-		t.Fatal(v, ok)
+	for _, r := range []struct {
+		name   string
+		engine []int
+		newest int // that its control plane takes
+		want   int
+	}{
+		{"v0.2.3", []int{1, 2, 3, 4, 5, 6, 7}, 7, 7},
+		{"v0.3.0", []int{1, 10, 11, 12, 13}, 13, 13},
+		{"v0.3.1", []int{1, 10, 11, 12, 13, 14}, 14, 14},
+		{"v0.3.2", []int{1, 10, 11, 12, 13, 14, 15}, 15, 15},
+		{"v0.3.3", []int{1, 10, 11, 12, 13, 14, 15, 16}, 16, 16},
+	} {
+		if v, ok := negotiate(SupportedProto, r.engine); !ok || v != r.want {
+			t.Errorf("the engine of %s is met at %d, want %d", r.name, v, r.want)
+		}
+		// A control plane from before operations were sealed meets every engine of 0.3 at 1.
+		want := r.want
+		if r.newest < wire.VersionSealed {
+			want = wire.Version
+		}
+		if v, ok := negotiate(upTo(r.newest), host.Offered()); !ok || v != want {
+			t.Errorf("the control plane of %s meets this engine at %d, want %d", r.name, v, want)
+		}
 	}
-	if v, ok := negotiate(SupportedProto, []int{1, wire.VersionMachines}); !ok || v != wire.Version {
-		t.Fatal(v, ok)
+	if v, ok := negotiate(SupportedProto, host.Offered()); !ok || v != wire.VersionMachines {
+		t.Errorf("the two of this build meet at %d", v)
 	}
 }
 

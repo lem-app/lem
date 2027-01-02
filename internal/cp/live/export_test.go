@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net"
 	"runtime"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -149,12 +148,6 @@ func (h *Hub) OpRoutes() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return len(h.ops)
-}
-
-// SpeakMachines has the control plane take the version no release offers yet.
-func (h *Hub) SpeakMachines() {
-	s := append(slices.Clone(SupportedProto), wire.VersionMachines)
-	h.speaks.Store(&s)
 }
 
 func PeerWait(d time.Duration) int { return peerWait(d) }

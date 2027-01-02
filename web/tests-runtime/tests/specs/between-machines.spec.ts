@@ -95,6 +95,37 @@ test('a browser of the owner whose sign-in is not recent gives no access before 
   await expect(page.getByRole('list', { name: 'Services' })).toContainText('1 machine');
 });
 
+test('a machine that came back as an older copy is told of with Lock off, and It was me takes a recent sign-in', async ({ page }) => {
+  await signIn(page);
+  await twoMachines(page, { beta: { held: true } });
+  await page.goto(`${D}/auth/login?as=u1&stale=1&return_to=%2Fmachines`);
+  const copied = page.getByRole('region', { name: 'beta: an older copy' });
+  await expect(copied).toContainText('This machine connected from an older copy.');
+  const away = page.waitForRequest((r) => r.url().startsWith(`${D}/auth/step-up`));
+  await copied.getByRole('button', { name: 'It was me' }).click();
+  await away;
+  await expect(page).toHaveURL(`${D}/machines`);
+  await expect(copied, 'said by the return alone').toBeVisible();
+  await copied.getByRole('button', { name: 'It was me' }).click();
+  await expect(copied).toHaveCount(0);
+});
+
+test('an account with one machine is shown nothing of it', async ({ page }) => {
+  await signIn(page);
+  await between(page, { [ALPHA]: { held: true } });
+  await page.route(`${D}/v1/machines?*`, async (r) => {
+    const res = await r.fetch();
+    const { machines } = (await res.json()) as { machines: { machine_id: string }[] };
+    await r.fulfill({ response: res, json: { machines: machines.filter((m) => m.machine_id === ALPHA) } });
+  });
+  for (const path of [`/machines/${ALPHA}`, '/machines', '/settings']) {
+    await page.goto(`${D}${path}`);
+    await expect(page.getByRole('main')).toBeVisible();
+    if (path.endsWith(ALPHA)) await expect(page.getByRole('list', { name: 'Terminals' })).toBeVisible();
+    await expect(page.getByText(/Services|Add service|From other machines|In your network|Between your machines|older copy/)).toHaveCount(0);
+  }
+});
+
 test('a machine that is removed is trusted by none of the others, though the control plane goes on listing it', async ({ page }) => {
   await signIn(page);
   await twoMachines(page, { given: true });

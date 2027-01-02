@@ -3,7 +3,7 @@
 
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Api } from '@/api/client';
+import { ProblemError, type Api } from '@/api/client';
 import { OperationUnsettled, runOperation } from '@/api/operations';
 import type {
   HeldLink,
@@ -16,7 +16,8 @@ import type {
 import { MachineView } from '@/components/MachineView';
 import { CopiedMachines } from '@/components/MachineNotices';
 import { noteRemoved } from '@/lib/removed';
-import { leavePage } from '@/lib/sharing';
+import { leavePage, tabStorage } from '@/lib/sharing';
+import { waitingTrip } from '@/session/step-up';
 import { fakeLock, memoryStorage, type FakeLock } from '@/test-lock';
 import { armedPage, at, button, flush, known, network, press, wait } from '@/test-lock-screens';
 import { backFrom, list, machine, renderSignedIn } from '@/test-utils';
@@ -686,23 +687,32 @@ describe('From other machines', () => {
 
 describe('a machine that came back as an older copy', () => {
   let held: boolean;
-  const machines = vi.fn<Api['machines']>();
-  const copySeen = vi.fn(async () => void (held = false));
-  const show = (lock: FakeLock) =>
+  let all: MachineSummary[];
+  const copySeen = vi.fn<Api['copySeen']>();
+  const show = (lock: FakeLock = fakeLock()) =>
     renderSignedIn(<CopiedMachines />, {
-      api: { machines, resources: async (m: string) => list(m, []), copySeen },
+      api: {
+        machines: async () => ({
+          machines: all.map((m) => ({ ...m, ...(held && m === DEVBOX && { held }) })),
+        }),
+        resources: async (m: string) => list(m, []),
+        copySeen,
+      },
       lem: { lock },
     });
   beforeEach(() => {
     held = true;
-    machines.mockReset();
-    machines.mockImplementation(async (opts) => ({
-      machines: [LAPTOP, { ...DEVBOX, ...(opts?.held && held && { held }) }],
-    }));
+    all = [LAPTOP, DEVBOX];
+    copySeen.mockReset();
+    copySeen.mockImplementation(async () => void (held = false));
   });
 
-  it('is asked about, and it is one press to say it was me', async () => {
-    show(fakeLock({ state: 'open', network: network() }));
+  it.each([
+    ['with Lock off', () => fakeLock()],
+    ['with Lock on', () => fakeLock({ state: 'open', network: network() })],
+    ['in a browser that has not unlocked', () => fakeLock({ state: 'locked' })],
+  ])('is told of %s, and it is one press to say it was me', async (_, lock) => {
+    show(lock());
     expect(await screen.findAllByRole('region')).toHaveLength(1);
     expect(screen.getByRole('region').textContent).toBe(
       'devboxThis machine connected from an older copy.It was meRemove machine',
@@ -712,18 +722,52 @@ describe('a machine that came back as an older copy', () => {
     expect(copySeen).toHaveBeenCalledWith('m_b');
   });
 
-  it('is not asked about where there is no network, nor is the control plane', async () => {
-    machines.mockImplementation(async () => ({ machines: [LAPTOP, { ...DEVBOX, held: true }] }));
-    show(fakeLock({ state: 'open', network: null }));
+  it('takes a sign-in first where the last one is too long ago, and comes back to where it was', async () => {
+    const left = vi.spyOn(leavePage, 'to').mockImplementation(() => undefined);
+    copySeen.mockRejectedValue(
+      new ProblemError({ type: 'about:blank', title: 'x', status: 401, code: 'reauth_required' }),
+    );
+    show();
+    await screen.findByRole('region');
+    history.replaceState(null, '', '/machines');
+    await click('It was me');
+    await waitFor(() => expect(left).toHaveBeenCalledTimes(1));
+    expect(waitingTrip(tabStorage())?.path).toBe('/machines');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('says so where it was not saved', async () => {
+    copySeen.mockRejectedValue(new Error('offline'));
+    show();
+    await screen.findByRole('region');
+    await click('It was me');
+    expect((await screen.findByRole('alert')).textContent).toBe(' Not saved. Try again.');
+  });
+
+  it('is not spoken of where it is the only machine', async () => {
+    all = [DEVBOX];
+    show();
     await flush();
-    expect(machines).toHaveBeenCalled();
-    expect(machines.mock.calls.filter(([opts]) => opts?.held)).toEqual([]);
     expect(screen.queryByRole('region')).toBeNull();
   });
 });
 
+const WORDS = /Service|Access|From other machines|Local port|network|lem connect|All machines/;
+
+describe('to an account with one machine', () => {
+  it('nothing of it is shown', async () => {
+    lists.m_b = { access_rev: 'rb' };
+    await page('m_b', { machines: [DEVBOX] });
+    expect(document.body.textContent).toContain('Terminals');
+    expect(document.body.textContent).not.toMatch(WORDS);
+  });
+  it('but for a service from when there were two', async () => {
+    await page('m_b', { machines: [DEVBOX] });
+    expect(rows('Services')).toHaveLength(2);
+  });
+});
+
 describe('to a machine below the version that has it', () => {
-  const WORDS = /Service|Access|From other machines|Local port|network|lem connect|All machines/;
   it.each(['m_a', 'm_b'])('nothing of it is shown at %s', async (id) => {
     lists = {};
     await page(id);

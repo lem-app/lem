@@ -17,10 +17,8 @@ import (
 	"time"
 
 	"github.com/lem-app/lem/internal/cp/cptest"
-	"github.com/lem-app/lem/internal/cp/live"
 	"github.com/lem-app/lem/internal/engine/resources/connector"
 	"github.com/lem-app/lem/internal/engine/resources/state"
-	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 // TestMachinesForABrowser is no test of its own: e2e/tests/specs/machines.spec.ts runs it for as long as its page
@@ -31,7 +29,6 @@ func TestMachinesForABrowser(t *testing.T) {
 	if dashboard == "" {
 		t.Skip("e2e/tests/specs/machines.spec.ts runs it")
 	}
-	live.SupportedProto = append(live.SupportedProto, wire.VersionMachines)
 	r := newMachinesRig(t, func(s *cptest.Setup) {
 		s.Config.DashboardDir, s.Config.RuntimeDir = dashboard, os.Getenv("LEM_PROBE_RUNTIME")
 	})

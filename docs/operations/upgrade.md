@@ -125,6 +125,20 @@ The control plane upgrades first; engines may lag one release.
 Release notes say whether a release migrates. Delete the pre-upgrade snapshot a week after a
 successful upgrade.
 
+## A machine back on an older release
+
+A newer release can write a file on the machine in a format that an older one does not read, and the older one then
+lets nobody in. `lem update --rollback` checks the files first and refuses to go back to such a release; an older
+program put in place by hand does not. v0.3.3 and older cannot read these two:
+
+| File, in Lem's state folder | Written in the new format once | What v0.3.3 does with it |
+|---|---|---|
+| `state.json`, format 4 | the machine has a service, or access to one | Refuses every connection, terminals too. The machine is online, and the dashboard says it cannot be opened until Lem is updated on it |
+| `lock.json`, format 3 | your passkey signed a list of the machines in your network | Lets nobody in until `lem lock off` is run on that machine |
+
+The newer release, put back, reads both as they were, and nothing is lost: update the machine rather than turn its
+Lock off.
+
 ## Machines on v0.1.x or v0.2.0-rc.1
 
 `lem update` there refuses current releases ("this release uses a newer manifest format than this
