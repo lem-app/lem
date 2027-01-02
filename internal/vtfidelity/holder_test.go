@@ -65,7 +65,14 @@ func TestFidelityThroughTheHolder(t *testing.T) {
 	}
 	emulator, done := ptyholder.Emulator(screen.Limits{})
 	defer done()
-	cfg := ptyholder.Config{Socket: filepath.Join(root, "run", "holder.sock"), NewScreen: emulator,
+	wholes := func(cols, rows uint16) (ptyholder.Screen, error) {
+		s, err := emulator(cols, rows)
+		if err != nil {
+			return nil, err
+		}
+		return alwaysWhole{s.(inTurns)}, nil
+	}
+	cfg := ptyholder.Config{Socket: filepath.Join(root, "run", "holder.sock"), NewScreen: wholes,
 		Env: []string{"PATH=" + os.Getenv("PATH")}}
 	cfg.User.UID, cfg.User.Home, cfg.User.Shell = uint32(os.Getuid()), home, shell
 	c, cancel := context.WithCancel(context.Background())
@@ -103,6 +110,18 @@ func TestFidelityThroughTheHolder(t *testing.T) {
 	}
 	compare(t, node, dir, jobs, sizes)
 }
+
+type inTurns interface {
+	ptyholder.Screen
+	Turn() (done func())
+	TryTurn() (done func(), ok bool)
+	Composed() []byte
+}
+
+// alwaysWhole is the emulator without its ComposedScreen. A holder that has it sends a viewer
+// the screen without the scrollback first whenever the last whole snapshot took long to make,
+// and the snapshot does not say which of the two it is.
+type alwaysWhole struct{ inTurns }
 
 // through plays a recording into a new terminal of the holder and gives the
 // snapshots a viewer was sent at each place ref has one. want is what a
