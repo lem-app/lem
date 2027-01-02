@@ -30,6 +30,8 @@ const (
 	maxControlBytes  = protocol.MaxEnvelopeBytes
 	handshakeTimeout = 30 * time.Second
 	writeTimeout     = 10 * time.Second
+	pingInterval     = 30 * time.Second
+	silenceTimeout   = 3 * pingInterval
 )
 
 // Only the versions this engine serves: it runs no operation that is not sealed but the control
@@ -427,7 +429,7 @@ func (c *ctrl) read(timeout time.Duration) (any, error) {
 		if timeout > 0 {
 			_ = c.ws.SetReadDeadline(time.Now().Add(timeout))
 		} else {
-			_ = c.ws.SetReadDeadline(time.Now().Add(3 * c.a.cfg.hooks.pingInterval))
+			_ = c.ws.SetReadDeadline(time.Now().Add(silenceTimeout))
 		}
 		typ, r, err := c.ws.NextReader()
 		if err != nil {
@@ -495,11 +497,10 @@ func (c *ctrl) fail(code int, reason string) {
 }
 
 func (c *ctrl) keepalive() {
-	ival := c.a.cfg.hooks.pingInterval
 	c.ws.SetPongHandler(func(string) error {
-		return c.ws.SetReadDeadline(time.Now().Add(3 * ival))
+		return c.ws.SetReadDeadline(time.Now().Add(silenceTimeout))
 	})
-	t := time.NewTicker(ival)
+	t := time.NewTicker(c.a.cfg.hooks.pingInterval)
 	defer t.Stop()
 	for {
 		select {
