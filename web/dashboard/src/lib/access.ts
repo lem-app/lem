@@ -165,6 +165,14 @@ export function keyOf(k: Known, machineId: string, for_: string): PinnedMachine 
 export const isMember = (k: Known, machineId: string, for_: string): boolean =>
   !underLock(k.lock, for_) || k.lock.network?.members.includes(machineId) === true;
 
+// Whether all machines are none yet: no other one is in the network.
+export const isNoneInNetwork = (k: Known, at: string): boolean =>
+  underLock(k.lock, at) &&
+  k.lock.network !== null &&
+  !k.machines.some(
+    ({ machine_id: id }) => id !== at && !isGone(k, at, { machine: id }) && isMember(k, id, at),
+  );
+
 // Whether a machine is one of all machines, for one that goes by the network's list.
 export const isInNetwork = (k: Known, machineId: string, for_: string): boolean =>
   takesAllMachines(k, for_) && isMember(k, machineId, for_);

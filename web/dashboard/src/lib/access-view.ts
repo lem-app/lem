@@ -111,6 +111,8 @@ export function whoText(rows: readonly GrantRow[]): string {
   return size === 1 ? '1 machine' : `${size} machines`;
 }
 
+export const REACHES_NONE = 'Reaches no machine yet';
+
 export function soonest(rows: readonly GrantRow[], now: number): string | null {
   const ends = rows.filter((r) => r.state === 'given').map((r) => r.grant.not_after);
   return ends.length === 0 ? null : endsSoon(Math.min(...ends), now);
