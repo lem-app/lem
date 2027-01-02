@@ -21,6 +21,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/dial"
 	"github.com/lem-app/lem/internal/engine/display"
 	"github.com/lem-app/lem/internal/engine/gate"
+	"github.com/lem-app/lem/internal/engine/resources"
 	"github.com/lem-app/lem/internal/engine/resources/connector"
 	"github.com/lem-app/lem/internal/engine/session"
 	"github.com/lem-app/lem/internal/protocol"
@@ -56,8 +57,6 @@ type Config struct {
 type pairRead func(*webrtc.ICECandidatePair, error) (*webrtc.ICECandidatePair, error)
 
 type hooks struct {
-	// The versions this engine offers, in place of supportedProto.
-	offers                      []int
 	disablePionFingerprintCheck bool
 	afterSetRemote              func()
 	afterVerdict                func()
@@ -85,6 +84,7 @@ type hooks struct {
 	beforeServe                 func()
 	relayFallbackAfter          time.Duration
 	retireGrace                 time.Duration
+	closeWait                   time.Duration
 	prflxWait                   time.Duration
 	afterOfferWrite             func()
 	watchWoke                   func()
@@ -118,6 +118,8 @@ type Engine struct {
 	ctrl       *ctrl
 	conns      map[string]*hostConn
 	closedKept []*wire.ConnectionClosed
+	// Connections whose browser is still being told of the end.
+	closing sync.WaitGroup
 
 	// The control plane's last word, held while there is no session so that an open view
 	// outlives a reconnect.
@@ -164,7 +166,10 @@ func New(cfg Config) (*Engine, error) {
 		cfg.BackoffMax = 60 * time.Second
 	}
 	if cfg.hooks.pingInterval <= 0 {
-		cfg.hooks.pingInterval = 30 * time.Second
+		cfg.hooks.pingInterval = pingInterval
+	}
+	if cfg.hooks.closeWait <= 0 {
+		cfg.hooks.closeWait = resources.CloseWait
 	}
 	if cfg.EngineVersion == "" {
 		cfg.EngineVersion = "lem-dev"
@@ -273,6 +278,14 @@ func (a *Engine) Run(ctx context.Context) error {
 	defer func() {
 		a.closeAll(closeReason{wire: "failed", audit: protocol.ReasonLease})
 		a.dialer.Close()
+		// The process ends next, and a browser that was not told waits for its path to fail.
+		told := make(chan struct{})
+		go func() { a.closing.Wait(); close(told) }()
+		select {
+		case <-told:
+		case <-time.After(a.cfg.hooks.closeWait):
+			a.logf("engine: stopping without the end of every connection after %v", a.cfg.hooks.closeWait)
+		}
 		a.status(final, finalErr)
 	}()
 	delay := a.cfg.BackoffMin
@@ -453,6 +466,12 @@ func (a *Engine) guestBudgets(id, sub string, app bool) ([]*session.Budget, []st
 		b = append(b, a.guests)
 	}
 	return b, []string{appKey, personKey}
+}
+
+func (a *Engine) machineBudgets(id, machine string) ([]*session.Budget, []string) {
+	machineKey, serviceKey := "machine\x00"+machine, "machine\x00"+machine+"\x00"+id
+	return []*session.Budget{a.machines, a.heldBudget(machineKey, session.NewOneMachineBudget),
+		a.heldBudget(serviceKey, session.NewOneMachineServiceBudget)}, []string{machineKey, serviceKey}
 }
 
 type resourceEntry struct {

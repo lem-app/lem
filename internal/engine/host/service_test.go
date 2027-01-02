@@ -367,7 +367,7 @@ func (h *harness) gives(d device, id, service string) {
 	if err := store.Update(func(st *state.State) error {
 		st.MachineGrants = append(st.MachineGrants, state.MachineGrant{ID: id, Resource: service, NotAfter: h.cp.cpNow().Add(time.Hour), Display: "laptop",
 			CreatedAt: time.Now().UTC(), Grantee: state.MachineGrantee{Kind: "machine", PinnedMachine: state.PinnedMachine{
-				Machine: deviceID, KeyVersion: 1, Alg: protocol.KeyAlgEd25519, KeyID: protocol.EncodeBase64URL(d.key[:])}}})
+				Machine: d.id, KeyVersion: 1, Alg: protocol.KeyAlgEd25519, KeyID: protocol.EncodeBase64URL(d.key[:])}}})
 		return nil
 	}); err != nil {
 		h.t.Fatal(err)
@@ -398,21 +398,26 @@ func TestNoPersonOpensAService(t *testing.T) {
 	}
 }
 
-func TestNoServiceIsReachedAtAVersionOffered(t *testing.T) {
+func TestNoServiceIsReachedBelowItsVersion(t *testing.T) {
 	parallel(t)
-	h := newHarness(t, harnessOpts{access: true, cp: func(cp *fakeCP) { cp.helloAckProto = engineVersion }})
+	h := newHarness(t, harnessOpts{access: true, cp: beforeMachinesCP})
 	h.barrier()
 	var reached atomic.Int32
 	h.serviceIs(svcA, serves(t, func(c *net.TCPConn) { reached.Add(1); echoes(c) }))
 	d := newDevice(t)
 	h.gives(d, linkID, svcA)
 	if e := h.expectConnError(h.newBrowser(d.asks(linkID)).cid); e.Reason != string(protocol.ReasonPrincipal) {
-		t.Errorf("at version %d: %+v", engineVersion, e)
+		t.Errorf("at version %d: %+v", beforeMachines, e)
 	}
 	if n := h.pcs.Load(); n != 0 || reached.Load() != 0 {
 		t.Errorf("%d peer connections were made, and the service was reached %d times", n, reached.Load())
 	}
-	h.machinesOn()
+	h.cp.mu.Lock()
+	h.cp.helloAckProto = wire.VersionMachines
+	h.cp.mu.Unlock()
+	h.session().close(wire.CloseReauth)
+	h.nextSession()
+	h.barrier()
 	if resp, reset := h.establish(d.asks(linkID)).open(1, tcpSYN(svcA)); reset != nil || string(resp.Payload) != "{}" {
 		t.Errorf("the same at version %d: %s %+v", wire.VersionMachines, resp.Payload, reset)
 	}
@@ -471,8 +476,61 @@ func (b *browser) floods(streams ...uint32) {
 	}()
 }
 
-// One machine fills what machines have here, against a service that reads nothing.
-func TestTheOwnersTerminalAnswersUnderAMachinesFlood(t *testing.T) {
+// One machine fills its share at a service that reads nothing, over its two connections. Another, which comes
+// after it to the same service, is served.
+func TestOneMachineLeavesTheOthersAServicesRoom(t *testing.T) {
+	parallel(t)
+	var reached atomic.Int32
+	h, d := servedTo(t, func(c *net.TCPConn) {
+		if reached.Add(1) > session.OneMachineMaxStreams {
+			echoes(c)
+			return
+		}
+		_ = c.SetReadBuffer(4096)
+		<-t.Context().Done()
+	})
+	flood := []*browser{h.establish(d.asks(linkID)), h.establish(d.asks(linkID))}
+	for i := range session.OneMachineMaxStreams {
+		if _, reset := flood[i%2].open(uint32(i/2*2+1), tcpSYN(svcA)); reset != nil {
+			t.Fatalf("stream %d: %+v", i+1, reset)
+		}
+	}
+	waitFor(t, func() bool { return reached.Load() == session.OneMachineMaxStreams }, "each at the service")
+	for _, b := range flood {
+		if _, reset := b.open(2*session.MaxStreams+1, tcpSYN(svcA)); reset == nil || reset.Code != session.BusyCode {
+			t.Errorf("past its share of the streams: %+v", reset)
+		}
+	}
+	for _, b := range flood {
+		b.floods(1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31)
+	}
+	own := func() (bytes int) { _, bytes = h.engine.machines.Held(); return }
+	waitFor(t, func() bool { return own() > session.OneMachineServiceMaxQueuedBytes*3/4 }, "the flood")
+	for end := time.Now().Add(500 * time.Millisecond); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		if n := own(); n > session.OneMachineServiceMaxQueuedBytes {
+			t.Fatalf("%d bytes of one machine wait at one service", n)
+		}
+	}
+	other := newDevice(t)
+	other.id = "m_requester_2"
+	h.gives(other, otherLinkID, svcA)
+	b := h.establish(other.asks(otherLinkID))
+	if _, reset := b.open(1, tcpSYN(svcA)); reset != nil {
+		t.Fatalf("another machine beside it: %+v", reset)
+	}
+	b.send(1, swsp.FlagDAT, []byte("still here"))
+	if f := b.nextOn(1); string(f.Payload) != "still here" {
+		t.Errorf("another machine beside it heard %q", f.Payload)
+	}
+	for _, b := range flood {
+		h.engine.conn(b.cid).close(closePeer)
+	}
+	h.engine.conn(b.cid).close(closePeer)
+	waitFor(t, func() bool { return h.engine.heldResourceBudgets() == 0 }, "nothing kept of either")
+}
+
+// The machines fill what machines have here, against a service that reads nothing.
+func TestTheOwnersTerminalAnswersUnderTheMachinesFlood(t *testing.T) {
 	parallel(t)
 	h, d := servedTo(t, func(c *net.TCPConn) {
 		_ = c.SetReadBuffer(4096)
@@ -482,15 +540,18 @@ func TestTheOwnersTerminalAnswersUnderAMachinesFlood(t *testing.T) {
 	if _, reset := owner.open(1, terminalSYN(trmA)); reset != nil {
 		t.Fatalf("%+v", reset)
 	}
-	machine := []*browser{h.establish(d.asks(linkID)), h.establish(d.asks(linkID))}
-	for _, b := range machine {
-		for i := range session.MachineMaxStreams / len(machine) {
+	other := newDevice(t)
+	other.id = "m_requester_2"
+	h.gives(other, otherLinkID, svcA)
+	machines := []*browser{h.establish(d.asks(linkID)), h.establish(other.asks(otherLinkID))}
+	for _, b := range machines {
+		for i := range session.OneMachineMaxStreams {
 			if _, reset := b.open(uint32(2*i+1), tcpSYN(svcA)); reset != nil {
 				t.Fatalf("stream %d: %+v", i+1, reset)
 			}
 		}
 	}
-	for _, b := range machine {
+	for _, b := range machines {
 		b.floods(1, 3)
 	}
 	waitFor(t, func() bool { n, held := h.engine.machines.Held(); return n == session.MachineMaxStreams && held > 0 }, "the flood")

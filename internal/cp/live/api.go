@@ -551,10 +551,12 @@ func (h *Hub) listMachines(w http.ResponseWriter, r *http.Request, p auth.Princi
 		}
 	}
 	asksHeld, asksKeys := r.URL.Query().Get("held") == "1", r.URL.Query().Get("keys") == "1"
+	asksOutdated := r.URL.Query().Get("outdated") == "1"
 	out := wire.MachineListResponse{Machines: make([]wire.MachineSummary, 0, len(ms))}
 	for _, m := range ms {
+		a := h.engine(m.ID)
 		s := wire.MachineSummary{MachineID: m.ID, Alias: m.Alias, Status: m.Status, KeyVersion: m.KeyVersion,
-			Online: h.Online(m.ID), EngineVersion: m.EngineVersion}
+			Online: a != nil, EngineVersion: m.EngineVersion, Outdated: asksOutdated && a != nil && a.outdated}
 		if m.LastSeenAt != nil {
 			ms := m.LastSeenAt.UnixMilli()
 			s.LastSeen = &ms

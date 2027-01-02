@@ -101,36 +101,40 @@ check "lock lane: Lock is no longer offered once a test asks for that" ll_says o
 check "... by a control plane that read its config anew, and listens" bash -c '[ "$(sed -n 2p "$1")" = "restart control" ] && sed -n 3p "$1" | grep -q "^exec -T control .*/proc/net/tcp /proc/net/tcp6"' _ "$LL/ran"
 check "lock lane: in another lane what is offered stays" ll_says failed chromium "offer-lock false"
 check "... and nothing ran" test ! -e "$LL/ran"
-check "lock lane: the control plane offers 17 once a test asks for that" ll_says ok lock "offer-version 17"
-check "... from the file that its container starts by" grep -qx "exec -T -u 0 control sh -c touch /etc/lem-control/proto17" "$LL/ran"
+for other in proto16 lies; do
+  check "lock lane: the control plane is another, $other, once a test asks for that" ll_says ok lock "control-is $other"
+  check "... by the file that its container starts by" grep -qx "exec -T -u 0 control sh -c echo $other >/etc/lem-control/program" "$LL/ran"
+  check "... started anew" bash -c '[ "$(sed -n 2p "$1")" = "restart control" ]' _ "$LL/ran"
+done
+check "lock lane: ... and the one that ships is put back" ll_says ok lock "control-is shipped"
+check "... without that file" grep -qx "exec -T -u 0 control sh -c rm -f /etc/lem-control/program" "$LL/ran"
 check "... started anew" bash -c '[ "$(sed -n 2p "$1")" = "restart control" ]' _ "$LL/ran"
-check "lock lane: ... and the one that ships is put back" ll_says ok lock "offer-version shipped"
-check "... without that file" grep -qx "exec -T -u 0 control sh -c rm -f /etc/lem-control/proto17" "$LL/ran"
-check "... started anew" bash -c '[ "$(sed -n 2p "$1")" = "restart control" ]' _ "$LL/ran"
-check "lock lane: in another lane none is chosen" ll_says failed chromium "offer-version 17"
+check "lock lane: one that there is not is refused" ll_says "refused: not on the list" lock "control-is other"
+check "lock lane: in another lane none is chosen" ll_says failed chromium "control-is lies"
 check "... and nothing ran" test ! -e "$LL/ran"
 check "lock lane: a control plane that is not the one that ships is said to be so" bash -c '[[ "$1" == "the control plane is "* ]]' _ "$(ll_asked scripts/e2e.sh lock "offers shipped")"
-# One test alone may leave the control plane that ships: the fixture's type, the fixture, and who asks for it.
-ll_at_17() { [ "$(grep -hE "'offer-version 17'" -r "$1/lib" "$1/specs" | wc -l)" = 1 ] && [ "$(grep -hw version17 -r "$1/lib" "$1/specs" | wc -l)" = 3 ]; }
-check "lock lane: one test alone runs against a control plane that offers 17" ll_at_17 "$LL_SRC/tests"
-mkdir -p "$LL/at17" && cp -r "$LL_SRC/tests/lib" "$LL_SRC/tests/specs" "$LL/at17/"
-echo "  await ask('offer-version 17');" >>"$LL/at17/specs/lock-base.spec.ts"
-check "lock lane guard: ... another that does is refused" not ll_at_17 "$LL/at17"
-cp "$LL_SRC/tests/specs/lock-base.spec.ts" "$LL/at17/specs/"
-echo "test('another', async ({ version17: _, page }) => {});" >>"$LL/at17/specs/lock-base.spec.ts"
-check "lock lane guard: ... and one that has the fixture do it" not ll_at_17 "$LL/at17"
-ll_starts() { # [file]: what control.sh starts, with the file there or not
+# Three tests alone may leave the control plane that ships, by the fixture that puts it back: its type, it, and who asks for it.
+ll_ships() { [ "$(grep -hF "control-is" -r "$1/lib" "$1/specs" | wc -l)" = 2 ] && [ "$(grep -hw "controlIs[:,]" -r "$1/lib" "$1/specs" | wc -l)" = 5 ]; }
+check "lock lane: three tests alone run against a control plane that does not ship" ll_ships "$LL_SRC/tests"
+mkdir -p "$LL/other" && cp -r "$LL_SRC/tests/lib" "$LL_SRC/tests/specs" "$LL/other/"
+echo "  await ask('control-is lies');" >>"$LL/other/specs/lock-base.spec.ts"
+check "lock lane guard: ... another that does is refused" not ll_ships "$LL/other"
+cp "$LL_SRC/tests/specs/lock-base.spec.ts" "$LL/other/specs/"
+echo "test('another', async ({ controlIs, page }) => {});" >>"$LL/other/specs/lock-base.spec.ts"
+check "lock lane guard: ... and one that has the fixture do it" not ll_ships "$LL/other"
+ll_starts() { # what control.sh starts, with the file as it is
   rm -rf "$LL/bin" && mkdir -p "$LL/bin"
   printf '#!/bin/sh\necho shipped\n' >"$LL/bin/lem-control"
-  printf '#!/bin/sh\necho 17\n' >"$LL/bin/lem-control-proto17"
-  chmod +x "$LL/bin/"* && : >"$LL/${1:-other}"
-  sed "s#/etc/lem-control/proto17#$LL/proto17#" "$LL_SRC/config/control.sh" >"$LL/control.sh"
+  printf '#!/bin/sh\necho lies\n' >"$LL/bin/lem-control-lies"
+  chmod +x "$LL/bin/"*
+  sed "s#/etc/lem-control/program#$LL/program#" "$LL_SRC/config/control.sh" >"$LL/control.sh"
   PATH="$LL/bin:$PATH" sh "$LL/control.sh"
 }
-rm -f "$LL/proto17"
+rm -f "$LL/program"
 check "lock lane: its container starts the control plane that ships" test "$(ll_starts)" = shipped
-check "... and the other one only for the file" test "$(ll_starts proto17)" = 17
-rm -f "$LL/proto17"
+echo lies >"$LL/program"
+check "... and another one only for the file" test "$(ll_starts)" = lies
+rm -f "$LL/program"
 check "lock lane: a machine there is not is refused" ll_says "refused: not on the list" lock "lock-off d"
 
 # The lane is green only when every one of its tests ran and passed.

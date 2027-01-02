@@ -760,6 +760,18 @@ describe('until machines keep such a list, nobody hears of one', () => {
     expect(document.body.textContent).not.toMatch(WORDS);
     expect(screen.queryByRole('alertdialog')).toBeNull();
   });
+  it.each([
+    ['Lock in Settings', <LockSection key="s" />],
+    ['after Lock was turned on', <KeepAccess key="k" isNew />],
+  ])('nor where there is one machine: %s', async (_, ui) => {
+    const one = { ...known({ m_a: at('locked') }), network: network({ may: ['m_a'] }) };
+    await draw(ui, open(one), [ALPHA]);
+    expect(document.body.textContent).not.toMatch(WORDS);
+  });
+  it('but for the list from when there were two', async () => {
+    await draw(<LockSection />, open({ network: network({ head: 'one', members: ['m_a'] }) }), [ALPHA]);
+    expect(card().getAllByRole('switch')).toHaveLength(1);
+  });
   it('nor before this browser is unlocked', async () => {
     await draw(<LockSection />, open({ state: 'locked', network: network({ members: ['m_a'] }) }));
     expect(document.body.textContent).not.toMatch(WORDS);

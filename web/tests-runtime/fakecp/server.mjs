@@ -607,8 +607,10 @@ async function api(req, res, url) {
         const gr = /^\/v1\/machines\/([^/]+)\/(?:grants\/([^/]+)\/revoke|copy-seen)$/.exec(p);
         if (gr) {
             if (!ownMachine(s, gr[1])) return problem(res, 404, 'not_found', 'Not found');
-            if (gr[2] === undefined) between.seen(s.user, gr[1]);
-            else between.revoke(s.user, gr[1], gr[2]);
+            if (gr[2] === undefined) {
+                if (!fresh(s)) return problem(res, 401, 'reauth_required', 'Recent sign-in required');
+                between.seen(s.user, gr[1]);
+            } else between.revoke(s.user, gr[1], gr[2]);
             return send(res, 204, '');
         }
         const rn = /^\/v1\/machines\/([^/]+)\/rename$/.exec(p);

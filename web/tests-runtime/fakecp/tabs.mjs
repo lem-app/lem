@@ -460,6 +460,10 @@ export function ownTabs(x) {
             if (sh) endShare(sh);
             return send(res, 204, '');
         }
+        if (p === '/__rt/tab/drop-signaling') {
+            for (const r of rows) for (const ws of [...r.sockets]) ws.close(4000, 'restart');
+            return send(res, 204, '');
+        }
         if (p === '/__rt/tab/reset') {
             codes.clear(); nonces.clear(); tokens.clear(); attachedBy = []; meLie = null; meNames = null; leakShares = []; off = false;
             for (const r of rows) for (const ws of [...r.sockets]) ws.close(4001, 'reset');

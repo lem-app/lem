@@ -83,6 +83,16 @@ describe('the connection for a list', () => {
     s.conn.close();
   });
 
+  it('once open and then lost, says so at once: whoever asked for it asks again', async () => {
+    const s = list();
+    await answered(s);
+    s.signal(base.cid, { type: 'connection.established', cid: base.cid });
+    s.frame({ v: 1, t: 'state', cid: base.cid, s: 'open', path: 'direct' });
+    s.frame({ v: 1, t: 'state', cid: base.cid, s: 'failed' });
+    expect(s.conn.snapshot.status).toBe('failed');
+    s.conn.close();
+  });
+
   it.each(['exhausted', 'unavailable'] as const)('never asks for a relay that is %s', async (note) => {
     const s = list({ note });
     await answered(s);

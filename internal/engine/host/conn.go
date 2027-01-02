@@ -935,7 +935,7 @@ func (hc *hostConn) newSession() *session.Session {
 			s.Engine = hc.a.streams
 		}
 		if hc.link != "" {
-			s.Guest = []*session.Budget{hc.a.machines}
+			s.Guest, hc.guestKeys = hc.a.machineBudgets(ref.ID, hc.grant.Principal.Machine)
 		} else if hc.grant.Via != "" || hc.asGuest {
 			// Guests also count against the guest budgets, so they never take the owner's whole
 			// budget, of an app or of a terminal. hc.grant, not the lease's Grant: hc.mu is held.
@@ -986,6 +986,9 @@ func (hc *hostConn) close(r closeReason) {
 	stopRecheck, code := hc.stopRecheck, ""
 	// Established, it may be between a restart's offers.
 	reachable := est || hc.offerGoing
+	if pc != nil && reachable {
+		hc.a.closing.Add(1)
+	}
 	if hc.readsLock {
 		code = string(r.lock)
 	}
@@ -1018,6 +1021,7 @@ func (hc *hostConn) close(r closeReason) {
 		hc.retire(pc)
 	default:
 		go func() { // never from inside a pion callback's stack
+			defer hc.a.closing.Done()
 			hc.pcUse.Lock()
 			defer hc.pcUse.Unlock()
 			_ = pc.Close()

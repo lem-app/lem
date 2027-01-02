@@ -267,7 +267,7 @@ func TestWhatEndsAccessAtTheMachineEndsThatAndNoOther(t *testing.T) {
 		}, []string{oneMachine}},
 		{"the control plane is back, below the version for machines", func(r *accessRig) {
 			r.cp.mu.Lock()
-			r.cp.helloAckProto = engineVersion
+			r.cp.helloAckProto = beforeMachines
 			r.cp.mu.Unlock()
 			r.session().close(wire.CloseReauth)
 			r.nextSession()

@@ -22,23 +22,14 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-func TestConnectSaysThatThisReleaseCannotYet(t *testing.T) {
-	stateHome(t)
-	for _, args := range [][]string{{"connect"}, {"connect", "postgres"}, {"connect", "postgres", "devbox"}, {"connect", "--help"}} {
-		if code, out, stderr := lem(t, args...); code != 1 || out != "" || stderr != "lem connect: this release of Lem cannot connect your machines to each other yet\n" {
-			t.Errorf("%q: %d, %q, %q", args, code, out, stderr)
-		}
-	}
-	if _, out, _ := lem(t, "help"); !strings.Contains(out, "lem enroll") || strings.Contains(out, "lem connect") {
-		t.Error("the help names it")
+func TestTheHelpNamesConnect(t *testing.T) {
+	if _, out, _ := lem(t, "help"); !strings.Contains(out, "lem connect [SERVICE [MACHINE]]") {
+		t.Errorf("%q", out)
 	}
 }
 
-func offersMachinesHere(t *testing.T) {
+func runtimeDirHere(t *testing.T) {
 	t.Helper()
-	was := offersMachines
-	offersMachines = func() bool { return true }
-	t.Cleanup(func() { offersMachines = was })
 	run, err := os.MkdirTemp("", "run")
 	if err != nil {
 		t.Fatal(err)
@@ -51,7 +42,7 @@ func offersMachinesHere(t *testing.T) {
 // connectsHere is an engine's end with these services, which answers as opens says.
 func connectsHere(t *testing.T, opens func() (connector.Stream, error), held ...connector.Service) {
 	t.Helper()
-	offersMachinesHere(t)
+	runtimeDirHere(t)
 	sock := layoutFrom(environment()).ConnectSock()
 	if err := os.MkdirAll(filepath.Dir(sock), 0o700); err != nil {
 		t.Fatal(err)
@@ -260,7 +251,7 @@ func TestConnectLists(t *testing.T) {
 }
 
 func TestConnectWithoutItsEngine(t *testing.T) {
-	offersMachinesHere(t)
+	runtimeDirHere(t)
 	run := os.Getenv("XDG_RUNTIME_DIR")
 	for _, args := range [][]string{{"connect"}, {"connect", "postgres"}} {
 		if code, out, stderr := lem(t, args...); code != 1 || out != "" || stderr != "lem connect: the engine is not running\n" {

@@ -54,9 +54,10 @@ touch, a synced copy on a second device, a lost one, a phone beside the computer
 A lock from before passkeys had names is made by [`oldlock/`](oldlock/main.go), as no page makes one any
 more, and put on each machine as its engine would keep it. `lem-proto12` is this checkout's engine without
 the control version that names came with, and `lem-proto15` the one without the control plane's copy of a
-lock; as with `lem-proto3` below, only the negotiated version is old. `lem-proto17` and `lem-control-proto17`
-offer the version for machines that reach each other, which no release does yet. One journey alone runs them, and
-puts back what ships; every test of the lane checks that it met the control plane that ships.
+lock; as with `lem-proto3` below, only the negotiated version is old. `lem-proto16` and `lem-control-proto16`
+are the two from before machines reached each other, and `lem-control-lies` is a control plane that says every
+machine is in its owner's network, and shows an older signed list again. Three journeys run these control planes, and put back what ships; every test of
+the lane checks that it met the control plane that ships.
 
 Each journey (`lock-journeys`) has an account of its own, with the three machines added to it anew, so
 none fails for what the one before it asked of the control plane; the log says how much one person's
@@ -76,8 +77,8 @@ terminal, tells the engine what Claude Code's plugin would.
 
 ### One machine to another
 
-No deployment offers the version at which machines reach each other, so `machines.spec.ts` runs a control plane and
-two engines of its own beside its browser: the probe's binary, which only a test can have offer it
+The lanes' own machines do this in the Lock lane (`lock-journeys`). With Lock off it is `machines.spec.ts`'s, which
+runs a control plane and two engines of its own beside its browser, in the probe's binary
 ([`probe/machines_browser_test.go`](probe/machines_browser_test.go)).
 
 ### Machines
@@ -131,8 +132,9 @@ terminal holder share one host, so no figure includes a network.
   Lock is not proven on either: that Safari and Firefox make and use the passkey, hand back its user
   ID, and allow the second touch without another press. Nor are real password managers, their sync,
   a security key or a phone scanned from another computer: by hand, on devices.
-- **A lying control plane.** The one here is honest. What it could do to Lock is tested in the
-  dashboard's unit tests and the engine's. Nor does any test here wait for a pass to end.
+- **A lying control plane,** but for one thing: `lem-control-lies` tells machines that every other is in the network, and
+  gives them an older signed list again. What else it could do to Lock is tested in the dashboard's unit tests and
+  the engine's. Nor does any test here wait for a pass to end.
 - **Firefox speculation is off** (DNS prefetch, the predictor, speculative
   connections): it resolved the `support.mozilla.org` links on its own error
   pages. That suppresses only lookups the browser makes ahead of a click; every

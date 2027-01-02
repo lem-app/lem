@@ -12,6 +12,12 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ### Added
 
+- Your machines can reach each other's services. On a machine's page, under **Services**, add what listens there,
+  such as a database, and press **Access** to give it to one of your other machines or to **All machines**. A
+  program on that machine then reaches it with `lem connect postgres devbox`, or at a **Local port** you turn on.
+  With Lock on, your passkey says which machines are **In your network** (Settings, **Lock**). Both machines need
+  this release (`lem update`), and a self-hosted control plane comes first.
+  [What it opens, and to whom](./SECURITY.md#access-between-your-machines).
 - The dashboard can encrypt the names of your machines and workspaces and the layout of your workspaces, so
   that the control plane stores them without being able to read them. Off by default: `sealed_names` in the
   control plane's configuration, or `LEM_SEALED_NAMES=true`. Names stored before stay stored readable.
@@ -55,10 +61,17 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 
 ### Fixed
 
+- When a machine's engine stops or restarts, as `lem update` has it do, every open page is told before it
+  ends. One could be missed, and its terminal then stood still for up to 30 seconds.
 - Where your browser and your machine are each behind a router of their own, a terminal that opened over
   the relay moves to the direct path once that works. It could stay on the relay for as long as it was open.
 - A terminal on a direct path that stops carrying data goes back to the relay after a few seconds. It
   stood still for good where the path still let the connection's checks through.
+- A page you come back to, after a locked phone or a tab in the background, no longer shows **Couldn't connect**
+  for a moment before it connects again by itself. A terminal, an app and the Agent view stay as you left them,
+  with the quiet **Connecting** until they are live, and the page reconnects sooner. If that takes 30 seconds, the
+  message is there, with **Try again**, while the page goes on trying. What only you can mend, a machine the page
+  finds offline and a device without a network are said at once.
 - An app that is slow to load says so from the moment it is connected, on the page's own background. Its pane
   was white and empty for up to 8 seconds.
 - A browser whose connection a machine refuses, or that ends while it opens, gives its place on the relay

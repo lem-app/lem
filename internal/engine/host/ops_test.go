@@ -464,24 +464,18 @@ func TestShareGrantInTheClear(t *testing.T) {
 	}
 }
 
-// An engine lists only the versions it serves: the first, the sealed one, Lock's, the names', that of a lock's own names, that of the terminals' restart, that of the list's permit and that of the copy of a lock.
 func TestEngineOffersItsVersions(t *testing.T) {
-	if fmt.Sprint(supportedProto) != fmt.Sprint([]int{wire.Version, wire.VersionSealed, wire.VersionLock, wire.VersionNames, wire.VersionLockNames, wire.VersionTerminals, wire.VersionSessionsList, wire.VersionLockCopy}) ||
-		wire.VersionSealed != 10 || wire.VersionLock != 11 || wire.VersionNames != 12 || wire.VersionLockNames != 13 || wire.VersionTerminals != 14 || wire.VersionSessionsList != 15 || wire.VersionLockCopy != 16 {
+	if fmt.Sprint(supportedProto) != fmt.Sprint([]int{1, 11, 12, 13, 14, 15, 16, 17}) {
 		t.Fatalf("offered %v", supportedProto)
 	}
 }
 
-// hello is frozen and holds 8 versions, so the engine that offers one more leaves another out.
-func TestHelloHasRoomForTheNewestVersion(t *testing.T) {
-	offered := slices.Clone(supportedProto)
-	if !slices.Contains(offered, wire.NewestOffered) {
-		offered = append(offered, wire.NewestOffered)
-	}
-	hello := &wire.Hello{Envelope: env(), EngineVersion: "1.0.0", Proto: offered, MachineID: "m_1", StateID: "AAAAAAAAAAAAAAAAAAAAAA",
+// hello is frozen: it holds 8 versions, 1 among them.
+func TestHelloHasRoomForEveryVersionOffered(t *testing.T) {
+	hello := &wire.Hello{Envelope: env(), EngineVersion: "1.0.0", Proto: supportedProto, MachineID: "m_1", StateID: "AAAAAAAAAAAAAAAAAAAAAA",
 		Capabilities: []wire.Capability{}}
 	if _, err := wire.Encode(wire.ChanControl, hello); err != nil {
-		t.Fatalf("hello with %v: %v", offered, err)
+		t.Fatalf("hello with %v: %v: take the oldest but 1 out", supportedProto, err)
 	}
 }
 
