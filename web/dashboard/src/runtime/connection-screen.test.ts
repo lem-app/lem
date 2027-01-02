@@ -133,4 +133,19 @@ describe('the last screen of a terminal', () => {
       s.conn.close();
     }
   });
+
+  it('is taken off a page opened without a network, which still connects by itself once there is one', async () => {
+    const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    const s = setup(base, { screen: kept(), autoReady: true });
+    s.refuseCreate.push(new TypeError('Load failed'));
+    void s.conn.start(document.createElement('div'));
+    await vi.waitFor(() => expect(s.blanks()).toBe(1));
+    expect(s.conn.snapshot.status).toBe('failed');
+    onLine.mockReturnValue(true);
+    window.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(s.creates).toHaveLength(2));
+    expect(s.conn.snapshot.status).toBe('connecting');
+    onLine.mockRestore();
+    s.conn.close();
+  });
 });

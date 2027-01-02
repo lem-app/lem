@@ -9,9 +9,10 @@ import type { ShareItem } from '@/api/types';
 import { endText, isOver, plain, stateText, toastName } from '@/lib/sharing';
 import { cardStop } from '@/lock/keeper';
 import { GUEST_TEXT, VIEW_TEXT, type ConnSnapshot, type ConnStatus } from '@/runtime/connection';
+import { MACHINE_OFFLINE } from '@/runtime/reconnect';
 import type { Idle, Tab } from '@/runtime/workspace';
 
-export type TabStatus = ConnStatus | 'idle' | 'offline' | 'elsewhere' | 'suspended';
+export type TabStatus = ConnStatus | 'idle' | 'elsewhere' | 'suspended';
 
 export interface TabSnapshot extends Omit<ConnSnapshot, 'status'> {
   status: TabStatus;
@@ -20,7 +21,7 @@ export interface TabSnapshot extends Omit<ConnSnapshot, 'status'> {
 export const IDLE_DETAIL: Record<Idle, string> = {
   unchecked: 'Not connected yet: it connects when shown.',
   ready: 'Not connected yet: it connects when shown.',
-  offline: 'Its machine is offline: it connects once the machine is back.',
+  offline: MACHINE_OFFLINE,
   unknown: "Its machine's list could not be read.",
   ended: 'Access ended.',
   pending: 'Waiting for access.',
