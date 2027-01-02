@@ -116,7 +116,6 @@ func accessSetup(t *testing.T) *accessWorld {
 // reachEachOther brings alice's two machines to the version of machines, each with access to the other.
 func (w *accessWorld) reachEachOther(other *cptest.Machine) {
 	w.t.Helper()
-	w.h.Core.Hub.SpeakMachines()
 	w.m.Proto, other.Proto = []int{wire.Version, wire.VersionMachines}, []int{wire.Version, wire.VersionMachines}
 	w.ctl.Close()
 	w.otherCtl.Close()

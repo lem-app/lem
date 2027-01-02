@@ -43,7 +43,8 @@ export function useBefore(isNew = false): readonly string[] {
   const account = useLem().session.user.id;
   return useMemo(() => {
     if (network === null || network.head !== undefined) return [];
-    const were = network.were.length > 0 ? network.were : isNew ? network.may : [];
+    const isFirst = isNew && network.may.length > 1;
+    const were = network.were.length > 0 ? network.were : isFirst ? network.may : [];
     const removed = removedHere(account);
     return were.filter((id) => network.may.includes(id) && !removed.has(id));
   }, [network, isNew, account]);

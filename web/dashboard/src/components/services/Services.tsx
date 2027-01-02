@@ -10,15 +10,17 @@ import { Empty, Section } from '@/components/pages/Section';
 import { loopback } from '@/components/ResourceCard';
 import { Text } from '@/components/sharing/bits';
 import { grantRows, hasServices, isUntold, soonest, whoText } from '@/lib/access-view';
+import { useInventory } from '@/lib/inventory';
 import { machineUp } from '@/lib/resource-status';
 import { useKnown } from './use-access';
 
 export function Services({ machine, list }: { machine: MachineSummary; list: ResourceListResponse }) {
   const dialogs = useDialogs();
   const known = useKnown();
+  const { active } = useInventory();
   const at = machine.machine_id;
-  if (!hasServices(list)) return null;
   const services = list.services ?? [];
+  if (!hasServices(list) || (active.length < 2 && services.length === 0)) return null;
   const canChange = machineUp(machine) && list.access_rev !== undefined;
   const now = Date.now();
   return (

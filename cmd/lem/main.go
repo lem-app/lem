@@ -38,6 +38,7 @@ const usage = `usage:
   lem update [--from DIR | --version vX.Y.Z] [--check] [--accept-format-change] | lem update --rollback
   lem uninstall [--yes] [--purge-state] [--disable-linger] [--remove-from-account | --keep-in-account]
   lem plugin | lem plugin add AGENT | lem plugin remove [AGENT] [--yes]   (AGENT: claude-code, opencode)
+  lem connect [SERVICE [MACHINE]]   (a service on another of your machines; alone: the services this one has access to)
   lem open ADDRESS   (in a terminal of Lem's: asks you in your browser)
   lem version [--keys | --formats | --protocol]
 `

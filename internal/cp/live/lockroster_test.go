@@ -23,14 +23,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// rosterWorldOf is a copyWorld whose control plane takes the version that no release offers.
-func rosterWorldOf(t *testing.T, opts ...func(*cptest.Setup)) *copyWorld {
-	t.Helper()
-	w := copyWorldOf(t, opts...)
-	w.h.Core.Hub.SpeakMachines()
-	return w
-}
-
 func (w *copyWorld) rosterMachine(b *cptest.Browser) *copyMachine {
 	w.t.Helper()
 	return w.machineAt(b, wire.VersionMachines)
@@ -174,7 +166,7 @@ func (m *copyMachine) joins(l *locktest.Lock) {
 // A machine that was off is told of a removal by the control plane, before anything can be arranged with it.
 func TestAMachineIsGivenTheRosterBeforeItIsOnline(t *testing.T) {
 	parallel(t)
-	w := rosterWorldOf(t)
+	w := copyWorldOf(t)
 	a := w.rosterMachine(w.alice)
 	a.joins(w.lock)
 	one := w.lock.Roster(w.key, 1, listOf("m_a", "m_b")...)
@@ -204,7 +196,7 @@ func TestAMachineIsGivenTheRosterBeforeItIsOnline(t *testing.T) {
 
 func TestARosterIsPassedOnToTheOwnersMachinesOfThatLock(t *testing.T) {
 	parallel(t)
-	w := rosterWorldOf(t)
+	w := copyWorldOf(t)
 	a, b, other, bobs := w.rosterMachine(w.alice), w.rosterMachine(w.alice), w.rosterMachine(w.alice), w.rosterMachine(w.bob)
 	a.joins(w.lock)
 	b.joins(w.lock)
@@ -229,7 +221,7 @@ func TestARosterIsPassedOnToTheOwnersMachinesOfThatLock(t *testing.T) {
 // The machine had it before the Change that began its epoch, and refused it. It says so by having none after.
 func TestTheHostSendsARosterAgainAfterItsChange(t *testing.T) {
 	parallel(t)
-	w := rosterWorldOf(t)
+	w := copyWorldOf(t)
 	a, b := w.rosterMachine(w.alice), w.rosterMachine(w.alice)
 	a.joins(w.lock)
 	b.joins(w.lock)
@@ -248,7 +240,7 @@ func TestTheHostSendsARosterAgainAfterItsChange(t *testing.T) {
 // A machine of the old epoch may hold a higher number than the new one's.
 func TestAnOldEpochsNumberHoldsNoRosterBack(t *testing.T) {
 	parallel(t)
-	w := rosterWorldOf(t)
+	w := copyWorldOf(t)
 	last := w.lock.Roster(w.other, 1<<32-1, listOf("m_a")...)
 	w.lock.Change(w.key, locktest.Remove(1))
 	a, b := w.rosterMachine(w.alice), w.rosterMachine(w.alice)
@@ -264,7 +256,7 @@ func TestAnOldEpochsNumberHoldsNoRosterBack(t *testing.T) {
 
 func TestOfTwoRostersWithOneNumberTheFirstIsKept(t *testing.T) {
 	parallel(t)
-	w := rosterWorldOf(t)
+	w := copyWorldOf(t)
 	a, b := w.rosterMachine(w.alice), w.rosterMachine(w.alice)
 	a.joins(w.lock)
 	mine, theirs := w.lock.Roster(w.key, 1, listOf("m_a")...), w.lock.Roster(w.other, 1, listOf("m_b")...)
@@ -279,7 +271,7 @@ func TestOfTwoRostersWithOneNumberTheFirstIsKept(t *testing.T) {
 
 func TestTheHostKeepsNoRosterThatNoOwnerSigned(t *testing.T) {
 	parallel(t)
-	w := rosterWorldOf(t)
+	w := copyWorldOf(t)
 	a, b, bobs := w.rosterMachine(w.alice), w.rosterMachine(w.alice), w.rosterMachine(w.bob)
 	a.joins(w.lock)
 	b.joins(w.lock)
@@ -310,7 +302,7 @@ func TestTheHostKeepsNoRosterThatNoOwnerSigned(t *testing.T) {
 
 func TestRostersAreLimitedAsPartsOfALock(t *testing.T) {
 	parallel(t)
-	w := rosterWorldOf(t)
+	w := copyWorldOf(t)
 	a := w.rosterMachine(w.alice)
 	a.joins(w.lock)
 	junk := w.lock.Roster(w.key.Impostor(), 1, listOf("m_x")...)
@@ -330,7 +322,7 @@ func TestRostersAreLimitedAsPartsOfALock(t *testing.T) {
 // One end knows of rosters and the other does not: it is told nothing of them, and nothing is refused.
 func TestAnEngineThatKnowsNoRostersIsSentNone(t *testing.T) {
 	parallel(t)
-	w := rosterWorldOf(t)
+	w := copyWorldOf(t)
 	a, old := w.rosterMachine(w.alice), w.machineAt(w.alice, wire.VersionLockCopy)
 	a.joins(w.lock)
 	old.is(w.lock)
@@ -375,7 +367,7 @@ func (m *copyMachine) isListed(seq uint64, ms ...*copyMachine) {
 func TestAMachineWithLockOffIsToldTheAccountsMachines(t *testing.T) {
 	parallel(t)
 	// A lease round during the removal finds the machine still signed in and gives everyone the same list again.
-	w := rosterWorldOf(t, noLeaseRounds)
+	w := copyWorldOf(t, noLeaseRounds)
 	// The world's own two machines are not of this list.
 	first := &copyMachine{Machine: w.m, w: w}
 	a := w.rosterMachine(w.alice)
@@ -421,7 +413,7 @@ func TestAMachineWithLockOffIsToldTheAccountsMachines(t *testing.T) {
 // The list has nothing to do with whether this control plane carries locks.
 func TestTheListGoesWhereLockIsNotRelayedToo(t *testing.T) {
 	parallel(t)
-	w := rosterWorldOf(t, func(s *cptest.Setup) { s.Config.OriginSuffix = "u.app.lem.test" })
+	w := copyWorldOf(t, func(s *cptest.Setup) { s.Config.OriginSuffix = "u.app.lem.test" })
 	m := w.rosterMachine(w.alice)
 	if w.online(w.alice, m) {
 		t.Fatal("online before it said where it stands")
@@ -438,7 +430,7 @@ func TestTheListGoesWhereLockIsNotRelayedToo(t *testing.T) {
 
 func TestARosterAndMachinesToListAreAskedOfAnEngineThatKnowsThem(t *testing.T) {
 	parallel(t)
-	w := rosterWorldOf(t)
+	w := copyWorldOf(t)
 	for proto, want := range map[int]*wire.RosterPlace{wire.VersionMachines: {Seq: 3, Head: b64(make([]byte, 32))}, wire.VersionLockCopy: nil} {
 		m := w.machineAt(w.alice, proto)
 		m.heard()
@@ -453,16 +445,11 @@ func TestARosterAndMachinesToListAreAskedOfAnEngineThatKnowsThem(t *testing.T) {
 	}
 }
 
-// Behind everything else of this file: no release meets a machine at the version all of it needs.
-func TestNoReleaseCarriesARoster(t *testing.T) {
+// A machine on an earlier release is sent none, and may hand none over.
+func TestNoRosterGoesToOrComesFromAMachineOnAnEarlierRelease(t *testing.T) {
 	parallel(t)
 	w := copyWorldOf(t)
 	m := w.machine(w.alice)
-	m.Proto = []int{wire.Version, wire.VersionLockCopy, wire.VersionMachines}
-	m.connect()
-	if m.Negotiated != wire.VersionLockCopy {
-		t.Fatalf("met at %d", m.Negotiated)
-	}
 	m.is(w.lock)
 	one := w.lock.Roster(w.key, 1, listOf("m_a")...)
 	if err := w.h.Core.DB.AddRoster(context.Background(), m.ID, locktest.RPID, w.lock.ID, mustRaw(t, one)); err != nil {
@@ -493,7 +480,7 @@ func mustRaw(t *testing.T, s lock.Signed) []byte {
 // The list is for as many machines as a signed one can name. The rest are left out, the last added first.
 func TestAListOfMachinesIsNoLongerThanARoster(t *testing.T) {
 	parallel(t)
-	w := rosterWorldOf(t)
+	w := copyWorldOf(t)
 	a := w.rosterMachine(w.alice)
 	for i := range lock.MaxRosterMachines {
 		pub, _, err := ed25519.GenerateKey(rand.Reader)
@@ -530,7 +517,7 @@ func (m *copyMachine) lists() (got []string) {
 
 func TestAMachineRemovedInItsHandshakeIsToldNoMachines(t *testing.T) {
 	parallel(t)
-	w := rosterWorldOf(t)
+	w := copyWorldOf(t)
 	m := w.rosterMachine(w.alice)
 	if r := w.alice.Do(http.MethodPost, "/v1/machines/"+m.ID+"/revoke", nil); r.Status != http.StatusNoContent {
 		t.Fatalf("removed: %d %s", r.Status, r.Body)
@@ -547,7 +534,7 @@ func TestAMachineRemovedInItsHandshakeIsToldNoMachines(t *testing.T) {
 
 func TestAMachineThatDoesNotReadItsListHoldsUpNoRemoval(t *testing.T) {
 	parallel(t)
-	w := rosterWorldOf(t, noLeaseRounds)
+	w := copyWorldOf(t, noLeaseRounds)
 	stuck, m := w.rosterMachine(w.alice), w.rosterMachine(w.alice)
 	stuck.hasNoLock()
 	stuck.heard()
@@ -572,7 +559,7 @@ func TestAMachineRemovedMeanwhileIsSentNoList(t *testing.T) {
 		"the signed list":        func(m *copyMachine, l *locktest.Lock, _ lock.Signed) { m.goesBy(l, 1, lock.Signed{}) },
 		"the question for one":   func(m *copyMachine, l *locktest.Lock, three lock.Signed) { m.goesBy(l, 1, three) },
 	} {
-		w := rosterWorldOf(t, noLeaseRounds)
+		w := copyWorldOf(t, noLeaseRounds)
 		a, m := w.rosterMachine(w.alice), w.rosterMachine(w.alice)
 		a.joins(w.lock)
 		two, three := w.lock.Roster(w.key, 2, listOf("m_a")...), w.lock.Roster(w.key, 3, listOf("m_b")...)
@@ -604,7 +591,7 @@ func TestAMachineRemovedMeanwhileIsSentNoList(t *testing.T) {
 
 func TestTheListHasEachMachinesKeyVersion(t *testing.T) {
 	parallel(t)
-	w := rosterWorldOf(t)
+	w := copyWorldOf(t)
 	first, a := &copyMachine{Machine: w.m, w: w}, w.rosterMachine(w.alice)
 	if _, err := w.h.Core.DB.SQL().Exec(`UPDATE machines SET key_version = 2 WHERE id = ?`, first.ID); err != nil {
 		t.Fatal(err)
@@ -619,7 +606,7 @@ func TestALapsedRosterIsSentToNobody(t *testing.T) {
 	const other = "https://lem.app.lem.test"
 	origins := func(o ...string) func(*lock.Trust) { return func(t *lock.Trust) { t.Origins = o } }
 	parallel(t)
-	w := rosterWorldOf(t)
+	w := copyWorldOf(t)
 	w.lock.Change(w.key, origins(locktest.Origin, other))
 	a := w.rosterMachine(w.alice)
 	a.joins(w.lock)

@@ -7,10 +7,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"os/exec"
-	"path/filepath"
-	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -314,9 +310,9 @@ func TestAccessToAMachineEndsByTheMachinesOwnClock(t *testing.T) {
 	})
 }
 
-func TestAMachineIsNotAskedForAtAVersionOffered(t *testing.T) {
+func TestNoMachineIsAskedForBelowItsVersion(t *testing.T) {
 	parallel(t)
-	h := newHarness(t, harnessOpts{access: true, cp: sharingCP})
+	h := newHarness(t, harnessOpts{access: true, cp: beforeMachinesCP})
 	h.barrier()
 	if err := h.res.store.Update(func(st *state.State) error {
 		st.Links = append(st.Links, state.Link{ID: aLinkID, Resource: svcFar, Name: "postgres", MachineName: "devbox", NotAfter: h.cp.cpNow().Add(time.Hour),
@@ -326,7 +322,7 @@ func TestAMachineIsNotAskedForAtAVersionOffered(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := h.engine.Dialer().Open(t.Context(), aLinkID); !errors.Is(err, dial.ErrOffline) {
-		t.Errorf("at version %d: %v", engineVersion, err)
+		t.Errorf("at version %d: %v", beforeMachines, err)
 	}
 }
 
@@ -422,23 +418,5 @@ func TestAMachineReachesAnotherOverTheRelay(t *testing.T) {
 				t.Errorf("%v addresses at the relay over UDP and TCP, want %v", got, want)
 			}
 		})
-	}
-}
-
-// The switch is linked into the engine. A binary that is not a test's is built here and asks for it, and
-// must be refused before anything is set.
-func TestNothingButATestOffersMachines(t *testing.T) {
-	parallel(t)
-	bin := filepath.Join(t.TempDir(), "offermachines")
-	if out, err := exec.Command("go", "build", "-o", bin, "./testdata/offermachines").CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
-	}
-	out, err := exec.Command(bin).CombinedOutput()
-	var exit *exec.ExitError
-	if !errors.As(err, &exit) || exit.ExitCode() != 3 || !strings.Contains(string(out), "refused: host: OfferMachines outside a test") {
-		t.Errorf("a program that is no test offers them: %v\n%s", err, out)
-	}
-	if slices.Max(supportedProto) >= wire.VersionMachines {
-		t.Errorf("a release offers %v", supportedProto)
 	}
 }

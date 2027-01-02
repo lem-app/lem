@@ -306,7 +306,7 @@ func TestVersion(t *testing.T) {
 		t.Fatalf("--keys %q", keys)
 	}
 	_, offered, _ := lem(t, "version", "--protocol")
-	if !strings.HasPrefix(offered, "1\n") || !strings.HasSuffix(offered, fmt.Sprintf("\n%d\n", wire.NewestOffered)) {
+	if !strings.HasPrefix(offered, "1\n") || !strings.HasSuffix(offered, fmt.Sprintf("\n%d\n", wire.MaxVersion)) {
 		t.Fatalf("--protocol %q", offered)
 	}
 	_, formats, _ := lem(t, "version", "--formats")

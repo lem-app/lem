@@ -344,7 +344,7 @@ serve_requests() {
           [ "${how% *}" = default ] || note=(--note "a spec of the suites")
           if [[ "$how" =~ ^(off|default)\ u_[0-9A-Z]{26}$ ]] &&
             "${COMPOSE[@]}" exec -T control lem-control admin entitle "${how#* }" "agent_view=${how% *}" "${note[@]}" >/dev/null 2>&1; then res=ok; else res="failed"; fi ;;
-        "lock-status "[abc] | "lock-off "[abc] | "damage-lock "[abc] | "make-old-lock "[abc] | "old-lock "[abc])
+        "lock-status "[abc] | "lock-off "[abc] | "damage-lock "[abc] | "make-old-lock "[abc] | "old-lock "[abc] | "read-state "[abc] | "write-state "[abc])
           # The lock lane only: a machine under Lock, or with a damaged one,
           # refuses the browsers of every other spec.
           say "asked: $action"
@@ -360,14 +360,14 @@ serve_requests() {
           if [ "${E2E_LANE:-}" = lock ] &&
             "${COMPOSE[@]}" exec -T -u 0 control sh -c 'sed -i "s/\"lock\": {\"enabled\": [a-z]*}/\"lock\": {\"enabled\": $1}/" "$LEM_CONFIG" && grep -q "\"enabled\": $1}," "$LEM_CONFIG"' sh "${action##* }" >/dev/null 2>&1 &&
             control_again; then res=ok; else res="failed"; fi ;;
-        "offer-version 17" | "offer-version shipped")
-          # The lock lane only: whether the control plane is the one that offers the version at which machines
-          # reach each other, or the one that ships (e2e/config/control.sh).
+        "control-is proto16" | "control-is lies" | "control-is shipped")
+          # The lock lane only: the control plane from before machines reached each other, one that lies about who
+          # is in a network, or the one that ships (e2e/config/control.sh).
           say "asked: $action"
-          how="rm -f"
-          [ "${action#* }" = shipped ] || how=touch
+          how="rm -f /etc/lem-control/program"
+          [ "${action#* }" = shipped ] || how="echo ${action#* } >/etc/lem-control/program"
           if [ "${E2E_LANE:-}" = lock ] &&
-            "${COMPOSE[@]}" exec -T -u 0 control sh -c "$how /etc/lem-control/proto17" >/dev/null 2>&1 &&
+            "${COMPOSE[@]}" exec -T -u 0 control sh -c "$how" >/dev/null 2>&1 &&
             control_again; then res=ok; else res="failed"; fi ;;
         "offers shipped")
           # Asked of the program that runs, by the versions it says it offers.
@@ -375,7 +375,7 @@ serve_requests() {
           if out="$("${COMPOSE[@]}" exec -T control sh -c 'for p in /proc/[0-9]*/exe; do
               e="$(readlink "$p")" || continue
               case "$e" in */lem-control*) echo "${e##*/}: $("$e" version --protocol | sort -n | tail -n 1)" ;; esac
-            done' 2>/dev/null)" && [ "$out" = "lem-control: 16" ]; then res=ok; else res="the control plane is ${out:-not running}"; fi ;;
+            done' 2>/dev/null)" && [ "$out" = "lem-control: 17" ]; then res=ok; else res="the control plane is ${out:-not running}"; fi ;;
         "reenrol all")
           # The lock lane only: the machines go to another account, with nothing
           # left of the one before. Its log goes too, or a link shown there
@@ -608,7 +608,7 @@ phase() {
 # The lock lane's tests are what shows that a machine refuses a browser, so
 # none may drop out unseen: how many there are, and the reasons for which one
 # may be skipped, a pattern. No reason: none may.
-LOCK_TESTS=44
+LOCK_TESTS=47
 # lock_lane_ok RESULTS LIST ARG...: RESULTS is Playwright's JSON report; LIST
 # its --list output, with the ARGs of this shard, or - for a whole lane. Every
 # test ran and passed: a skipped one is red too. Says it in one line.

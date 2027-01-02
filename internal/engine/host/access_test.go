@@ -26,12 +26,6 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-var offersMachines = func() []int {
-	var c Config
-	c.OfferMachines()
-	return c.hooks.offers
-}()
-
 func serviceRow(id, name string) state.Resource {
 	now := time.Now().UTC()
 	return state.Resource{Meta: resource.Meta{Ref: resource.Ref{Kind: resource.KindService, ID: id}, Label: name, CreatedAt: now, UpdatedAt: now},
@@ -761,7 +755,7 @@ func TestBelowItsVersionNothingOfTheMachinesAccessGoesOutOrComesIn(t *testing.T)
 	r.does(r.set(aLinkID, "postgres", 15432, r.hour()))
 	held := r.lists()
 	r.cp.mu.Lock()
-	r.cp.helloAckProto = engineVersion
+	r.cp.helloAckProto = beforeMachines
 	r.cp.mu.Unlock()
 	r.session().close(wire.CloseReauth)
 	s := r.nextSession()

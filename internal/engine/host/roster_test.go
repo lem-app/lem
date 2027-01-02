@@ -61,12 +61,12 @@ func TestABrowserBringsARosterAndReadsIt(t *testing.T) {
 	}
 }
 
-// Nobody offers the version for it yet, and a lock file with a roster is one that no earlier release reads.
+// A control plane from before it may still be there, and a lock file with a roster is one that no earlier release reads.
 func TestNoRosterBelowItsVersion(t *testing.T) {
 	parallel(t)
-	r := newLockRig(t, harnessOpts{})
+	r := newLockRig(t, harnessOpts{cp: beforeMachinesCP})
 	r.turnOn()
-	if v := r.session().proto.Load(); v != wire.VersionMachines-1 {
+	if v := r.session().proto.Load(); v != beforeMachines {
 		t.Fatalf("a session of version %d", v)
 	}
 	change := r.lock.Next(r.passkey, locktest.Add(locktest.NewPasskey()))

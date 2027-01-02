@@ -51,7 +51,7 @@ func TestAccessForTheNetworkIsForEachOfTheOwnersMachines(t *testing.T) {
 // networkWorld is an mworld whose devbox has Lock on.
 func networkWorld(t *testing.T) (*mworld, *copyWorld, *copyMachine) {
 	t.Helper()
-	c := rosterWorldOf(t, withTURN, noLeaseRounds)
+	c := copyWorldOf(t, withTURN, noLeaseRounds)
 	d, l := c.rosterMachine(c.alice), c.rosterMachine(c.alice)
 	l.hasNoLock()
 	w := &mworld{t: t, h: c.h, owner: c.alice, devbox: &mach{Machine: d.Machine, ctl: d.ctl}, laptop: &mach{Machine: l.Machine, ctl: l.ctl}}

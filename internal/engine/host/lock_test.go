@@ -648,7 +648,7 @@ func TestLockBelowItsVersion(t *testing.T) {
 	r.turnOn()
 	in := r.enter(r.browser)
 	r.cp.mu.Lock()
-	r.cp.helloAckProto = wire.VersionSealed
+	r.cp.helloAckProto = wire.Version
 	r.cp.mu.Unlock()
 	r.session().close(4000)
 	r.nextSession()

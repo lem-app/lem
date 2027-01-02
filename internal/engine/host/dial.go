@@ -4,9 +4,7 @@
 package host
 
 import (
-	"slices"
 	"sync/atomic"
-	"testing"
 	"time"
 
 	"github.com/pion/ice/v4"
@@ -116,14 +114,4 @@ func (n *dialNet) Refresh(done <-chan struct{}) error {
 
 func (n *dialNet) UDPAnswers(servers []wire.ICEServer, done <-chan struct{}) bool {
 	return udpAnswers(servers, wire.RelayFallbackAfter, done)
-}
-
-// OfferMachines has this engine offer the version at which machines reach each other, before any release
-// does. It is for tests that live outside this package, and panics in a binary that is not a test's.
-// Version 10 makes room for it, as a hello holds eight.
-func (c *Config) OfferMachines() {
-	if !testing.Testing() {
-		panic("host: OfferMachines outside a test")
-	}
-	c.hooks.offers = append(slices.DeleteFunc(slices.Clone(supportedProto), func(v int) bool { return v == wire.VersionSealed }), wire.VersionMachines)
 }

@@ -151,6 +151,8 @@ export interface MachineSummary {
   removed_by?: 'machine';
   // It came back with an older copy's state, and asks nothing of the others until its owner says that it was them.
   held?: true;
+  // Online, and lets nobody in: a newer engine than the one that runs wrote its state.
+  outdated?: true;
   key?: { alg: string; key_id: string };
 }
 

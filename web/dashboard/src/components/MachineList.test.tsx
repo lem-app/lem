@@ -73,6 +73,14 @@ describe('the machines page', () => {
     expect(rows('Offline machines')).toEqual([expect.stringMatching(/old-box.*last seen 12 d ago/)]);
   });
 
+  it('says that nobody gets in on a machine whose Lem is older than its state', async () => {
+    renderSignedIn(<MachinesSection />, { api: account(ALPHA, machine('m_3', 'back', { outdated: true })) });
+    await screen.findByRole('list', { name: 'Machines' });
+    const [alpha, back] = rows('Machines');
+    expect(back).toContain('Cannot be opened until Lem is updated on it');
+    expect(alpha).not.toContain('Cannot be opened');
+  });
+
   it('has no Offline group while every machine is online', async () => {
     renderSignedIn(<MachinesSection />, { api: account(ALPHA) });
     await screen.findByRole('list', { name: 'Machines' });

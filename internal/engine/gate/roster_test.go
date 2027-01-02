@@ -147,6 +147,7 @@ func TestTheLastMachineIsTakenOut(t *testing.T) {
 	if refused := r.bring(first); refused != "" {
 		t.Fatalf("the first: %q", refused)
 	}
+	r.holds(first, "the first")
 	none := r.lock.Roster(r.passkey, 2)
 	if refused := r.bring(none); refused != "" {
 		t.Fatalf("one with nobody in it: %q", refused)

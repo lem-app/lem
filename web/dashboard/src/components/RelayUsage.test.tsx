@@ -32,11 +32,12 @@ afterEach(cleanup);
 it('has a line for what goes between the machines, once one of them has that', async () => {
   const pool = { used: 1_000_000_000, allowance: 20_000_000_000 };
   const usage = { own: pool, machines: pool, resets_at: DEC1 };
-  const draw = (over: object) =>
+  const two = [machine('m_1', 'alpha'), machine('m_2', 'beta')];
+  const draw = (over: object, machines = two) =>
     renderSignedIn(<Probe />, {
       api: {
         relayUsage: async () => usage,
-        machines: async () => ({ machines: [machine('m_1', 'alpha')] }),
+        machines: async () => ({ machines }),
         resources: async () => ({ ...list('m_1', []), ...over }),
       },
     });
@@ -44,11 +45,16 @@ it('has a line for what goes between the machines, once one of them has that', a
   expect((await screen.findByTestId('relay-usage-machines')).textContent).toBe(
     'Between your machines: 1 of 20 GB.',
   );
-  cleanup();
-  draw({});
-  await screen.findByTestId('relay-usage-own');
-  await act(async () => {});
-  expect(screen.queryByTestId('relay-usage-machines')).toBeNull();
+  for (const [over, machines] of [
+    [{}, two],
+    [{ access_rev: 'r' }, two.slice(1)],
+  ] as const) {
+    cleanup();
+    draw(over, [...machines]);
+    await screen.findByTestId('relay-usage-own');
+    await act(async () => {});
+    expect(screen.queryByTestId('relay-usage-machines')).toBeNull();
+  }
 });
 
 describe('the relay allowance lines', () => {

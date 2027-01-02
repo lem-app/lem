@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// One of the owner's machines reaches a service of another, from the page to the program that asks: real engines and
-// a real control plane at the version that has it, which the deployment under test offers to nobody. They run beside
-// the browser, in the probe's binary (e2e/probe/machines_browser_test.go).
+// One of the owner's machines reaches a service of another with Lock off, from the page to the program that asks: real
+// engines and a real control plane, beside the browser in the probe's binary (e2e/probe/machines_browser_test.go).
+// With Lock on it is lock-journeys.spec.ts's.
 
 import { spawn, type ChildProcess } from 'node:child_process';
 import { connect, createServer, type AddressInfo, type Server } from 'node:net';

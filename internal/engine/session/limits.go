@@ -42,6 +42,13 @@ const (
 	MachineMaxQueuedBytes = 32 << 20
 )
 
+// What any one of them holds, half of what there is, so that it never keeps the others out.
+const (
+	OneMachineMaxStreams            = 64
+	OneMachineMaxQueuedBytes        = 16 << 20
+	OneMachineServiceMaxQueuedBytes = 8 << 20
+)
+
 const noByteLimit = 1 << 62
 
 func NewGuestAppBudget() *Budget { return NewBudget(GuestAppMaxStreams, GuestAppMaxQueuedBytes) }
@@ -58,6 +65,14 @@ func NewMachineBudget() *Budget {
 	b := NewBudget(MachineMaxStreams, MachineMaxQueuedBytes)
 	b.hardBytes, b.floor = MachineMaxQueuedBytes, StreamFloorBytes
 	return b
+}
+
+func NewOneMachineBudget() *Budget {
+	return NewBudget(OneMachineMaxStreams, OneMachineMaxQueuedBytes)
+}
+
+func NewOneMachineServiceBudget() *Budget {
+	return NewBudget(OneMachineMaxStreams, OneMachineServiceMaxQueuedBytes)
 }
 
 // They say nothing of which limit, or of other peers.
