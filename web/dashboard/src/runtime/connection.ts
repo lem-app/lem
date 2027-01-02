@@ -366,8 +366,9 @@ export class ResourceConnection {
   private generation = 0;
   private closed = false;
   private lost: {
-    // Begun on the machine list alone, which says nothing of a connection that is up.
-    looked: boolean;
+    // looked: begun on the machine list alone, which says nothing of a connection that is up.
+    // unloaded: the frame did not load, so there is no connection whose lease could end.
+    why: 'looked' | 'unloaded' | null;
     deadline: ReturnType<typeof setTimeout>;
     wait: number;
     timer: ReturnType<typeof setTimeout> | null;
@@ -637,8 +638,7 @@ export class ResourceConnection {
       }
     } catch (e) {
       if (this.closed) return;
-      this.noFrame = true;
-      this.set({ status: 'failed', detail: e instanceof Error ? e.message : 'The frame did not load.' });
+      this.notLoaded(e);
       return;
     }
     if (this.closed || build === null) return;
@@ -719,6 +719,21 @@ export class ResourceConnection {
     }
   }
 
+  // Said at once, and loaded again behind it: a failed name lookup clears with no event to tell of it.
+  private notLoaded(e: unknown): void {
+    this.noFrame = true;
+    if (this.lost !== null) this.lost.busy = false;
+    else {
+      const end = { ...FAILED, detail: e instanceof Error ? e.message : 'The frame did not load.' };
+      this.set(end);
+      // Whoever asked for the list says when it is asked for again.
+      if (this.d.list !== undefined) return;
+      this.held = { end, timer: null, told: 'end' };
+      this.startWaiting('', 'unloaded');
+    }
+    this.recheckLater();
+  }
+
   private waitReady(): Promise<string> {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -735,6 +750,13 @@ export class ResourceConnection {
   async reconnect(transport?: Transport): Promise<void> {
     if (transport) this.set({ transport });
     if (this.snap.restarted === true) this.set({ restarted: undefined });
+    const h = this.held;
+    if (this.lost?.why === 'unloaded' && h !== null) {
+      if (!this.d.limiter.take(this.key)) return;
+      this.holdAnew(h);
+      this.recheckIn(0);
+      return;
+    }
     // No frame to connect: a connect would be dropped, and the button would do nothing.
     if (this.noFrame) return this.reloadFrame();
     this.relayed = false;
@@ -1324,7 +1346,7 @@ export class ResourceConnection {
     const m = await this.machine().catch(() => undefined);
     if (a !== this.attempt || this.lost !== null || this.closed) return;
     if (m?.status !== 'active' || m.online) return;
-    this.startWaiting(this.snap.detail, true);
+    this.startWaiting(this.snap.detail, 'looked');
     this.recheckIn(0);
   }
 
@@ -1556,10 +1578,10 @@ export class ResourceConnection {
     this.recheckLater();
   }
 
-  private startWaiting(detail: string, looked = false): void {
+  private startWaiting(detail: string, why: 'looked' | 'unloaded' | null = null): void {
     // The lease bound is its own timer: no check, however slow, holds it up.
     this.lost = {
-      looked,
+      why,
       deadline: setTimeout(() => this.waitExpired(), LOST_MAX_MS),
       wait: RECHECK_MS,
       timer: null,
@@ -1587,7 +1609,7 @@ export class ResourceConnection {
   }
 
   private waitExpired(): void {
-    if (this.lost === null || this.closed) return;
+    if (this.lost === null || this.lost.why === 'unloaded' || this.closed) return;
     this.endAttempt('error');
     this.set({ status: 'closed', path: null, detail: 'Signaling or the machine did not come back in time.' });
   }
@@ -1661,8 +1683,13 @@ export class ResourceConnection {
       this.recheckLater();
       return;
     }
+    if (l.why === 'unloaded') {
+      l.busy = true;
+      void this.reloadFrame('unloaded');
+      return;
+    }
     // Whether it is up is the host's to say: only one it gives up is made anew.
-    if (l.looked && this.attempt?.noRestart === false) {
+    if (l.why === 'looked' && this.attempt?.noRestart === false) {
       this.firstSign = Date.now();
       if (!this.tryRestart(this.attempt)) this.recheckLater();
       return;
@@ -1959,7 +1986,7 @@ export class ResourceConnection {
   // A click, or the dashboard's own finding that the frame is silent (frameDied); never a frame
   // message. The frame comes back in a new element, so the outgoing document's ready, and its
   // pong, fail the source check.
-  async reloadFrame(by: 'user' | 'lem' | 'lock' | 'uncertified' = 'user'): Promise<void> {
+  async reloadFrame(by: 'user' | 'lem' | 'lock' | 'uncertified' | 'unloaded' = 'user'): Promise<void> {
     // A prepare's fp belongs to the frame being replaced.
     if (this.closed || (!this.initPosted && !this.noFrame) || this.prepared !== null) return;
     if ((by === 'user' || by === 'lem') && !this.d.limiter.take(this.key)) return;
@@ -1974,7 +2001,7 @@ export class ResourceConnection {
     this.leaveQueue();
     const prev = this.attempt;
     if (prev !== null && !prev.established) this.abandoned = prev.cid;
-    this.endAttempt('user');
+    this.endAttempt('user', by === 'unloaded');
     const gen = ++this.generation;
     this.relayed = false;
     this.limitedSince = null;
@@ -1982,9 +2009,7 @@ export class ResourceConnection {
     this.ready = false;
     this.pongs = 0;
     this.set({
-      status: 'connecting',
-      path: null,
-      detail: '',
+      ...(this.held?.told != null ? {} : { status: 'connecting', path: null, detail: '' }),
       restarted: by === 'lem' ? true : undefined,
       content: undefined,
       reauth: undefined,
@@ -1999,11 +2024,13 @@ export class ResourceConnection {
       build = await this.load(() => this.d.host.reload(by === 'uncertified'));
     } catch (e) {
       if (gen !== this.generation || this.closed) return;
-      this.noFrame = true;
-      this.set({ status: 'failed', detail: e instanceof Error ? e.message : 'The frame did not load.' });
+      this.notLoaded(e);
       return;
     }
-    if (gen !== this.generation || this.closed || build === null) return;
+    if (gen !== this.generation || this.closed) return;
+    this.stopWaiting();
+    this.letGo();
+    if (build === null) return;
     if (build !== this.d.build) {
       this.set({ status: 'stale', detail: 'The resource runtime is out of date. Reload the page.' });
       return;

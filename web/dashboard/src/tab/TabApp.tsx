@@ -572,7 +572,12 @@ function Live({
       >
         <Bar shell={shell} me={me} conn={conn} workspace={workspace} />
         <Detail conn={conn} />
-        <div ref={area} className="relative min-h-0 flex-1" data-testid="tab-frame">
+        <div
+          ref={area}
+          className="relative min-h-0 flex-1"
+          style={{ backgroundColor: backdrop }}
+          data-testid="tab-frame"
+        >
           <Down conn={conn} me={me} shell={shell} />
           {me.kind === 'app' && (
             <StillLoading conn={conn} label={resourceName(me)} className="absolute inset-x-0 top-0 z-10" />
