@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lem-app/lem/internal/canary"
 	"github.com/lem-app/lem/internal/cp/store"
@@ -127,5 +128,22 @@ func TestMigration23IsNotDoneWhileAReaderKeepsTheNames(t *testing.T) {
 	}
 	if in := canary.In(databaseFiles(t, path), name); len(in) != 0 {
 		t.Fatalf("the name is still in %v", in)
+	}
+}
+
+// Others that open the database at the same time checkpoint it too, for as long as they take.
+func TestAnotherCheckpointIsNotTakenForAReader(t *testing.T) {
+	const patience = 150 * time.Millisecond
+	began := time.Now()
+	if err := store.Emptied(context.Background(), patience, func() (busy, frames int, err error) {
+		if time.Since(began) < 4*patience {
+			return 1, -1, nil
+		}
+		return 0, 0, nil
+	}); err != nil {
+		t.Errorf("while another checkpoint ran: %v", err)
+	}
+	if err := store.Emptied(context.Background(), patience, func() (busy, frames int, err error) { return 1, 3, nil }); err == nil {
+		t.Error("done with a reader there")
 	}
 }

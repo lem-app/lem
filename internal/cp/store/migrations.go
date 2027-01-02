@@ -901,21 +901,34 @@ func erase(ctx context.Context, db *sql.DB, m migration) error {
 		PRAGMA temp_store_directory = '';`); err != nil {
 		return fail(err)
 	}
-	// A reader is waited for by the busy timeout. Another checkpoint is not: it answers busy at once.
+	if err := emptied(ctx, openRetries*openRetryEvery, func() (busy, frames int, err error) {
+		var moved int
+		err = conn.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &frames, &moved)
+		return
+	}); err != nil {
+		return fail(err)
+	}
+	return nil
+}
+
+// emptied has the WAL checkpointed until nothing is left in it, or a reader has kept it for patience.
+// SQLite gives no count of frames, but -1, where another checkpoint is under way: that one ends by itself.
+func emptied(ctx context.Context, patience time.Duration, checkpoint func() (busy, frames int, err error)) error {
 	for start := time.Now(); ; {
-		var busy, frames, moved int
-		if err := conn.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &frames, &moved); err != nil {
-			return fail(err)
-		}
-		if busy == 0 {
+		busy, frames, err := checkpoint()
+		switch {
+		case err != nil:
+			return err
+		case busy == 0:
 			return nil
-		}
-		if time.Since(start) >= openRetries*openRetryEvery {
-			return fail(errors.New("another process is reading the database, so its WAL still has the old values: end it and start again"))
+		case frames < 0:
+			start = time.Now()
+		case time.Since(start) >= patience:
+			return errors.New("another process is reading the database, so its WAL still has the old values: end it and start again")
 		}
 		select {
 		case <-ctx.Done():
-			return fail(ctx.Err())
+			return ctx.Err()
 		case <-time.After(openRetryEvery):
 		}
 	}
