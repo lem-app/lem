@@ -346,6 +346,14 @@ describe('ResourceConnection: a frame that did not load', () => {
       expect(s.conn.snapshot).toMatchObject(NOT_LOADED);
     });
 
+    it('Try again: the load it takes the place of does not end it when its own time is up', async () => {
+      void s.conn.reconnect();
+      await vi.advanceTimersByTimeAsync(LOAD_MS - 1);
+      s.frame({ v: 1, t: 'ready', build: BUILD });
+      await flush();
+      expect(s.creates).toHaveLength(1);
+    });
+
     it('the browser is online: that load is given up for another, whatever the backoff had come to', async () => {
       for (let ms = 0; ms < 5 * LOAD_MS && s.reloads() < 4; ms += RECHECK_MS)
         await vi.advanceTimersByTimeAsync(RECHECK_MS);

@@ -55,6 +55,7 @@ const STOPPED: ReadonlySet<ConnStatus> = new Set([
 ]);
 const FP_TIMEOUT_MS = 10_000;
 const READY_TIMEOUT_MS = 15_000;
+const READY_AFTER_LOAD_MS = 1_000;
 // How often a frame that made no certificate is loaded again before the pane says so.
 export const CERT_RETRIES = 2;
 
@@ -772,7 +773,7 @@ export class ResourceConnection {
     if (giveUp === null) return;
     setTimeout(() => {
       if (this.giveUpLoad === giveUp) giveUp();
-    }, RECHECK_MS);
+    }, READY_AFTER_LOAD_MS);
   }
 
   async reconnect(transport?: Transport): Promise<void> {

@@ -319,7 +319,8 @@ export class ResourceFrame {
         this.preparing = 0;        // generation counter for prepare
     }
 
-    /** Starts listening, and says ready, if this frame may act at all. */
+    /** Starts listening, and says ready, if this frame may act at all. To be called before the
+     *  document has loaded: the dashboard gives up a frame that is not ready a second after it. */
     start() {
         const w = this.win;
         // A frame does nothing at top level, nor below anything but the

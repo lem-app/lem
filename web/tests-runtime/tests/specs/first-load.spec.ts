@@ -86,17 +86,25 @@ for (const colorScheme of ['light', 'dark'] as const)
     await looks(page, 'the app', '#ffffff');
   });
 
-test("the browser's error page in place of a frame: never seen, and the app comes by itself once the frame can load", async ({ page }) => {
+test("the browser's error page in place of a frame: never seen, and the app comes by itself once the frame can load", async ({ page, browserName }) => {
   await page.clock.install();
   await signIn(page);
   const start = `${await originOf(RES.a1)}/__bb/start`;
   // Painted here: the error page of a headless Chromium is empty.
-  await page.route(start, (r) => r.fulfill({ contentType: 'text/html', body: '<body style="background: red">' }));
+  let asked = 0;
+  await page.route(start, (r) => {
+    asked++;
+    return r.fulfill({ contentType: 'text/html', body: '<body style="background: red">' });
+  });
   await open(page, RES.a1, { expectOpen: false });
   await (await resourceFrame(page, RES.a1)).waitForLoadState();
   await drawn(page);
   await expect(workspace(page).getByText(`Connecting to ${RES.a1.label}`)).toBeVisible();
   await looks(page, 'a frame that did not load', '#fcfbf7');
+  if (browserName === 'chromium') {
+    await page.clock.fastForward(3_000);
+    await expect.poll(() => asked, { timeout: 5_000, message: 'loaded again long before a load has used its 15 s' }).toBeGreaterThan(1);
+  }
   await page.clock.fastForward(30_000);
   await expect(workspace(page).getByText('the frame did not load')).toBeVisible();
   await page.unroute(start);
