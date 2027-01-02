@@ -38,7 +38,9 @@ type Settings struct {
 	Mutate       func(header, claims map[string]any)
 	Stall        time.Duration
 	DiscoveryPad int
-	Now          func() time.Time
+	// Hangs up on every caller. A closed Server frees its port, which another test's may take.
+	Down bool
+	Now  func() time.Time
 }
 
 type Provider struct {
@@ -111,7 +113,15 @@ func (p *Provider) Handler() http.Handler {
 	mux.HandleFunc("GET /authorize", p.authorize)
 	mux.HandleFunc("POST /authorize", p.authorize)
 	mux.HandleFunc("POST /token", p.token)
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p.mu.Lock()
+		down := p.settings.Down
+		p.mu.Unlock()
+		if down {
+			panic(http.ErrAbortHandler)
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 type Server struct {

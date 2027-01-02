@@ -17,6 +17,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/audit"
 	"github.com/lem-app/lem/internal/cp/auth"
 	"github.com/lem-app/lem/internal/cp/cptest"
+	"github.com/lem-app/lem/internal/cp/oidctest"
 )
 
 // What a browser sends when a person follows a link or a redirect.
@@ -231,7 +232,7 @@ func TestStepUpThatFailedKeepsItsSecret(t *testing.T) {
 		}
 	}
 	providerDown := func(h *cptest.Harness) {
-		h.IdP.Close()
+		h.IdP.Set(func(s *oidctest.Settings) { s.Down = true })
 		auth.ForgetProviders(h.Core.Auth)
 	}
 	ends := []struct {
