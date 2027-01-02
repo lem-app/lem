@@ -274,6 +274,7 @@ func TestAPortThatTwoServicesNameIsNeithers(t *testing.T) {
 	o.Port, o.Kind = v.Port, KindTCP
 	r := newRig(t, nil, v)
 	r.calls(v)
+	get(t, "the stream", r.opened)
 	r.moves(v, o)
 	r.closed(v)
 	over := v

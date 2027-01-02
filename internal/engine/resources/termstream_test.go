@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"runtime/pprof"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -77,6 +78,25 @@ func (c *collector) snapshots() int {
 	return c.snaps
 }
 
+// typed counts the subscriptions of typing attachments. A frame is drawn afresh by a new one; a snapshot more
+// on the one it has can be the holder's, which on a busy machine sends the screen alone first and then the whole.
+type typed struct {
+	*ptyholder.Provider
+	n *atomic.Int32
+}
+
+func (p typed) Type(ctx context.Context, id string, guest bool) (*ptyholder.Typist, error) {
+	p.n.Add(1)
+	return p.Provider.Type(ctx, id, guest)
+}
+
+func (e *env) countsTyped() *atomic.Int32 {
+	n := new(atomic.Int32)
+	e.terminals = func() provider.TerminalProvider { return typed{e.hold.Provider(), n} }
+	e.restart()
+	return n
+}
+
 func (e *env) size(id string) [2]uint16 {
 	ti := e.hold.info(id)
 	return [2]uint16{ti.Cols, ti.Rows}
@@ -123,7 +143,7 @@ func TestLostTerminalIsToldToItsFrames(t *testing.T) {
 	id := e.createTerminal("t")
 	s, _ := e.attach(id)
 	c := collect(s)
-	if !eventually(10*time.Second, func() bool { return c.snapshots() == 1 }) {
+	if !eventually(10*time.Second, func() bool { return c.snapshots() >= 1 }) {
 		t.Fatal("no snapshot")
 	}
 	// A holder that was killed answers nowhere, and its connections are broken.
@@ -268,6 +288,7 @@ func TestTwoTypistsOfDifferentSizes(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
 	const gap = 1500 * time.Millisecond
+	subscribed := e.countsTyped()
 	e.m.hooks.reassertGap = gap
 	id := e.createTerminal("t")
 	sa := e.attachAt(id, provider.AttachControl, 100, 30)
@@ -275,6 +296,7 @@ func TestTwoTypistsOfDifferentSizes(t *testing.T) {
 	began := time.Now()
 	sb := e.attachAt(id, provider.AttachControl, 90, 25)
 	b := collect(sb)
+	attached := subscribed.Load()
 	if e.size(id) != [2]uint16{90, 25} {
 		t.Fatalf("the second frame attached at 90x25; the holder says %v", e.size(id))
 	}
@@ -293,8 +315,8 @@ func TestTwoTypistsOfDifferentSizes(t *testing.T) {
 	if !eventually(10*time.Second, func() bool { return b.has(last) && a.has(last) }) {
 		t.Fatalf("what was typed by turns did not all arrive: %q", b.text()[max(0, len(b.text())-300):])
 	}
-	if time.Since(began) < gap && (e.size(id) != [2]uint16{90, 25} || a.snapshots() != 1 || b.snapshots() != 1) {
-		t.Fatalf("within the gap: the holder says %v, snapshots %d and %d", e.size(id), a.snapshots(), b.snapshots())
+	if n := subscribed.Load() - attached; time.Since(began) < gap && (e.size(id) != [2]uint16{90, 25} || n != 0) {
+		t.Fatalf("within the gap: the holder says %v, frames were drawn afresh %d times", e.size(id), n)
 	}
 	// By turns for several gaps: the size changes, and a frame is drawn afresh, at most once a gap.
 	began = time.Now()
@@ -305,7 +327,7 @@ func TestTwoTypistsOfDifferentSizes(t *testing.T) {
 		time.Sleep(40 * time.Millisecond)
 	}
 	took := time.Since(began) + gap
-	redrawn := a.snapshots() + b.snapshots() - 2
+	redrawn := int(subscribed.Load() - attached)
 	if most := int(took/gap) + 1; redrawn < 1 || redrawn > most {
 		t.Fatalf("typed by turns for %s with a gap of %s: frames were drawn afresh %d times, want 1 to %d", took, gap, redrawn, most)
 	}
@@ -474,6 +496,7 @@ func TestTypistThatFollowsIsToldTheTerminalsSize(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
 	const gap = 500 * time.Millisecond
+	subscribed := e.countsTyped()
 	e.m.hooks.reassertGap = gap
 	id := e.createTerminal("t")
 	sa := e.attachFollowing(id, 100, 30)
@@ -508,6 +531,7 @@ func TestTypistThatFollowsIsToldTheTerminalsSize(t *testing.T) {
 	// be made while the shell answers, holding part of the answer, with the rest after it, so
 	// its text is looked for in that frame only in output that follows the snapshot.
 	time.Sleep(gap)
+	attached := subscribed.Load()
 	_, _ = sa.Write([]byte("echo back-$((6*7))\n"))
 	if !eventually(10*time.Second, func() bool {
 		return e.size(id) == [2]uint16{100, 30} && a.snapshots() >= 2 && b.has("back-42") && bytes.Equal(a.lastSize(), wire.EncodeSize(100, 30))
@@ -515,8 +539,8 @@ func TestTypistThatFollowsIsToldTheTerminalsSize(t *testing.T) {
 		t.Fatalf("typed in, the holder says %v; the frame was drawn %d times and told % x; the other frame saw the answer: %v", e.size(id), a.snapshots(), a.tagged(wire.TagSize), b.has("back-42"))
 	}
 	_, _ = sa.Write([]byte("echo again-$((6*7))\n"))
-	if !eventually(10*time.Second, func() bool { return a.has("again-42") }) || a.snapshots() != 2 {
-		t.Fatalf("the frame drawn afresh was not given what followed: drawn %d times", a.snapshots())
+	if !eventually(10*time.Second, func() bool { return a.has("again-42") }) || subscribed.Load() != attached+1 {
+		t.Fatalf("the frame drawn afresh was not given what followed: drawn afresh %d times", subscribed.Load()-attached)
 	}
 	// The frame that did not ask is as before: no size, and told its own is not the terminal's.
 	if !eventually(5*time.Second, func() bool { return b.noticed(wire.NoticeSizeOff) == 1 }) || len(b.tagged(wire.TagSize)) != 0 {
@@ -565,7 +589,7 @@ func TestTitleAndStatusRideTheStreamAndNothingElse(t *testing.T) {
 	}
 	late := collect(e.attachAt(id, provider.AttachControl, 80, 24))
 	if !eventually(10*time.Second, func() bool {
-		return late.snapshots() == 1 && late.has("\x1b]2;secret-title") && late.has("\x1b]7501;state=working")
+		return late.snapshots() >= 1 && late.has("\x1b]2;secret-title") && late.has("\x1b]7501;state=working")
 	}) {
 		t.Fatalf("a later frame's snapshot has no title or status: %q", late.text())
 	}
@@ -680,7 +704,7 @@ func TestBrokenSubscriptionIsNotALostTerminal(t *testing.T) {
 	id := e.createTerminal("t")
 	s, _ := e.attach(id)
 	c := collect(s)
-	if !eventually(10*time.Second, func() bool { return c.snapshots() == 1 }) {
+	if !eventually(10*time.Second, func() bool { return c.snapshots() >= 1 }) {
 		t.Fatal("no snapshot")
 	}
 	s.mu.Lock()
@@ -696,7 +720,7 @@ func TestBrokenSubscriptionIsNotALostTerminal(t *testing.T) {
 		t.Fatalf("told lost %d times of a terminal that is there", n)
 	}
 	again, _ := e.attach(id)
-	if c2 := collect(again); !eventually(10*time.Second, func() bool { return c2.snapshots() == 1 }) {
+	if c2 := collect(again); !eventually(10*time.Second, func() bool { return c2.snapshots() >= 1 }) {
 		t.Fatal("the terminal could not be attached again")
 	}
 }

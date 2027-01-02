@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -176,31 +177,58 @@ func (s *Socket) Recv(d time.Duration) any {
 	}
 }
 
-// lease.extend, which the hub sends on its own schedule, is skipped unless asked for.
+// RecvOrClose is the next message, or nil once the socket is closed and every message before that was read.
+// A socket that is open and silent for a minute fails the test.
+func (s *Socket) RecvOrClose() any {
+	s.t.Helper()
+	select {
+	case v := <-s.in:
+		return v
+	case <-s.closed:
+	case <-time.After(time.Minute):
+		s.t.Fatal("the socket is open, and nothing came in a minute")
+	}
+	select {
+	case v := <-s.in:
+		return v
+	default:
+		return nil
+	}
+}
+
+// onItsOwn is what the control plane may send between any two messages: its rounds do, and an engine's sign-in.
+func onItsOwn(v any) bool {
+	switch v.(type) {
+	case *wire.LeaseExtend, *wire.AgentView, *wire.NetworkRoster:
+		return true
+	}
+	return false
+}
+
+// Expect is the next message, which must be a T. What the control plane sends on its own is passed over
+// unless it is a T, and so are the permits that a round revokes before it ends the session.
 func Expect[T any](t testing.TB, s *Socket, d time.Duration) *T {
 	t.Helper()
+	return ExpectWhere(t, s, d, func(*T) bool { return true })
+}
+
+// ExpectWhere is Expect for a T that match takes: the others are passed over too.
+func ExpectWhere[T any](t testing.TB, s *Socket, d time.Duration, match func(*T) bool) *T {
+	t.Helper()
+	var passed []string
 	deadline := time.Now().Add(d)
+	_, ending := any((*T)(nil)).(*wire.Disconnect)
 	for {
 		v := s.Recv(time.Until(deadline))
-		if _, le := v.(*wire.LeaseExtend); le {
-			var zero T
-			if _, want := any(&zero).(*wire.LeaseExtend); !want {
-				continue
-			}
-		}
-		// The account's switch for the agent view comes on its own, to every engine that takes it.
-		if _, av := v.(*wire.AgentView); av {
-			var zero T
-			if _, want := any(&zero).(*wire.AgentView); !want {
-				continue
-			}
-		}
 		m, ok := v.(*T)
-		if !ok {
-			var zero T
-			t.Fatalf("expected %T, got %T %+v", zero, v, v)
+		if ok && match(m) {
+			return m
 		}
-		return m
+		_, revoke := v.(*wire.PolicyRevoke)
+		if !ok && !onItsOwn(v) && !(ending && revoke) {
+			t.Fatalf("expected %T, got %T %+v, after %v", m, v, v, passed)
+		}
+		passed = append(passed, fmt.Sprintf("%T %+v", v, v))
 	}
 }
 

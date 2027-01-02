@@ -19,18 +19,25 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
+// asOf is the relay at urls as t's own user: a client of another test, whose relay closed, may go on asking
+// at a port that a relay of t's has since been given.
+func asOf(t *testing.T, urls ...string) []wire.ICEServer {
+	return []wire.ICEServer{{URLs: urls, Username: t.Name(), Credential: "lempass"}}
+}
+
+func ownUser(t *testing.T) turn.AuthHandler {
+	return func(u, realm string, _ net.Addr) ([]byte, bool) {
+		return turn.GenerateAuthKey(u, realm, "lempass"), u == t.Name()
+	}
+}
+
 func countingTURN(t *testing.T, tcp bool) (url string, allocs *atomic.Int32) {
 	t.Helper()
 	allocs = new(atomic.Int32)
 	gen := &turn.RelayAddressGeneratorStatic{RelayAddress: net.ParseIP("127.0.0.1"), Address: "127.0.0.1"}
 	cfg := turn.ServerConfig{
-		Realm: "lem.test",
-		AuthHandler: func(u, realm string, _ net.Addr) ([]byte, bool) {
-			if u == "lem" {
-				return turn.GenerateAuthKey("lem", realm, "lempass"), true
-			}
-			return nil, false
-		},
+		Realm:       "lem.test",
+		AuthHandler: ownUser(t),
 	}
 	if tcp {
 		l, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -111,7 +118,7 @@ func TestRelayOnlyAllocatesOverUDPAlone(t *testing.T) {
 	udpURL, udpAllocs := countingTURN(t, false)
 	tcpURL, tcpAllocs := countingTURN(t, true)
 	h := newHarness(t, harnessOpts{hooks: hooks{relayFallbackAfter: 2 * time.Second}})
-	ice := []wire.ICEServer{{URLs: []string{udpURL, tcpURL}, Username: "lem", Credential: "lempass"}}
+	ice := asOf(t, udpURL, tcpURL)
 	b := h.newBrowser(browserOpts{res: trmA, transport: "relay", ice: ice, permitMut: relayPermit})
 	h.expectEstablished(b.cid)
 	b.handshake()
@@ -140,7 +147,7 @@ func TestSessionKnowsWhetherItIsRelayed(t *testing.T) {
 	if relayed(browserOpts{res: trmA}) {
 		t.Error("a direct connection's session says it is relayed")
 	}
-	ice := []wire.ICEServer{{URLs: []string{url}, Username: "lem", Credential: "lempass"}}
+	ice := asOf(t, url)
 	if !relayed(browserOpts{res: trmA, transport: "relay", ice: ice, permitMut: relayPermit}) {
 		t.Error("a relayed connection's session does not say so")
 	}
@@ -156,7 +163,7 @@ func TestRelayOnlyFallsBackToTCPWhenUDPIsBlocked(t *testing.T) {
 		gathered = append(gathered, c.Typ.String())
 		gmu.Unlock()
 	}}})
-	ice := []wire.ICEServer{{URLs: []string{blackholeUDP(t), tcpURL}, Username: "lem", Credential: "lempass"}}
+	ice := asOf(t, blackholeUDP(t), tcpURL)
 	b := h.newBrowser(browserOpts{res: trmA, transport: "relay", ice: ice, permitMut: relayPermit})
 	h.expectEstablished(b.cid)
 	b.handshake()
@@ -207,7 +214,7 @@ func TestAutoGathersOnEveryURL(t *testing.T) {
 			relays.Add(1)
 		}
 	}}})
-	ice := []wire.ICEServer{{URLs: []string{udpURL, tcpURL}, Username: "lem", Credential: "lempass"}}
+	ice := asOf(t, udpURL, tcpURL)
 	b := h.newBrowser(browserOpts{res: trmA, transport: "auto", ice: ice})
 	h.expectEstablished(b.cid)
 	b.handshake()
@@ -227,7 +234,7 @@ func TestRelayTierWaitDoesNotHoldTheControlChannel(t *testing.T) {
 	tcpURL, _ := countingTURN(t, true)
 	h := newHarness(t, harnessOpts{})
 	a := h.establish(browserOpts{res: trmA})
-	ice := []wire.ICEServer{{URLs: []string{blackholeUDP(t), tcpURL}, Username: "lem", Credential: "lempass"}}
+	ice := asOf(t, blackholeUDP(t), tcpURL)
 	for i := 0; i < 4; i++ {
 		h.newBrowser(browserOpts{res: trmA, transport: "relay", ice: ice, permitMut: relayPermit, noAnswer: true})
 	}
@@ -252,7 +259,7 @@ func TestRelayTierWaitEndsWithTheLease(t *testing.T) {
 	// watch is held, so the gathering goroutine sees the lease's end
 	// first: the reason must still be the lease's.
 	h := newHarness(t, harnessOpts{hooks: hooks{relayFallbackAfter: 2 * time.Second, watchWoke: func() { time.Sleep(300 * time.Millisecond) }}})
-	ice := []wire.ICEServer{{URLs: []string{blackholeUDP(t), tcpURL}, Username: "lem", Credential: "lempass"}}
+	ice := asOf(t, blackholeUDP(t), tcpURL)
 	b := h.newBrowser(browserOpts{res: trmA, transport: "relay", ice: ice, permitMut: relayPermit, noAnswer: true})
 	time.Sleep(300 * time.Millisecond)
 	h.session().send(&wire.PolicyRevoke{Envelope: env(), Epoch: 0, PermitIDs: []string{b.jti}})
@@ -332,10 +339,8 @@ func countingUDPTURN(t *testing.T) (addr string, allocs, ended *atomic.Int32) {
 	}
 	gen := &countingGen{&turn.RelayAddressGeneratorStatic{RelayAddress: net.ParseIP("127.0.0.1"), Address: "127.0.0.1"}, allocs, ended}
 	srv, err := turn.NewServer(turn.ServerConfig{
-		Realm: "lem.test",
-		AuthHandler: func(u, realm string, _ net.Addr) ([]byte, bool) {
-			return turn.GenerateAuthKey("lem", realm, "lempass"), u == "lem"
-		},
+		Realm:             "lem.test",
+		AuthHandler:       ownUser(t),
 		PacketConnConfigs: []turn.PacketConnConfig{{PacketConn: udp, RelayAddressGenerator: gen}},
 	})
 	if err != nil {
@@ -361,7 +366,7 @@ func TestRelayTierLateUDPAllocationIsReleased(t *testing.T) {
 			// flight.
 			late := delayUDP(t, udpAddr, 400*time.Millisecond)
 			h := newHarness(t, harnessOpts{hooks: hooks{relayFallbackAfter: time.Second, retireGrace: c.grace}})
-			ice := []wire.ICEServer{{URLs: []string{"turn:" + late + "?transport=udp", tcpURL}, Username: "lem", Credential: "lempass"}}
+			ice := asOf(t, "turn:"+late+"?transport=udp", tcpURL)
 			b := h.newBrowser(browserOpts{res: trmA, transport: "relay", ice: ice, permitMut: relayPermit})
 			h.expectEstablished(b.cid)
 			b.handshake()
@@ -389,7 +394,7 @@ func TestRelayGrantedAsTheConnectionEndsIsReleased(t *testing.T) {
 			tcpURL, _ := countingTURN(t, true)
 			late := delayUDP(t, udpAddr, 400*time.Millisecond)
 			h := newHarness(t, harnessOpts{hooks: hooks{relayFallbackAfter: c.fallback, retireGrace: time.Minute}})
-			ice := []wire.ICEServer{{URLs: []string{"turn:" + late + "?transport=udp", tcpURL}, Username: "lem", Credential: "lempass"}}
+			ice := asOf(t, "turn:"+late+"?transport=udp", tcpURL)
 			b := h.newBrowser(browserOpts{res: trmA, transport: "relay", ice: ice, permitMut: relayPermit, noAnswer: true})
 			waitFor(t, func() bool { return granted.Load() == 1 }, "the relay granted an allocation")
 			h.engine.conn(b.cid).close(closePeer)
@@ -403,7 +408,7 @@ func TestRestartChoosesTheTierAgain(t *testing.T) {
 	udpURL, _ := countingTURN(t, false)
 	tcpURL, tcpAllocs := countingTURN(t, true)
 	h := newHarness(t, harnessOpts{cp: restartCP, hooks: hooks{relayFallbackAfter: 500 * time.Millisecond}})
-	ice := []wire.ICEServer{{URLs: []string{udpURL, tcpURL}, Username: "lem", Credential: "lempass"}}
+	ice := asOf(t, udpURL, tcpURL)
 	b := h.establish(browserOpts{res: trmA, transport: "relay", ice: ice, permitMut: relayPermit})
 	hc := h.engine.conn(b.cid)
 	hc.mu.Lock()
@@ -412,7 +417,7 @@ func TestRestartChoosesTheTierAgain(t *testing.T) {
 	if tier != 1 || tcpAllocs.Load() != 0 {
 		t.Fatalf("started on tier %d with %d TCP allocations, want tier 1 (UDP) and none", tier, tcpAllocs.Load())
 	}
-	h.askRestart(b, []wire.ICEServer{{URLs: []string{blackholeUDP(t), tcpURL}, Username: "lem", Credential: "lempass"}})
+	h.askRestart(b, asOf(t, blackholeUDP(t), tcpURL))
 	b.pong(b.ping())
 	waitFor(t, func() bool { return h.established(b.cid) == 2 }, "established after the restart")
 	hc.mu.Lock()

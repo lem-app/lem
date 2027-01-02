@@ -153,6 +153,8 @@ type standIn struct {
 	pad              int
 	fault            error
 	out              []byte
+	// The last of the text before ground, which its snapshot shows, as a screen does.
+	shows []byte
 }
 
 // What the stand-in takes out of the output, as a screen does a program's clipboard string;
@@ -210,6 +212,8 @@ func (s *standIn) Write(p []byte) ([]byte, uint64) {
 	if i := bytes.LastIndexByte(p, '\n'); i >= 0 {
 		s.groundHash = fnv(s.hash, p[:i+1])
 		s.ground = s.total + uint64(i) + 1
+		s.shows = append(s.shows, p[:i+1]...)
+		s.shows = bytes.ToValidUTF8(s.shows[max(0, len(s.shows)-64):], nil)
 	}
 	s.hash = fnv(s.hash, p)
 	s.total += uint64(len(p))
@@ -228,7 +232,7 @@ func (s *standIn) Fault() error { return s.fault }
 func (s *standIn) Snapshot() []byte {
 	// The rest is text of two-byte characters, begun at an odd place, so that a piece cut
 	// anywhere but between characters is seen.
-	b := fmt.Appendf(nil, "#snap %d %d\n", s.ground, s.groundHash)
+	b := fmt.Appendf(nil, "#snap %d %d\n%s", s.ground, s.groundHash, s.shows)
 	if len(b)%2 == 0 {
 		b = append(b, '.')
 	}
@@ -847,28 +851,32 @@ func flood(t *testing.T, ty *Typist, n int) uint64 {
 }
 
 // settled waits until the terminal's output has stopped growing past want and every follower
-// has all of it; it returns the count.
+// has all of it; it returns the count. How long a flood takes is the machine's: what may take
+// no longer than stuck is the next byte of it.
 func (h *holderProc) settled(id string, want uint64, fs ...*follower) uint64 {
 	h.t.Helper()
-	var out uint64
-	waitFor(h.t, "the output to end and the subscribers to have it", func() bool {
-		a := h.status(id).Output
-		if a < want {
-			return false
-		}
+	const stuck = 30 * time.Second
+	var last []uint64
+	moved := time.Now()
+	for {
+		out := h.status(id).Output
 		time.Sleep(50 * time.Millisecond)
-		if h.status(id).Output != a {
-			return false
-		}
+		counts := []uint64{h.status(id).Output}
+		all := out >= want && counts[0] == out
 		for _, f := range fs {
-			if !f.hasAll(a) {
-				return false
-			}
+			n, _ := f.state()
+			counts = append(counts, n)
+			all = all && f.hasAll(out)
 		}
-		out = a
-		return true
-	})
-	return out
+		if all {
+			return out
+		}
+		if !slices.Equal(counts, last) {
+			last, moved = counts, time.Now()
+		} else if time.Since(moved) > stuck {
+			h.t.Fatalf("%s: nothing new in %v: the terminal and its subscribers have %d bytes, of %d", id, stuck, counts, want)
+		}
+	}
 }
 
 // The snapshot and the stream after it are cut at one offset: whenever a subscriber joins,

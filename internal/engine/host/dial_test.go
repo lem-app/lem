@@ -404,7 +404,7 @@ func TestAMachineReachesAnotherOverTheRelay(t *testing.T) {
 				t.Fatal("no answer to the first attempt")
 			}
 			m.mu.Lock()
-			m.ice = []wire.ICEServer{{URLs: []string{udp, tcp}, Username: "lem", Credential: "lempass"}}
+			m.ice = asOf(t, udp, tcp)
 			m.mu.Unlock()
 			m.clock.Advance(protocol.HandshakeDeadline)
 			waitFor(t, func() bool { m.clock.Advance(100 * time.Millisecond); return len(m.asked()) == 2 }, "the second request")

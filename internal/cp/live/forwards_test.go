@@ -78,20 +78,6 @@ func (w *sworld) slowLink(rate int) (stop *atomic.Bool) {
 	return stop
 }
 
-func (w *sworld) serves(after string, grants ...wire.ShareItem) {
-	w.t.Helper()
-	w.seq++
-	w.ctl.Send(&wire.InventorySnapshot{Envelope: cptest.Env(), StateID: w.m.StateID, Seq: w.seq,
-		Resources: []wire.InventoryItem{cptest.Terminal(trm), cptest.Terminal(trm2), cptest.Terminal(trm3)},
-		Grants:    append([]wire.ShareItem{}, grants...), AttachedBy: []wire.Attachment{}})
-	for v := w.ctl.Recv(wait); v != nil; v = w.ctl.Recv(wait) {
-		if _, ok := v.(*wire.InventoryAck); ok {
-			return
-		}
-	}
-	w.t.Fatalf("after %s the machine's session is closed: %d", after, w.ctl.CloseCode(time.Second))
-}
-
 // Two people who may only look send as many candidates as they may, on every connection they may open.
 func TestGuestsCannotFillTheEnginesQueue(t *testing.T) {
 	head := "candidate:1 1 udp 2130706431 192.0.2.10 5000 typ host generation 0 ufrag "
@@ -133,7 +119,7 @@ func TestGuestsCannotFillTheEnginesQueue(t *testing.T) {
 				allRead(t, sig, cid)
 				sig.Close()
 			}
-			w.serves("thirty connections of guests", grants...)
+			w.linked("thirty connections of guests", grants...)
 		})
 	}
 }

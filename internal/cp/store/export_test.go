@@ -97,6 +97,11 @@ func Migrations() []Migration {
 	return out
 }
 
+var (
+	Emptied    = emptied
+	Checkpoint = checkpoint
+)
+
 func SlowLockAfter(d time.Duration) (restore func()) {
 	saved := slowLock
 	slowLock = d

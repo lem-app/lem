@@ -44,14 +44,30 @@ func tcpSYN(service string) string { return fmt.Sprintf(`{"type":"tcp","resource
 // serves is a program of this user that listens on this machine and gives each connection to talk.
 func serves(t *testing.T, talk func(*net.TCPConn)) netip.AddrPort {
 	t.Helper()
-	l, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	return servesBy(t, net.ListenConfig{}, talk)
+}
+
+// ethernet listens for segments of the size a network has. With loopback's of 64 KiB the kernel gives each
+// connection megabytes of buffer, all of which a flood has to fill before any of it waits in the engine.
+var ethernet = net.ListenConfig{Control: func(_, _ string, c syscall.RawConn) (err error) {
+	if e := c.Control(func(fd uintptr) {
+		err = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_TCP, syscall.TCP_MAXSEG, 1460)
+	}); e != nil {
+		return e
+	}
+	return err
+}}
+
+func servesBy(t *testing.T, lc net.ListenConfig, talk func(*net.TCPConn)) netip.AddrPort {
+	t.Helper()
+	l, err := lc.Listen(t.Context(), "tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = l.Close() })
 	go func() {
 		for {
-			c, err := l.AcceptTCP()
+			c, err := l.(*net.TCPListener).AcceptTCP()
 			if err != nil {
 				return
 			}
@@ -481,14 +497,15 @@ func (b *browser) floods(streams ...uint32) {
 func TestOneMachineLeavesTheOthersAServicesRoom(t *testing.T) {
 	parallel(t)
 	var reached atomic.Int32
-	h, d := servedTo(t, func(c *net.TCPConn) {
+	h, d := servedTo(t, echoes)
+	h.serviceIs(svcA, servesBy(t, ethernet, func(c *net.TCPConn) {
 		if reached.Add(1) > session.OneMachineMaxStreams {
 			echoes(c)
 			return
 		}
 		_ = c.SetReadBuffer(4096)
 		<-t.Context().Done()
-	})
+	}))
 	flood := []*browser{h.establish(d.asks(linkID)), h.establish(d.asks(linkID))}
 	for i := range session.OneMachineMaxStreams {
 		if _, reset := flood[i%2].open(uint32(i/2*2+1), tcpSYN(svcA)); reset != nil {

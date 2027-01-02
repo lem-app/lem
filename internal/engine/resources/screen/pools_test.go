@@ -38,3 +38,12 @@ func TestPoolsShareNoTerminal(t *testing.T) {
 		}
 	}
 }
+
+func TestAWarmedPoolHasItsModuleBeforeItsFirstScreen(t *testing.T) {
+	p := NewPool(Limits{})
+	defer p.Close()
+	p.Warm()
+	if p.eng == nil {
+		t.Fatal("nothing was compiled")
+	}
+}

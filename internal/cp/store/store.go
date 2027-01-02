@@ -101,6 +101,8 @@ func Open(ctx context.Context, path string) (*DB, error) {
 const (
 	openRetries    = 50
 	openRetryEvery = 100 * time.Millisecond
+	// Six processes one after another, each waiting its busy timeout of ten seconds for a writer.
+	checkpointWait = time.Minute
 )
 
 var slowLock = time.Second

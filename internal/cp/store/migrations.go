@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"time"
@@ -901,21 +902,47 @@ func erase(ctx context.Context, db *sql.DB, m migration) error {
 		PRAGMA temp_store_directory = '';`); err != nil {
 		return fail(err)
 	}
-	// A reader is waited for by the busy timeout. Another checkpoint is not: it answers busy at once.
-	for start := time.Now(); ; {
-		var busy, frames, moved int
-		if err := conn.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &frames, &moved); err != nil {
-			return fail(err)
-		}
-		if busy == 0 {
+	if err := emptied(ctx, openRetries*openRetryEvery, checkpointWait, func() (busy, frames int, err error) {
+		return checkpoint(ctx, conn)
+	}); err != nil {
+		return fail(err)
+	}
+	return nil
+}
+
+// checkpoint moves the WAL into the database and empties it. SQLite gives no count of frames, but -1,
+// where another checkpoint is under way.
+func checkpoint(ctx context.Context, conn *sql.Conn) (busy, frames int, err error) {
+	var moved int
+	err = conn.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &frames, &moved)
+	return
+}
+
+// emptied asks for a checkpoint until nothing is left in the WAL. It gives up once a reader has kept the
+// WAL for patience, or checkpoints of other processes have taken wait.
+func emptied(ctx context.Context, patience, wait time.Duration, checkpoint func() (busy, frames int, err error)) error {
+	began, said := time.Now(), false
+	for start := began; ; {
+		busy, frames, err := checkpoint()
+		switch {
+		case err != nil:
+			return err
+		case busy == 0:
 			return nil
-		}
-		if time.Since(start) >= openRetries*openRetryEvery {
-			return fail(errors.New("another process is reading the database, so its WAL still has the old values: end it and start again"))
+		case frames < 0 && time.Since(began) >= wait:
+			return fmt.Errorf("another process has been checkpointing the database for %v, so its WAL may still have the old values: end it and start again", wait)
+		case frames < 0:
+			if !said {
+				slog.Warn("store: waiting while another process checkpoints the database", "at_most", wait)
+				said = true
+			}
+			start = time.Now()
+		case time.Since(start) >= patience:
+			return errors.New("another process is reading the database, so its WAL still has the old values: end it and start again")
 		}
 		select {
 		case <-ctx.Done():
-			return fail(ctx.Err())
+			return ctx.Err()
 		case <-time.After(openRetryEvery):
 		}
 	}
