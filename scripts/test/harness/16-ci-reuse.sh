@@ -514,7 +514,7 @@ event_differs() { plant "$@" && ! event_free "$WFT"; }
 event_plant() { check "suites plant: $1 fails" event_differs "${@:2}"; }
 event_plant "a main-only step in bundle.yml" bundle.yml '    steps:' "      - if: github.event_name == 'push'"
 event_plant "a value from github.ref in go.yml" go.yml '    steps:' '    env: { X: "${{ github.ref }}" }'
-event_plant "runtime-e2e's run step reading the event, as the decision step does," runtime-e2e.yml '          RT_SPLIT: "2"' '          EVENT: ${{ github.event_name }}'
+event_plant "runtime-e2e's run step reading the event, as the decision step does," runtime-e2e.yml '          RT_ALL_ENGINES: "1"' '          EVENT: ${{ github.event_name }}'
 event_plant "a step reading GITHUB_EVENT_NAME in macos.yml" macos.yml '    steps:' '      - run: test "$GITHUB_EVENT_NAME" = push || exit 0'
 event_plant "another event-dependent value in e2e.yml" e2e.yml '          E2E_LANES: ${{ matrix.lanes }}' "          E2E_SMALL: \${{ github.event_name == 'pull_request' && '1' || '' }}"
 event_plant "e2e's full-size line in go.yml" go.yml '    steps:' '      - env: { E2E_FULL_ONLY: "1" }'

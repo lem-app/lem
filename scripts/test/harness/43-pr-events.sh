@@ -226,9 +226,9 @@ qe_lock() { # the edit of its run's jobs: "NAME|conclusion" lines
   qe_run
 }
 check "queue-entries: a Lock change whose run holds every job of its class: passes" qe_lock
-check "queue-entries: ... without its Lock lane: refused" not qe_lock '/(lock:2/d'
-check "queue-entries: ... that lane skipped: refused" not qe_lock '/(lock:2/s/success/skipped/'
-check "queue-entries: ... failed: refused" not qe_lock '/(lock:2/s/success/failure/'
+check "queue-entries: ... without its Lock lane: refused" not qe_lock '/(lock:4/d'
+check "queue-entries: ... that lane skipped: refused" not qe_lock '/(lock:4/s/success/skipped/'
+check "queue-entries: ... failed: refused" not qe_lock '/(lock:4/s/success/failure/'
 check "queue-entries: ... of a run that ran nothing: refused" not qe_lock d
 qe_lock; echo 3 >"$QE/fail.jobs"
 QE_WHOLE="$QE_JOBS" QE_JOBS="$(bash scripts/ci-paths.sh --draft --jobs --files "$QE/files")"
@@ -236,7 +236,7 @@ check "queue-entries: ... with only what a draft runs: refused" not qe_lock
 QE_JOBS="$QE_WHOLE"
 check "queue-entries: ... whose jobs cannot be read: refused" not qe_run
 sed 's/^  \[ -z "\$lacks" \] || no .*/  :/' scripts/queue-entries.sh >scripts/qe-mutant.sh
-qe_mutant() { ! cmp -s scripts/queue-entries.sh scripts/qe-mutant.sh && qe_lock '/(lock:2/d' || (cd "$QE/w" && PATH="$QEBIN:/usr/bin:/bin" REPO=o/r BASE_REF=refs/heads/main bash "$REPO_ROOT_QE/scripts/qe-mutant.sh" >/dev/null 2>&1); }
+qe_mutant() { ! cmp -s scripts/queue-entries.sh scripts/qe-mutant.sh && qe_lock '/(lock:4/d' || (cd "$QE/w" && PATH="$QEBIN:/usr/bin:/bin" REPO=o/r BASE_REF=refs/heads/main bash "$REPO_ROOT_QE/scripts/qe-mutant.sh" >/dev/null 2>&1); }
 check "queue-entries guard: with that control taken out it would pass" qe_mutant
 rm scripts/qe-mutant.sh
 qe reset -q --hard HEAD~1

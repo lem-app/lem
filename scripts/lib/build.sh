@@ -886,20 +886,25 @@ lem_deps_image() {
     lem_deps_enforces "$cosign" "$digest" || { echo "==> deps: cosign ignores the signed hash; building $1 $2" >&2; return 1; }
     : >"$RUNNER_TEMP/lem-deps-enforced"
   fi
-  docker pull -q "$LEM_DEPS_REPO@$digest" >/dev/null 2>&1 || { echo "==> deps: pull failed; building $1 $2" >&2; return 1; }
-  echo "==> deps: $1 $2 from $LEM_DEPS_REPO@$digest" >&2
   printf '%s@%s\n' "$LEM_DEPS_REPO" "$digest"
 }
 
+# Pulled side by side: the daemon unpacks the layers of one image one after another.
 lem_deps_contexts() {
-  local file="$1" f stage args ref
+  local file="$1" f stage args ref i pids=() stages=() refs=()
   shift
   while read -r f stage args; do
     [ "$f" = "$file" ] && [ "$args" = "$*" ] || continue
     # shellcheck disable=SC2086
     ref="$(lem_deps_image "$f" "$stage" $args)" || continue
-    printf '%s\n' --build-context "$stage=docker-image://$ref"
+    docker pull -q "$ref" >/dev/null 2>&1 &
+    pids+=("$!") stages+=("$stage") refs+=("$ref")
   done <<<"$LEM_DEPS_SPECS"
+  for i in "${!pids[@]}"; do
+    wait "${pids[i]}" || { echo "==> deps: pull failed; building $file ${stages[i]}" >&2; continue; }
+    echo "==> deps: $file ${stages[i]} from ${refs[i]}" >&2
+    printf '%s\n' --build-context "${stages[i]}=docker-image://${refs[i]}"
+  done
 }
 
 lem_deps_bake_sets() {

@@ -146,9 +146,20 @@ go:     if: ${{ !inputs.only || contains(fromJSON(inputs.only), 'go') }}
 go (This queue group is still live)
 go (What a pass only on retry does (scripts/retried-pass.sh))
 go
-- name: Build, vet and test in Docker, the race pass in the jobs beside it (scripts/go-test.sh)
+- name: Build, vet and test in Docker, the race pass and the slow packages in the jobs beside it (scripts/go-test.sh)
   env:
+    LEM_GO_TEST_SLOW: "0"
     LEM_GO_TEST_DARWIN: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+    LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
+    LEM_RETRIED_OUT: ${{ runner.temp }}/retried
+  run: LEM_GO_TEST_RACE=0 ./scripts/go-test.sh
+go-slow:     if: ${{ !inputs.only || contains(fromJSON(inputs.only), 'go (slow packages)') }}
+go-slow (This queue group is still live)
+go-slow (What a pass only on retry does (scripts/retried-pass.sh))
+go-slow
+- name: go test over the packages that wait for minutes, each in two halves at once (scripts/go-test.sh)
+  env:
+    LEM_GO_TEST_SLOW: "only"
     LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
     LEM_RETRIED_OUT: ${{ runner.temp }}/retried
   run: LEM_GO_TEST_RACE=0 ./scripts/go-test.sh
@@ -156,8 +167,19 @@ go-race-cp:     if: ${{ !inputs.only || contains(fromJSON(inputs.only), 'go -rac
 go-race-cp (This queue group is still live)
 go-race-cp (What a pass only on retry does (scripts/retried-pass.sh))
 go-race-cp
-- name: go test -race over internal/cp and internal/protocol (scripts/go-test.sh)
+- name: go test -race over internal/cp and internal/protocol, but cp/live (scripts/go-test.sh)
   env:
+    LEM_GO_TEST_SLOW: "0"
+    LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
+    LEM_RETRIED_OUT: ${{ runner.temp }}/retried
+  run: LEM_GO_TEST_RACE=cp ./scripts/go-test.sh
+go-race-cp-live:     if: ${{ !inputs.only || contains(fromJSON(inputs.only), 'go -race (control plane, live)') }}
+go-race-cp-live (This queue group is still live)
+go-race-cp-live (What a pass only on retry does (scripts/retried-pass.sh))
+go-race-cp-live
+- name: go test -race over internal/cp/live, in two halves at once (scripts/go-test.sh)
+  env:
+    LEM_GO_TEST_SLOW: "only"
     LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
     LEM_RETRIED_OUT: ${{ runner.temp }}/retried
   run: LEM_GO_TEST_RACE=cp ./scripts/go-test.sh
@@ -197,7 +219,7 @@ runtime-e2e:     strategy:
       fail-fast: false
       max-parallel: 8
       matrix:
-        part: ${{ fromJSON(inputs.parts || '["webkit 1/6", "webkit 2/6", "webkit 3/6", "webkit 4/6", "webkit 5/6", "webkit 6/6", "firefox 1/4", "firefox 2/4", "firefox 3/4", "firefox 4/4", "chromium 1/5", "chromium 2/5", "chromium 3/5", "chromium 4/5", "chromium 5/5"]') }}
+        part: ${{ fromJSON(inputs.parts || '["webkit 1/6", "webkit 2/6", "webkit 3/6", "webkit 4/6", "webkit 5/6", "webkit 6/6", "firefox 1/4", "firefox 2/4", "firefox 3/4", "firefox 4/4", "chromium 1/7", "chromium 2/7", "chromium 3/7", "chromium 4/7", "chromium 5/7", "chromium 6/7", "chromium 7/7"]') }}
 runtime-e2e (This queue group is still live)
 runtime-e2e (What a pass only on retry does (scripts/retried-pass.sh))
 runtime-e2e
@@ -216,7 +238,7 @@ runtime-e2e
     RT_ALL_ENGINES: "1"
     RT_PROJECT: ${{ steps.part.outputs.engine }}
     RT_SHARD: ${{ steps.part.outputs.shard }}
-    RT_SPLIT: "2"
+    RT_SPLIT: ${{ startsWith(matrix.part, 'chromium ') && '3' || '2' }}
     LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
     LEM_RETRIED_OUT: ${{ runner.temp }}/retried
   run: ./scripts/runtime-e2e.sh --fully-parallel
@@ -228,9 +250,9 @@ verdict (Every job passed)
 == e2e.yml
 e2e:     strategy:
       fail-fast: false
-      max-parallel: 10
+      max-parallel: 8
       matrix:
-        lanes: ${{ fromJSON(inputs.lanes || '["chromium:1/6", "chromium:2/6", "chromium:3/6", "chromium:4/6", "chromium:5/6", "chromium:6/6", "probe:1/4", "probe:2/4", "probe:3/4 probe:4/4", "samesite:1/3", "samesite:2/3 allowance", "samesite:3/3", "cut", "lock:1/3", "lock:2/3", "lock:3/3", "firefox:1/3 webkit:1/3", "firefox:2/3 webkit:2/3", "firefox:3/3 webkit:3/3"]') }}
+        lanes: ${{ fromJSON(inputs.lanes || '["chromium:1/6 chromium:2/6", "chromium:3/6 chromium:4/6", "chromium:5/6 chromium:6/6", "probe:1/4 probe:2/4", "probe:3/4 probe:4/4", "samesite:1/3", "samesite:2/3 allowance", "samesite:3/3", "cut", "lock:1/6 lock:2/6 lock:3/6", "lock:4/6 lock:5/6 lock:6/6", "firefox:1/3 webkit:1/3", "firefox:2/3 webkit:2/3", "firefox:3/3 webkit:3/3"]') }}
 e2e (This queue group is still live)
 e2e (What a pass only on retry does (scripts/retried-pass.sh))
 e2e

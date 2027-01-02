@@ -337,7 +337,7 @@ jobs:
             # the ids here: a list that lacks one is no word on it.
             [ "$got" != skipped ] || continue
             case "$j" in
-              go) ids="go go-race-cp go-race-engine go-race-holder go-harness" ;;
+              go) ids="go go-slow go-race-cp go-race-cp-live go-race-engine go-race-holder go-harness" ;;
               runtime) ids=runtime-e2e ;;
               e2e | bundle) ids="$j" ;;
               installer) ids="installer release" ;;
@@ -352,7 +352,9 @@ jobs:
               if [ "$j" = go ]; then
                 case "${r%%=*}" in
                   go) n="go" ;;
+                  go-slow) n="go (slow packages)" ;;
                   go-race-cp) n="go -race (control plane, protocol)" ;;
+                  go-race-cp-live) n="go -race (control plane, live)" ;;
                   go-race-engine) n="go -race (engine, installer)" ;;
                   go-race-holder) n="go -race (terminal holder, screen)" ;;
                   *) n="go (harness tests)" ;;
