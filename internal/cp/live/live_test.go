@@ -729,7 +729,7 @@ func TestTURNHandlePerUser(t *testing.T) {
 
 func TestNothingBeforeHelloAck(t *testing.T) {
 	parallel(t)
-	w := setup(t)
+	w := setup(t, timing(func(tm *live.Timing) { tm.AckDeadline = time.Hour }))
 	w.ctl.Close()
 	eventually(t, "offline", func() bool { return !w.h.Core.Hub.Online(w.m.ID) })
 	s := w.h.DialControl(w.m.A.IP, true)

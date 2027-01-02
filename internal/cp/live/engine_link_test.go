@@ -30,8 +30,9 @@ func refused(ctl *cptest.Socket, cid string) {
 	ctl.Send(&wire.EngineConnectionError{Envelope: cptest.Env(), CID: cid, Code: "rejected", Reason: "lease"})
 }
 
+// hears is false once the socket is closed with no T on it.
 func hears[T any](s *cptest.Socket) bool {
-	for v := s.Recv(wait); v != nil; v = s.Recv(wait) {
+	for v := s.RecvOrClose(); v != nil; v = s.RecvOrClose() {
 		if _, ok := v.(*T); ok {
 			return true
 		}
