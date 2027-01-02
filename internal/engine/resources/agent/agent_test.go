@@ -982,8 +982,8 @@ func TestLinkCarriesAndRelinks(t *testing.T) {
 	r.until("the new one", func() bool { g := r.whole(); return len(g) == 2 && g[0]["session"] != nil })
 }
 
-// An engine that takes the link and then reads nothing: the plugin's lines are still taken as
-// fast as they come, and the link is dropped once its bound waits.
+// An engine that takes the link and then reads nothing: the plugin's lines are still taken, none
+// held up for it, and the link is dropped once its bound waits.
 func TestHungEngineNeverHoldsThePlugin(t *testing.T) {
 	sock := filepath.Join(shortDir(t), "s")
 	ln, err := net.Listen("unix", sock)
@@ -1022,9 +1022,13 @@ func TestHungEngineNeverHoldsThePlugin(t *testing.T) {
 			took <- struct{}{}
 		}
 	}()
+	// Six times what the slowest run took with the race detector and too few CPUs.
+	all := time.After(30 * time.Second)
 	for more := true; more; {
 		select {
 		case _, more = <-took:
+		case <-all:
+			t.Fatal("the plugin's lines are held up")
 		case <-time.After(10 * time.Second):
 			t.Fatal("the plugin waits for the engine")
 		}
