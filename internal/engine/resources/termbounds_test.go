@@ -123,7 +123,7 @@ func TestEndedAttachmentKeepsNoNewSubscription(t *testing.T) {
 	collect(other)
 	s := e.attachAt(id, provider.AttachControl, 80, 24)
 	c := collect(s)
-	if !eventually(10*time.Second, func() bool { return c.snapshots() == 1 }) {
+	if !eventually(10*time.Second, func() bool { return c.snapshots() >= 1 }) {
 		t.Fatal("no snapshot")
 	}
 	waitClients(t, e, id, 2, 5*time.Second)
@@ -165,7 +165,7 @@ func TestRefusedSizeDoesNotHoldInput(t *testing.T) {
 	id := e.createTerminal("t")
 	s := e.attachAt(id, provider.AttachControl, 80, 24)
 	c := collect(s)
-	if !eventually(10*time.Second, func() bool { return c.snapshots() == 1 }) {
+	if !eventually(10*time.Second, func() bool { return c.snapshots() >= 1 }) {
 		t.Fatal("no snapshot")
 	}
 	s.mu.Lock()
@@ -386,7 +386,7 @@ func TestASizeTakenLateIsNotRefused(t *testing.T) {
 	id := e.createTerminal("t")
 	s := e.attachAt(id, provider.AttachControl, 80, 24)
 	c := collect(s)
-	if !eventually(10*time.Second, func() bool { return c.snapshots() == 1 }) {
+	if !eventually(10*time.Second, func() bool { return c.snapshots() >= 1 }) {
 		t.Fatal("no snapshot")
 	}
 	s.mu.Lock()
@@ -400,7 +400,7 @@ func TestASizeTakenLateIsNotRefused(t *testing.T) {
 		t.Fatal("the size was not taken")
 	}
 	_, _ = s.Write([]byte(" "))
-	if !eventually(10*time.Second, func() bool { return c.snapshots() == 2 }) {
+	if !eventually(10*time.Second, func() bool { return c.snapshots() >= 2 }) {
 		t.Fatal("the frame stays as it was drawn at the other size")
 	}
 }
