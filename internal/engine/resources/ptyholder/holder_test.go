@@ -153,6 +153,8 @@ type standIn struct {
 	pad              int
 	fault            error
 	out              []byte
+	// The last of the text before ground, which its snapshot shows, as a screen does.
+	shows []byte
 }
 
 // What the stand-in takes out of the output, as a screen does a program's clipboard string;
@@ -210,6 +212,8 @@ func (s *standIn) Write(p []byte) ([]byte, uint64) {
 	if i := bytes.LastIndexByte(p, '\n'); i >= 0 {
 		s.groundHash = fnv(s.hash, p[:i+1])
 		s.ground = s.total + uint64(i) + 1
+		s.shows = append(s.shows, p[:i+1]...)
+		s.shows = bytes.ToValidUTF8(s.shows[max(0, len(s.shows)-64):], nil)
 	}
 	s.hash = fnv(s.hash, p)
 	s.total += uint64(len(p))
@@ -228,7 +232,7 @@ func (s *standIn) Fault() error { return s.fault }
 func (s *standIn) Snapshot() []byte {
 	// The rest is text of two-byte characters, begun at an odd place, so that a piece cut
 	// anywhere but between characters is seen.
-	b := fmt.Appendf(nil, "#snap %d %d\n", s.ground, s.groundHash)
+	b := fmt.Appendf(nil, "#snap %d %d\n%s", s.ground, s.groundHash, s.shows)
 	if len(b)%2 == 0 {
 		b = append(b, '.')
 	}
