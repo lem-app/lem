@@ -74,14 +74,23 @@ type NewScreen func(cols, rows uint16) (Screen, error)
 // which bounds what each holds and what all hold together. done frees them all. The emulator
 // is compiled from now on, not when the first terminal opens, which would wait for it.
 func Emulator(lim screen.Limits) (make NewScreen, done func()) {
-	pool := screen.NewPool(lim)
-	go pool.Warm()
+	return emulatorOf(screen.NewPool(lim))
+}
+
+type pool interface {
+	Warm()
+	New(cols, rows uint16) (*screen.Screen, error)
+	Close()
+}
+
+func emulatorOf(p pool) (make NewScreen, done func()) {
+	go p.Warm()
 	return func(cols, rows uint16) (Screen, error) {
-		s, err := pool.New(cols, rows)
+		s, err := p.New(cols, rows)
 		if err != nil {
 			// Not s itself: a nil *screen.Screen in the interface would pass for a screen.
 			return nil, err
 		}
 		return s, nil
-	}, pool.Close
+	}, p.Close
 }
