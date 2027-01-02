@@ -17,6 +17,7 @@ import { MachineView } from '@/components/MachineView';
 import { CopiedMachines } from '@/components/MachineNotices';
 import { noteRemoved } from '@/lib/removed';
 import { leavePage, tabStorage } from '@/lib/sharing';
+import type { LockView } from '@/lock/keeper';
 import { waitingTrip } from '@/session/step-up';
 import { fakeLock, memoryStorage, type FakeLock } from '@/test-lock';
 import { armedPage, at, button, flush, known, network, press, wait } from '@/test-lock-screens';
@@ -444,6 +445,42 @@ describe('Access', () => {
       await click('Access: postgres');
       expect(screen.getByText('Not in your network')).toBeTruthy();
       expect(screen.queryByRole('switch', { name: 'laptop' })).toBeNull();
+    });
+
+    const stillLocked = at('locked', { pinned, behind: true, grants: [], links: [] });
+    it.each<[string, Partial<LockView>]>([
+      ['open', { state: 'open' }],
+      ['locked', { state: 'locked' }],
+      ['off, and on at this machine', { state: 'off', network: null, ...known({ m_b: stillLocked }) }],
+    ])('not to one outside the network leads to Lock in Settings, with Lock %s', async (_, view) => {
+      const alone = lock([], ['m_b']);
+      alone.show(view);
+      await page('m_b', { lock: alone, machines: [LAPTOP, DEVBOX, OLD] });
+      await click('Access: postgres');
+      await click('Lock settings');
+      expect(location.pathname).toBe('/settings/lock');
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it('has one whose engine keeps no network updated, and not looked for in Settings', async () => {
+      const old = { ...LAPTOP, engine_version: 'lem-0.3.3' };
+      await page('m_b', { lock: lock([], ['m_b']), machines: [old, DEVBOX] });
+      await click('Access: postgres');
+      expect(screen.getByText('Update its Lem Engine first')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Lock settings' })).toBeNull();
+    });
+
+    it('to all machines says that it reaches none until another is in the network', async () => {
+      const NONE = 'Reaches no machine yet';
+      const signed = grant({ grantee: { kind: 'network' } });
+      lists.m_b = { ...lists.m_b, machine_grants: [signed] };
+      const alone = lock([signed], ['m_b']);
+      await page('m_b', { lock: alone });
+      expect(rows('Services')[0]).toContain(NONE);
+      await click('Access: postgres');
+      expect(within(screen.getByRole('dialog')).getByText(NONE)).toBeTruthy();
+      await act(async () => alone.show({ network: network({ members: ['m_a', 'm_b'] }) }));
+      expect(screen.queryByText(NONE)).toBeNull();
     });
 
     it('goes by who is in the network, also while one that was removed here is still in it', async () => {

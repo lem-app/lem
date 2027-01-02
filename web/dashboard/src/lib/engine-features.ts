@@ -15,6 +15,8 @@ export const ENGINE_FEATURES = {
   sessions: 'v0.3.0',
   // The permit for that stream alone, with which no terminal of the machine is open.
   sessionsPermit: 'v0.3.2',
+  // The owner's signed list of machines, and the services they give each other.
+  network: 'v0.3.4',
 } as const;
 
 export type EngineFeature = keyof typeof ENGINE_FEATURES;

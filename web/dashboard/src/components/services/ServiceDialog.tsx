@@ -22,9 +22,9 @@ import { OperationUnsettled, serviceDelete } from '@/api/operations';
 import type { MachineSummary, ResourceListResponse, ServiceItem } from '@/api/types';
 import { useDialogs, useHoldDialog, type DialogProps } from '@/components/dialogs/controller';
 import { useOperate } from '@/components/dialogs/operate';
-import { rowName } from '@/components/lock/standing';
+import { rowName, untold } from '@/components/lock/standing';
 import { Text } from '@/components/sharing/bits';
-import { hasIt, isMember, takesAllMachines } from '@/lib/access';
+import { hasIt, isMember, isNoneInNetwork, takesAllMachines } from '@/lib/access';
 import { giveAccess, takeAccess, type To } from '@/lib/access-ops';
 import {
   endsSoon,
@@ -32,17 +32,29 @@ import {
   grantRows,
   isNetwork,
   isUntold,
+  REACHES_NONE,
   SHELL_TEXT,
   type GrantRow,
 } from '@/lib/access-view';
 import { useArming } from '@/lib/arming';
+import { newerEngineNeeded } from '@/lib/engine-features';
 import { useInventory } from '@/lib/inventory';
 import { machineUp } from '@/lib/resource-status';
+import { navigate } from '@/lib/router';
+import { settingsPath } from '@/lib/settings-pages';
 import { tabStorage } from '@/lib/sharing';
+import type { LockView } from '@/lock/keeper';
 import { stepUp } from '@/session/step-up';
 import { accessPath, accessTrouble, operateTrouble, useAccessOps, useKnown, useLists } from './use-access';
 
 const ALL = 'all';
+
+const OUTSIDE_TEXT: Record<LockView['state'], string> = {
+  open: 'Only machines in your network can be given access. Choose them in Settings, under Lock.',
+  locked:
+    'Only machines in your network can be given access. To choose them, use your passkey in Settings, under Lock.',
+  off: 'Lock is off, but this machine is still locked. Check it in Settings, under Lock.',
+};
 
 export function ServiceDialog({ request, close }: DialogProps<'service'>) {
   const inv = useInventory();
@@ -91,6 +103,9 @@ function Access({
     who === ALL ? takesAllMachines(known, at) : isMember(known, who, at);
   const isOn = (who: string) => draft.get(who) ?? given.has(who);
   const isAll = isOn(ALL);
+  const isOut = (who: string) => !isOn(who) && !canGive(who);
+  const isTooOld = (m: MachineSummary) => newerEngineNeeded('network', m.engine_version) !== null;
+  const isHelped = !untold(known.lock) && others.some((m) => isOut(m.machine_id) && !isTooOld(m));
   const choices = [ALL, ...others.map((m) => m.machine_id)];
   const gives = choices.filter((w) => isOn(w) && !given.has(w) && canGive(w));
   const offs = rows.filter((r) => r.state === 'given' && !isOn(whoOf(r)));
@@ -156,7 +171,9 @@ function Access({
   const noteOf = (who: string): string | null => {
     const mine = rows.filter((r) => whoOf(r) === who);
     const on = mine.find((r) => r.state === 'given');
-    if (on !== undefined) return endsSoon(on.grant.not_after, Date.now());
+    const none = who === ALL && isAll && isNoneInNetwork(known, at) ? REACHES_NONE : null;
+    if (on !== undefined) return endsSoon(on.grant.not_after, Date.now()) ?? none;
+    if (none !== null) return none;
     if (mine.some((r) => r.state === 'ending')) return 'Ending';
     if (mine.some((r) => r.state === 'changed')) return 'Machine changed';
     if (mine.some((r) => r.state === 'ended')) return 'Ended';
@@ -192,15 +209,16 @@ function Access({
             />
             {others.map((m) => {
               const who = m.machine_id;
-              const isOut = !isOn(who) && !canGive(who);
               return (
                 <Choice
                   key={who}
                   name={rowName(m)}
                   note={noteOf(who)}
                   isConnected={connected.has(who)}
-                  isOut={isOut}
-                  isOn={isOn(who) || (isAll && !isOut)}
+                  out={
+                    !isOut(who) ? null : isTooOld(m) ? 'Update its Lem Engine first' : 'Not in your network'
+                  }
+                  isOn={isOn(who) || (isAll && !isOut(who))}
                   isOff={!canChange || busy !== null || isAll}
                   onSet={(on) => set(who, on)}
                 />
@@ -220,6 +238,22 @@ function Access({
               );
             })}
           </ul>
+          {isHelped && (
+            <div className="flex flex-col items-start gap-2 text-sm text-muted-foreground">
+              <p>{OUTSIDE_TEXT[known.lock.state]}</p>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy !== null}
+                onClick={() => {
+                  close();
+                  navigate(settingsPath('lock'));
+                }}
+              >
+                Lock settings
+              </Button>
+            </div>
+          )}
           {gives.length > 0 && givesShell(known, at, service) && <p className="text-sm">{SHELL_TEXT}</p>}
         </section>
         {error !== null && <Alert variant="destructive">{error}</Alert>}
@@ -293,7 +327,7 @@ function Choice({
   note,
   isOn,
   isOff,
-  isOut = false,
+  out = null,
   isConnected = false,
   onSet,
 }: {
@@ -301,7 +335,8 @@ function Choice({
   note: string | null;
   isOn: boolean;
   isOff: boolean;
-  isOut?: boolean;
+  // Why it can be given nothing.
+  out?: string | null;
   isConnected?: boolean;
   // Null where there is nothing to switch.
   onSet: ((on: boolean) => void) | null;
@@ -318,8 +353,8 @@ function Choice({
         <Text value={name} className="font-medium" />
         {note !== null && <span className="shrink-0 text-xs text-muted-foreground">{note}</span>}
       </span>
-      {isOut ? (
-        <span className="shrink-0 text-xs text-muted-foreground">Not in your network</span>
+      {out !== null ? (
+        <span className="shrink-0 text-xs text-muted-foreground">{out}</span>
       ) : onSet === null ? null : (
         <Switch aria-label={name} checked={isOn} disabled={isOff} onCheckedChange={onSet} />
       )}
