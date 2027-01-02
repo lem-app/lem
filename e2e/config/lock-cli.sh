@@ -57,9 +57,8 @@ case "${1:-}" in
     echo "state read" >"$said"
     ;;
   write-state)
-    (umask 077 && cp "/logs/${MACHINE}-state.json" "$XDG_STATE_HOME/lem/state.json.new")
-    mv "$XDG_STATE_HOME/lem/state.json.new" "$XDG_STATE_HOME/lem/state.json"
-    rm -f "$XDG_STATE_HOME/lem/lock.json" "$XDG_STATE_HOME/lem/lock.exists"
+    # Put in place by machine-engine.sh: until it stops, the engine writes its own state over any other.
+    (umask 077 && cp "/logs/${MACHINE}-next-state.json" "$XDG_STATE_HOME/next-state.json")
     echo "state written" >"$said"
     ;;
   *)

@@ -57,6 +57,11 @@ if ! enrolled; then
       ;;
   esac
 fi
+# What lock-cli.sh write-state left for this start.
+if [ -e "$XDG_STATE_HOME/next-state.json" ]; then
+  mv "$XDG_STATE_HOME/next-state.json" "$XDG_STATE_HOME/lem/state.json"
+  rm -f "$XDG_STATE_HOME/lem/lock.json" "$XDG_STATE_HOME/lem/lock.exists"
+fi
 # An engine session below control version 4: while the
 # protocol suite's flag file is there, the engine is lem-proto3 (this
 # checkout's engine offering versions 1 to 3, e2e/images/Dockerfile), as an

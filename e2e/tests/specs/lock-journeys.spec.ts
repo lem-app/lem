@@ -463,9 +463,8 @@ async function takesOver({ page }: Seat, m: MachineName, had: State, to: Machine
   const host = all.find((x) => x.machine_id === id);
   if (host === undefined || had.links?.length !== 1) throw new Error(`no ${to}, or no access to it`);
   const links = had.links.map((l) => ({ ...l, host: { machine: id, key_version: host.key_version, ...host.key } }));
-  const file = `${LOGS}/${m}-state.json`;
-  rmSync(file);
-  writeFileSync(file, JSON.stringify({ ...own, schema: had.schema, links }), { mode: 0o644 });
+  const next = JSON.stringify({ ...own, schema: had.schema, links });
+  writeFileSync(`${LOGS}/${m}-next-state.json`, next, { mode: 0o644 });
   await ask(`write-state ${m}`);
   await ask(`stop ${m}-engine`);
   await ask(`start ${m}-engine`);
@@ -1415,9 +1414,6 @@ test.describe('the passkeys', () => {
       .poll(() => log('a-engine.log').slice(removedAt), { timeout: 60_000 })
       .toMatch(/lock\.roster .*list of machines taken: false/);
 
-    // The terminal is left first: as it stops, the engine would write its own state over the one put back.
-    await page.goto('about:blank');
-    await page.goto(`${D}/machines`);
     await takesOver(me, 'b', had, 'a');
     const after = await shellAt(page, 'b');
     const refusedAt = log('a-engine.log').length;
