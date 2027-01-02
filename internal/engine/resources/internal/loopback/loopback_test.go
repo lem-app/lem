@@ -618,9 +618,9 @@ func TestChoosePinsTheListenerOwner(t *testing.T) {
 }
 
 func TestChoosePrefersEngineOwnedFamily(t *testing.T) {
-	l := listen(t, "tcp6", "[::1]:0")
-	p := port(l)
-	up, pin, err := Choose(context.Background(), CreateRequest{Port: p}, me, "")
+	p := port(listen(t, "tcp4", "127.0.0.1:0"))
+	proc := fakeProc(t, []sock{{fmt.Sprintf("127.0.0.1:%d", p), 0x0A, other}}, []sock{{fmt.Sprintf("[::1]:%d", p), 0x0A, me}})
+	up, pin, err := Choose(context.Background(), CreateRequest{Port: p}, me, proc)
 	if err != nil || up.Addr.Addr() != netip.MustParseAddr("::1") || pin.UID != me {
 		t.Fatalf("%+v %+v %v", up, pin, err)
 	}
@@ -634,9 +634,7 @@ type upstreamServer struct {
 
 func newUpstream(t *testing.T, h http.HandlerFunc) (*Upstream, netip.AddrPort) {
 	t.Helper()
-	l := listen(t, "tcp4", "127.0.0.1:0")
-	_ = l.Listener.Close()
-	ln, err := net.Listen("tcp4", l.Addr().String())
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
