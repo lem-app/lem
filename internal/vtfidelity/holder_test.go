@@ -210,6 +210,9 @@ func through(t *testing.T, c context.Context, client *ptyholder.Client, home, di
 		return ti
 	}
 
+	// The holder skips a typist ahead that it finds slow, never for less than 16 KiB.
+	const piece = 4 << 10
+	dropped := max(0, len(data)-len(want))
 	var snaps []snapshot
 	i := 0
 	for n, s := range ref.Snapshots {
@@ -223,10 +226,18 @@ func through(t *testing.T, c context.Context, client *ptyholder.Client, home, di
 					to = min(to, r.At)
 				}
 			}
-			if _, err := in.Write(data[i:to]); err != nil {
-				t.Fatalf("%s: %v", rec.Name, err)
+			for i < to {
+				n := min(to, i+piece)
+				if _, err := in.Write(data[i:n]); err != nil {
+					t.Fatalf("%s: %v", rec.Name, err)
+				}
+				i = n
+				until(t, rec.Name+": the typist to keep up", func() bool {
+					mu.Lock()
+					defer mu.Unlock()
+					return failed != nil || redraw != 1 || astray || len(typed) >= i-dropped-piece
+				})
 			}
-			i = to
 			for k, r := range rec.Resizes {
 				if r.At != i || i == s.At {
 					continue
