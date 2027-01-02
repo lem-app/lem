@@ -135,7 +135,7 @@ func TestMigration23IsNotDoneWhileAReaderKeepsTheNames(t *testing.T) {
 func TestAnotherCheckpointIsNotTakenForAReader(t *testing.T) {
 	const patience = 150 * time.Millisecond
 	began := time.Now()
-	if err := store.Emptied(context.Background(), patience, func() (busy, frames int, err error) {
+	if err := store.Emptied(context.Background(), patience, time.Hour, func() (busy, frames int, err error) {
 		if time.Since(began) < 4*patience {
 			return 1, -1, nil
 		}
@@ -143,7 +143,60 @@ func TestAnotherCheckpointIsNotTakenForAReader(t *testing.T) {
 	}); err != nil {
 		t.Errorf("while another checkpoint ran: %v", err)
 	}
-	if err := store.Emptied(context.Background(), patience, func() (busy, frames int, err error) { return 1, 3, nil }); err == nil {
+	if err := store.Emptied(context.Background(), patience, time.Hour, func() (busy, frames int, err error) { return 1, 3, nil }); err == nil {
 		t.Error("done with a reader there")
+	}
+}
+
+func TestTheWaitForAnotherCheckpointEnds(t *testing.T) {
+	logs := captureLog(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	err := store.Emptied(ctx, time.Hour, 300*time.Millisecond, func() (busy, frames int, err error) { return 1, -1, nil })
+	if err == nil || !strings.Contains(err.Error(), "another process has been checkpointing the database") {
+		t.Errorf("%v", err)
+	}
+	if n := strings.Count(logs.String(), "waiting while another process checkpoints the database"); n != 1 {
+		t.Errorf("said %d times that it waits:\n%s", n, logs)
+	}
+}
+
+// Of two that ask while a third writes, one waits for the writer, and the other is told of the checkpoint.
+func TestSQLiteCountsNoFramesWhileAnotherCheckpoints(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "cp.db")
+	writer, err := open(t, path).SQL().Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Rollback() //nolint:errcheck // a no-op after the test's own
+	type answer struct {
+		busy, frames int
+		err          error
+	}
+	answers := make(chan answer, 2)
+	for range 2 {
+		db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(60000)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Close() })
+		conn, err := db.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			busy, frames, err := store.Checkpoint(ctx, conn)
+			answers <- answer{busy, frames, err}
+		}()
+	}
+	if a := <-answers; a != (answer{1, -1, nil}) {
+		t.Errorf("beside another checkpoint: %+v", a)
+	}
+	if err := writer.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if a := <-answers; a.busy != 0 || a.err != nil {
+		t.Errorf("once the writer is gone: %+v", a)
 	}
 }
