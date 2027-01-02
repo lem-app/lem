@@ -162,7 +162,7 @@ func New(cfg Config) (*Engine, error) {
 		cfg.BackoffMax = 60 * time.Second
 	}
 	if cfg.hooks.pingInterval <= 0 {
-		cfg.hooks.pingInterval = 30 * time.Second
+		cfg.hooks.pingInterval = pingInterval
 	}
 	if cfg.EngineVersion == "" {
 		cfg.EngineVersion = "lem-dev"
