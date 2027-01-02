@@ -569,9 +569,10 @@ export class FrameHost implements FrameHostLike {
     // Until its init: one that did not load holds the browser's own error page. Not visibility, with
     // which it could not be given the keys meanwhile.
     el.style.opacity = '0';
-    // The empty document it starts with is this page's own, and can be read.
+    // Not the empty document it starts and ends with. By its address: WebKit reports a look into
+    // another origin's frame as an error.
     el.addEventListener('load', () => {
-      if (el === this.frameEl && el.contentDocument === null) this.onLoad?.();
+      if (el === this.frameEl && el.src.startsWith(this.origin)) this.onLoad?.();
     });
     // A property, not style text. Until the frame draws, its element's colour is what shows: the
     // look's, so a terminal opens in it.
