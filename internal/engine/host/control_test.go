@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/pion/webrtc/v4"
 
 	"github.com/lem-app/lem/internal/engine/devstate"
 	"github.com/lem-app/lem/internal/engine/resources/state"
@@ -89,6 +90,45 @@ func TestAckLostReconnectRaisesNoAlert(t *testing.T) {
 	if len(h.cp.alerts) != 0 {
 		t.Fatalf("alerts %v", h.cp.alerts)
 	}
+}
+
+// The process ends when Run returns, and with it a close that is still under way.
+func TestEveryBrowserIsToldBeforeTheEngineStops(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{})
+	var pcs []*webrtc.PeerConnection
+	for range 4 {
+		pcs = append(pcs, h.engine.conn(h.establish(browserOpts{res: trmA}).cid).pc)
+	}
+	h.stop()
+	for i, pc := range pcs {
+		if s := pc.ConnectionState(); s != webrtc.PeerConnectionStateClosed {
+			t.Errorf("connection %d is %s when the engine has stopped", i, s)
+		}
+	}
+}
+
+func TestTheEngineStopsWhateverItsConnectionsDo(t *testing.T) {
+	t.Run("a browser out of reach", func(t *testing.T) {
+		parallel(t)
+		wall := walled(t)
+		wall.open.Store(true)
+		h := newHarness(t, harnessOpts{})
+		pc := h.engine.conn(h.establish(browserOpts{res: trmA, net: wall}).cid).pc
+		wall.open.Store(false)
+		h.stop()
+		if s := pc.ConnectionState(); s != webrtc.PeerConnectionStateClosed {
+			t.Errorf("the connection is %s: its close waits for the browser", s)
+		}
+	})
+	t.Run("a close that never ends", func(t *testing.T) {
+		parallel(t)
+		h := newHarness(t, harnessOpts{hooks: hooks{closeWait: 100 * time.Millisecond}})
+		hc := h.engine.conn(h.establish(browserOpts{res: trmA}).cid)
+		hc.pcUse.Lock()
+		defer hc.pcUse.Unlock()
+		h.stop()
+	})
 }
 
 // The engine's part of the clone alert: each rotation is persisted, and the
