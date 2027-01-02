@@ -283,10 +283,12 @@ func TestOverARelayBytesKeepItsPace(t *testing.T) {
 	for _, relayed := range []bool{false, true} {
 		h := newHalf(t, relayed)
 		st := h.open()
+		begun := time.Now()
 		if _, err := st.Write(make([]byte, engine.RelayBurst)); err != nil {
 			t.Fatal(err)
 		}
-		if spent := h.s.pace.Tokens() < engine.RelayBurst/2; spent != relayed {
+		// As the last bytes left it: none of what came back since.
+		if spent := h.s.pace.TokensAt(begun) <= engine.RelayBurst-swsp.MaxChunkSize; spent != relayed {
 			t.Errorf("relayed %t: spent of the pace %t", relayed, spent)
 		}
 	}
