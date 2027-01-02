@@ -56,6 +56,8 @@
 #   LEM_GO_TEST_DARWIN=0 scripts/go-test.sh   # without the darwin cross-build
 #   LEM_GO_TEST_RACE=cp scripts/go-test.sh    # only the race pass over RACE_CP (=engine: RACE_ENGINE
 #                                             # but RACE_HOLDER; =holder: RACE_HOLDER)
+#   LEM_GO_TEST_SLOW=only scripts/go-test.sh  # only the tests of the packages of HALVED, in the pass that
+#                                             # LEM_GO_TEST_RACE=0 or =cp names; =0: that run without them
 #   LEM_GO_TEST_RUN=0 scripts/go-test.sh      # gofmt, build and vet, and the darwin tests linked: none runs
 #   LEM_GO_TEST_CPUS=64 LEM_GO_TEST_MEMORY=96g scripts/go-test.sh
 #                                             # a larger share of the machine for one run
@@ -79,11 +81,16 @@ RACE="${LEM_GO_TEST_RACE:-1}"
 case "$RACE" in 0 | 1 | cp | engine | holder) ;; *) echo "LEM_GO_TEST_RACE is 0, 1, cp, engine or holder, not $RACE" >&2; exit 2 ;; esac
 RACE_CP="./internal/protocol/... ./internal/cp/..."
 RACE_ENGINE="./internal/agentsetup/... ./internal/engine/resources/... ./internal/engine/devstate/... ./internal/engine/dial/... ./internal/engine/display/... ./internal/engine/enroll/... ./internal/engine/gate/... ./internal/engine/host/... ./internal/engine/push/... ./internal/engine/session/... ./cmd/lem/... ./internal/release/... ./internal/install/..."
-# The two packages whose tests run one after another for minutes, longest
-# under -race, mostly waiting. The pass over ./... starts them first, and
-# LEM_GO_TEST_RACE=holder runs each in two processes at once, half of its
-# tests each, on a runner of their own; =engine runs the rest of RACE_ENGINE.
+# Two of the packages below, on a runner of their own with
+# LEM_GO_TEST_RACE=holder; =engine runs the rest of RACE_ENGINE.
 RACE_HOLDER="./internal/engine/resources/ptyholder ./internal/engine/resources/screen"
+# The packages whose tests run one after another for minutes, mostly waiting:
+# a full run or a race pass runs each in two processes at once, half of its
+# tests each. Each holder and screen is its own, under its own directory; the
+# one test that reads a machine-wide account (TestReservationPromisesNothing,
+# Committed_AS) allows half of its 64 GiB of reservations for the rest of the
+# machine, far more than the terminals of the other halves take.
+HALVED="$RACE_HOLDER ./internal/engine/host ./internal/cp/live"
 # Each test binary of the race pass, under go test's own limit: past it, the
 # run fails with every goroutine's stack, well before CI's job limit (20
 # minutes) kills it with none. The slowest binary takes about 6 minutes.
@@ -92,6 +99,9 @@ RACE_TIMEOUT=15m
 # shorter than the screen package takes on a slower machine (about 10 minutes on arm64 cores,
 # under 4 on CI's), and a caller's own -timeout still comes later and wins.
 TEST_TIMEOUT=30m
+SLOW="${LEM_GO_TEST_SLOW:-1}"
+case "$SLOW:$RACE" in 1:* | [0o]*:0 | [0o]*:cp) ;; *) SLOW="" ;; esac
+case "$SLOW" in 0 | 1 | only) ;; *) echo "LEM_GO_TEST_SLOW is 1, or with LEM_GO_TEST_RACE=0 or =cp 0 or only, not ${LEM_GO_TEST_SLOW}" >&2; exit 2 ;; esac
 DARWIN="${LEM_GO_TEST_DARWIN:-1}"
 case "$DARWIN" in 0 | 1) ;; *) echo "LEM_GO_TEST_DARWIN is 0 or 1, not $DARWIN" >&2; exit 2 ;; esac
 RUN_TESTS="${LEM_GO_TEST_RUN:-1}"
@@ -153,7 +163,8 @@ for a in "$@"; do
   args+=("$a")
 done
 set -- ${args[@]+"${args[@]}"}
-[ "$SELECT" = 0 ] || CPUS="${LEM_GO_TEST_CPUS:-4}"
+# A half is a -run of its own, which would take the place of the caller's.
+[ "$SELECT" = 0 ] || CPUS="${LEM_GO_TEST_CPUS:-4}" HALVED=""
 if [ "${#NODE[@]}" != 0 ] && { [ "$SELECT" = 1 ] || [ "$GOFMT_WRITE" = 1 ]; }; then
   echo "go-test: name Go tests or the tests in internal/control/web/test, not both in one run" >&2
   exit 2
@@ -348,9 +359,9 @@ echo "==> network $NETWORK $REPLY"
 
 # gofmt over every tracked Go file, the e2e and runtime harnesses' too, which
 # the image does not hold: they go in as a tar stream. --gofmt sends back the
-# files it rewrote. Every run but the race passes checks: those run beside a
+# files it rewrote. Every run but the race passes and the slow packages' checks: those run beside a
 # job that does.
-if [ "$GOFMT_WRITE" = 1 ] || { [ "$RACE" != cp ] && [ "$RACE" != engine ] && [ "$RACE" != holder ]; }; then
+if [ "$GOFMT_WRITE" = 1 ] || { [ "$SLOW" != only ] && [ "$RACE" != cp ] && [ "$RACE" != engine ] && [ "$RACE" != holder ]; }; then
   echo "==> gofmt -l (every tracked Go file)"
   # A container that ends before it has read the files leaves only the
   # writer's broken pipe (141), which says nothing: the failure is named here.
@@ -395,57 +406,19 @@ if [ "$RACE" = cp ] || [ "$RACE" = engine ] || [ "$RACE" = holder ]; then
     --env RACE="$RACE" \
     --env RACE_PKGS="$RACE_PKGS" \
     --env RACE_EXCLUDE="$RACE_EXCLUDE" \
+    --env HALVED="$HALVED" --env SLOW="$SLOW" \
     --env RACE_TIMEOUT="$RACE_TIMEOUT" \
     "$IMAGE_ID" \
     sh -c "$GO_TESTS"'
       set -e; go_tests_begin
-      if [ "$RACE" != holder ]; then
-        pkgs="$RACE_PKGS"
-        if [ -n "$RACE_EXCLUDE" ]; then
-          ex="$(go list $RACE_EXCLUDE)"
-          pkgs="$(go list $RACE_PKGS | grep -vxF "$ex")"
-        fi
-        echo "==> go test -race $RACE_PKGS${RACE_EXCLUDE:+, but $RACE_EXCLUDE} (LEM_GO_TEST_RACE=$RACE)"
-        # No exec: go would be process 1, and the engine takes a process whose
-        # parent is 1 for one whose parent has ended.
-        go_tests "$pkgs" -race -count=1 -timeout "$RACE_TIMEOUT" "$@"
-        exit 0
+      if [ -n "$RACE_EXCLUDE" ]; then
+        ex="$(go list $RACE_EXCLUDE)"
+        RACE_PKGS="$(go list $RACE_PKGS | grep -vxF "$ex")"
       fi
-      # Each package in two processes at once, every other test of its list
-      # in each: every test runs once. Each holder and screen is its own,
-      # under its own directory; the one test that reads a machine-wide
-      # account (TestReservationPromisesNothing, Committed_AS) allows half of
-      # its 64 GiB of reservations for the rest of the machine, far more than
-      # the terminals of the other half take.
-      out="$(mktemp -d)" pids="" k=0
-      for p in $RACE_PKGS; do
-        # A line that is neither a test, fuzz target, example or benchmark
-        # nor the closing ok line fails the run: no test is left out unseen.
-        names="$(go test -race -list . "$p")"
-        names="$(printf "%s\n" "$names" | grep -v "^ok " || true)"
-        if printf "%s\n" "$names" | grep -Ev "^(Test|Fuzz|Example|Benchmark)[^[:space:]]*\$" | grep . >/dev/null; then
-          echo "go-test: $p lists what is no test name:" >&2
-          printf "%s\n" "$names" | grep -Ev "^(Test|Fuzz|Example|Benchmark)[^[:space:]]*\$" >&2
-          exit 1
-        fi
-        names="$(printf "%s\n" "$names" | grep -v "^Benchmark" || true)"
-        [ -n "$names" ] || { echo "go-test: $p lists no test" >&2; exit 1; }
-        for half in 0 1; do
-          re="$(printf "%s\n" "$names" | awk -v h="$half" "NR % 2 == h" | paste -sd "|" -)"
-          [ -n "$re" ] || continue
-          k=$((k + 1))
-          echo "==> go test -race $p, half $((half + 1)) of its tests (LEM_GO_TEST_RACE=$RACE)"
-          go_tests "$p" -race -count=1 -timeout "$RACE_TIMEOUT" "$@" -run "^($re)\$" >"$out/$k" 2>&1 &
-          pids="$pids $!"
-        done
-      done
-      fail=0 k=0
-      for pid in $pids; do
-        k=$((k + 1))
-        wait "$pid" || fail=1
-        cat "$out/$k"
-      done
-      exit "$fail"' \
+      echo "==> go test -race (LEM_GO_TEST_RACE=$RACE)"
+      # No exec: go would be process 1, and the engine takes a process whose
+      # parent is 1 for one whose parent has ended.
+      go_split "$RACE_PKGS" "$HALVED" -race -count=1 -timeout "$RACE_TIMEOUT" "$@"' \
     go-test "$@" 2>&1 | tee "$AGAIN/log" || rc=$?
   tests_end "$rc"
 fi
@@ -479,10 +452,11 @@ test_container \
   --env RACE_PKGS="$RACE_CP $RACE_ENGINE" \
   --env RACE_TIMEOUT="$RACE_TIMEOUT" \
   --env TEST_TIMEOUT="$TEST_TIMEOUT" \
-  --env SLOW_PKGS="$RACE_HOLDER" \
+  --env HALVED="$HALVED" --env SLOW="$SLOW" \
   "$IMAGE_ID" \
   sh -c "$GO_TESTS"'
     set -e; go_tests_begin
+    if [ "$SLOW" != only ]; then
     echo "==> go build ./..."; go build ./...
     echo "==> go vet ./...";   go vet ./...
     go vet -tags lem_testkeys ./internal/release/... ./cmd/lem/...
@@ -510,14 +484,13 @@ test_container \
     node --test "internal/control/web/test/*.test.mjs"
     if [ "$RACE" = 1 ]; then
     echo "==> go test -race ./internal/protocol/... ./internal/cp/... and the engine"
-    go_tests "$RACE_PKGS" -race -count=1 -timeout "$RACE_TIMEOUT" "$@"
+    go_split "$RACE_PKGS" "$HALVED" -race -count=1 -timeout "$RACE_TIMEOUT" "$@"
     else
       echo "==> go test -race: skipped (LEM_GO_TEST_RACE=0, the pull-request gate)"
     fi
     echo "==> go test -tags lem_testkeys (the test-key build)"
     go_tests "./internal/release/... ./cmd/lem/..." -count=1 -timeout "$TEST_TIMEOUT" -tags lem_testkeys
-    # The slowest packages first: go starts tests in the order named (each
-    # package once), and one of these started last runs on alone, waiting.
-    echo "==> go test ./...";  go_tests "$SLOW_PKGS ./..." -count=1 -timeout "$TEST_TIMEOUT" "$@"' \
+    fi
+    echo "==> go test ./...";  go_split ./... "$HALVED" -count=1 -timeout "$TEST_TIMEOUT" "$@"' \
   go-test "$@" 2>&1 | tee "$AGAIN/log" || rc=$?
 tests_end "$rc"

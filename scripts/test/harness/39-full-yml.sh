@@ -60,7 +60,7 @@ fy_plant "the verdict without its count of the jobs" full.yml '/ci-full-green.sh
 fy_plant "a job of a suite under a condition" installer.yml '0,/^    runs-on:/s//    if: false\n&/'
 fy_plant "a job of go.yml that asks for another's name" go.yml "0,/fromJSON(inputs.only), 'go')/s//fromJSON(inputs.only), 'go (harness tests)')/"
 fy_plant "a failure let by" e2e.yml '0,/^    timeout-minutes:/s//    continue-on-error: true\n&/'
-fy_plant "no limit on the e2e lanes at once" e2e.yml 's/max-parallel: 10/max-parallel: 20/'
+fy_plant "no limit on the e2e lanes at once" e2e.yml 's/max-parallel: 8/max-parallel: 20/'
 rm -rf "$FY"
 
 # scripts/main-open.sh: whether main takes another change. In a repository of

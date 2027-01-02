@@ -53,7 +53,7 @@ svplant() { # file, sed script
   rm -rf "$SVD" && cp -r .github/workflows "$SVD" && sed -i "$2" "$SVD/$1"
   ! cmp -s ".github/workflows/$1" "$SVD/$1" && ! verdicts_ok "$SVD" 2>/dev/null
 }
-check "suite verdicts guard: a job missing from go.yml's verdict's needs fails" svplant go.yml 's/^    needs: \[go, go-race-cp, go-race-engine, go-race-holder, go-harness\]$/    needs: [go, go-race-cp, go-race-holder, go-harness]/'
+check "suite verdicts guard: a job missing from go.yml's verdict's needs fails" svplant go.yml 's/^    needs: \[go, go-slow, go-race-cp, go-race-cp-live, go-race-engine, go-race-holder, go-harness\]$/    needs: [go, go-slow, go-race-cp, go-race-cp-live, go-race-holder, go-harness]/'
 check "suite verdicts guard: a new job in bundle.yml its verdict does not need fails" svplant bundle.yml '/^  verdict:$/i\  extra:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: true\n'
 check "suite verdicts guard: a new job with a capital in its id that bundle.yml's verdict does not need fails" svplant bundle.yml '/^  verdict:$/i\  Extra:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: true\n'
 check "suite verdicts guard: the verdict on always() (a replaced run holds the new one back) fails" svplant installer.yml 's/^    if: ${{ !cancelled() && !inputs.called }}$/    if: always()/'
@@ -125,8 +125,8 @@ sv_gate_ok() ( # the step's script; a shell of its own, whose children are the s
   sv_gate "$1" '.bundle = {result: "skipped", outputs: {}} | .static.outputs.bundle = "[]"' || { echo "gate red on a suite not planned" >&2; return 1; }
   sv_red "$1" "a suite that ran unplanned" '.static.outputs.bundle = "[]"' || return 1
   # Of Go's jobs, those asked for and no other.
-  sv_gate "$1" '.static.outputs.go = "[\"go\"]" | .go.outputs.jobs = "go=success go-race-cp=skipped go-race-engine=skipped go-race-holder=skipped go-harness=skipped"' || { echo "gate red on Go alone" >&2; return 1; }
-  sv_red "$1" "a race pass asked for and skipped" '.static.outputs.go = "[\"go\",\"go -race (engine, installer)\"]" | .go.outputs.jobs = "go=success go-race-cp=skipped go-race-engine=skipped go-race-holder=skipped go-harness=skipped"' || return 1
+  sv_gate "$1" '.static.outputs.go = "[\"go\"]" | .go.outputs.jobs = "go=success go-slow=skipped go-race-cp=skipped go-race-cp-live=skipped go-race-engine=skipped go-race-holder=skipped go-harness=skipped"' || { echo "gate red on Go alone" >&2; return 1; }
+  sv_red "$1" "a race pass asked for and skipped" '.static.outputs.go = "[\"go\",\"go -race (engine, installer)\"]" | .go.outputs.jobs = "go=success go-slow=skipped go-race-cp=skipped go-race-cp-live=skipped go-race-engine=skipped go-race-holder=skipped go-harness=skipped"' || return 1
   # The plan itself, whole.
   sv_red "$1" "static red" '.static.result = "failure"' || return 1
   sv_red "$1" "no plan_ok" 'del(.static.outputs.plan_ok)' || return 1
@@ -263,6 +263,8 @@ e2e / e2e (webkit)
 full verdict
 go / go
 go / go (harness tests)
+go / go (slow packages)
+go / go -race (control plane, live)
 go / go -race (control plane, protocol)
 go / go -race (engine, installer)
 go / go -race (terminal holder, screen)
@@ -365,7 +367,7 @@ check "suite verdicts guard: a runtime-e2e shard dropped fails" svpplant runtime
 check "suite verdicts guard: a runtime-e2e shard renumbered fails" svpplant runtime-e2e.yml 's/"firefox 4\/4"/"firefox 4\/5"/'
 check "suite verdicts guard: an e2e lane dropped fails" svpplant e2e.yml 's/, "cut"//'
 check "suite verdicts guard: go (harness tests) removed from go.yml fails" \
-  svpplant go.yml '/^  go-harness:$/,/^  verdict:$/{/^  verdict:$/!d}; s/^    needs: \[go, go-race-cp, go-race-engine, go-race-holder, go-harness\]$/    needs: [go, go-race-cp, go-race-engine, go-race-holder]/'
+  svpplant go.yml '/^  go-harness:$/,/^  verdict:$/{/^  verdict:$/!d}; s/^    needs: \[go, go-slow, go-race-cp, go-race-cp-live, go-race-engine, go-race-holder, go-harness\]$/    needs: [go, go-slow, go-race-cp, go-race-cp-live, go-race-engine, go-race-holder]/'
 check "suite verdicts guard: the installer's job gone fails" svpplant installer.yml 's/^    name: installer (debian12, ubuntu2204, alma9)$/    name: installer (debian12)/'
 check "suite verdicts guard: a matrix include, which this cannot read, fails" \
   svpplant bundle.yml 's/^        part: \[1, 2, 3, 4, 5\]$/&\n        exclude:\n          - part: 5/'
@@ -376,23 +378,25 @@ check "suite verdicts guard: ... or made a pull request's alone" svtable 's/^job
 check "suite verdicts guard: a job the workflows do not have fails" svtable '$a\job main extra extra / extra'
 
 RT_PART="$(grep -o 'run=(node lib/deal.mjs "$((RT_SPLIT [^"]*"' scripts/runtime-e2e.sh)"
-sv_rt_cover() { # split; stdin: "<engine> i/n" a job: each engine's parts of the deal, every one once
-  local e s i k="$1" shard_i shard_n RT_SPLIT run
+sv_rt_cover() { # Chromium's split, the others'; stdin: "<engine> i/n" a job: each engine's parts of the deal, every one once
+  local e s i k shard_i shard_n RT_SPLIT run
   while read -r e s; do
+    k="$2"
+    [ "$e" != chromium ] || k="$1"
     shard_i="${s%/*}" shard_n="${s#*/}" RT_SPLIT="$k"
     for ((i = 1; i <= k; i++)); do eval "$RT_PART)"; echo "$e ${run[2]}"; done
   done | awk '{split($2, p, "/"); if ($1 in n && n[$1] != p[2]) bad = 1; n[$1] = p[2]; c[$1 " " p[1]]++; t[$1]++; if (p[1] < 1 || p[1] > p[2]) bad = 1}
     END {for (e in t) {if (t[e] != n[e]) bad = 1; for (i = 1; i <= n[e]; i++) if (c[e " " i] != 1) bad = 1}; exit bad}'
 }
 sv_rt_jobs() { sv_expand "$1" | sed -nE 's/^runtime(-e2e)? \((chromium|firefox|webkit) ([0-9]+\/[0-9]+)\)$/\2 \3/p'; }
-sv_rt_split() { sed -nE 's/^          RT_SPLIT: "([0-9]+)"$/\1/p' "$1" | sort -u; }
+sv_rt_split() { sed -nE 's/^          RT_SPLIT: \$\{\{ startsWith\(matrix\.part, '\''chromium '\''\) && '\''([1-9])'\'' \|\| '\''([1-9])'\'' \}\}$/\1 \2/p' "$1"; }
 sv_rt_ok() { # workflow file
   local k
   k="$(sv_rt_split "$1")"
-  [ -n "$RT_PART" ] && [[ "$k" =~ ^[1-9]$ ]] && [ -n "$(sv_rt_jobs "$1")" ] && sv_rt_jobs "$1" | sv_rt_cover "$k"
+  [ -n "$RT_PART" ] && [[ "$k" =~ ^[1-9]\ [1-9]$ ]] && [ -n "$(sv_rt_jobs "$1")" ] && sv_rt_jobs "$1" | sv_rt_cover $k
 }
 check "suite verdicts: runtime-e2e.yml's shards run each test once on each engine" sv_rt_ok .github/workflows/runtime-e2e.yml
-sv_rt_bad() { ! printf '%s\n' "$@" | sv_rt_cover 2; }
+sv_rt_bad() { ! printf '%s\n' "$@" | sv_rt_cover 3 2; }
 check "suite verdicts guard: an engine's shard missing fails the cover" sv_rt_bad "webkit 1/3" "webkit 2/3"
 check "suite verdicts guard: an engine's shard twice fails the cover" sv_rt_bad "webkit 1/2" "webkit 2/2" "webkit 2/2"
 check "suite verdicts guard: two counts for one engine fail the cover" sv_rt_bad "webkit 1/2" "webkit 2/3" "webkit 3/3"

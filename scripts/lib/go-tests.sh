@@ -77,3 +77,56 @@ go_tests() (
   printf '%s\n' "$@" >"$d/flags"
   cp -r "$d" "$GO_AGAIN/"
 )
+
+# go_halves PACKAGES FLAG...: go_tests of each package in two processes at once,
+# every other test of its list in each: every test runs once.
+go_halves() (
+  packages="$1"
+  shift
+  out="$(mktemp -d)" pids="" k=0
+  for p in $packages; do
+    # A line that is neither a test, fuzz target, example or benchmark nor the
+    # closing ok line fails the run: no test is left out unseen.
+    names="$(go test "$@" -list . "$p")" || { printf '%s\n' "$names"; exit 1; }
+    names="$(printf '%s\n' "$names" | grep -v '^ok ' || true)"
+    if printf '%s\n' "$names" | grep -Ev '^(Test|Fuzz|Example|Benchmark)[^[:space:]]*$' | grep . >/dev/null; then
+      echo "go-test: $p lists what is no test name:" >&2
+      printf '%s\n' "$names" | grep -Ev '^(Test|Fuzz|Example|Benchmark)[^[:space:]]*$' >&2
+      exit 1
+    fi
+    names="$(printf '%s\n' "$names" | grep -v '^Benchmark' || true)"
+    [ -n "$names" ] || { echo "go-test: $p lists no test" >&2; exit 1; }
+    for half in 0 1; do
+      re="$(printf '%s\n' "$names" | awk -v h="$half" 'NR % 2 == h' | paste -sd '|' -)"
+      [ -n "$re" ] || continue
+      k=$((k + 1))
+      echo "==> go test $p, half $((half + 1)) of its tests"
+      go_tests "$p" "$@" -run "^($re)\$" >"$out/$k" 2>&1 &
+      pids="$pids $!"
+    done
+  done
+  fail=0 k=0
+  for pid in $pids; do
+    k=$((k + 1))
+    wait "$pid" || fail=1
+    cat "$out/$k"
+  done
+  exit "$fail"
+)
+
+# go_split PACKAGES HALVED FLAG...: go_tests of the packages, those that HALVED
+# names too by go_halves beside the rest; SLOW=only is those alone, SLOW=0 the rest.
+go_split() (
+  packages="$(go list $1)" && halved="${2:+$(go list $2)}" || exit 1
+  shift 2
+  rest="$(printf '%s\n' "$packages" | grep -vxF "$halved" || true)"
+  halved="$(printf '%s\n' "$packages" | grep -xF "$halved" || true)"
+  case "${SLOW:-1}" in only) rest="" ;; 0) halved="" ;; esac
+  [ -n "$rest$halved" ] || { echo "go-test: no package to test" >&2; exit 1; }
+  out="$(mktemp)" fail=0
+  go_halves "$halved" "$@" >"$out" 2>&1 &
+  [ -z "$rest" ] || go_tests "$rest" "$@" || fail=1
+  wait "$!" || fail=1
+  cat "$out"
+  exit "$fail"
+)

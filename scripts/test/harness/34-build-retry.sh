@@ -63,7 +63,7 @@ check "build retry: the bake is retried" grep -q '^  if ! lem_build_retry docker
 br_bare() {
   grep -HnE '^[^#]*docker (buildx (build|bake)|build|pull) ' "$@" |
     grep -vE 'lem_build_retry docker |(echo|say|printf) ' |
-    grep -vF -e 'docker pull -q "$LEM_DEPS_REPO@$digest"' \
+    grep -vF -e 'docker pull -q "$ref"' \
       -e 'scripts/e2e-clean-test.sh:'"$(grep -n -- '--no-cache' scripts/e2e-clean-test.sh | cut -d: -f1):"
 }
 # Every script a workflow names, the library they build with and the workflows
