@@ -101,7 +101,7 @@ func TestARelayedPathIsTakenOnceADirectOneHadItsChance(t *testing.T) {
 	url, _ := countingTURN(t, false)
 	h := newHarness(t, harnessOpts{})
 	b := h.newBrowser(browserOpts{res: trmA, relayOnly: true,
-		browserICE: []webrtc.ICEServer{{URLs: []string{url}, Username: "lem", Credential: "lempass"}},
+		browserICE: []webrtc.ICEServer{{URLs: []string{url}, Username: t.Name(), Credential: "lempass"}},
 		mangleCandidate: func(c string) string {
 			time.Sleep(80 * time.Millisecond)
 			return c

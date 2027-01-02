@@ -203,6 +203,18 @@ func (h *harness) pathOf(b *browser) string {
 	return pairTypes(pc)
 }
 
+// direct says that b's path is a direct one. The library may have b's address from a check that came before
+// its candidate, and then calls it peer-reflexive.
+func (h *harness) direct(b *browser) bool {
+	hc := h.engine.conn(b.cid)
+	if hc == nil {
+		return false
+	}
+	hc.path.mu.RLock()
+	defer hc.path.mu.RUnlock()
+	return hc.path.named && hc.path.direct()
+}
+
 func (h *harness) disconnected(cid string) bool { return h.losses(cid) > 0 }
 
 func (h *harness) losses(cid string) int {
@@ -514,11 +526,11 @@ func TestALostDirectPathStopsTheOutputBriefly(t *testing.T) {
 			"loses what the machine sends":      {0, func(w *walledNet, lost bool) { w.dropsIn.Store(lost) }},
 			"loses what the browser sends":      {0, func(w *walledNet, lost bool) { w.dropsOut.Store(lost) }},
 		} {
-			pair := "pair host/host"
+			ends := "host/host"
 			if nat {
-				pair = "pair srflx/srflx"
+				ends = "srflx/srflx"
 			}
-			t.Run(pair+" "+name, func(t *testing.T) {
+			t.Run(ends+" "+name, func(t *testing.T) {
 				parallel(t)
 				var toRelay atomic.Int32
 				wall := walled(t)
@@ -585,7 +597,7 @@ func TestALostDirectPathStopsTheOutputBriefly(t *testing.T) {
 					// It can be on the direct path and off it again between two letters.
 					moved := time.Time{}
 					types("the move to the direct path", func() bool {
-						if h.pathOf(b) == pair && moved.IsZero() {
+						if h.direct(b) && moved.IsZero() {
 							moved = time.Now()
 						}
 						return !moved.IsZero() || h.losses(b.cid) > lost
@@ -625,7 +637,7 @@ func TestABrowserThatSleptIsOnItsDirectPathAtOnce(t *testing.T) {
 	h := newHarness(t, harnessOpts{cp: restartCP, fakeClock: true})
 	b := h.establish(browserOpts{res: trmA, net: wall, browserICE: countedRelayServer(t, "udp", &toRelay), mangleAnswer: withoutCandidates})
 	wall.open.Store(true)
-	waitFor(t, func() bool { return h.pathOf(b) == "pair host/host" }, "the direct path")
+	waitFor(t, func() bool { return h.direct(b) }, "the direct path")
 	// The worst moment: the engine has asked, and no acknowledgment comes.
 	for controlType(b.next()) != "session.ping" {
 	}
@@ -635,11 +647,7 @@ func TestABrowserThatSleptIsOnItsDirectPathAtOnce(t *testing.T) {
 	h.askRestart(b, nil)
 	b.pong(b.ping())
 	waitFor(t, func() bool { return h.established(b.cid) == 2 }, "established after the restart")
-	// Direct too: a check can show the browser's address before its candidate comes.
-	waitFor(t, func() bool {
-		pair, relayed := h.engine.conn(b.cid).path.relayed()
-		return pair.remote.IsValid() && !relayed
-	}, "the direct path with no wait")
+	waitFor(t, func() bool { return h.direct(b) }, "the direct path with no wait")
 }
 
 // The path drops data and then dies, so that the engine's proof fails and the library's silence is up
@@ -653,7 +661,7 @@ func TestOneLossAsksForOneRestart(t *testing.T) {
 			h := newHarness(t, harnessOpts{cp: restartCP, fakeClock: true})
 			b := h.establish(browserOpts{res: trmA, net: wall, browserICE: countedRelayServer(t, "udp", &toRelay), mangleAnswer: withoutCandidates})
 			wall.open.Store(true)
-			waitFor(t, func() bool { return h.pathOf(b) == "pair host/host" }, "the direct path")
+			waitFor(t, func() bool { return h.direct(b) }, "the direct path")
 			hc := h.engine.conn(b.cid)
 			silence := func() {
 				wall.open.Store(false)
@@ -713,7 +721,7 @@ func TestAPathThatWorksOutlivesAFailedProofWithNoRelay(t *testing.T) {
 				t.Fatalf("stream refused: %+v", reset)
 			}
 			wall.open.Store(true)
-			direct := func() bool { return h.pathOf(b) == "pair host/host" }
+			direct := func() bool { return h.direct(b) }
 			waitFor(t, direct, "the direct path")
 			hc := h.engine.conn(b.cid)
 			server.dead.Store(relay.dead)
@@ -777,7 +785,7 @@ func TestAPathIsNotProvedDuringARestart(t *testing.T) {
 			}
 		}
 	}
-	waitFor(t, func() bool { return h.pathOf(b) == "pair host/host" }, "the direct path of the restart")
+	waitFor(t, func() bool { return h.direct(b) }, "the direct path of the restart")
 	if proved(directProof * 3 / 2) {
 		t.Error("the path was probed before the restart was over")
 	}
@@ -986,6 +994,8 @@ func TestALossDuringARestartBeginsAnother(t *testing.T) {
 	wall.open.Store(true)
 	h.askRestart(b, nil)
 	first := b.ping()
+	// The ping comes over a path that the library has not taken yet, and it tells only of the loss of one it has.
+	waitFor(t, func() bool { return h.engine.conn(b.cid).pc.ICEConnectionState() == webrtc.ICEConnectionStateConnected }, "the path of the restart")
 	wall.open.Store(false)
 	waitFor(t, func() bool { return h.losses(b.cid) == 2 }, "the loss during the restart")
 	wall.open.Store(true)
