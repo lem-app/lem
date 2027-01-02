@@ -237,6 +237,23 @@ describe('frames load a few at a time', () => {
     expect(next.loads()).toBe(1);
   });
 
+  it('Try again on one that waits to be loaded again: it is loaded once, in its turn', async () => {
+    const queue = new StartQueue(new AbortController().signal);
+    const a = queued(queue, undefined, { autoReady: false });
+    await vi.advanceTimersByTimeAsync(15_000);
+    const loading = Array.from({ length: LOADING_AT_ONCE }, () =>
+      queued(queue, undefined, { autoReady: false }),
+    );
+    await vi.advanceTimersByTimeAsync(2_000);
+    void a.conn.reconnect();
+    await flush();
+    expect(a.reloads()).toBe(0);
+    expect(a.conn.snapshot.status).toBe('connecting');
+    for (const p of loading) p.frame({ v: 1, t: 'ready', build: BUILD });
+    await flush();
+    expect(a.reloads()).toBe(1);
+  });
+
   it('one that makes no certificate is loaded again by itself; then the pane says so, and a press starts over', async () => {
     const a = queued(new StartQueue(new AbortController().signal), undefined, { autoFp: false });
     for (let i = 1; i <= CERT_RETRIES; i++) {

@@ -231,6 +231,8 @@ export interface FrameHostLike {
   unmount(): void;
   focus?(): void;
   onMessage: ((m: FrameIn) => void) | null;
+  // Its document has loaded, or the browser's error page in its place.
+  onLoad: (() => void) | null;
 }
 
 export class FrameHost implements FrameHostLike {
@@ -240,6 +242,7 @@ export class FrameHost implements FrameHostLike {
   private frameEl: HTMLIFrameElement;
   private readonly elementWatchers = new Set<(el: HTMLIFrameElement, was: HTMLIFrameElement) => void>();
   onMessage: ((m: FrameIn) => void) | null = null;
+  onLoad: (() => void) | null = null;
   onKeys: ((has: boolean) => void) | null = null;
   onFocusOut: (() => void) | null = null;
   // A link to the machine itself the user pressed in a terminal: its port, app path and fragment
@@ -566,6 +569,10 @@ export class FrameHost implements FrameHostLike {
     // Until its init: one that did not load holds the browser's own error page. Not visibility, with
     // which it could not be given the keys meanwhile.
     el.style.opacity = '0';
+    // The empty document it starts with is this page's own, and can be read.
+    el.addEventListener('load', () => {
+      if (el === this.frameEl && el.contentDocument === null) this.onLoad?.();
+    });
     // A property, not style text. Until the frame draws, its element's colour is what shows: the
     // look's, so a terminal opens in it.
     this.tint(el);

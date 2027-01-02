@@ -283,6 +283,7 @@ describe('ResourceConnection: signaling lost, over the cap and refused', () => {
     const s = await live();
     const host2: FrameHostLike = {
       onMessage: null,
+      onLoad: null,
       mount: () => {},
       load: () => {},
       reload: () => {},

@@ -59,6 +59,7 @@ const READY_TIMEOUT_MS = 15_000;
 export const CERT_RETRIES = 2;
 
 class NoCertificate extends Error {}
+class GivenUp extends Error {}
 // The host lease: its host has ended the connection by then.
 export const LOST_MAX_MS = 300_000;
 export const RECHECK_MS = 1_000;
@@ -357,6 +358,7 @@ export class ResourceConnection {
   private ready = false;
   private reloaded = false;
   private readyWaiter: ((build: string) => void) | null = null;
+  private giveUpLoad: (() => void) | null = null;
   private fpWaiter: ((fp: string) => void) | null = null;
   private prepared: Promise<string> | null = null;
   private initPosted = false;
@@ -369,7 +371,7 @@ export class ResourceConnection {
     // looked: begun on the machine list alone, which says nothing of a connection that is up.
     // unloaded: the frame did not load, so there is no connection whose lease could end.
     why: 'looked' | 'unloaded' | null;
-    deadline: ReturnType<typeof setTimeout>;
+    deadline: ReturnType<typeof setTimeout> | undefined;
     wait: number;
     timer: ReturnType<typeof setTimeout> | null;
     busy: boolean;
@@ -429,6 +431,7 @@ export class ResourceConnection {
       detail: '',
     };
     d.host.onMessage = (m) => this.onFrame(m);
+    d.host.onLoad = () => this.onLoad();
     this.liveness = new Liveness({
       ping: () => this.d.host.post({ v: 1, t: 'ping' }),
       quiet: (on) => this.set({ unresponsive: on ? true : undefined }),
@@ -704,7 +707,12 @@ export class ResourceConnection {
     const place = this.d.list?.load() ?? this.d.queue?.load(this.d.shown ?? (() => true));
     if (place !== undefined) {
       this.place = place;
+      const gen = this.generation;
       const ok = await place.granted;
+      if (gen !== this.generation) {
+        place.leave();
+        return null;
+      }
       if (!ok || this.closed) {
         if (!this.closed) this.signedOut();
         return null;
@@ -719,44 +727,57 @@ export class ResourceConnection {
     }
   }
 
-  // Said at once, and loaded again behind it: a failed name lookup clears with no event to tell of it.
+  // A load that took all its time is said at once; one given up sooner has the time of a lost connection.
   private notLoaded(e: unknown): void {
     this.noFrame = true;
-    if (this.lost !== null) this.lost.busy = false;
+    if (this.lost !== null) return;
+    const end = { ...FAILED, detail: e instanceof Error ? e.message : 'The frame did not load.' };
+    if (this.d.list === undefined && e instanceof GivenUp) this.hold(end);
     else {
-      const end = { ...FAILED, detail: e instanceof Error ? e.message : 'The frame did not load.' };
       this.set(end);
       // Whoever asked for the list says when it is asked for again.
       if (this.d.list !== undefined) return;
       this.held = { end, timer: null, told: 'end' };
-      this.startWaiting('', 'unloaded');
     }
+    this.startWaiting('', 'unloaded');
     this.recheckLater();
   }
 
   private waitReady(): Promise<string> {
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const end = () => {
+        clearTimeout(timer);
         this.readyWaiter = null;
+        this.giveUpLoad = null;
+      };
+      const timer = setTimeout(() => {
+        end();
         reject(new Error('the frame did not load'));
       }, READY_TIMEOUT_MS);
+      this.giveUpLoad = () => {
+        end();
+        reject(new GivenUp('the frame did not load'));
+      };
       this.readyWaiter = (b) => {
-        clearTimeout(timer);
+        end();
         resolve(b);
       };
     });
   }
 
+  // A frame says it is ready before its document has loaded, or as it has: one that does not holds the
+  // browser's error page. WebKit loads none, and waits READY_TIMEOUT_MS.
+  private onLoad(): void {
+    const giveUp = this.giveUpLoad;
+    if (giveUp === null) return;
+    setTimeout(() => {
+      if (this.giveUpLoad === giveUp) giveUp();
+    }, RECHECK_MS);
+  }
+
   async reconnect(transport?: Transport): Promise<void> {
     if (transport) this.set({ transport });
     if (this.snap.restarted === true) this.set({ restarted: undefined });
-    const h = this.held;
-    if (this.lost?.why === 'unloaded' && h !== null) {
-      if (!this.d.limiter.take(this.key)) return;
-      this.holdAnew(h);
-      this.recheckIn(0);
-      return;
-    }
     // No frame to connect: a connect would be dropped, and the button would do nothing.
     if (this.noFrame) return this.reloadFrame();
     this.relayed = false;
@@ -1547,6 +1568,9 @@ export class ResourceConnection {
   private onOnline(): void {
     this.sawSign();
     this.back();
+    // What was begun without a network may never end.
+    if (this.lost?.why === 'unloaded') this.lost.wait = RECHECK_MS;
+    if (this.d.list === undefined) this.giveUpLoad?.();
     const a = this.attempt;
     if (a === null || this.lost !== null) return;
     this.tryRestart(a, true);
@@ -1582,7 +1606,7 @@ export class ResourceConnection {
     // The lease bound is its own timer: no check, however slow, holds it up.
     this.lost = {
       why,
-      deadline: setTimeout(() => this.waitExpired(), LOST_MAX_MS),
+      deadline: why === 'unloaded' ? undefined : setTimeout(() => this.waitExpired(), LOST_MAX_MS),
       wait: RECHECK_MS,
       timer: null,
       busy: false,
@@ -1609,7 +1633,7 @@ export class ResourceConnection {
   }
 
   private waitExpired(): void {
-    if (this.lost === null || this.lost.why === 'unloaded' || this.closed) return;
+    if (this.lost === null || this.closed) return;
     this.endAttempt('error');
     this.set({ status: 'closed', path: null, detail: 'Signaling or the machine did not come back in time.' });
   }
@@ -1684,8 +1708,13 @@ export class ResourceConnection {
       return;
     }
     if (l.why === 'unloaded') {
+      if (!this.again()) return;
       l.busy = true;
-      void this.reloadFrame('unloaded');
+      await this.reloadFrame('unloaded');
+      if (this.lost === l) {
+        l.busy = false;
+        this.recheckLater();
+      }
       return;
     }
     // Whether it is up is the host's to say: only one it gives up is made anew.
@@ -1995,7 +2024,8 @@ export class ResourceConnection {
     this.drew = false;
     this.restored = false;
     this.unkept = false;
-    this.noFrame = false;
+    // Until it has loaded, a person's press takes the place of one that the page makes by itself.
+    this.noFrame = by === 'unloaded';
     if (this.freeTimer !== null) clearTimeout(this.freeTimer);
     this.freeTimer = null;
     this.leaveQueue();
@@ -2003,6 +2033,10 @@ export class ResourceConnection {
     if (prev !== null && !prev.established) this.abandoned = prev.cid;
     this.endAttempt('user', by === 'unloaded');
     const gen = ++this.generation;
+    this.place?.leave();
+    this.giveUpLoad?.();
+    const wait = this.lost;
+    const over = () => gen !== this.generation || this.closed || this.lost !== wait;
     this.relayed = false;
     this.limitedSince = null;
     this.initPosted = false;
@@ -2023,11 +2057,12 @@ export class ResourceConnection {
     try {
       build = await this.load(() => this.d.host.reload(by === 'uncertified'));
     } catch (e) {
-      if (gen !== this.generation || this.closed) return;
+      if (over()) return;
       this.notLoaded(e);
       return;
     }
-    if (gen !== this.generation || this.closed) return;
+    if (over()) return;
+    this.noFrame = false;
     this.stopWaiting();
     this.letGo();
     if (build === null) return;

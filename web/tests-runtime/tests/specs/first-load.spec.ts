@@ -97,7 +97,7 @@ test("the browser's error page in place of a frame: never seen, and the app come
   await drawn(page);
   await expect(workspace(page).getByText(`Connecting to ${RES.a1.label}`)).toBeVisible();
   await looks(page, 'a frame that did not load', '#fcfbf7');
-  await page.clock.fastForward(15_000);
+  await page.clock.fastForward(30_000);
   await expect(workspace(page).getByText('the frame did not load')).toBeVisible();
   await page.unroute(start);
   await expect.poll(() => appShown(page), { timeout: 20_000 }).toBe(RES.a1.id);

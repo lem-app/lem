@@ -109,6 +109,7 @@ function fakeHost(): FrameHost {
     rearm: vi.fn(),
     el: {},
     onMessage: null,
+    onLoad: null,
     onKeys: null,
   } as unknown as FrameHost;
 }

@@ -329,12 +329,58 @@ describe('ResourceConnection: a frame that did not load', () => {
     expect(s.reloads()).toBe(1);
   });
 
-  it('Try again while it is being loaded again: connecting, and the words again at the limit', async () => {
-    await vi.advanceTimersByTimeAsync(2 * RECHECK_MS);
-    expect(s.reloads()).toBe(1);
-    void s.conn.reconnect();
-    expect(s.conn.snapshot).toMatchObject({ status: 'connecting', reconnectsLeft: 2 });
-    await vi.advanceTimersByTimeAsync(HINT_MAX_MS);
-    expect(s.conn.snapshot).toMatchObject(NOT_LOADED);
+  describe('while it is being loaded again', () => {
+    beforeEach(async () => {
+      await vi.advanceTimersByTimeAsync(2 * RECHECK_MS);
+      expect(s.reloads()).toBe(1);
+    });
+
+    it('Try again loads it at once, and the words come again only if that fails too', async () => {
+      void s.conn.reconnect();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(s.reloads()).toBe(2);
+      expect(s.conn.snapshot).toMatchObject({ status: 'connecting', reconnectsLeft: 2 });
+      await vi.advanceTimersByTimeAsync(LOAD_MS - 1);
+      expect(s.conn.snapshot.status).toBe('connecting');
+      await vi.advanceTimersByTimeAsync(1);
+      expect(s.conn.snapshot).toMatchObject(NOT_LOADED);
+    });
+
+    it('the browser is online: that load is given up for another, whatever the backoff had come to', async () => {
+      for (let ms = 0; ms < 5 * LOAD_MS && s.reloads() < 4; ms += RECHECK_MS)
+        await vi.advanceTimersByTimeAsync(RECHECK_MS);
+      expect(s.reloads()).toBe(4);
+      window.dispatchEvent(new Event('online'));
+      await vi.advanceTimersByTimeAsync(1.2 * RECHECK_MS);
+      expect(s.reloads()).toBe(5);
+    });
+
+    it('signed out meanwhile: says so, and is not loaded again', async () => {
+      s.signalingClosed(4001, false);
+      await vi.advanceTimersByTimeAsync(4 * LOAD_MS);
+      expect(s.conn.snapshot).toMatchObject({ status: 'closed', detail: 'Signed out.' });
+      expect(s.reloads()).toBe(1);
+    });
   });
+
+  it('is not loaded again once the page has put its pane away', async () => {
+    Object.assign(s.deps, { revive: () => false });
+    await vi.advanceTimersByTimeAsync(4 * LOAD_MS);
+    expect(s.reloads()).toBe(0);
+  });
+});
+
+it('a document that loads and is no frame: loaded again within seconds, connecting until the limit', async () => {
+  vi.useFakeTimers();
+  const s = setup(base, { kind: 'app' });
+  void s.conn.start(document.createElement('div'));
+  await vi.advanceTimersByTimeAsync(0);
+  s.documentLoaded();
+  await vi.advanceTimersByTimeAsync(2.2 * RECHECK_MS);
+  expect(s.reloads()).toBe(1);
+  expect(s.conn.snapshot.status).toBe('connecting');
+  await vi.advanceTimersByTimeAsync(HINT_MAX_MS);
+  expect(s.conn.snapshot).toMatchObject({ status: 'failed', detail: 'the frame did not load' });
+  s.conn.close();
+  vi.useRealTimers();
 });

@@ -140,6 +140,7 @@ export function setup(
   };
   const host: FrameHostLike = {
     onMessage: null,
+    onLoad: null,
     mount: () => {
       mounts++;
     },
@@ -275,6 +276,7 @@ export function setup(
     ...page,
   };
   const conn = new ResourceConnection(deps);
+  const documentLoaded = () => host.onLoad?.();
   const frame = (m: FrameIn) => host.onMessage?.(m);
   const signal = (cid: string, m: Bare<CidMessage>) =>
     handlers.get(cid)?.({ v: 1, id: '01JDX5Q0Z8K3M4N5P6R7S8T9AB', ...m } as CidMessage);
@@ -290,6 +292,7 @@ export function setup(
     sent,
     creates,
     frame,
+    documentLoaded,
     signal,
     handlers,
     machine,
