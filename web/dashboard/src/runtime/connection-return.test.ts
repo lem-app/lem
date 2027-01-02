@@ -5,7 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FrameIn } from '@/api/types';
-import { base, connected, flush, FP, sdpWith } from '@/test-connection';
+import { base, BUILD, connected, flush, FP, sdpWith, setup } from '@/test-connection';
 import {
   DEVICE_OFFLINE,
   HINT_MAX_MS,
@@ -269,4 +269,126 @@ describe('ResourceConnection: a page that comes back', () => {
     expect(s.creates).toHaveLength(3);
     expect(statuses).not.toContain('failed');
   });
+});
+
+describe('ResourceConnection: a frame that did not load', () => {
+  const NOT_LOADED = { status: 'failed', detail: 'the frame did not load' };
+  const LOAD_MS = 15_000;
+  // The longest wait between two tries, its jitter included.
+  const PAUSE_MS = 8_000 * 1.2;
+  let s: ReturnType<typeof setup>;
+
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    s = setup(base, { kind: 'app' });
+    void s.conn.start(document.createElement('div'));
+    await vi.advanceTimersByTimeAsync(LOAD_MS);
+    expect(s.conn.snapshot).toMatchObject(NOT_LOADED);
+  });
+  afterEach(() => {
+    s.conn.close();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('is loaded again for as long as it takes, behind the words and off the limit, and then connects', async () => {
+    const statuses = new Set<string>();
+    s.conn.subscribe(() => statuses.add(s.conn.snapshot.status));
+    await vi.advanceTimersByTimeAsync(LOST_MAX_MS);
+    const tried = s.reloads();
+    expect(tried).toBeGreaterThan(5);
+    await vi.advanceTimersByTimeAsync(LOAD_MS + PAUSE_MS);
+    expect(s.reloads()).toBeGreaterThan(tried);
+    expect([...statuses].filter((x) => x !== 'failed')).toEqual([]);
+    expect(s.conn.snapshot).toMatchObject({ ...NOT_LOADED, reconnectsLeft: 3 });
+    s.machine.refuse = new TypeError('Load failed');
+    await vi.advanceTimersByTimeAsync(LOAD_MS);
+    s.machine.refuse = null;
+    const before = s.reloads();
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    expect(s.reloads()).toBe(before + 1);
+    s.frame({ v: 1, t: 'ready', build: BUILD });
+    await flush();
+    expect(s.creates).toHaveLength(1);
+    expect(s.conn.snapshot).toMatchObject({ status: 'connecting', reconnectsLeft: 3 });
+  });
+
+  const signs: [string, () => void][] = [
+    ['the browser is online', () => window.dispatchEvent(new Event('online'))],
+    ['the page is shown', () => shown('visible')],
+    ['signaling is open again', () => s.signalingOpened()],
+  ];
+  it.each(signs)('is loaded again at once when %s', async (_, sign) => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    s.machine.refuse = new TypeError('Load failed');
+    await vi.advanceTimersByTimeAsync(4 * RECHECK_MS);
+    s.machine.refuse = null;
+    expect(s.reloads()).toBe(0);
+    sign();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(s.reloads()).toBe(1);
+  });
+
+  describe('while it is being loaded again', () => {
+    beforeEach(async () => {
+      await vi.advanceTimersByTimeAsync(2 * RECHECK_MS);
+      expect(s.reloads()).toBe(1);
+    });
+
+    it('Try again loads it at once, and the words come again only if that fails too', async () => {
+      void s.conn.reconnect();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(s.reloads()).toBe(2);
+      expect(s.conn.snapshot).toMatchObject({ status: 'connecting', reconnectsLeft: 2 });
+      await vi.advanceTimersByTimeAsync(LOAD_MS - 1);
+      expect(s.conn.snapshot.status).toBe('connecting');
+      await vi.advanceTimersByTimeAsync(1);
+      expect(s.conn.snapshot).toMatchObject(NOT_LOADED);
+    });
+
+    it('Try again: the load it takes the place of does not end it when its own time is up', async () => {
+      void s.conn.reconnect();
+      await vi.advanceTimersByTimeAsync(LOAD_MS - 1);
+      s.frame({ v: 1, t: 'ready', build: BUILD });
+      await flush();
+      expect(s.creates).toHaveLength(1);
+    });
+
+    it('the browser is online: that load is given up for another, whatever the backoff had come to', async () => {
+      for (let ms = 0; ms < 5 * LOAD_MS && s.reloads() < 4; ms += RECHECK_MS)
+        await vi.advanceTimersByTimeAsync(RECHECK_MS);
+      expect(s.reloads()).toBe(4);
+      window.dispatchEvent(new Event('online'));
+      await vi.advanceTimersByTimeAsync(1.2 * RECHECK_MS);
+      expect(s.reloads()).toBe(5);
+    });
+
+    it('signed out meanwhile: says so, and is not loaded again', async () => {
+      s.signalingClosed(4001, false);
+      await vi.advanceTimersByTimeAsync(4 * LOAD_MS);
+      expect(s.conn.snapshot).toMatchObject({ status: 'closed', detail: 'Signed out.' });
+      expect(s.reloads()).toBe(1);
+    });
+  });
+
+  it('is not loaded again once the page has put its pane away', async () => {
+    Object.assign(s.deps, { revive: () => false });
+    await vi.advanceTimersByTimeAsync(4 * LOAD_MS);
+    expect(s.reloads()).toBe(0);
+  });
+});
+
+it('a document that loads and is no frame: loaded again within seconds, connecting until the limit', async () => {
+  vi.useFakeTimers();
+  const s = setup(base, { kind: 'app' });
+  void s.conn.start(document.createElement('div'));
+  await vi.advanceTimersByTimeAsync(0);
+  s.documentLoaded();
+  await vi.advanceTimersByTimeAsync(2.2 * RECHECK_MS);
+  expect(s.reloads()).toBe(1);
+  expect(s.conn.snapshot.status).toBe('connecting');
+  await vi.advanceTimersByTimeAsync(HINT_MAX_MS);
+  expect(s.conn.snapshot).toMatchObject({ status: 'failed', detail: 'the frame did not load' });
+  s.conn.close();
+  vi.useRealTimers();
 });

@@ -6,7 +6,7 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, HOST_API, RES, cpState, open, resourceFrame, setGlobalHooks, signIn, since, tab, workspace } from '../lib/rt.ts';
+import { D, HOST_API, RES, cpState, drawn, open, originOf, resourceFrame, setGlobalHooks, signIn, since, tab, workspace } from '../lib/rt.ts';
 import { coloursIn } from '../lib/screen.ts';
 
 async function relayOnly(page: Page): Promise<void> {
@@ -62,7 +62,7 @@ test('a first visit whose worker claims late, to an app with an image that never
 /** The colours of the app's pane below its words and the test app's few lines, which paint no background. */
 async function paneColours(page: Page): Promise<string[]> {
   const box = await workspace(page).getByTestId(`slot-${RES.a1.id}`).boundingBox();
-  if (box === null) return [];
+  if (box === null || box.width <= 16) return [];
   const part = { x: 8, y: box.height / 2, width: box.width - 16, height: box.height / 4 };
   return (await coloursIn(page, box, { part })).part ?? [];
 }
@@ -85,6 +85,31 @@ for (const colorScheme of ['light', 'dark'] as const)
     await expect(loading).toBeHidden();
     await looks(page, 'the app', '#ffffff');
   });
+
+test("the browser's error page in place of a frame: never seen, and the app comes by itself once the frame can load", async ({ page, browserName }) => {
+  await page.clock.install();
+  await signIn(page);
+  const start = `${await originOf(RES.a1)}/__bb/start`;
+  // Painted here: the error page of a headless Chromium is empty.
+  let asked = 0;
+  await page.route(start, (r) => {
+    asked++;
+    return r.fulfill({ contentType: 'text/html', body: '<body style="background: red">' });
+  });
+  await open(page, RES.a1, { expectOpen: false });
+  await (await resourceFrame(page, RES.a1)).waitForLoadState();
+  await drawn(page);
+  await expect(workspace(page).getByText(`Connecting to ${RES.a1.label}`)).toBeVisible();
+  await looks(page, 'a frame that did not load', '#fcfbf7');
+  if (browserName === 'chromium') {
+    await page.clock.fastForward(3_000);
+    await expect.poll(() => asked, { timeout: 5_000, message: 'loaded again long before a load has used its 15 s' }).toBeGreaterThan(1);
+  }
+  await page.clock.fastForward(30_000);
+  await expect(workspace(page).getByText('the frame did not load')).toBeVisible();
+  await page.unroute(start);
+  await expect.poll(() => appShown(page), { timeout: 20_000 }).toBe(RES.a1.id);
+});
 
 test("a refresh: a pane that is still being checked has the page's own background", async ({ page }) => {
   await signIn(page);

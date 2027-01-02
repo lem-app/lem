@@ -290,8 +290,9 @@ describe('ResourceConnection: is the frame still running', () => {
     await pass(20_000);
     expect(s.conn.snapshot.status).toBe('failed');
     const left = s.conn.snapshot.reconnectsLeft;
+    const before = s.reloads();
     void s.conn.reconnect();
-    expect(s.reloads(), 'Try again did nothing for a frame that never loaded').toBe(2);
+    expect(s.reloads(), 'Try again did nothing for a frame that never loaded').toBe(before + 1);
     expect(s.conn.snapshot).toMatchObject({ status: 'connecting', reconnectsLeft: left - 1 });
     expect(s.conn.snapshot.restarted).toBeUndefined();
     await comesBack(s);
